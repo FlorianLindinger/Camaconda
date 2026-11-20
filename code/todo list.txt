@@ -1,0 +1,285 @@
+============================================
+================= CAMACONDA ================
+============================================
+
+have popup with manual information and option to close and never show again indicated by existance of file or setting or sometihng. do i want to somehow add that to pyappte,plate. might as well
+Indicate Minimum pixel for fit or disable minimum 
+Position again time 
+Min button like max button also for the intensity profile plot (metrics plots have it)
+Look at what bhaswar did and maybe take stuff over
+Custom cmap: indicate the range of the image by arrows on the pbar maybe. For red accent color it is not too obvious what is selected 
+
+====================
+must do
+====================
+
+change bg color to color of pbar? fast? 
+
+why only 50fps now?
+
+is error correct?
+
+test if history lpot for 10 minutes slows stuff down
+
+add pink to cmap for 10% to 100% and rest as max min of image
+
+make resizing easier
+
+change to good default values
+
+fix remaining ruff and pyrefly problems, check the FLIR SDK license, then publish
+
+check if % values are correct everywhere now work with and wihtout bg subtraciotn
+
+fix disconnect casuing weird image
+
+====================
+high priority
+====================
+
+3d rotatable plot with same colors as cmap
+
+transfer functrions to main flo code
+
+add some logic for both images where it supersamples lines for 150. 2pxl for 400, 3pxls for 800
+
+for ROI reize the fit memory effect is relative to old ROI. maybe give up memory if the peak of old gaussain is 20% lower the new peak and set start to that peak instead. somehow generally it should find a new peak faster
+
+make time plots indicate that there was no signal if  one un minimizes and it continues.->cut input and xlim to not continue outisde at least.
+
+add warning image while it is not updating for buffer filling?
+maybe some kind of outline to indicate but nothing that scares
+
+add um as a settings to sidebar for fit width in pxls insted of microns maybe as toggle again
+
+simplify gaussian fit if helpful. what does it do now? delete unnnedd
+
+fix camera complaining for inetrnal bg removal timeout
+
+check:
+Scene Dynamic Range	Up to 140 °C (high gain)
+Scene Dynamic Range 320 × 256 640 × 512
+to 150 °C (high gain) to 350 °C
+(low gain)
+to 140 °C (high gain)
+Data before AGC (16b, output resolution = sensor resolution)
+• Data after AGC (8b, output resolution = sensor resolution)
+need AGC ?
+# https://flir.custhelp.com/app/answers/detail/a_id/3387/related/1
+# 1.6.1.2 FLR_CAPTURE_FILE_TYPE_E — <INT_32>
+# FLR_CAPTURE_NONE = 0
+# FLR_CAPTURE_JPEG = 1
+# FLR_CAPTURE_PNG = 2
+# 1.6.1.3 FLR_CAPTURE_STATE_E — <INT_32>
+# FLR_CAPTURE_READY = 0
+# FLR_CAPTURE_IN_PROGRESS = 1
+# bosonReboot
+# bosonSetFFCMode
+# bosonGetOverTempThreshold
+# bosonGetOverTempEventOccurred
+
+ask it if it knows more features from boson SDK
+
+seomhow add fit to max/mean intensity plot and mabye 1/e2 line
+
+make ROI image also black for no connection
+
+====================
+medium priority
+====================
+
+add toggle to allow camera to sleep or GUI i guess. and dont ask for images which helps camera?
+
+make sidebar compacer: later switchign to scrollbar horizontally
+
+add divider indicator for siebar
+    
+
+add emergeny close if above max allowed? possible?
+
+=============
+low prioriy
+=============
+
+waht is the terminal print of timeout?
+
+fold away widht time plot if fit is off
+
+#######################
+Qt todo list
+######################
+
+test default banner style in Q_sidebar_GUI
+
+add power_warning_banner as tmp title bar widget replacement in Q_sidebar_GUI with approprivae methods
+
+is path selector by default showing right end?
+
+easy way to gray out stuff depending on other
+
+make Q_swizch min size conform more to text size
+
+fix fps not being to left of fit resutls
+
+in Q_sidebar_GUI less space betewen title abr and main and sidebar and main
+
+ad back top bar with "=" button in sidbear GUI
+
+is sidebar start set beofore load previosu settings?
+
+fxi all RUFF and pyrefyly
+
+implement generiv version of on change and on set function. and maybe separate on trigger_fucntion. mabye safe previous trigger on helper function but it might not be safe
+
+add label handler and on_change_function to Q_slider. simplify _on_line_edit_finished
+
+difference between Q_input_line and Q_command_line?
+
+add rememer state to Q_command_line,,Q_input_line,Q_output_terminal,Q_output_line?
+
+is Q_output_terminal thread safe?
+
+Q_colored_pbar make more generic
+
+add everything to Q_bulb  for  Q_class_helper
+and add them to setting restore
+
+make proper handling of ROI and X in settings calss
+
+add trigger_on_restored_state and restore_closed_state
+
+move reset_settings_button to backend helper classes
+
+add horizontal-> def add(self, *widgets_or_layouts, line_after=True,horizontal=False):
+
+add a stop to running appeacnce for pushn buttons via chekcing of False for global vartiable and stop cehcking afterwads.
+
+add button appearance state via global variable check?
+
+add the ylim selection promp window as class
+
+maek default size for int selector smaller and if min and max to lognest possible and add paraemter to choose
+
+make a q checkbox with appearance of a on off button. but somehow inficate that they are not a normal push button. Maybe rectangular? ask AI
+
+easy way to gray out button based on other in my Q classes?
+
+make the reset settigns on restart button a togglable button that stays hihglighted if on. add just an option to Q_button and i gues the logic to get and set. amybe just new class
+
+add option for 3 and 4 to Q_toggle_button. maybe renamd because toggle_button would be nice as button that remembere
+
+do i get a loop for checking and setting global?
+
+move over code to utilities
+
+rename the saved GUI state.
+
+add like rainbow cmap to Q_colored_pbar
+
+make QLabel text copyable
+
+make terminal have max update rate?
+fading color indicator of new terminal message or maybe sliding movement
+
+profile() the startup
+
+any way to recognize a change in order or amount of stuff such that interface resets loading of closed state. some way to always have seomthing open in a way regardless of last state
+
+trigger stuff for getting safed state? usefull for communicationg between thread and gui via globals
+
+add indicator what min value is after bg and indicate to redo backgorund
+
+can pyqt5 get the title from the terminal if none?
+
+add fps to title and also intensity colorbar.
+maybe make title and bottom strech along full? mabye only top
+
+maybe dont call to much stuff error: more warnign or note or ...
+
+remember only sucessfuly usb connection?
+
+why first sidebar slow?
+
+use QSettings to rememer gui and last state i guess. add option to reset or remember setting on new start and a default value if none givem. add reset settings button
+
+hide everythin in window widget. only stuff that needed in self layer
+
+add style to total window. maybe just dark theme
+
+add auto close to popup if neeed for main windwo close
+add option to x buttin in popup
+
+# 2. Settings Management
+# A centralized config manager that loads/saves settings (window size, last opened files, preferences).
+# Use QSettings for platform-native persistent storage.
+
+# help popup
+
+# top menu buttons that dropdown options
+
+# undo of individual boxes and total GUI
+
+# pbar with bold font of status or fixed text
+
+# save button with popup of path
+
+# make functions to put window to foregorund or blink in taskbar or hide or go to small icon taskbar
+
+# template for registering keyboard shortcuts
+
+# add sanatize input functions
+
+# popup for crashes . maybe to general hidden function?
+
+# roi image selection. cut to that button. zoom in and out where x is set. add remove grid....
+
+# 16. Interactive Graphs and Plots
+# Embed matplotlib or pyqtgraph plots with zoom, pan, and tooltips.
+
+# prevent closing option and detection of closing/ windwos shutdown
+
+# display release version somewhere
+
+# float slider
+
+# sanitize . and , to 
+
+#add auto adding to list to Q_thread_loop for closing threads in end
+# add close threads to closeEvent for template
+
+# add grid option for radio button/tick button
+
+# make select folder and select file classes->maybe in same object? i e pressing in seleciton changes it. i want selectd result to be changeable and also maybe auto generate fodlers
+
+# make radio options side by side or event auto go to next line. same for tickbox
+
+# make remaining helper with label classes
+
+# save window layout for next start
+# save values for next start? or somehow a way to set default->small button with symbol where for hover it appears as text
+
+# button.setToolTip("This is a tooltip that appears on hover.")
+# tooltip over whole area?
+
+# save and open project options
+
+# make settings gray out able
+
+# addd value.setter and property to all classes
+
+# add _ to methods and attributes that should not be used
+
+# GUI thread
+# get and prepare image thread
+# fit gaussian thread
+#
+
+######################################
+#               optional
+#########################################
+
+# dark mode ->system default
+
+# allow for color and bg color in terminal
+
+# update options for githubt

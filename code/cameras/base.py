@@ -1,0 +1,184 @@
+"""Camera interface and registry. See README.md "Adding a camera"."""
+
+from dataclasses import dataclass
+from typing import ClassVar
+
+import cv2
+import numpy as np
+
+from cameras.discovery import list_video_devices
+
+VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
+
+
+@dataclass(frozen=True)
+class Source:
+    """One entry of the camera dropdown."""
+
+    key: (
+        str  # what create_camera() gets and the GUI remembers, e.g. "COM5" or "video:1"
+    )
+    description: str  # what the dropdown shows
+
+
+class Camera:
+    """Base class of all camera back ends.
+
+    A back end converts its raw pixel values to the "% power" scale with ``zero_level``
+    (raw value shown as 0 %) and ``full_scale`` (raw value shown as 100 %).
+
+    To add a camera type, subclass this, decorate it with ``@register_camera`` and import its
+    module in ``cameras/__init__.py``. Implement ``open``/``read``/``close`` and at least one
+    way to be found: ``list_sources`` + ``from_key`` (own entries in the dropdown) and/or
+    ``device_name_hints`` + ``from_video_device`` (claims matching video devices).
+    """
+
+    #: Short name shown in the dropdown, e.g. "FLIR Boson".
+    type_name: ClassVar[str] = "camera"
+    #: Lower-case parts of video device names that belong to this type, e.g. ("boson",).
+    device_name_hints: ClassVar[tuple[str, ...]] = ()
+    #: True for test sources: the GUI then marks the image clearly as not real.
+    is_simulated: ClassVar[bool] = False
+    #: True for the type that takes every video device no other type claims (generic).
+    is_fallback: ClassVar[bool] = False
+
+    #: Pixel pitch in µm if known (the GUI remembers a value per camera type).
+    pixel_size_um: ClassVar[float | None] = None
+    #: Unit of ``set_exposure``/``set_gain`` values, e.g. "µs" / "dB"; None = no control.
+    exposure_unit: ClassVar[str | None] = None
+    gain_unit: ClassVar[str | None] = None
+
+    zero_level: float = 0.0
+    full_scale: float = 255.0
+    supports_self_correction = False
+
+    @classmethod
+    def list_sources(cls) -> list[Source]:
+        """Dropdown entries this type offers itself (besides claimed video devices)."""
+        return []
+
+    @classmethod
+    def from_key(cls, key: str) -> "Camera | None":
+        """The camera for one of this type's own source keys, else ``None``."""
+        return None
+
+    @classmethod
+    def from_video_device(cls, index: int, name: str) -> "Camera | None":
+        """The camera for video device ``index`` named ``name``, or ``None`` to pass."""
+        return None
+
+    def open(self) -> None:
+        """Connect. Raise an exception (ideally ``ConnectionError``) if that fails."""
+        raise NotImplementedError
+
+    def read(self) -> np.ndarray | None:
+        """The next 2-D frame, or ``None`` if there is none right now."""
+        raise NotImplementedError
+
+    def is_connected(self) -> bool:
+        return True
+
+    def set_exposure(self, value: float) -> None:
+        """Only called if ``exposure_unit`` is set (from the camera thread)."""
+        raise NotImplementedError
+
+    def set_gain(self, value: float) -> None:
+        """Only called if ``gain_unit`` is set (from the camera thread)."""
+        raise NotImplementedError
+
+    def run_self_correction(self) -> None:
+        """Camera-internal background correction (e.g. a flat field correction)."""
+
+    def close(self) -> None:
+        """Release the camera. Must be safe to call more than once and after a failed open."""
+
+    @property
+    def description(self) -> str:
+        return self.type_name
+
+
+def register_camera(cls: type[Camera]) -> type[Camera]:
+    """Class decorator: make a camera type known to the dropdown and ``create_camera``."""
+    if cls not in _camera_types:
+        _camera_types.append(cls)
+    return cls
+
+
+def camera_types() -> list[type[Camera]]:
+    """Registered types in registration order, the fallback type last."""
+    return sorted(_camera_types, key=lambda cls: cls.is_fallback)
+
+
+def camera_type_for_device(name: str) -> type[Camera] | None:
+    """The registered type whose ``device_name_hints`` match a video device name."""
+    lowered = name.casefold()
+    for cls in camera_types():
+        if any(hint in lowered for hint in cls.device_name_hints):
+            return cls
+    return None
+
+
+def list_sources() -> list[Source]:
+    """All dropdown entries: video devices (with detected type), then each type's own."""
+    sources = []
+    names = list_video_devices()
+    for index, name in enumerate(names):
+        cls = camera_type_for_device(name)
+        type_text = f" ({cls.type_name})" if cls is not None else ""
+        sources.append(
+            Source(f"{VIDEO_DEVICE_PREFIX}{index}", f"{index}: {name}{type_text}")
+        )
+    if not names:  # names unknown (not Windows): offer the first few devices
+        sources += [
+            Source(f"{VIDEO_DEVICE_PREFIX}{i}", f"video device {i}") for i in range(3)
+        ]
+    for cls in camera_types():
+        sources += cls.list_sources()
+    return sources
+
+
+def create_camera(key: str) -> Camera:
+    """The (not yet opened) camera for a source key. The camera type is detected."""
+    if key.startswith(VIDEO_DEVICE_PREFIX):
+        index = int(key[len(VIDEO_DEVICE_PREFIX) :])
+        names = list_video_devices()
+        name = names[index] if index < len(names) else ""
+        matching = camera_type_for_device(name)
+        candidates = [matching] if matching is not None else []
+        candidates += [cls for cls in camera_types() if cls is not matching]
+        for cls in candidates:
+            camera = cls.from_video_device(index, name)
+            if camera is not None:
+                return camera
+    for cls in camera_types():
+        camera = cls.from_key(key)
+        if camera is not None:
+            return camera
+    raise ValueError(f'Unknown camera source "{key}"')
+
+
+def to_grayscale(frame: np.ndarray) -> np.ndarray:
+    """Return a 2-D frame. Color (BGR/BGRA) frames are converted with OpenCV."""
+    frame = np.asarray(frame)
+    if frame.ndim == 2:
+        return frame
+    if frame.ndim == 3 and frame.shape[2] == 1:
+        return frame[:, :, 0]
+    if frame.ndim == 3 and frame.shape[2] == 3:
+        return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    if frame.ndim == 3 and frame.shape[2] == 4:
+        return cv2.cvtColor(frame, cv2.COLOR_BGRA2GRAY)
+    raise ValueError(f"Unsupported frame shape {frame.shape}")
+
+
+def try_call(function, default=None):
+    """Call ``function`` and return ``default`` if it raises (for optional camera features)."""
+    try:
+        return function()
+    except Exception:  # noqa: BLE001
+        return default
+
+
+# --- Private helpers ---
+
+_camera_types: list[type[Camera]] = []

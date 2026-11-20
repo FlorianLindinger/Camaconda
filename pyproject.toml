@@ -1,0 +1,27 @@
+[project]
+name = "camaconda"
+version = "0.2.0"
+description = "Live beam profiler for FLIR Boson, PointGrey and other cameras"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6",
+    "numpy",
+    "scipy",
+    "numba",
+    "opencv-python",
+    "matplotlib",
+    "tifffile",
+    "pyserial",
+    "comtypes; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+test = ["pytest"]
+seek = ["pyusb", "libusb"]  # Seek Thermal CompactPRO
+# PointGrey cameras: install FLIR's Spinnaker SDK and its PySpin wheel separately.
+
+[tool.pytest.ini_options]
+testpaths = ["code/tests"]
+pythonpath = ["code"]

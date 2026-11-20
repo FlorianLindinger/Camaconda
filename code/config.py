@@ -1,0 +1,116 @@
+"""Camaconda settings.
+
+Change values here and restart. Everything you set in the GUI (widgets, pixel size, exposure,
+...) is remembered on its own and doesn't need to be set here.
+"""
+
+from pathlib import Path
+
+import cv2
+
+APP_NAME = "Camaconda"
+
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+#  Measurement
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+# "TOO MUCH POWER" banner above this. The camera defines 0 % and 100 %
+# (FLIR Boson: 0 % ≈ background, 100 % = maximum allowed power).
+MAX_POWER_ALLOWED_PERCENT = 100.0
+
+DEFAULT_PIXEL_SIZE_UM = 5.0  # for cameras that don't know theirs (GUI value wins)
+RUN_SELF_CORRECTION_EVERY_S = 120  # camera's own bg correction (Boson FFC); 0 = off
+
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+#  Files
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+CODE_DIR = Path(__file__).resolve().parent
+
+CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative snapshot/recording paths
+
+GUI_STATE_PATH = CODE_DIR / "camaconda_gui_state.ini"  # widget states between runs
+BACKGROUND_PATH = CODE_DIR / "background.tiff"  # from "Take Background"
+DEAD_PIXELS_PATH = CODE_DIR / "dead_pixels.json"  # marked pixels per camera type
+ICON_PATH = CODE_DIR / "gui" / "icon.png"
+
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+#  Look
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+COLORMAP = cv2.COLORMAP_JET  # any cv2.COLORMAP_...
+POWER_BAR_WIDTH_PX = 64
+
+GRID_COLOR = "gray"
+GRID_ALPHA = 0.5  # 0 = invisible, 1 = solid
+RULER_TARGET_FRACTION = 0.2  # scale bar length ≈ this fraction of the image width
+
+SIMULATED_TEXT = "SIMULATED"  # stamped on images from test sources
+SIMULATED_BAR_COLOR = "#ff69b4"  # power bar color while a test source runs
+
+# fit ellipse: dashed line in two colors
+FIT_ELLIPSE_COLORS = ("black", "white")
+FIT_ELLIPSE_THICKNESS = 2
+FIT_ELLIPSE_DASH_PERIOD = 20
+FIT_ELLIPSE_ALPHA = 0.9
+# fit error text color: (from this error in %, color)
+FIT_ERROR_COLORS = ((25, "red"), (15, "orange"), (5, "yellow"), (0, "lime"))
+
+# ROI rectangle
+ROI_RECT_COLORS = ("red", "white")
+ROI_RECT_THICKNESS = 2
+ROI_RECT_DASH_PERIOD = 20
+ROI_EDGE_GRAB_MARGIN_PX = 12  # how close to an edge/corner a click resizes the ROI
+ROI_CORNER_GRAB_MARGIN_PX = 20
+ROI_VIEW_SUPERSAMPLE_BELOW_PX = 150  # ROIs smaller than this are shown with ...
+ROI_VIEW_SUPERSAMPLE_FACTOR = 3  # ... pixels repeated this many times (sharper lines)
+
+X_MARKER_SIZE_PX = 24
+X_MARKER_THICKNESS = 2
+
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+#  Camera connection
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+WAIT_AFTER_OPEN_S = 0.1  # before checking that a camera works
+WARN_AFTER_NO_FRAMES_S = 1.0
+RECONNECT_AFTER_NO_FRAMES_S = 5.0  # e.g. after the USB cable was pulled
+
+
+# ════════════════════════════════════════════════════════════════════════════════════════
+#  Speed (only change if the GUI is too slow or too jumpy)
+# ════════════════════════════════════════════════════════════════════════════════════════
+
+# fit
+FIT_MAX_RATE_HZ = 10.0
+FIT_MAX_DIMENSION_PX = 160  # larger crops are shrunk before fitting
+FIT_MAX_EVALUATIONS = 50
+
+# metrics over time
+METRICS_COLLECT_PERIOD_S = 0.1
+METRICS_MAX_HISTORY_S = 600  # longest selectable "History [s]"
+METRICS_HISTORY_LENGTH = round(METRICS_MAX_HISTORY_S / METRICS_COLLECT_PERIOD_S)
+METRICS_PLOT_REFRESH_S = 0.25  # redraws one of the 4 plots: each once per second
+METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
+METRICS_FIT_WARMUP_S = 0.25
+METRICS_WIDTH_MAX_FACTOR = 2.0  # fit widths above this many ROI sizes are ignored
+
+# screen updates
+PROFILE_PLOT_REFRESH_S = 0.2  # a Matplotlib redraw costs ~20-50 ms
+STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
+IMAGE_VIEW_FIT_REFRESH_MS = 16
+INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
+INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
+INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
+MINIMIZED_SLEEP_S = 0.25
+
+# averaging of the shown frame rates
+FPS_AVERAGING_FRAMES = 60
+FIT_FPS_AVERAGING_FITS = 30
+
+# recording
+RECORDING_QUEUE_FRAMES = 300  # frames waiting for the disk before frames get dropped

@@ -1,0 +1,35 @@
+"""Camera back ends. Importing this package registers all of them.
+
+A video device goes to the type whose ``device_name_hints`` match its name; the type with
+``is_fallback = True`` (``generic``) takes every device nobody else claimed.
+To add a camera type, see README.md "Adding a camera".
+"""
+
+# One folder per camera type (camera.py + settings.py). Add new ones to this list.
+from cameras import (  # noqa: F401
+    boson,
+    dataray,
+    generic,
+    hikmicro,
+    pointgrey,
+    seek,
+    simulated,
+    video_file,
+)
+from cameras.base import (
+    Camera,
+    Source,
+    camera_types,
+    create_camera,
+    list_sources,
+    register_camera,
+)
+
+__all__ = [
+    "Camera",
+    "Source",
+    "camera_types",
+    "create_camera",
+    "list_sources",
+    "register_camera",
+]

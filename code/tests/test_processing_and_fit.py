@@ -1,0 +1,211 @@
+import cv2
+import numpy as np
+import pytest
+
+from analysis.fitting import ellipticity, fit_2d_gaussian
+from analysis.processing import (
+    ColormapMode,
+    FitSummary,
+    PowerScale,
+    RollingAverage,
+    apply_colormap,
+    colormap_limits,
+    downscaled_to_full_px,
+    full_to_downscaled_px,
+    orient,
+)
+from cameras.simulated import FrameRenderer, scenario_beams
+from core.utils import LockedValue, com_port_sort_key, suppress_print
+
+
+def fit_frame(frame, **kwargs):
+    result = fit_2d_gaussian(frame, maxfev=200, **kwargs)
+    assert result is not None
+    _amp, x, y, d_x, d_y, _angle, _offset, rel_error = result
+    return x, y, sorted([d_x, d_y]), rel_error
+
+
+def test_fit_recovers_known_beam():
+    frame = FrameRenderer(seed=3).render(1.0, 0)
+    beam = scenario_beams(1.0)[0]
+    crop = frame[
+        round(beam.y) - 60 : round(beam.y) + 60, round(beam.x) - 60 : round(beam.x) + 60
+    ]
+    x, y, (d_short, d_long), rel_error = fit_frame(crop)
+    assert x + round(beam.x) - 60 == pytest.approx(beam.x, abs=0.3)
+    assert y + round(beam.y) - 60 == pytest.approx(beam.y, abs=0.3)
+    assert d_short == pytest.approx(beam.d_x, rel=0.04)
+    assert d_long == pytest.approx(beam.d_y, rel=0.04)
+    assert rel_error < 0.08
+
+
+def test_stale_initial_guess_is_ignored_when_the_beam_moved():
+    frame = FrameRenderer(seed=6).render(1.0, 0)[156:356, 220:420]  # beam at (100, 100)
+    x, y, _, _ = fit_frame(
+        frame, initial_guess=[5000.0, 20.0, 20.0, 40.0, 40.0, 0.0, 26000.0]
+    )
+    assert (x, y) == (pytest.approx(100.0, abs=0.5), pytest.approx(100.0, abs=0.5))
+
+
+def test_hot_pixel_does_not_attract_the_start_guess():
+    frame = FrameRenderer(seed=7).render(1.0, 0)[156:356, 220:420].astype(np.float64)
+    frame[10, 10] += 20000
+    x, y, _, _ = fit_frame(frame)
+    assert (x, y) == (pytest.approx(100.0, abs=0.5), pytest.approx(100.0, abs=0.5))
+
+
+def test_small_beam_is_fitted():
+    beam = scenario_beams(17.0)[0]  # 6 px beam near the corner
+    x0, y0 = round(beam.x) - 30, round(beam.y) - 30
+    frame = FrameRenderer(seed=8).render(17.0, 0)[y0 : y0 + 60, x0 : x0 + 60]
+    x, y, (d_short, d_long), _ = fit_frame(frame)
+    assert x + x0 == pytest.approx(beam.x, abs=0.3)
+    assert y + y0 == pytest.approx(beam.y, abs=0.3)
+    assert d_short == pytest.approx(beam.d_x, rel=0.15)  # 6 px beam in 1 % noise
+    assert d_long == pytest.approx(beam.d_y, rel=0.15)
+
+
+def test_flat_image_gives_no_fit():
+    assert fit_2d_gaussian(np.full((20, 20), 7.0)) is None
+
+
+def test_ellipticity():
+    assert ellipticity(50, 100) == 0.5 and ellipticity(100, 50) == 0.5
+
+
+def test_power_scale_round_trips():
+    scale = PowerScale(100.0, 300.0)
+    assert scale.to_percent(300.0) == pytest.approx(100.0)
+    for subtracted in (False, True):
+        values = np.array([-5.0, 0.0, 42.0, 130.0])
+        back = scale.to_percent(scale.to_raw(values, subtracted), subtracted)
+        np.testing.assert_allclose(back, values)
+
+
+def test_apply_colormap_matches_opencv():
+    image = np.arange(256 * 4, dtype=np.int32).reshape(4, 256) // 4 * 3 + 1000
+    limits = colormap_limits(image, ColormapMode.RELATIVE, None, False, None)
+    rgb = apply_colormap(image, limits)
+    gray = ((image - image.min()) / (image.max() - image.min()) * 255).astype(np.uint8)
+    expected = cv2.cvtColor(
+        cv2.applyColorMap(gray, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB
+    )
+    assert np.abs(rgb.astype(int) - expected.astype(int)).max() <= 4
+
+
+def test_colormap_limits_custom_mode():
+    scale = PowerScale(0.0, 200.0)
+    limits = colormap_limits(None, ColormapMode.CUSTOM, scale, False, (10.0, 50.0))
+    assert limits == (20.0, 100.0)
+
+
+def test_downscale_mapping_keeps_the_centroid():
+    yy, xx = np.mgrid[0:40, 0:40]
+    blob = np.exp(-((xx - 17.3) ** 2 + (yy - 22.6) ** 2) / 20.0).astype(np.float32)
+    small = cv2.resize(blob, (10, 10), interpolation=cv2.INTER_AREA)
+    sx = np.mgrid[0:10, 0:10][1]
+    cx = (small * sx).sum() / small.sum()
+    assert downscaled_to_full_px(cx, 4) == pytest.approx(17.3, abs=0.05)
+    assert downscaled_to_full_px(full_to_downscaled_px(3.7, 4), 4) == pytest.approx(3.7)
+
+
+def test_rolling_average():
+    average = RollingAverage()
+    frames = [np.full((2, 2), v, np.uint16) for v in (10, 20, 30)]
+    results = [average.add(f, 2) for f in frames]
+    assert results[-1][0, 0] == 25
+    assert average.add(frames[0], 1) is frames[0]
+
+
+def test_orient():
+    image = np.arange(6).reshape(2, 3)
+    assert orient(image, 90, False).shape == (3, 2)
+    np.testing.assert_array_equal(orient(image, 0, True), image[:, ::-1])
+    assert orient(image, 0, False) is image
+
+
+def test_fit_summary_texts():
+    summary = FitSummary.from_fit(
+        (1, 12.5, 7.0, 10.0, 20.0, 0.0, 0, 0.03), pixel_size_um=10
+    )
+    full, medium, compact = summary.texts()
+    assert summary.d_short_um == 100 and summary.ellipticity == 0.5
+    assert "12.5 | 7.0" in full and "Ellipticity: 0.50" in full and "3% error" in full
+    assert "150" in medium and "150" in compact
+
+
+def test_utils():
+    box = LockedValue(1)
+    assert box.swap(2) == 1 and box.get() == 2
+    assert sorted(["COM10", "COM2", "/dev/ttyUSB0"], key=com_port_sort_key) == [
+        "/dev/ttyUSB0",
+        "COM2",
+        "COM10",
+    ]
+
+
+def test_suppress_print_only_affects_this_thread(capsys):
+    import threading
+
+    with suppress_print():
+        print("hidden")
+        thread = threading.Thread(target=lambda: print("visible"))
+        thread.start()
+        thread.join()
+    print("after")
+    out = capsys.readouterr().out
+    assert "hidden" not in out and "visible" in out and "after" in out
+
+
+def test_fiber_coupling_efficiency():
+    from analysis.processing import fiber_coupling_efficiency
+
+    assert fiber_coupling_efficiency(100, 100, 0.0, (0, 0), 100) == pytest.approx(1.0)
+    assert fiber_coupling_efficiency(200, 200, 0.0, (0, 0), 100) == pytest.approx(0.64)
+    shifted = fiber_coupling_efficiency(100, 100, 0.0, (50, 0), 100)
+    assert shifted == pytest.approx(np.exp(-1.0))  # offset = w: exp(-2 w² / 2 w²)
+
+
+def test_gaussian_image_peaks_at_center():
+    from analysis.processing import gaussian_image
+
+    image = gaussian_image((10.0, 5.0, 3.0, 4.0, 4.0, 0.0, 1.0, 0.0), 0, 0, 11, 7)
+    assert image.shape == (7, 11)
+    assert np.unravel_index(np.argmax(image), image.shape) == (3, 5)
+    assert image.max() == pytest.approx(11.0)
+
+
+def test_caustic_fit_recovers_m2():
+    from analysis.m2 import fit_caustic
+    from cameras.simulated import M2_TEST_M2, M2_TEST_PIXEL_SIZE_UM, m2_test_diameter_px
+
+    z = np.linspace(-150, 190, 15)
+    d = [m2_test_diameter_px(v) * M2_TEST_PIXEL_SIZE_UM for v in z]
+    fit = fit_caustic(z, d, 1064.0)
+    assert fit.m2 == pytest.approx(M2_TEST_M2, rel=1e-6)
+    assert fit.waist_position_mm == pytest.approx(20.0)
+
+
+def test_stability_statistics():
+    from analysis.stability import statistics, statistics_text
+
+    t = np.arange(100) * 0.1
+    series = {
+        "t": t,
+        "max": 50 + 0.5 * np.sin(t),
+        "fit_x_um": 100 + np.cos(t),
+        "fit_y_um": 200 + np.sin(t),
+    }
+    rows = {r["quantity"]: r for r in statistics(series)}
+    assert rows["Max power"]["mean"] == pytest.approx(50, abs=0.2)
+    assert "Pointing (radial RMS)" in rows
+    assert "Max power" in statistics_text(list(rows.values()))
+
+
+def test_outlier_pixels_found():
+    from gui.main_window import displayed_to_raw_pixel, find_outlier_pixels
+
+    image = np.random.default_rng(0).normal(1000, 5, (50, 60)).astype(np.uint16)
+    image[10, 20] = 5000
+    assert find_outlier_pixels(image, 8) == [(10, 20)]
+    assert displayed_to_raw_pixel((0, 0), (60, 50), 90, False) == (0, 59)
