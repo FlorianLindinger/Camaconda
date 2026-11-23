@@ -162,16 +162,16 @@ shortcuts and mouse controls.
 
 * **Window** — The views sit beside the sidebar. Drag a tab out of its strip or drag a
   panel by its title bar to split the workspace or tab it with another panel. Drag along
-  the strip to reorder tabs. *Back to tabs* returns a split panel to the main tab strip.
+  the strip to reorder tabs. The minus button returns a split panel to the main tab strip.
   The layout is remembered.
   Drag the divider above Messages to resize the output area. Messages stays on the
   latest lines when it was already at the bottom. Wheel scrolling over sidebar controls
   scrolls the sidebar. Ctrl+H toggles it. The bottom bar includes *Take BG*, *Snapshot*, fit widths, and the latest
   message. Camaconda uses a period as the decimal separator.
-* **Plots** (pyqtgraph): mouse wheel zooms (over an axis: only that axis), dragging moves,
-  right click → *Y axis* sets exact limits. In Metrics, double-click also opens this
-  menu. In other plots, double-click resets the limits. Use the small "A" button in the
-  corner to return to automatic limits.
+* **Plots:** right-click or double-click any plot for its settings. The *Plot settings*
+  submenu in 2D plots edits the same controls as the sidebar. Use *Y axis* for exact
+  limits and the small *A* button for automatic limits. Mouse wheel zoom is available
+  outside Metrics. In the 3D Height Map, right-drag still zooms.
 * **Background:** block the beam, click *Take Background* (Ctrl+B, averages *Average over*
   seconds), then tick *Subtract Background* in the sidebar or *Subtract BG* on the bottom
   bar. With the beam blocked, you can also tick either checkbox directly to capture a
@@ -202,7 +202,9 @@ shortcuts and mouse controls.
   use the full averaged image, with sampled percentiles.
   Double-click the bar, use its right-click menu or press Ctrl+P to reset the peak line.
 * **Fit and measurements:** the Gaussian fit gives 1/e² diameters, ellipticity, angle and
-  fit error. Enable *Symmetric Gaussian* to fit a circular spot with a shared diameter.
+  fit error. It runs automatically for visible fit overlays, selected fit readouts or
+  active Metrics plots, CSV logs that include fit results, and stability runs. Fit FPS
+  alone leaves it off. Enable *Symmetric Gaussian* to fit a circular spot with a shared diameter.
   The Fit controls allow the center anywhere in the image and widths larger than the ROI
   by default. Turn either option off to constrain the center or the X and Y diameters to
   the ROI. The minimum and maximum width fields apply to both 1/e² diameters in pixels,
@@ -217,13 +219,12 @@ shortcuts and mouse controls.
   Below the first threshold the error is white. The bottom bar marks fit values in red
   within 0.5 px of a center bound or 1% of a width bound. Hover over *Near fit limit*
   to see whether the ROI, camera edge, or a numeric bound is involved and where to
-  change it. The *Measurements* sidebar group enables ISO 11146
-  D4σ and D80 for live readouts. The *Bottom bar* group picks which results to display,
-  and their plots can be enabled independently in *Metrics*. D4σ gives the minor and
-  major second-moment widths. D80 is the
+  change it. ISO 11146 D4σ and D80 are calculated automatically when a selected
+  *Bottom bar* readout, active *Metrics* plot, or running CSV log needs them.
+  D4σ gives the minor and major second-moment widths. D80 is the
   diameter enclosing 80% of the background-corrected signal around its centroid, using
   the ROI border median as the baseline and positive residuals as signal. Both work
-  independently of the Gaussian fit. *D80 as 1/e² diameter* scales the readout and plot by
+  independently of the Gaussian fit. In *Metrics*, *D80 as 1/e² diameter* scales the readout and plot by
   √(2 / ln 5) for comparison with a circular Gaussian. CSV keeps the original D80.
   D4σ and the fitted diameters already match the 1/e² convention for a Gaussian.
   Sizes appear in pixels until a pixel size is set.
@@ -236,6 +237,9 @@ shortcuts and mouse controls.
   full-image pixels measured from the upper-left corner. The fitted minor and major
   diameters, D4σ minor and major widths, and D80 also have individual plots and can be
   logged to CSV. Pan and zoom stay within the configured Metrics history window.
+  *Show X axis* toggles the label and numbers while keeping the tick marks. It starts
+  off. *Background history* keeps the rolling plot history in memory while the tab is
+  hidden or Camaconda is minimized.
   The Profile fit overlays, Metrics history, and ROI color matching controls sit in their
   respective tab headers.
 * **Bottom bar:** choose individual live readings and set their maximum update rate
@@ -262,6 +266,8 @@ shortcuts and mouse controls.
 * **Data log** (Ctrl+L): tick the metrics, set *Every [s]* and *For [min]* (0 = until
   stopped); writes one CSV row per sample with date/time and elapsed seconds. Relative paths
   use `captures/logs/`. Stability runs save data and statistics in `captures/stability/`.
+  On Windows, recording, data logging, stability runs, snapshots, and background
+  captures keep the computer and display awake until their work finishes.
 * **Power warning:** above `MAX_POWER_ALLOWED_PERCENT` a red banner spans the top of the window.
   The terminal prints how long and how high the power was above the limit, with date and time.
   An amber banner in the same position indicates that a previously connected camera has

@@ -2,6 +2,19 @@
 ================= CAMACONDA ================
 ============================================
 
+in metrics tab add ontop option to set ally tabs to auto y and auto x and sepcifcal x min and x max. 
+
+add in metrics a button to smartly arrang the enabled plots. add a system to change the order of the metric plots and also a system to change order of bottom bar prints
+
+and i guess it is smart enguth to only fit if metrics tab actaully vsiible in case thats the only thing wanting a fit? smae for the otehr measrues?
+
+split up setting for averages for fit and profiel adn ... all separe amout of averages
+
+chelc if scrolling is nowhere anyoing and right clcikc and dobule click menu iseufull
+are right click optns all usefull
+are in title of tabs as meany settings as possible and remove from sidebar if psosible
+
+
 """
 Yes, Camaconda’s plot menu can be customized in code. There’s no in-app menu editor right now.
 

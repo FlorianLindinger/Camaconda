@@ -96,10 +96,11 @@ class DataLogger:
         return True
 
     def stop(self) -> None:
-        if self._file is not None:
-            self._file.close()
+        file = self._file
         self._file = None
         self._writer = None
+        if file is not None:
+            file.close()
 
 
 # --- Private helpers ---

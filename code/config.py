@@ -56,7 +56,10 @@ FIT_ELLIPSE_THICKNESS = 2
 FIT_ELLIPSE_DASH_PERIOD = 20
 FIT_ELLIPSE_ALPHA = 0.9
 # fit error text color: (from this error in %, color)
-FIT_ERROR_COLORS = ((25, "red"), (15, "orange"), (5, "yellow"), (0, "lime"))
+FIT_ERROR_THRESHOLDS = (5.0, 10.0, 15.0)  # yellow, orange, red [%]
+FIT_ERROR_COLORS = ("white", "#ffdf38", "#ff9b42", "#ff4b4b")
+FIT_LIMIT_CENTER_MARGIN_PX = 0.5
+FIT_LIMIT_WIDTH_MARGIN = 0.01  # fraction of a diameter limit
 
 # ROI rectangle
 ROI_RECT_COLORS = ("red", "white")
@@ -97,7 +100,6 @@ METRICS_HISTORY_LENGTH = round(METRICS_MAX_HISTORY_S / METRICS_COLLECT_PERIOD_S)
 METRICS_PLOT_REFRESH_S = 0.25  # refresh interval for the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
 METRICS_FIT_WARMUP_S = 0.25
-METRICS_WIDTH_MAX_FACTOR = 2.0  # fit widths above this many ROI sizes are ignored
 
 # screen updates
 PROFILE_PLOT_REFRESH_S = 0.2  # a Matplotlib redraw costs ~20-50 ms

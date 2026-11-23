@@ -223,12 +223,12 @@ class VideoRecorder:
 
     def stop(self, wait=True) -> None:
         with self._lock:
-            if not self._accepting:
-                return
-            self._accepting = False
-            self._queue.put(None)  # end marker
-        if wait and self._thread is not None:
-            self._thread.join()
+            if self._accepting:
+                self._accepting = False
+                self._queue.put(None)  # end marker
+            thread = self._thread
+        if wait and thread is not None and thread is not threading.current_thread():
+            thread.join()
 
     def _write_loop(self, path, fmt, scale, fps):
         writer = None
@@ -264,9 +264,13 @@ class VideoRecorder:
             print(f"[Error] Recording failed: {e}")
             self._accepting = False
         finally:
-            if isinstance(writer, tifffile.TiffWriter):
-                writer.close()
-            elif writer is not None:
-                writer.release()
-            if self.on_finished is not None:
-                self.on_finished(path)
+            try:
+                if isinstance(writer, tifffile.TiffWriter):
+                    writer.close()
+                elif writer is not None:
+                    writer.release()
+            except OSError as error:
+                print(f"[Error] Could not finalize recording: {error}")
+            finally:
+                if self.on_finished is not None:
+                    self.on_finished(path)

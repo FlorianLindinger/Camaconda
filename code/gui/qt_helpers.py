@@ -38,8 +38,10 @@ from PySide6.QtGui import (
     QPixmap,
     QTextCursor,
     QTextDocumentFragment,
+    QValidator,
 )
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QAbstractSpinBox,
     QApplication,
     QButtonGroup,
@@ -47,12 +49,16 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDockWidget,
     QDoubleSpinBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QListWidget,
+    QListWidgetItem,
     QMainWindow,
     QMessageBox,
     QProgressBar,
@@ -626,12 +632,13 @@ class FloatSelector(ValueWidget):
         label_pos="left",
         restore_closed_state=True,
         trigger_on_restored_state=True,
+        empty_at_minimum=False,
     ):
         super().__init__(
             restore_closed_state=restore_closed_state,
             trigger_on_restored_state=trigger_on_restored_state,
         )
-        self.widget = _FloatSpinBox()
+        self.widget = _FloatSpinBox(empty_at_minimum=empty_at_minimum)
         self.widget.valueChanged.connect(self.trigger)
 
         self.trigger_function = on_change
@@ -2153,6 +2160,48 @@ class Tabs(QWidget):
         self._rename_index = None
 
 
+def complete_order(saved, keys):
+    """Restore known entries in order and append any newly available entries."""
+    return list(dict.fromkeys([*(key for key in saved if key in keys), *keys]))
+
+
+def edit_item_order(parent, title, labels, order):
+    """Return a reordered list of keys, or None if the dialog was cancelled."""
+    dialog = QDialog(parent)
+    dialog.setWindowTitle(title)
+    dialog.resize(340, 440)
+    items = QListWidget()
+    items.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+    for key in order:
+        item = QListWidgetItem(labels[key], items)
+        item.setData(Qt.ItemDataRole.UserRole, key)
+    items.setCurrentRow(0)
+    layout = QVBoxLayout(dialog)
+    layout.addWidget(QLabel("Drag items to reorder them."))
+    layout.addWidget(items)
+    controls = QHBoxLayout()
+
+    def move(offset):
+        row = items.currentRow()
+        target = row + offset
+        if row >= 0 and 0 <= target < items.count():
+            items.insertItem(target, items.takeItem(row))
+            items.setCurrentRow(target)
+
+    for text, offset in (("Move up", -1), ("Move down", 1)):
+        button = QPushButton(text)
+        button.clicked.connect(lambda _checked=False, offset=offset: move(offset))
+        controls.addWidget(button)
+    layout.addLayout(controls)
+    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    if dialog.exec() == QDialog.DialogCode.Accepted:
+        return [items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(items.count())]
+    return None
+
+
 class DockArea(QMainWindow):
     """Embedded dock layout that permits movement within the owning window."""
 
@@ -2951,14 +3000,27 @@ class _NoWheelSlider(QSlider):
 
 
 class _FloatSpinBox(QDoubleSpinBox):
-    def __init__(self):
+    def __init__(self, *, empty_at_minimum=False):
         super().__init__()
+        self._empty_at_minimum = empty_at_minimum
+        if empty_at_minimum:
+            self.setSpecialValueText(" ")
 
         self.setKeyboardTracking(False)
         self.setCorrectionMode(QAbstractSpinBox.CorrectionMode.CorrectToNearestValue)
         self.lineEdit().setAlignment(Qt.AlignmentFlag.AlignRight)
         self.editingFinished.connect(self._snap_and_to_end)
         self.editingFinished.connect(lambda: QTimer.singleShot(0, self._to_end))
+
+    def validate(self, text, pos):
+        if self._empty_at_minimum and not text.strip():
+            return QValidator.State.Acceptable, text, pos
+        return super().validate(text, pos)
+
+    def valueFromText(self, text):
+        if self._empty_at_minimum and not text.strip():
+            return self.minimum()
+        return super().valueFromText(text)
 
     def _snap_and_to_end(self):
         t = self.lineEdit().text()

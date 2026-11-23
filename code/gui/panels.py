@@ -7,7 +7,7 @@ from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -31,11 +31,14 @@ from gui.qt_helpers import Button, FloatSelector
 class StabilityPanel(QWidget):
     """Records pointing, power and width for a set time and shows statistics."""
 
-    def __init__(self, metrics_loop, settings):
+    activity_changed = Signal(bool)
+
+    def __init__(self, metrics_loop):
         super().__init__()
         self.run = metrics_loop.stability
-        self.settings = settings
         self._was_running = False
+        self._refresh_timer = QTimer(self, interval=500)
+        self._refresh_timer.timeout.connect(self.refresh)
         self.duration_selector = FloatSelector(
             None, start_value=5.0, min_float=0.05, max_float=24 * 60, step=1, decimals=2,
             label="Duration [min]",
@@ -81,7 +84,9 @@ class StabilityPanel(QWidget):
             layout.addWidget(plot, 1)
 
     def refresh(self) -> None:
-        """Called about once a second while the tab is visible."""
+        """Refresh progress and finish the run even when no camera frames arrive."""
+        if self.run.running and self.run.progress >= 1:
+            self.run.stop()
         running = self.run.running
         if running:
             remaining = (1 - self.run.progress) * self.run.duration_s
@@ -99,19 +104,26 @@ class StabilityPanel(QWidget):
                 stability.statistics_text(stability.statistics(series))
             )
         if self._was_running and not running:
-            self._finish(series)
-        self._was_running = running
+            self._was_running = False
+            self._refresh_timer.stop()
+            try:
+                self._finish(series)
+            finally:
+                self.activity_changed.emit(False)
+
+    def stop(self):
+        if self._was_running:
+            self.run.stop()
+            self.refresh()
 
     def _on_start_stop(self):
-        if self.run.running:
-            self.run.stop()
+        if self._was_running:
+            self.stop()
             return
-        if not self.settings.fit_enabled:
-            print(
-                "[Warning] Fit Gaussian is off: no width and fit center in the stability run"
-            )
         self.run.start(self.duration_selector.get() * 60)
         self._was_running = True
+        self.activity_changed.emit(True)
+        self._refresh_timer.start()
         self.start_button.widget.setText("Stop Stability Run")
         for plot in self.plots.values():
             plot.reset_history()
@@ -145,9 +157,9 @@ class HeightMapPanel(QWidget):
         self.setObjectName("height_map_limits")
         self.figure = Figure(figsize=(5, 4), dpi=100)
         self.axes = self.figure.add_subplot(111, projection="3d")
-        self.axes.set_xlabel("x [px]")
-        self.axes.set_ylabel("y [px]")
-        self.axes.set_zlabel("power [%]")
+        self.axes.set_xlabel("X [px]")
+        self.axes.set_ylabel("Y [px]")
+        self.axes.set_zlabel("Power [%]")
         self.axes.invert_yaxis()  # image rows go down
         self._surface = Poly3DCollection([], linewidths=0, antialiased=False)
         self.axes.add_collection(self._surface, autolim=False)
@@ -160,12 +172,15 @@ class HeightMapPanel(QWidget):
         self._colors = ListedColormap(colormap_lut(self._color_palette)[:, 0] / 255.0)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setToolTip(
-            "Left drag: rotate | right drag: zoom | the colors follow the image's color map"
+            "Left drag: rotate | right drag: zoom | right-click or double-click: plot settings"
         )
         self.canvas.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
         self._dragging = False
+        self._plot_popup = None
+        self._right_click_origin = None
+        self.canvas.installEventFilter(self)
         self.canvas.mpl_connect(
             "button_press_event", lambda _e: self._set_dragging(True)
         )
@@ -223,6 +238,42 @@ class HeightMapPanel(QWidget):
         layout.addLayout(limits)
         layout.addWidget(self.canvas)
         self.apply_theme()
+
+    def set_plot_popup(self, menu):
+        self._plot_popup = menu
+
+    def eventFilter(self, watched, event):
+        if watched is self.canvas and self._plot_popup is not None:
+            kind = event.type()
+            if (
+                kind == QEvent.Type.MouseButtonPress
+                and event.button() == Qt.MouseButton.RightButton
+            ):
+                self._right_click_origin = event.position()
+            elif kind == QEvent.Type.MouseMove and self._right_click_origin is not None:
+                if (
+                    event.position() - self._right_click_origin
+                ).manhattanLength() >= QApplication.startDragDistance():
+                    self._right_click_origin = None
+            elif (
+                kind == QEvent.Type.MouseButtonRelease
+                and event.button() == Qt.MouseButton.RightButton
+            ):
+                origin, self._right_click_origin = self._right_click_origin, None
+                if (
+                    origin is not None
+                    and (event.position() - origin).manhattanLength()
+                    < QApplication.startDragDistance()
+                ):
+                    point = event.globalPosition().toPoint()
+                    QTimer.singleShot(0, lambda: self._plot_popup.popup(point))
+            elif (
+                kind == QEvent.Type.MouseButtonDblClick
+                and event.button() == Qt.MouseButton.LeftButton
+            ):
+                self._plot_popup.popup(event.globalPosition().toPoint())
+                return True
+        return super().eventFilter(watched, event)
 
     def update_map(self, frame, limits, colormap, to_percent) -> None:
         """``frame``: the ROI (raw values); ``limits``: the image's color map limits."""

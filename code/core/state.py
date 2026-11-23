@@ -34,18 +34,25 @@ class Settings:
     digital_gain: float = 1.0  # display multiplier above the colormap's lower bound
     fit_enabled: bool = False
     symmetric_fit: bool = False
-    show_fit: bool = True
+    fit_center_outside_roi: bool = True
+    fit_width_larger_than_roi: bool = True
+    fit_width_limits_px: tuple[float | None, float | None] = (None, None)
+    fit_width_limits_um: tuple[float | None, float | None] = (None, None)
+    fit_width_limit_unit: str = "px"
+    show_fit: bool = False
     show_fit_minor: bool = False
     show_fit_major: bool = False
     show_fit_center: bool = False
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
     metrics_enabled: bool = False
+    metrics_in_background: bool = False
     logging_enabled: bool = False  # the data logger needs metrics samples
-    second_moments_enabled: bool = False
-    d80_enabled: bool = False
+    bottom_size_readouts: frozenset[str] = frozenset()
+    logged_sizes: frozenset[str] = frozenset()
     size_plots: frozenset[str] = frozenset()
     window_minimized: bool = False
+    capture_active: bool = False
     pixel_size_um: float | None = None
     # camera units (see Camera.exposure_unit); None = leave the camera as it is:
     exposure: float | None = None
@@ -66,6 +73,14 @@ class FitJob:
         None  # x_lo, x_hi, y_lo, y_hi
     )
     symmetric: bool = False
+    diameter_bounds_px: (
+        tuple[tuple[float | None, float | None], tuple[float | None, float | None]]
+        | None
+    ) = None
+    center_limited_to_roi: bool = False
+    width_limit_unit: str = "px"
+    roi_width_axes: tuple[bool, bool] = (False, False)
+    user_max_width_axes: tuple[bool, bool] = (True, True)
 
 
 @dataclass(frozen=True)
@@ -76,6 +91,7 @@ class Status:
     fps: float | None = None
     fit_fps: float | None = None
     fit_summary: FitSummary | None = None
+    fit_limits: tuple[str, ...] = ()
     image_range_percent: tuple[float, float] | None = (
         None  # displayed data min/max before colormap clipping
     )
@@ -120,6 +136,7 @@ class SharedData:
     fit_result: LockedValue[tuple | None] = field(
         default_factory=_box
     )  # image coordinates
+    fit_limit_result: LockedValue[tuple | None] = field(default_factory=_box)
     fit_result_time: LockedValue[float] = field(
         default_factory=lambda: LockedValue(float("-inf"))
     )

@@ -277,7 +277,11 @@ class AcquisitionLoop:
 
     def step(self) -> None:
         settings = self.settings
-        if settings.window_minimized and not self.recorder.is_recording:
+        if settings.window_minimized and not (
+            settings.capture_active
+            or settings.metrics_in_background
+            or self.recorder.is_recording
+        ):
             time.sleep(config.MINIMIZED_SLEEP_S)
             return
 
@@ -401,6 +405,7 @@ class AcquisitionLoop:
         self.shared.display_frame.set(None)
         self.shared.fit_job.set(None)
         self.shared.fit_result.set(None)
+        self.shared.fit_limit_result.set(None)
         self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
         self._fps = None
         self._fps_counter = 0
@@ -602,26 +607,56 @@ class AcquisitionLoop:
         if now - self._last_fit_submit < 1.0 / config.FIT_MAX_RATE_HZ:
             return
         self._last_fit_submit = now
+        epoch = self.shared.fit_epoch.get()
         h, w = frame.shape[:2]
         x0, y0, x1, y1 = 0, 0, w, h
-        bounds = None
+        bounds = (-0.5, w - 0.5, -0.5, h - 0.5)
+        center_limited_to_roi = False
+        width_limit_unit = settings.fit_width_limit_unit
+        minimum, maximum = settings.fit_width_limits_px
+        if width_limit_unit == "µm":
+            pixel_size = settings.pixel_size_um
+            minimum, maximum = (
+                (
+                    value / pixel_size if value is not None else None
+                    for value in settings.fit_width_limits_um
+                )
+                if pixel_size
+                else (None, None)
+            )
+        max_x = max_y = maximum
+        roi_width_axes = (False, False)
         if settings.use_roi and settings.roi_rect is not None:
-            rx, ry, rw, rh = settings.roi_rect
+            roi = _roi_bounds(frame, settings.roi_rect)
+            if roi is None:
+                return
+            rx, ry, right, bottom = roi
+            rw, rh = right - rx, bottom - ry
             pad_x, pad_y = int(rw * 0.2), int(rh * 0.2)  # fit a bit around the ROI
             x0, y0 = max(0, rx - pad_x), max(0, ry - pad_y)
             x1, y1 = min(w, rx + rw + pad_x), min(h, ry + rh + pad_y)
             if x1 - x0 < 8 or y1 - y0 < 8:
                 return
-            # the center must stay inside the ROI (crop coordinates)
-            bounds = (rx - x0, rx - x0 + rw, ry - y0, ry - y0 + rh)
+            center_limited_to_roi = not settings.fit_center_outside_roi
+            cx1, cy1, cx2, cy2 = roi if center_limited_to_roi else (0, 0, w, h)
+            bounds = (cx1 - x0 - 0.5, cx2 - x0 - 0.5, cy1 - y0 - 0.5, cy2 - y0 - 0.5)
+            if not settings.fit_width_larger_than_roi:
+                max_x = rw if maximum is None else min(rw, maximum)
+                max_y = rh if maximum is None else min(rh, maximum)
+                roi_width_axes = (max_x == rw, max_y == rh)
         self.shared.fit_job.set(
             FitJob(
-                epoch=self.shared.fit_epoch.get(),
+                epoch=epoch,
                 image=frame[y0:y1, x0:x1].copy(),
                 x0=x0,
                 y0=y0,
                 center_bounds=bounds,
                 symmetric=settings.symmetric_fit,
+                diameter_bounds_px=((minimum, max_x), (minimum, max_y)),
+                center_limited_to_roi=center_limited_to_roi,
+                width_limit_unit=width_limit_unit,
+                roi_width_axes=roi_width_axes,
+                user_max_width_axes=(max_x == maximum, max_y == maximum),
             )
         )
 
@@ -748,10 +783,14 @@ class AcquisitionLoop:
         roi_rect,
     ) -> None:
         fit_summary = None
+        fit_limits = ()
         fit = self.shared.fit_result.get()
         if self.settings.fit_enabled and fit is not None:
             settings = self.settings
             fit_summary = FitSummary.from_fit(fit, settings.pixel_size_um)
+            fit_limit_result = self.shared.fit_limit_result.get()
+            if fit_limit_result is not None and fit_limit_result[0] is fit:
+                fit_limits = fit_limit_result[1]
         low, high = scale.to_percent(image_range, background_subtracted)
         roi_low, roi_high = (
             (low, high)
@@ -776,6 +815,7 @@ class AcquisitionLoop:
             fps=self._fps,
             fit_fps=self.shared.fit_fps.get() if self.settings.fit_enabled else None,
             fit_summary=fit_summary,
+            fit_limits=fit_limits,
             image_range_percent=(float(low), float(high)),
             roi_range_percent=(float(roi_low), float(roi_high)),
             low_percent=float(p05),
@@ -823,7 +863,11 @@ class FitLoop:
         self._fit_clock = time.perf_counter()
 
     def step(self) -> None:
-        if self.settings.window_minimized or not self.settings.fit_enabled:
+        settings = self.settings
+        if not settings.fit_enabled or (
+            settings.window_minimized
+            and not (settings.capture_active or settings.metrics_in_background)
+        ):
             self._fit_count = 0
             self._fit_clock = time.perf_counter()
             self.shared.fit_fps.set(None)
@@ -845,6 +889,9 @@ class FitLoop:
             or job.symmetric != self.settings.symmetric_fit
         ):
             return  # the camera or settings changed meanwhile
+        self.shared.fit_limit_result.set(
+            (result, _near_fit_limits(job, result)) if result is not None else None
+        )
         self.shared.fit_result.set(result)
         self.shared.fit_result_time.set(
             time.time() if result is not None else float("-inf")
@@ -887,6 +934,12 @@ class FitLoop:
                 full_to_downscaled_px(y_hi, sy),
             )
 
+        diameter_bounds = None
+        if job.diameter_bounds_px is not None:
+            diameter_bounds = tuple(
+                tuple(value / scale if value is not None else None for value in pair)
+                for pair, scale in zip(job.diameter_bounds_px, (sx, sy))
+            )
         args = (
             image,
             config.FIT_MAX_EVALUATIONS,
@@ -895,6 +948,7 @@ class FitLoop:
             bounds_y,
             job.symmetric,
             sx / sy,
+            diameter_bounds,
         )
         result = self._run(args)
         if result is None:
@@ -976,9 +1030,7 @@ class MetricsLoop:
             or settings.logging_enabled
             or self.stability.running
         )
-        if not (
-            collect_history or settings.second_moments_enabled or settings.d80_enabled
-        ):
+        if not (collect_history or settings.bottom_size_readouts):
             self.shared.beam_sizes.set(None)
             return
         sample = self._sample()
@@ -1042,7 +1094,7 @@ class MetricsLoop:
             and time.time() - fit_time <= config.METRICS_FIT_FRESHNESS_S
         ):
             d_avg = 0.5 * (fit[3] + fit[4])
-            if 0 < d_avg <= config.METRICS_WIDTH_MAX_FACTOR * max(x2 - x1, y2 - y1):
+            if np.isfinite(d_avg) and d_avg > 0:
                 summary = FitSummary.from_fit(fit, um)
                 sample["fit_x_px"] = summary.center_x_px
                 sample["fit_y_px"] = summary.center_y_px
@@ -1064,15 +1116,17 @@ class MetricsLoop:
 
     def _beam_sizes(self, roi, pixel_size_um) -> dict[str, float]:
         settings = self.settings
-        plots = settings.size_plots if settings.metrics_enabled else frozenset()
+        requested = settings.bottom_size_readouts
+        if settings.metrics_enabled:
+            requested |= settings.size_plots
+        if settings.logging_enabled:
+            requested |= settings.logged_sizes
         sizes = {}
-        if settings.d80_enabled or "d80" in plots:
+        if "d80" in requested:
             diameter = encircled_power_d80(roi)
             if diameter is not None:
                 sizes["d80_px"] = diameter
-        if settings.second_moments_enabled or plots.intersection(
-            ("d4s_minor", "d4s_major")
-        ):
+        if requested.intersection(("d4s_minor", "d4s_major")):
             moments = second_moment_widths(roi) if np.isfinite(roi).all() else None
             if moments is not None:
                 sizes.update(
@@ -1128,15 +1182,16 @@ class StabilityRun:
             self.running = True
 
     def stop(self) -> None:
-        self.running = False
+        with self._lock:
+            self.running = False
 
     def add(self, now: float, sample: dict) -> None:
-        if not self.running:
-            return
         with self._lock:
+            if not self.running:
+                return
             self.samples.append({**sample, "t": now - self.start_time})
-        if now - self.start_time >= self.duration_s:
-            self.running = False
+            if now - self.start_time >= self.duration_s:
+                self.running = False
 
     @property
     def progress(self) -> float:
@@ -1170,6 +1225,40 @@ def no_camera_image() -> np.ndarray:
 
 
 # --- Private helpers ---
+
+
+def _near_fit_limits(job: FitJob, result: tuple) -> tuple[str, ...]:
+    _, x, y, dx, dy, *_ = result
+    reasons = []
+    if job.center_bounds is not None:
+        left, right, top, bottom = job.center_bounds
+        if (
+            min(
+                x - job.x0 - left,
+                right - (x - job.x0),
+                y - job.y0 - top,
+                bottom - (y - job.y0),
+            )
+            <= config.FIT_LIMIT_CENTER_MARGIN_PX
+        ):
+            reasons.append("ROI edge" if job.center_limited_to_roi else "frame edge")
+    if job.diameter_bounds_px is not None:
+        widths = tuple(zip((dx, dy), job.diameter_bounds_px))
+        margin = config.FIT_LIMIT_WIDTH_MARGIN
+        if any(
+            low is not None and value - low <= low * margin
+            for value, (low, _) in widths
+        ):
+            reasons.append(f"min width [{job.width_limit_unit}]")
+        near_max = tuple(
+            high is not None and high - value <= high * margin
+            for value, (_, high) in widths
+        )
+        if any(near and roi for near, roi in zip(near_max, job.roi_width_axes)):
+            reasons.append("ROI width")
+        if any(near and user for near, user in zip(near_max, job.user_max_width_axes)):
+            reasons.append(f"max width [{job.width_limit_unit}]")
+    return tuple(reasons)
 
 
 def _roi_bounds(frame, rect):

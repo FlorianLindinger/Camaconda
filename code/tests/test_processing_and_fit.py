@@ -73,18 +73,54 @@ def test_flat_image_gives_no_fit():
 @pytest.mark.parametrize(
     ("minor", "major", "center", "lit", "dark"),
     [
-        (True, False, False, (20, 25), (25, 28)),
-        (False, True, False, (25, 28), (20, 25)),
-        (False, False, True, (21, 25), (25, 25)),
+        (True, False, False, (15, 25), (25, 37)),
+        (False, True, False, (25, 37), (15, 25)),
+        (False, False, True, (18, 25), (25, 25)),
     ],
 )
 def test_fit_guides_follow_rotated_axes_independently(minor, major, center, lit, dark):
     image = np.zeros((51, 51, 3), np.uint8)
     draw_fit_guides(
-        image, 25, 25, 10, 16, np.pi / 2, minor=minor, major=major, center=center
+        image, 25, 25, 20, 24, np.pi / 2, minor=minor, major=major, center=center
     )
     assert np.all(image[lit] == 255)
     assert np.all(image[dark] == 0)
+
+
+@pytest.mark.parametrize("center", [False, True])
+def test_fit_axes_keep_center_circle_clear(center):
+    image = np.full((71, 71, 3), 64, np.uint8)
+    ring_only = image.copy()
+    draw_fit_guides(
+        ring_only,
+        35,
+        35,
+        18,
+        50,
+        0.6,
+        minor=False,
+        major=False,
+        center=center,
+        thickness=4,
+        center_radius=10,
+    )
+    draw_fit_guides(
+        image,
+        35,
+        35,
+        18,
+        50,
+        0.6,
+        minor=True,
+        major=True,
+        center=center,
+        thickness=4,
+        center_radius=10,
+    )
+    y, x = np.ogrid[:71, :71]
+    inside = (x - 35) ** 2 + (y - 35) ** 2 < 100
+    np.testing.assert_array_equal(image[inside], ring_only[inside])
+    assert np.any(image[~inside] != ring_only[~inside])
 
 
 def test_symmetric_fit_constrains_an_oval_and_reports_its_residual():

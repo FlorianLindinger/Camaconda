@@ -1,15 +1,15 @@
 """Live plots with pyqtgraph (fast enough to redraw every frame).
 
 Every plot can be zoomed with the mouse wheel (over an axis: only that axis), dragged, set to
-exact limits via right click -> "Y axis", and reset with a double click or the small "A"
-button in its corner.
+exact limits via the plot menu, and reset with the small "A" button in its corner.
 """
 
+import config
 import numpy as np
 import pyqtgraph as pg
 from analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
-from gui.qt_helpers import DockArea
-from PySide6.QtCore import Qt
+from gui.qt_helpers import Checkbox, DockArea
+from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,8 +21,13 @@ from PySide6.QtWidgets import (
 )
 
 PLOT_HELP = (
-    "Mouse wheel: zoom (over an axis: only that axis) | drag: move | right click: menu "
-    "with exact axis limits | double click or the 'A' button: automatic limits"
+    "Mouse wheel: zoom (over an axis: only that axis) | drag: move | "
+    "right-click or double-click: plot menu | the 'A' button: automatic limits"
+)
+METRIC_PLOT_HELP = (
+    "Drag: move | "
+    "double-click or right-click: plot menu with exact axis limits | "
+    "the 'A' button: automatic limits"
 )
 
 SIZE_PLOT_LABELS = {
@@ -45,14 +50,32 @@ METRIC_LABELS = {
     **SIZE_PLOT_LABELS,
 }
 
+# Darker strokes on light plots, brighter strokes on dark plots.
+METRIC_LINE_COLORS = {
+    "width": ("#7139ad", "#bf91ff"),
+    "max": ("#175ab3", "#62aaff"),
+    "mean": ("#007b83", "#4ed9e3"),
+    "sum": ("#2f753a", "#80d884"),
+    "fit_x": ("#3443a8", "#8c9aff"),
+    "fit_y": ("#a3266c", "#f083bb"),
+    "peak_x": ("#af540e", "#ffa456"),
+    "peak_y": ("#92700b", "#f4ce5e"),
+    "fit_d_short": ("#794589", "#d693e9"),
+    "fit_d_long": ("#9c3261", "#f47eac"),
+    "d4s_minor": ("#147763", "#66d5b4"),
+    "d4s_major": ("#4d751d", "#b0d975"),
+    "d80": ("#ac4634", "#ff9a87"),
+}
+
 pg.setConfigOptions(antialias=False)
 
 
 class LivePlot(pg.PlotWidget):
-    """PlotWidget with theme colors, a help tooltip and double click = automatic limits."""
+    """PlotWidget with theme colors and a menu accessible across the plot."""
 
     def __init__(self, title="", x_label="", y_label=""):
         super().__init__()
+        self._metrics_controls = False
         self.setToolTip(PLOT_HELP)
         item = self.plotItem
         item.showGrid(x=True, y=True, alpha=0.3)
@@ -75,21 +98,54 @@ class LivePlot(pg.PlotWidget):
             axis.setPen(pg.mkPen(text))
             axis.setTextPen(pg.mkPen(text))
         item.titleLabel.setAttr("color", text.name())
+        if hasattr(self, "_curve_colors"):
+            self.curve.setPen(self._metric_pen())
+
+    def _add_metric_curve(self, colors):
+        self._curve_colors = colors
+        return self.plot([], [], pen=self._metric_pen())
+
+    def _metric_pen(self):
+        colors = self._curve_colors
+        if isinstance(colors, str):
+            return pg.mkPen(colors, width=1.5)
+        base = QApplication.palette().color(QPalette.ColorRole.Base)
+        return pg.mkPen(colors[int(base.lightness() < 128)], width=2)
 
     def _on_click(self, event):
-        if event.double():
-            self.plotItem.enableAutoRange()
+        right_click = (
+            event.button() == Qt.MouseButton.RightButton and not event.isAccepted()
+        )
+        double_click = event.button() == Qt.MouseButton.LeftButton and event.double()
+        if right_click or double_click:
+            event.accept()
+            self.getViewBox().raiseContextMenu(event)
+
+    def add_settings_menu(self, menu):
+        native_menu = self.getViewBox().getMenu(None)
+        native_menu.insertMenu(native_menu.actions()[0], menu)
+
+    def use_metrics_controls(self):
+        self._metrics_controls = True
+        self.setToolTip(METRIC_PLOT_HELP)
+
+    def wheelEvent(self, event):
+        if self._metrics_controls:
+            event.accept()
+        else:
+            super().wheelEvent(event)
 
 
 class MetricTimePlot(LivePlot):
     """One quantity over time with optional pin line and highest/lowest-value lines."""
 
-    def __init__(self, title, color, show_xlabel=False):
-        super().__init__(title, x_label="time [s]" if show_xlabel else "")
+    def __init__(self, title, color, show_xlabel=False, *, preserve_gaps=False):
+        super().__init__(title, x_label="Time [s]" if show_xlabel else "")
+        self._preserve_gaps = preserve_gaps
         if not show_xlabel:
             self.plotItem.getAxis("bottom").setStyle(showValues=False)
         self.setMinimumHeight(90 if show_xlabel else 70)
-        self.curve = self.plot([], [], pen=pg.mkPen(color, width=1.5))
+        self.curve = self._add_metric_curve(color)
         self._pin = pg.InfiniteLine(
             angle=0, pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine)
         )
@@ -118,8 +174,11 @@ class MetricTimePlot(LivePlot):
         t = np.asarray(t, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
         self._y = y
-        finite = np.isfinite(y)
-        self.curve.setData(t[finite], y[finite])
+        if self._preserve_gaps:
+            self.curve.setData(t, y, connect="finite")
+        else:
+            finite = np.isfinite(y)
+            self.curve.setData(t[finite], y[finite])
         if xlim is not None:
             self.setXRange(*xlim, padding=0)
         self._update_extremes()
@@ -171,62 +230,97 @@ class MetricTimePlot(LivePlot):
                     self.addItem(extreme["line"])
 
 
-class PositionTimePlot(LivePlot):
-    """One position coordinate over time, with gaps for missing samples."""
+class FitErrorPlot(MetricTimePlot):
+    def __init__(self):
+        super().__init__("", "#808080", show_xlabel=True)
+        self.thresholds = config.FIT_ERROR_THRESHOLDS
+        self.samples = self.plot(
+            [],
+            [],
+            pen=None,
+            symbol="o",
+            symbolSize=6,
+            symbolPen=pg.mkPen("#282828", width=1),
+        )
+        self._brushes = [pg.mkBrush(color) for color in config.FIT_ERROR_COLORS]
 
-    def __init__(self, color):
-        super().__init__(x_label="time [s]")
-        self.curve = self.plot([], [], pen=pg.mkPen(color, width=1.5))
+    def set_thresholds(self, thresholds):
+        self.thresholds = thresholds
+        x, y = self.curve.getData()
+        if x is not None and y is not None:
+            self._color_samples(x, y)
 
-    def update_plot(self, t, values):
-        self.curve.setData(t, values, connect="finite")
+    def update_plot(self, t, y, xlim=None):
+        super().update_plot(t, y, xlim)
+        x, values = self.curve.getData()
+        self._color_samples(x, values)
 
     def reset_history(self):
-        self.update_plot([], [])
+        super().reset_history()
+        self.samples.setData([], [])
+
+    def _color_samples(self, x, y):
+        if x is None or y is None or not len(y):
+            self.samples.setData([], [])
+            return
+        bands = np.searchsorted(self.thresholds, y, side="right")
+        self.samples.setData(x, y, symbolBrush=[self._brushes[band] for band in bands])
 
 
 class MetricsTimePlots(QWidget):
     """ROI power, width, and positions over time with a shared time axis."""
 
-    def __init__(self, history_control=None):
+    def __init__(self, history_control=None, on_background_change=None):
         super().__init__()
         self.setObjectName("metrics_plot_layout")
-        self.avg_plot = MetricTimePlot("", "#d627cf", show_xlabel=True)
-        self.max_plot = MetricTimePlot("", "#1f77b4", show_xlabel=True)
-        self.mean_plot = MetricTimePlot("", "#ff7f0e", show_xlabel=True)
-        self.int_plot = MetricTimePlot("", "#2ca02c", show_xlabel=True)
+        self._resize_timer = QTimer(self, singleShot=True, interval=120)
+        self._resize_timer.timeout.connect(self._resume_plot_painting)
+        colors = METRIC_LINE_COLORS
+        self.avg_plot = MetricTimePlot("", colors["width"], show_xlabel=True)
+        self.max_plot = MetricTimePlot("", colors["max"], show_xlabel=True)
+        self.mean_plot = MetricTimePlot("", colors["mean"], show_xlabel=True)
+        self.int_plot = MetricTimePlot("", colors["sum"], show_xlabel=True)
         self.position_plots = {
-            "fit_x": PositionTimePlot("#1f77b4"),
-            "fit_y": PositionTimePlot("#1f77b4"),
-            "peak_x": PositionTimePlot("#ff7f0e"),
-            "peak_y": PositionTimePlot("#ff7f0e"),
+            key: MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
+            for key in ("fit_x", "fit_y", "peak_x", "peak_y")
         }
         self._metric_plots = dict(zip(("width", "max", "mean", "sum"), self.plots))
         self._metric_plots.update(self.position_plots)
         self.size_plots = {
-            key: MetricTimePlot("", "#d627cf", show_xlabel=True)
+            key: MetricTimePlot("", colors[key], show_xlabel=True)
             for key in SIZE_PLOT_LABELS
         }
         self._metric_plots.update(self.size_plots)
-        self.fit_error_plot = MetricTimePlot("", "#9467bd", show_xlabel=True)
+        self.fit_error_plot = FitErrorPlot()
         self._metric_plots["fit_error"] = self.fit_error_plot
+        for plot in self._metric_plots.values():
+            plot.use_metrics_controls()
         self._size_plot_unit = None
         self._d80_normalized = False
         self._history_window = None
-        self.pin_button = _toggle("📌", "Pin the current width and power values")
+        self.pin_button = _toggle("📌", "Pin the current metric values")
         self.track_max_button = _toggle(
-            "Max", "Track the highest width and power values since switching on"
+            "Max", "Track the highest metric values since switching on"
         )
         self.track_min_button = _toggle(
-            "Min", "Track the lowest width and power values since switching on"
+            "Min", "Track the lowest metric values since switching on"
         )
         self.pin_button.toggled.connect(self._on_pin_toggled)
         self.track_max_button.toggled.connect(lambda on: self._track("max", on))
         self.track_min_button.toggled.connect(lambda on: self._track("min", on))
         title = QLabel("Metrics vs Time")
         title.setStyleSheet("font-weight: 700;")
+        self.show_x_axis = Checkbox(self.set_x_axis_visible, "Show X axis")
+        self.show_x_axis.setObjectName("metrics_show_x_axis")
+        self.background_history = Checkbox(on_background_change, "Background history")
+        self.background_history.setObjectName("metrics_background_history")
+        self.background_history.setToolTip(
+            "Keep collecting plot history when Metrics is hidden or Camaconda is minimized."
+        )
         header = QHBoxLayout()
         header.addWidget(title, 1)
+        header.addWidget(self.show_x_axis)
+        header.addWidget(self.background_history)
         if history_control is not None:
             header.addWidget(history_control)
         for button in (self.track_min_button, self.track_max_button, self.pin_button):
@@ -269,6 +363,36 @@ class MetricsTimePlots(QWidget):
         layout.addWidget(self.plot_area, 1)
         layout.addWidget(self._empty_label, 1)
         self._sync_visible_plots()
+        for plot in self._metric_plots.values():
+            axis = plot.getAxis("bottom")
+            axis.setStyle(tickTextOffset=1)
+            axis.label.document().setDocumentMargin(0)
+            plot.installEventFilter(self)
+        self.set_x_axis_visible(False)
+
+    def set_x_axis_visible(self, visible):
+        for plot in self._metric_plots.values():
+            axis = plot.getAxis("bottom")
+            axis.setStyle(showValues=visible)
+            axis.showLabel(visible)
+            axis.setHeight(None if visible else 4)
+            plot.setMinimumHeight(85 if visible else 65)
+
+    def eventFilter(self, plot, event):
+        if event.type() == QEvent.Type.Resize and plot.isVisible():
+            if not self.is_resizing():
+                # The docks can still lay out while their graphs wait for the last size.
+                for metric in self._metric_plots.values():
+                    metric.viewport().setUpdatesEnabled(False)
+            self._resize_timer.start()
+        return super().eventFilter(plot, event)
+
+    def is_resizing(self):
+        return self._resize_timer.isActive()
+
+    def _resume_plot_painting(self):
+        for plot in self._metric_plots.values():
+            plot.viewport().setUpdatesEnabled(True)
 
     def get_saved_state(self):
         return self.plot_area.saveState()
@@ -310,7 +434,7 @@ class MetricsTimePlots(QWidget):
 
     @property
     def tracked_plots(self):
-        return (*self.plots, *self.size_plots.values(), self.fit_error_plot)
+        return self._metric_plots.values()
 
     def set_history_window(self, seconds_back):
         seconds_back = max(1.0, float(seconds_back))
@@ -365,7 +489,7 @@ class MetricsTimePlots(QWidget):
                 if key == "d80" and self._d80_normalized:
                     scale *= D80_TO_GAUSSIAN_DIAMETER
                 plot.update_plot(times, series[f"{key}_px"][keep] * scale)
-        if self.fit_error_plot in self._shown_plots:
+        if self.fit_error_plot in self._shown_plots and "fit_error_percent" in series:
             self.fit_error_plot.update_plot(times, series["fit_error_percent"][keep])
         if self.pin_button.isChecked():
             for plot in self.tracked_plots:
@@ -391,28 +515,59 @@ class MetricsTimePlots(QWidget):
 class ProfilePlot(LivePlot):
     """Mean or max intensity along x and y (centered at 0), with optional fit profiles."""
 
+    _LIGHT_COLORS = (
+        "#165eb1",
+        "#b44513",
+        "#7237a9",
+        "#087957",
+        "#a22d72",
+        "#007d8d",
+        "#a52d36",
+        "#806700",
+    )
+    _DARK_COLORS = (
+        "#62adff",
+        "#ff9d5e",
+        "#c598ff",
+        "#6ce49b",
+        "#f782c4",
+        "#43d7e5",
+        "#ff727c",
+        "#f3d357",
+    )
+
     def __init__(self):
-        super().__init__(x_label="relative pixel", y_label="power [%]")
+        super().__init__(x_label="Relative pixel", y_label="Power [%]")
         self.legend = self.addLegend(offset=(5, 5))
-        colors = ("#1f77b4", "#ff7f0e")
-        dash, dot = Qt.PenStyle.DashLine, Qt.PenStyle.DotLine
         self.curves = [
-            self.plot([], [], pen=pg.mkPen(c, width=1.5), name=n)
-            for c, n in zip(colors, ("horizontal", "vertical"))
+            self.plot([], [], name=name) for name in ("horizontal", "vertical")
         ]
-        self.fit_curves = [
-            self.plot([], [], pen=pg.mkPen(c, style=dash)) for c in colors
-        ]
+        self.fit_curves = [self.plot([], []) for _ in range(2)]
         self._fit_legend_visible = False
-        self._pins = [
-            pg.InfiniteLine(angle=0, pen=pg.mkPen(c, style=dash)) for c in colors
-        ]
-        self._max_lines = [
-            pg.InfiniteLine(angle=0, pen=pg.mkPen(c, style=dot)) for c in colors
-        ]
+        self._pins = [pg.InfiniteLine(angle=0) for _ in range(2)]
+        self._max_lines = [pg.InfiniteLine(angle=0) for _ in range(2)]
         self._pin_enabled = False
         self._max_enabled = False
         self._max_values: list[float | None] = [None, None]
+        self.apply_theme()
+
+    def apply_theme(self):
+        super().apply_theme()
+        if not hasattr(self, "_max_lines"):
+            return
+        base = QApplication.palette().color(QPalette.ColorRole.Base)
+        colors = iter(
+            self._DARK_COLORS if base.lightness() < 128 else self._LIGHT_COLORS
+        )
+        for lines, style in (
+            (self.curves, Qt.PenStyle.SolidLine),
+            (self.fit_curves, Qt.PenStyle.DashLine),
+            (self._pins, Qt.PenStyle.DashLine),
+            (self._max_lines, Qt.PenStyle.DotLine),
+        ):
+            for line in lines:
+                line.setPen(pg.mkPen(next(colors), width=1.5, style=style))
+        self.legend.update()
 
     def update_plot(self, x_values, y_values):
         for i, values in enumerate((x_values, y_values)):

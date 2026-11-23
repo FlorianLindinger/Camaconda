@@ -250,11 +250,12 @@ def downscaled_to_full_px(position, scale):
     return (float(position) + 0.5) * scale - 0.5
 
 
-def fit_error_color(error_percent: float) -> str:
-    for threshold, color in config.FIT_ERROR_COLORS:
-        if error_percent >= threshold:
-            return color
-    return config.FIT_ERROR_COLORS[-1][1]
+def fit_error_color(
+    error_percent: float, thresholds=config.FIT_ERROR_THRESHOLDS
+) -> str:
+    return config.FIT_ERROR_COLORS[
+        sum(error_percent >= threshold for threshold in thresholds)
+    ]
 
 
 @dataclass(frozen=True)
@@ -347,8 +348,10 @@ class FitSummary:
         return strip_html(self.texts()[0])
 
 
-def draw_fit_guides(image, x, y, d_x, d_y, angle, *, minor, major, center):
-    """Draw optional principal-axis diameters and a center ring on an RGB image."""
+def draw_fit_guides(
+    image, x, y, d_x, d_y, angle, *, minor, major, center, thickness=1, center_radius=7
+):
+    """Draw optional principal axes outside the center circle, plus its optional rim."""
     from math import cos, sin
 
     vx, vy = cos(angle), sin(angle)
@@ -356,19 +359,39 @@ def draw_fit_guides(image, x, y, d_x, d_y, angle, *, minor, major, center):
     if d_x > d_y:
         axes.reverse()
     lines = [
-        (diameter * dx / 2, diameter * dy / 2)
+        (diameter / 2, dx, dy)
         for enabled, (diameter, dx, dy) in zip((minor, major), axes)
-        if enabled
+        if enabled and diameter / 2 > center_radius
     ]
-    for dx, dy in lines:
-        start = (round(x - dx), round(y - dy))
-        end = (round(x + dx), round(y + dy))
-        cv2.line(image, start, end, (0, 0, 0), 3)
-        cv2.line(image, start, end, (255, 255, 255), 1)
+    point = (round(x), round(y))
+    if lines:
+        cx, cy = point
+        h, w = image.shape[:2]
+        x1, x2 = max(0, cx - center_radius), min(w, cx + center_radius + 1)
+        y1, y2 = max(0, cy - center_radius), min(h, cy + center_radius + 1)
+        if x1 < x2 and y1 < y2:
+            ys, xs = np.ogrid[y1:y2, x1:x2]
+            inside = (xs - cx) ** 2 + (ys - cy) ** 2 < center_radius**2
+            center_patch = image[y1:y2, x1:x2]
+            original = center_patch[inside]
+        for half_width, dx, dy in lines:
+            for side in (-1, 1):
+                start = (
+                    round(x + side * center_radius * dx),
+                    round(y + side * center_radius * dy),
+                )
+                end = (
+                    round(x + side * half_width * dx),
+                    round(y + side * half_width * dy),
+                )
+                cv2.line(image, start, end, (0, 0, 0), thickness + 2)
+                cv2.line(image, start, end, (255, 255, 255), thickness)
+        # Round line caps can cross the circle edge, especially for thicker ROI strokes.
+        if x1 < x2 and y1 < y2:
+            center_patch[inside] = original
     if center:
-        point = (round(x), round(y))
-        cv2.circle(image, point, 4, (0, 0, 0), 3)
-        cv2.circle(image, point, 4, (255, 255, 255), 1)
+        cv2.circle(image, point, center_radius, (0, 0, 0), thickness + 2)
+        cv2.circle(image, point, center_radius, (255, 255, 255), thickness)
 
 
 def gaussian_image(fit_result, x0, y0, width, height) -> np.ndarray:

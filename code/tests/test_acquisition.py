@@ -235,6 +235,92 @@ def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(monkeypatc
     assert result[5] == 0
 
 
+def test_fit_limits_follow_the_job_that_produced_the_result(monkeypatch):
+    settings = Settings(fit_enabled=True)
+    shared = SharedData()
+    loop = FitLoop(settings, shared)
+    job = FitJob(
+        0,
+        np.zeros((20, 20)),
+        x0=10,
+        y0=20,
+        center_bounds=(3.5, 15.5, 0, 19),
+        center_limited_to_roi=True,
+        diameter_bounds_px=((4, 20), (4, 20)),
+    )
+    for result, reasons in (
+        (
+            (1, 13.8, 24, 4.03, 19.9, 0, 0, 0.1),
+            ("ROI edge", "min width [px]", "max width [px]"),
+        ),
+        ((1, 17, 24, 12, 14, 0, 0, 0.1), ()),
+    ):
+        shared.fit_job.set(job)
+        monkeypatch.setattr(loop, "_fit", lambda _, result=result: result)
+        loop.step()
+        assert shared.fit_result.get() is result
+        assert shared.fit_limit_result.get() == (result, reasons)
+
+
+def test_fit_width_job_distinguishes_roi_and_micrometer_caps(qapp):
+    settings = Settings(
+        fit_enabled=True,
+        roi_rect=(15, 15, 40, 70),
+        fit_width_larger_than_roi=False,
+        pixel_size_um=2,
+        fit_width_limit_unit="µm",
+        fit_width_limits_um=(20, 110),
+    )
+    shared = SharedData()
+    acquisition = AcquisitionLoop(settings, shared, AppSignals())
+    loop = FitLoop(settings, shared)
+    acquisition._submit_fit_job(np.zeros((100, 100)))
+    job = shared.fit_job.get()
+    assert job.diameter_bounds_px == ((10, 40), (10, 55))
+    loop._fit = lambda _: (1, 33, 35, 39.8, 54.9, 0, 0, 0)
+    loop.step()
+    assert shared.fit_limit_result.get()[1] == ("ROI width", "max width [µm]")
+    settings.pixel_size_um = None
+    acquisition._last_fit_submit = float("-inf")
+    acquisition._submit_fit_job(np.zeros((100, 100)))
+    assert shared.fit_job.get().diameter_bounds_px == ((None, 40), (None, 70))
+    acquisition.shutdown()
+
+
+def test_roi_and_custom_constraints_reach_the_fitter(monkeypatch, qapp):
+    from analysis.fitting import fit_2d_gaussian
+
+    y, x = np.mgrid[:147, :211]
+    frame = 4 + 400 * np.exp(-8 * (((x - 136) / 74) ** 2 + ((y - 74) / 48) ** 2))
+    settings = Settings(fit_enabled=True, roi_rect=(63, 38, 56, 70))
+    shared = SharedData()
+    acquisition = AcquisitionLoop(settings, shared, AppSignals())
+    fitter = FitLoop(settings, shared)
+    monkeypatch.setattr(fitter, "_run", lambda args: fit_2d_gaussian(*args))
+
+    def fit():
+        acquisition._last_fit_submit = float("-inf")
+        acquisition._submit_fit_job(frame)
+        return fitter._fit(shared.fit_job.swap(None))
+
+    assert fit()[1:5] == pytest.approx((136, 74, 74, 48), abs=0.02)
+    settings.fit_center_outside_roi = False
+    assert fit()[1] <= 118.5
+    settings.fit_center_outside_roi = True
+    settings.fit_width_larger_than_roi = False
+    assert fit()[3] <= 56
+
+    monkeypatch.setattr(config, "FIT_MAX_DIMENSION_PX", 70)
+    settings.use_roi = False
+    settings.fit_width_limits_px = (52, 60)
+    assert sorted(fit()[3:5]) == pytest.approx((52, 60), abs=0.02)
+    settings.fit_width_limits_px = (60, 60)
+    assert fit()[3:5] == pytest.approx((60, 60))
+    settings.fit_width_limits_px = (60, 52)
+    assert fit() is None
+    acquisition.shutdown()
+
+
 def test_model_free_sizes_are_sampled_from_roi_without_fit(monkeypatch):
     monkeypatch.setattr(config, "METRICS_COLLECT_PERIOD_S", 0)
     settings = Settings(

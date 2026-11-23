@@ -33,11 +33,14 @@ def fit_2d_gaussian(
     center_y_bounds=None,
     symmetric=False,
     y_diameter_ratio=1.0,
+    diameter_bounds=None,
 ):
     """Fit the model to ``image``. Returns the ``FIT_RESULT_FIELDS`` tuple or ``None``.
 
     ``initial_guess`` (e.g. the previous fit) is only used while the beam is still there.
     ``center_x_bounds`` / ``center_y_bounds`` limit where the center may end up.
+    ``diameter_bounds`` supplies an (optional minimum, optional maximum) pair
+    for each fitted diameter in input-image pixels.
     A symmetric fit shares one diameter. ``y_diameter_ratio`` compensates for
     unequal x and y downsampling before the fit.
     The relative error is the RMS residual divided by the image's value range.
@@ -57,8 +60,10 @@ def fit_2d_gaussian(
 
     if initial_guess is None:
         peak_y, peak_x = np.unravel_index(np.argmax(smoothed), smoothed.shape)
-        d_xy = estimate_gaussian_diameter(image)
-        initial_guess = [vrange, peak_x, peak_y, d_xy, d_xy, 0.0, vmin]
+        d_x, d_y = _estimate_axis_diameters(image)
+        if diameter_bounds is None:
+            d_x = d_y = (d_x + d_y) / 2
+        initial_guess = [vrange, peak_x, peak_y, d_x, d_y, 0.0, vmin]
 
     lb = np.array(
         [0.0, 0.01 * w, 0.01 * h, 3.0, 3.0, -np.pi / 2, vmin - vrange / 10],
@@ -68,18 +73,19 @@ def fit_2d_gaussian(
         [1.1 * vrange, 0.99 * w, 0.99 * h, w, h, np.pi / 2, vmin + 0.9 * vrange],
         dtype=np.float64,
     )
-    base_lb = lb.copy()
-    base_ub = ub.copy()
     if center_x_bounds is not None:
-        lb[1] = max(lb[1], float(center_x_bounds[0]))
-        ub[1] = min(ub[1], float(center_x_bounds[1]))
+        lb[1], ub[1] = center_x_bounds
     if center_y_bounds is not None:
-        lb[2] = max(lb[2], float(center_y_bounds[0]))
-        ub[2] = min(ub[2], float(center_y_bounds[1]))
-    # Guard against degenerate bounds from very tight/invalid ROI constraints.
-    if np.any(~np.isfinite(lb)) or np.any(~np.isfinite(ub)) or np.any(lb >= ub):
-        lb = base_lb
-        ub = base_ub
+        lb[2], ub[2] = center_y_bounds
+    if lb[1] < -0.5 or lb[2] < -0.5 or ub[1] > w - 0.5 or ub[2] > h - 0.5:
+        # A spot centered outside the crop can have a peak higher than any sampled pixel.
+        ub[0] = np.inf
+    if diameter_bounds is not None:
+        for axis, (minimum, maximum) in enumerate(diameter_bounds, start=3):
+            lb[axis] = max(minimum or 0.0, np.finfo(float).eps)
+            ub[axis] = np.inf if maximum is None else maximum
+    if np.any(~np.isfinite(lb)) or np.any(np.isnan(ub)) or np.any(lb > ub):
+        return None
 
     try:
         p0 = np.asarray(initial_guess, dtype=np.float64).reshape(-1)
@@ -97,13 +103,23 @@ def fit_2d_gaussian(
         keep = [0, 1, 2, 3, 6]
         p0, lb, ub = p0[keep], lb[keep], ub[keep]
         p0[3] = diameter
-    span = ub - lb
-    p0 = np.minimum(np.maximum(p0, lb + 0.01 * span), ub - 0.01 * span)
+    if np.any(lb > ub):
+        return None
+    margin = np.zeros_like(lb)
+    finite = np.isfinite(ub)
+    margin[finite] = 0.01 * (ub[finite] - lb[finite])
+    p0 = np.clip(p0, lb + margin, ub - margin)
+    free = lb < ub
+    has_fixed_parameters = not free.all()
 
     x2d, y2d = _grids(h, w)
     target = image.ravel()
 
     def parameters(p):
+        if has_fixed_parameters:
+            full = p0.copy()
+            full[free] = p
+            p = full
         if symmetric:
             amp, x, y, diameter, offset = p
             return (amp, x, y, diameter, diameter * y_diameter_ratio, 0.0, offset)
@@ -121,13 +137,15 @@ def fit_2d_gaussian(
                 columns[3] + y_diameter_ratio * columns[4],
                 columns[6],
             ]
+        if has_fixed_parameters:
+            columns = [column for column, varies in zip(columns, free) if varies]
         return np.column_stack(columns)
 
     try:
         res = least_squares(
             residuals,
-            x0=p0,
-            bounds=(lb, ub),
+            x0=p0[free],
+            bounds=(lb[free], ub[free]),
             jac=jacobian,
             method="trf",
             x_scale="jac",
@@ -141,8 +159,8 @@ def fit_2d_gaussian(
         try:
             res = least_squares(
                 residuals,
-                x0=p0,
-                bounds=(lb, ub),
+                x0=p0[free],
+                bounds=(lb[free], ub[free]),
                 jac="2-point",
                 method="trf",
                 x_scale=1.0,
@@ -163,23 +181,8 @@ def fit_2d_gaussian(
 
 def estimate_gaussian_diameter(image) -> float:
     """Mean 1/e² diameter from the second moments of the background-subtracted image."""
-    # Remove the background level first (raw frames have a large offset that would
-    # otherwise dominate the moments), then keep weights non-negative.
-    weights = np.asarray(image, dtype=np.float64)
-    weights = np.maximum(weights - np.median(weights), 0.0)
-    total = weights.sum()
-    if total <= 0 or not np.isfinite(total):
-        return 1.0
-
-    rows, cols = np.indices(weights.shape)
-    row_center = (rows * weights).sum() / total
-    col_center = (cols * weights).sum() / total
-    row_var = ((rows - row_center) ** 2 * weights).sum() / total
-    col_var = ((cols - col_center) ** 2 * weights).sum() / total
-    sigma_row = np.sqrt(max(0.0, float(row_var)))
-    sigma_col = np.sqrt(max(0.0, float(col_var)))
-    # model exp(-8 x^2 / D^2) = exp(-x^2 / (2 sigma^2))  =>  1/e² diameter D = 4 sigma
-    return float(4.0 * (sigma_row + sigma_col) / 2)
+    d_x, d_y = _estimate_axis_diameters(image)
+    return (d_x + d_y) / 2
 
 
 def ellipticity(d_x: float, d_y: float) -> float:
@@ -189,6 +192,22 @@ def ellipticity(d_x: float, d_y: float) -> float:
 
 
 # --- Private helpers ---
+
+
+def _estimate_axis_diameters(image) -> tuple[float, float]:
+    # Subtract the baseline before finding the second moments. D = 4σ.
+    values = np.asarray(image, dtype=np.float64)
+    weights = np.maximum(values - np.median(values), 0.0)
+    total = weights.sum()
+    if total <= 0 or not np.isfinite(total):
+        return 1.0, 1.0
+    rows, cols = np.indices(weights.shape)
+    widths = []
+    for coords in (cols, rows):
+        center = (coords * weights).sum() / total
+        variance = ((coords - center) ** 2 * weights).sum() / total
+        widths.append(float(4 * np.sqrt(max(0.0, variance))))
+    return widths[0], widths[1]
 
 
 @njit(
