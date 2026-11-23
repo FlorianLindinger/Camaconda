@@ -14,7 +14,7 @@ Two ways to use it:
       splash.close()
 
 * In the same process: call ``update()`` (or ``step()``) between slow steps; the animation
-  only moves when you do::
+  only moves when you do (messages change after a time that depends on their length)::
 
       splash = TkSplash("My App", icon="icon.png")
       splash.step("Loading data")
@@ -58,6 +58,8 @@ _GLOW_RINGS = (
     (8.5, 6, 0.35),
     (4.5, 4, 0.6),
 )
+_MESSAGE_COLOR = "#c8beff"
+_FADE_S = 0.25
 _CHUNKS_PER_RING = 32  # one color per chunk; each chunk is a smooth polyline
 _POINTS_PER_CHUNK = 8
 
@@ -73,8 +75,12 @@ class TkSplash:
         messages=DEFAULT_MESSAGES,
         glow_colors=DEFAULT_GLOW_COLORS,
         title_colors=DEFAULT_TITLE_COLORS,
-        message_period_s=0.9,
+        seconds_per_character=0.05,
+        min_message_seconds=1.3,
+        max_message_seconds=6.0,
     ):
+        """``icon``: a PNG/GIF path. Each message stays ``seconds_per_character`` per
+        character (between the min/max), fading in and out."""
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title(title)
@@ -98,7 +104,7 @@ class TkSplash:
         self._messages = list(messages) or [""]
         random.shuffle(self._messages)
         self._message_index = 0
-        self._message_period_s = message_period_s
+        self._timing = (seconds_per_character, min_message_seconds, max_message_seconds)
         self._start = time.monotonic()
         self._last_message_switch = self._start
         self._phase = random.random()
@@ -107,7 +113,8 @@ class TkSplash:
         self._icon_image = self._draw_icon(icon)
         self._draw_title(title, [_hex_to_rgb(c) for c in title_colors])
         self._text(272, 152, subtitle, 12, "#dce1f0")
-        self._message_item = self._text(272, 196, self._messages[0], 10, "#c8beff")
+        self._message_item = self._text(272, 196, self._messages[0], 10, _MESSAGE_COLOR)
+        self.canvas.itemconfigure(self._message_item, width=round(270 * self._scale))
         self._status_item = self._text(_CARD_W - 18, _CARD_H - 26, "", 9, "#8c91a5")
         self.canvas.itemconfigure(self._status_item, anchor="e")
         self.root.deiconify()
@@ -125,8 +132,7 @@ class TkSplash:
         """Advance the animation and let Tk draw (call this often while loading)."""
         now = time.monotonic()
         self._recolor_glow(now)
-        if now - self._last_message_switch >= self._message_period_s:
-            self._next_message()
+        self._animate_message(now)
         self.root.update()
 
     def run_until(self, done: threading.Event, minimum_seconds=0.0) -> None:
@@ -136,9 +142,9 @@ class TkSplash:
             if done.is_set() and time.monotonic() - self._start >= minimum_seconds:
                 self.close()
                 return
-            self._recolor_glow(time.monotonic())
-            if time.monotonic() - self._last_message_switch >= self._message_period_s:
-                self._next_message()
+            now = time.monotonic()
+            self._recolor_glow(now)
+            self._animate_message(now)
             self.root.after(40, tick)
 
         tick()
@@ -240,6 +246,24 @@ class TkSplash:
             )
             x += title_font.measure(letter)
 
+    def _message_seconds(self, text) -> float:
+        per_character, shortest, longest = self._timing
+        return min(longest, max(shortest, per_character * len(text)))
+
+    def _animate_message(self, now):
+        """Fade the message in and out (Tk has no transparency: blend the text color
+        towards the card color), then switch to the next one."""
+        text = self._messages[self._message_index]
+        duration = self._message_seconds(text)
+        age = now - self._last_message_switch
+        if age >= duration:
+            self._next_message()
+            age = 0.0
+        fade = min(1.0, age / _FADE_S, (duration - age) / _FADE_S)
+        card, color = _hex_to_rgb(_CARD_COLOR), _hex_to_rgb(_MESSAGE_COLOR)
+        mixed = tuple(c + (m - c) * max(0.0, fade) for c, m in zip(card, color))
+        self.canvas.itemconfigure(self._message_item, fill=_rgb_to_hex(mixed))
+
     def _next_message(self):
         self._message_index = (self._message_index + 1) % len(self._messages)
         self.canvas.itemconfigure(
@@ -277,7 +301,7 @@ def start_splash_process(
     for message in messages or ():
         command += ["--message", message]
     try:
-        process = subprocess.Popen(  # noqa: S603  # fixed script, separate arguments
+        process = subprocess.Popen(  # fixed script, separate arguments
             command,
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
@@ -305,7 +329,7 @@ def main(argv=None) -> None:
     args = parser.parse_args(argv)
     if os.name == "nt":
         try:
-            import ctypes  # noqa: PLC0415
+            import ctypes
 
             ctypes.windll.shcore.SetProcessDpiAwareness(1)
         except (AttributeError, OSError):

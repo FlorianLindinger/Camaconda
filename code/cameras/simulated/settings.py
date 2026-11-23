@@ -27,10 +27,3 @@ VIGNETTE_PERCENT = 1.0  # darker corners
 HOT_PIXEL_COUNT = 12
 HOT_PIXEL_PERCENT = 35.0
 DRIFT_PERCENT = 0.6  # slow background drift over one scenario loop
-
-# While the simulated stage is used (M² test): a static beam going through a focus
-M2_TEST_M2 = 1.3
-M2_TEST_WAVELENGTH_NM = 1064.0
-M2_TEST_WAIST_DIAMETER_PX = 30.0
-M2_TEST_WAIST_POSITION_MM = 20.0
-M2_TEST_PIXEL_SIZE_UM = 12.0

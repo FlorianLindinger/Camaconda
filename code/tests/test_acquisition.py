@@ -90,7 +90,7 @@ def test_loop_reports_power_peak(monkeypatch, capsys, qapp):
 
 
 def test_background_missing_switches_subtraction_off(monkeypatch, tmp_path, qapp):
-    monkeypatch.setattr(config, "BACKGROUND_PATH", tmp_path / "none.tiff")
+    monkeypatch.setattr(config, "BACKGROUND_DIR", tmp_path)
     loop, settings, _shared = make_loop(monkeypatch, [np.ones((4, 4), np.uint16)] * 3)
     switched_off = []
     loop.signals.background_switched_off.connect(lambda: switched_off.append(True))
@@ -110,14 +110,16 @@ def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp):
     )
     loop.step()
     loop.request_snapshot(
-        tmp_path / "snap", SnapshotFormat.NPZ, frames=2, overwrite=False
+        tmp_path / "snap", SnapshotFormat.TIFF, frames=2, overwrite=False
     )
     loop.step()
     loop.step()
     loop._save_executor.shutdown(wait=True)
-    data = np.load(tmp_path / "snap.npz")
-    assert "camera" in str(data["info"])
-    np.testing.assert_array_equal(data["raw"], np.full((4, 4), 15))
+    import tifffile
+
+    with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
+        assert "camera" in tif.pages[0].description
+        np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 15))
     loop.shutdown()
 
 
@@ -133,13 +135,13 @@ def test_dead_pixels_are_corrected(monkeypatch, qapp):
 
 
 def test_background_duration(monkeypatch, tmp_path, qapp):
-    monkeypatch.setattr(config, "BACKGROUND_PATH", tmp_path / "bg.tiff")
+    monkeypatch.setattr(config, "BACKGROUND_DIR", tmp_path)
     loop, _settings, _shared = make_loop(
         monkeypatch, [np.full((4, 4), 15, np.uint16)] * 5
     )
     loop.step()
     loop.request_background(0.0)  # 0 s: one frame is enough
     loop.step()
-    loop._save_executor.shutdown(wait=True)  # noqa: SLF001
-    assert (tmp_path / "bg.tiff").exists()
+    loop._save_executor.shutdown(wait=True)
+    assert (tmp_path / "camera.tiff").exists()  # per camera type (fake type_name)
     loop.shutdown()

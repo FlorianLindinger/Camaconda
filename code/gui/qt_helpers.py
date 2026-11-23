@@ -1,5 +1,6 @@
 import builtins
 import functools
+import math
 import os
 import re
 import time
@@ -13,9 +14,6 @@ from core.utils import print_is_suppressed
 os.environ["QT_API"] = "pyside6"
 
 import numpy as np
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.figure import Figure
-from matplotlib.ticker import MaxNLocator
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -46,7 +44,6 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDialog,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -55,7 +52,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
-    QMenu,
     QMessageBox,
     QProgressBar,
     QPushButton,
@@ -83,10 +79,8 @@ def qt_print(*args, **kwargs):
     current_app = QApplication.instance()
     if current_app:
         output_terminal = getattr(current_app, "output_terminal", None)
-        try:
-            output_terminal.log(*args, **kwargs)  # type:ignore
-        except Exception:
-            pass
+        if output_terminal is not None:
+            output_terminal.log(*args, **kwargs)
     sep = kwargs.pop("sep", " ")
     end = kwargs.pop("end", "\n")
     file = kwargs.pop("file", None)
@@ -664,6 +658,55 @@ class FloatSelector(ValueWidget):
         self.widget.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self._update_compact_min_width()
 
+    def add_slider(self, steps=1000):
+        """A slider under the field, hidden until ``set_slider_range`` gives it a range.
+        Dragging changes the value at once; the field still takes exact values."""
+        self.slider = _NoWheelSlider(Qt.Orientation.Horizontal)
+        self.slider.setRange(0, int(steps))
+        self.slider.valueChanged.connect(self._on_slider_moved)
+        self.slider.hide()
+        self._slider_range: tuple[float, float] | None = None
+        self._slider_log = False
+        self.layout().addWidget(self.slider)
+        self.widget.valueChanged.connect(self._sync_slider)
+
+    def set_slider_range(self, limits, logarithmic=False):
+        """``limits`` = (low, high) or None (hides the slider). Logarithmic: equal slider
+        distances are equal factors (good for exposure times)."""
+        low, high = limits if limits is not None else (0.0, 0.0)
+        if not high > low or (logarithmic and low <= 0):
+            self._slider_range = None
+            self.slider.hide()
+            return
+        self._slider_range = (float(low), float(high))
+        self._slider_log = logarithmic
+        self.slider.show()
+        self._sync_slider()
+
+    def _on_slider_moved(self, position):
+        if self._slider_range is None:
+            return
+        low, high = self._slider_range
+        fraction = position / self.slider.maximum()
+        if self._slider_log:
+            value = low * (high / low) ** fraction
+        else:
+            value = low + (high - low) * fraction
+        self.set_and_trigger(value)
+
+    def _sync_slider(self, *_):
+        if getattr(self, "slider", None) is None or self._slider_range is None:
+            return
+        low, high = self._slider_range
+        value = min(max(self.get(), low), high)
+        if self._slider_log:
+            fraction = math.log(value / low) / math.log(high / low)
+        else:
+            fraction = (value - low) / (high - low)
+        blocker = QSignalBlocker(self.slider)
+        self.slider.setValue(round(fraction * self.slider.maximum()))
+        del blocker
+
     def _display_text(self, value):
         return self.widget.textFromValue(float(value))
 
@@ -696,6 +739,7 @@ class FloatSelector(ValueWidget):
     def set(self, value):
         self.widget.setValue(float(value))
         self._update_compact_min_width()
+        self._sync_slider()
 
     def get(self):
         return float(self.widget.value())
@@ -737,8 +781,7 @@ class Bulb(QWidget):
         return self._color
 
     def _dim_color(self, c: str, sat=0.35, val=0.55) -> QColor:
-        c = QColor(c)
-        h, s, v, a = c.getHsv()
+        h, s, v, a = QColor(c).getHsv()
         if h == -1:
             h = 0
         dc = QColor()
@@ -747,7 +790,6 @@ class Bulb(QWidget):
 
     def _bright_color(self, c: str, factor=130) -> QColor:
         # factor > 100 → lighter; try 170-200 for strong glow
-        c = QColor(c)
         return QColor(c).lighter(factor)
 
     def paintEvent(self, _):
@@ -1045,16 +1087,22 @@ class OutputTerminal(QWidget):
     _append_log_signal = Signal(str)
 
     def __init__(
-        self, label="", label_pos="left", copy_prints_to_log=True, max_history=10_000
+        self,
+        label="",
+        label_pos="left",
+        copy_prints_to_log=True,
+        max_history=10_000,
+        min_lines=8,
     ):
         super().__init__()
 
         self.enable_logging = True
+        self.min_lines = min_lines
 
         self.widget = QTextBrowser()
         self.widget.setReadOnly(True)
         self.widget.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
-        self.widget.setMinimumHeight(20 * 3)
+        self._update_minimum_height()
         self.widget.setOpenExternalLinks(False)
         self.widget.setOpenLinks(False)
         self.widget.setTextInteractionFlags(
@@ -1103,6 +1151,19 @@ class OutputTerminal(QWidget):
 
             builtins.print = _print_and_log
 
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.FontChange:
+            self._update_minimum_height()
+
+    def _update_minimum_height(self):
+        """Room for ``min_lines`` lines of text, whatever the font size."""
+        line = self.widget.fontMetrics().lineSpacing()
+        frame = 2 * self.widget.frameWidth() + 2 * int(
+            self.widget.document().documentMargin()
+        )
+        self.widget.setMinimumHeight(line * self.min_lines + frame)
+
     def _append_log(self, html):
         # runs on GUI thread
         self.widget.append(html)
@@ -1123,9 +1184,8 @@ class OutputTerminal(QWidget):
                 os.startfile(local_path)  # type: ignore[attr-defined]
                 return
             QDesktopServices.openUrl(url)
-        except Exception:
-            # Keep UI stable even if shell open fails.
-            return
+        except OSError:
+            return  # keep the GUI stable if the file can't be opened
 
     def log(
         self,
@@ -1261,6 +1321,10 @@ class SourceDropdown(ValueWidget):
 
     def get(self):
         return self.widget.currentData() or ""
+
+    def forget_last_trigger(self):
+        """The next pick triggers even if it is the same entry as last time."""
+        self._last_triggered = None
 
     def trigger(self):
         value = self.get()
@@ -1756,569 +1820,6 @@ class FolderPathSelector(ValueWidget):
 # big special classes
 
 
-class ProfilePlot(FigureCanvas):
-    """Real-time plot widget using matplotlib FigureCanvas"""
-
-    def __init__(self, parent=None, width=5, height=4, dpi=100):
-        self.fig = Figure(figsize=(width, height), dpi=dpi)
-        self.axes = self.fig.add_subplot(111)
-        self.axes.set_title("Mean Intensity Profile in ROI")
-        self.axes.set_xlabel("Relative Pixel Index")
-        # self.axes.set_ylabel("Mean Intensity") # removed ylabel
-        self.axes.grid(True, linestyle="--", alpha=0.7)
-        self.axes.xaxis.set_major_locator(MaxNLocator(integer=True))
-
-        super().__init__(self.fig)
-        self.setParent(parent)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-
-        # Initial empty lines
-        (self.line_x,) = self.axes.plot([], [], label="Hori.", color="#1f77b4")
-        (self.line_y,) = self.axes.plot([], [], label="Vert.", color="#ff7f0e")
-        self._pin_enabled = False
-        self._pin_x_value = None
-        self._pin_y_value = None
-        self._pin_x_line = None
-        self._pin_y_line = None
-        self._max_tracking_enabled = False
-        self._max_x_value = None
-        self._max_y_value = None
-        self._max_x_line = None
-        self._max_y_line = None
-        self._manual_y_min = None
-        self._manual_y_max = None
-        self.axes.legend()
-        self.mpl_connect("button_press_event", self._on_mouse_press)
-        self._theme_refresh_pending = False
-        self._update_axes_layout()
-        self._apply_plot_theme()
-
-    def _update_axes_layout(self):
-        canvas_w = max(1, int(self.width()))
-        canvas_h = max(1, int(self.height()))
-        left = min(0.16, max(0.09, 40.0 / float(canvas_w)))
-        right = max(0.88, 1.0 - min(0.04, max(0.01, 8.0 / float(canvas_w))))
-        top = 1.0 - min(0.04, max(0.01, 6.0 / float(canvas_h)))
-        bottom = min(0.18, max(0.08, 30.0 / float(canvas_h)))
-        self.fig.subplots_adjust(left=left, right=right, top=top, bottom=bottom)
-
-    def event(self, event):
-        result = super().event(event)
-        if event is not None and event.type() in _QT_THEME_EVENT_TYPES:
-            self._queue_plot_theme_refresh()
-        return result
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self._update_axes_layout()
-
-    def _queue_plot_theme_refresh(self):
-        if not hasattr(self, "_theme_refresh_pending"):
-            self._theme_refresh_pending = False
-        if self._theme_refresh_pending:
-            return
-        self._theme_refresh_pending = True
-        QTimer.singleShot(0, self._apply_plot_theme)
-
-    def _apply_plot_theme(self):
-        if not hasattr(self, "fig") or not hasattr(self, "axes"):
-            self._theme_refresh_pending = False
-            return
-        self._theme_refresh_pending = False
-        apply_matplotlib_palette_theme(self, axes_list=(self.axes,))
-        self._apply_pin_line_theme()
-        self._apply_max_line_theme()
-
-    def _apply_pin_line_theme(self):
-        if self._pin_x_line is not None:
-            pin_x_color = _theme_adjusted_reference_qcolor(
-                self, self.line_x.get_color()
-            )
-            self._pin_x_line.set_color(_qcolor_to_css(pin_x_color))
-            self._pin_x_line.set_linestyle((0, (6, 3)))
-            self._pin_x_line.set_linewidth(1.8)
-            self._pin_x_line.set_alpha(0.98)
-            self._pin_x_line.set_zorder(6)
-        if self._pin_y_line is not None:
-            pin_y_color = _theme_adjusted_reference_qcolor(
-                self, self.line_y.get_color()
-            )
-            self._pin_y_line.set_color(_qcolor_to_css(pin_y_color))
-            self._pin_y_line.set_linestyle((0, (6, 3)))
-            self._pin_y_line.set_linewidth(1.8)
-            self._pin_y_line.set_alpha(0.98)
-            self._pin_y_line.set_zorder(6)
-
-    def _apply_max_line_theme(self):
-        if self._max_x_line is not None:
-            max_x_color = _theme_adjusted_reference_qcolor(
-                self, self.line_x.get_color()
-            )
-            self._max_x_line.set_color(_qcolor_to_css(max_x_color))
-            self._max_x_line.set_linestyle((0, (2, 2)))
-            self._max_x_line.set_linewidth(1.6)
-            self._max_x_line.set_alpha(0.92)
-            self._max_x_line.set_zorder(5)
-        if self._max_y_line is not None:
-            max_y_color = _theme_adjusted_reference_qcolor(
-                self, self.line_y.get_color()
-            )
-            self._max_y_line.set_color(_qcolor_to_css(max_y_color))
-            self._max_y_line.set_linestyle((0, (2, 2)))
-            self._max_y_line.set_linewidth(1.6)
-            self._max_y_line.set_alpha(0.92)
-            self._max_y_line.set_zorder(5)
-
-    def _current_line_peak(self, line):
-        y = np.asarray(line.get_ydata(), dtype=np.float64)
-        finite = np.isfinite(y)
-        if not np.any(finite):
-            return None
-        return float(np.max(y[finite]))
-
-    def _update_max_tracking_line(self, peak_value, value_attr, line_attr, color):
-        if peak_value is None or not np.isfinite(peak_value):
-            return False
-        tracked_value = getattr(self, value_attr)
-        if (
-            tracked_value is not None
-            and np.isfinite(tracked_value)
-            and peak_value <= tracked_value
-        ):
-            line = getattr(self, line_attr)
-            if line is not None:
-                line.set_visible(True)
-            return False
-
-        tracked_value = float(peak_value)
-        setattr(self, value_attr, tracked_value)
-        line = getattr(self, line_attr)
-        if line is None:
-            line = self.axes.axhline(
-                y=tracked_value,
-                color=color,
-                linestyle=(0, (2, 2)),
-                linewidth=1.6,
-                alpha=0.92,
-                zorder=5,
-            )
-            setattr(self, line_attr, line)
-        else:
-            line.set_ydata([tracked_value, tracked_value])
-            line.set_visible(True)
-        return True
-
-    def capture_pin_lines_from_current(self):
-        x_peak = self._current_line_peak(self.line_x)
-        y_peak = self._current_line_peak(self.line_y)
-        if x_peak is not None:
-            self._pin_x_value = x_peak
-            if self._pin_x_line is None:
-                self._pin_x_line = self.axes.axhline(
-                    y=x_peak,
-                    color=self.line_x.get_color(),
-                    linestyle=(0, (6, 3)),
-                    linewidth=1.8,
-                    alpha=0.98,
-                    zorder=6,
-                )
-            else:
-                self._pin_x_line.set_ydata([x_peak, x_peak])
-                self._pin_x_line.set_visible(True)
-        if y_peak is not None:
-            self._pin_y_value = y_peak
-            if self._pin_y_line is None:
-                self._pin_y_line = self.axes.axhline(
-                    y=y_peak,
-                    color=self.line_y.get_color(),
-                    linestyle=(0, (6, 3)),
-                    linewidth=1.8,
-                    alpha=0.98,
-                    zorder=6,
-                )
-            else:
-                self._pin_y_line.set_ydata([y_peak, y_peak])
-                self._pin_y_line.set_visible(True)
-        self._apply_pin_line_theme()
-
-    def track_max_lines_from_current(self):
-        changed = False
-        changed = (
-            self._update_max_tracking_line(
-                self._current_line_peak(self.line_x),
-                "_max_x_value",
-                "_max_x_line",
-                self.line_x.get_color(),
-            )
-            or changed
-        )
-        changed = (
-            self._update_max_tracking_line(
-                self._current_line_peak(self.line_y),
-                "_max_y_value",
-                "_max_y_line",
-                self.line_y.get_color(),
-            )
-            or changed
-        )
-        self._apply_max_line_theme()
-        return changed
-
-    def set_pin_lines_enabled(self, enabled):
-        self._pin_enabled = bool(enabled)
-        if self._pin_enabled:
-            self.capture_pin_lines_from_current()
-        else:
-            if self._pin_x_line is not None:
-                self._pin_x_line.set_visible(False)
-            if self._pin_y_line is not None:
-                self._pin_y_line.set_visible(False)
-            self._pin_x_value = None
-            self._pin_y_value = None
-            # Hidden pin lines must not influence autoscale.
-            self._apply_current_y_limits()
-        self.draw()
-
-    def set_max_tracking_enabled(self, enabled):
-        self._max_tracking_enabled = bool(enabled)
-        self._max_x_value = None
-        self._max_y_value = None
-        if self._max_x_line is not None:
-            self._max_x_line.set_visible(False)
-        if self._max_y_line is not None:
-            self._max_y_line.set_visible(False)
-        if self._max_tracking_enabled:
-            self.track_max_lines_from_current()
-        self._apply_current_y_limits()
-        self.draw()
-
-    def reset_history(self):
-        self.line_x.set_data([], [])
-        self.line_y.set_data([], [])
-        self._pin_x_value = None
-        self._pin_y_value = None
-        self._max_x_value = None
-        self._max_y_value = None
-        if self._pin_x_line is not None:
-            self._pin_x_line.set_visible(False)
-        if self._pin_y_line is not None:
-            self._pin_y_line.set_visible(False)
-        if self._max_x_line is not None:
-            self._max_x_line.set_visible(False)
-        if self._max_y_line is not None:
-            self._max_y_line.set_visible(False)
-        self.axes.set_xlim(-1.0, 1.0)
-        self._apply_current_y_limits()
-        self.draw()
-
-    def _compute_auto_ylim(self):
-        yx = np.asarray(self.line_x.get_ydata(), dtype=np.float64)
-        yy = np.asarray(self.line_y.get_ydata(), dtype=np.float64)
-        yv = np.concatenate([yx[np.isfinite(yx)], yy[np.isfinite(yy)]])
-        pin_vals = []
-        if self._pin_enabled:
-            if (
-                self._pin_x_line is not None
-                and self._pin_x_line.get_visible()
-                and self._pin_x_value is not None
-            ):
-                pin_vals.append(float(self._pin_x_value))
-            if (
-                self._pin_y_line is not None
-                and self._pin_y_line.get_visible()
-                and self._pin_y_value is not None
-            ):
-                pin_vals.append(float(self._pin_y_value))
-        if self._max_tracking_enabled:
-            if (
-                self._max_x_line is not None
-                and self._max_x_line.get_visible()
-                and self._max_x_value is not None
-            ):
-                pin_vals.append(float(self._max_x_value))
-            if (
-                self._max_y_line is not None
-                and self._max_y_line.get_visible()
-                and self._max_y_value is not None
-            ):
-                pin_vals.append(float(self._max_y_value))
-        if len(pin_vals) > 0:
-            yv = np.concatenate([yv, np.asarray(pin_vals, dtype=np.float64)])
-        if yv.size == 0:
-            return 0.0, 1.0
-        ymin = float(np.min(yv))
-        ymax = float(np.max(yv))
-        if ymax <= ymin:
-            pad = max(1.0, 0.05 * max(abs(ymin), 1.0))
-            return ymin - pad, ymax + pad
-        pad = 0.03 * (ymax - ymin)
-        return ymin - pad, ymax + pad
-
-    def _apply_current_y_limits(self):
-        auto_ymin, auto_ymax = self._compute_auto_ylim()
-        ymin = auto_ymin if self._manual_y_min is None else float(self._manual_y_min)
-        ymax = auto_ymax if self._manual_y_max is None else float(self._manual_y_max)
-        if ymax <= ymin:
-            span = max(abs(auto_ymax - auto_ymin), 1.0)
-            if self._manual_y_min is not None and self._manual_y_max is None:
-                ymax = ymin + span
-            elif self._manual_y_max is not None and self._manual_y_min is None:
-                ymin = ymax - span
-            else:
-                ymin, ymax = auto_ymin, auto_ymax
-        self.axes.set_ylim(float(ymin), float(ymax))
-
-    def _prompt_y_limits(self, clicked_upper_half):
-        cur_ymin, cur_ymax = self.axes.get_ylim()
-        max_default = (
-            float(cur_ymax) if self._manual_y_max is None else float(self._manual_y_max)
-        )
-        min_default = (
-            float(cur_ymin) if self._manual_y_min is None else float(self._manual_y_min)
-        )
-
-        dlg = QDialog(self)
-        dlg.setWindowFlags(
-            Qt.WindowType.Dialog
-            | Qt.WindowType.CustomizeWindowHint
-            | Qt.WindowType.WindowTitleHint
-            | Qt.WindowType.WindowCloseButtonHint
-        )
-        dlg.setModal(True)
-        dlg.setWindowModality(Qt.WindowModality.WindowModal)
-        dlg.setSizeGripEnabled(False)
-        dlg.setWindowTitle("Change Plot Y-Limits")
-        layout = QVBoxLayout(dlg)
-        layout.setContentsMargins(12, 12, 12, 12)
-        layout.setSpacing(8)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(8)
-
-        max_state_text = "Auto" if self._manual_y_max is None else "Set"
-        max_label = QLabel(f"Max ({max_state_text})")
-        max_edit = QLineEdit(f"{max_default:.4g}")
-        max_edit.setMinimumWidth(180)
-        max_set_btn = QPushButton("Set")
-        max_auto_btn = QPushButton("Auto")
-
-        min_state_text = "Auto" if self._manual_y_min is None else "Set"
-        min_label = QLabel(f"Min ({min_state_text})")
-        min_edit = QLineEdit(f"{min_default:.4g}")
-        min_edit.setMinimumWidth(180)
-        min_set_btn = QPushButton("Set")
-        min_auto_btn = QPushButton("Auto")
-
-        grid.addWidget(max_label, 0, 0)
-        grid.addWidget(max_edit, 0, 1)
-        grid.addWidget(max_set_btn, 0, 2)
-        grid.addWidget(max_auto_btn, 0, 3)
-        grid.addWidget(min_label, 1, 0)
-        grid.addWidget(min_edit, 1, 1)
-        grid.addWidget(min_set_btn, 1, 2)
-        grid.addWidget(min_auto_btn, 1, 3)
-        grid.setColumnStretch(1, 1)
-        layout.addLayout(grid)
-
-        row = QHBoxLayout()
-        set_both_btn = QPushButton("Set Both")
-        auto_both_btn = QPushButton("Auto Both")
-        cancel_btn = QPushButton("Cancel")
-        for btn in (
-            max_set_btn,
-            max_auto_btn,
-            min_set_btn,
-            min_auto_btn,
-            set_both_btn,
-            auto_both_btn,
-            cancel_btn,
-        ):
-            btn.setStyleSheet(palette_dialog_button_stylesheet(btn))
-            btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        row.addWidget(set_both_btn)
-        row.addWidget(auto_both_btn)
-        row.addWidget(cancel_btn)
-        layout.addLayout(row)
-
-        result = {"action": "cancel", "max_text": "", "min_text": ""}
-
-        def finish(action):
-            result["action"] = action
-            result["max_text"] = max_edit.text()
-            result["min_text"] = min_edit.text()
-            dlg.accept()
-
-        max_set_btn.clicked.connect(lambda: finish("set_max"))
-        max_auto_btn.clicked.connect(lambda: finish("auto_max"))
-        min_set_btn.clicked.connect(lambda: finish("set_min"))
-        min_auto_btn.clicked.connect(lambda: finish("auto_min"))
-        set_both_btn.clicked.connect(lambda: finish("set_both"))
-        auto_both_btn.clicked.connect(lambda: finish("auto_both"))
-        cancel_btn.clicked.connect(dlg.reject)
-        max_edit.returnPressed.connect(lambda: finish("set_max"))
-        min_edit.returnPressed.connect(lambda: finish("set_min"))
-        dlg.adjustSize()
-        dlg.setFixedSize(dlg.sizeHint())
-        focus_edit = max_edit if clicked_upper_half else min_edit
-        focus_edit.selectAll()
-        focus_edit.setFocus()
-        dlg.exec()
-        return result
-
-    def _on_mouse_press(self, event):
-        if not getattr(event, "dblclick", False):
-            return
-
-        if event.button == 3:
-            self._manual_y_min = None
-            self._manual_y_max = None
-            self._apply_current_y_limits()
-            self.draw()
-            return
-
-        if event.button != 1:
-            return
-
-        bbox = self.axes.get_window_extent()
-        y_margin = 24
-        x_margin_left = 36
-        x_margin_right = 10
-        in_y_axis_band = (bbox.y0 - y_margin <= event.y <= bbox.y1 + y_margin) and (
-            bbox.x0 - x_margin_left <= event.x <= bbox.x0 + x_margin_right
-        )
-        if not in_y_axis_band:
-            return
-
-        cur_ymin, cur_ymax = self.axes.get_ylim()
-        if event.inaxes == self.axes and event.ydata is not None:
-            clicked_upper_half = event.ydata >= 0.5 * (cur_ymin + cur_ymax)
-        else:
-            y_clamped = min(max(event.y, bbox.y0), bbox.y1)
-            mid_y = 0.5 * (bbox.y0 + bbox.y1)
-            clicked_upper_half = y_clamped >= mid_y
-
-        self._edit_y_limits(clicked_upper_half)
-
-    def contextMenuEvent(self, event):
-        """Right click: y-axis limits (easier to find than the double-click)."""
-        menu = QMenu(self)
-        upper = menu.addAction("Set upper Y limit...")
-        lower = menu.addAction("Set lower Y limit...")
-        auto = menu.addAction("Automatic Y limits")
-        chosen = menu.exec(event.globalPos())
-        if chosen is auto:
-            self._manual_y_min = None
-            self._manual_y_max = None
-            self._apply_current_y_limits()
-            self.draw_idle()
-        elif chosen in (upper, lower):
-            self._edit_y_limits(chosen is upper)
-
-    def _edit_y_limits(self, clicked_upper_half):
-        result = self._prompt_y_limits(clicked_upper_half)
-        action = result["action"]
-        if action == "cancel":
-            return
-
-        if action == "auto_max":
-            self._manual_y_max = None
-        elif action == "auto_min":
-            self._manual_y_min = None
-        elif action == "auto_both":
-            self._manual_y_min = None
-            self._manual_y_max = None
-        elif action == "set_max":
-            try:
-                self._manual_y_max = float(str(result["max_text"]).strip())
-            except ValueError:
-                return
-        elif action == "set_min":
-            try:
-                self._manual_y_min = float(str(result["min_text"]).strip())
-            except ValueError:
-                return
-        elif action == "set_both":
-            try:
-                new_max = float(str(result["max_text"]).strip())
-                new_min = float(str(result["min_text"]).strip())
-            except ValueError:
-                return
-            self._manual_y_max = new_max
-            self._manual_y_min = new_min
-        else:
-            return
-        self._apply_current_y_limits()
-        self.draw()
-
-    def set_fit_curves(self, x_values=None, y_values=None):
-        """Dashed profiles of the fitted Gaussian on top of the data (None hides them)."""
-        for name, values, data_line in (
-            ("_fit_x_line", x_values, self.line_x),
-            ("_fit_y_line", y_values, self.line_y),
-        ):
-            line = getattr(self, name, None)
-            if values is None:
-                if line is not None:
-                    line.set_visible(False)
-                continue
-            indices = np.arange(len(values)) - len(values) // 2
-            if line is None:
-                (line,) = self.axes.plot(
-                    [],
-                    [],
-                    linestyle=(0, (4, 2)),
-                    linewidth=1.5,
-                    color=data_line.get_color(),
-                )
-                setattr(self, name, line)
-            line.set_data(indices, values)
-            line.set_visible(True)
-
-    def update_plot(self, x_data, y_data, ymin=None, ymax=None):
-        """Update plot with new data vectors, centered at 0"""
-        if x_data is None or y_data is None:
-            return None
-
-        # Update X data (mean along X axis, so index is X coordinate)
-        w = len(x_data)
-        indices_x = np.arange(w) - w // 2
-        self.line_x.set_data(indices_x, x_data)
-
-        # Update Y data (mean along Y axis, so index is Y coordinate)
-        h = len(y_data)
-        indices_y = np.arange(h) - h // 2
-        self.line_y.set_data(indices_y, y_data)
-
-        # Always set x-axis limits explicitly from the actual pixel index range
-        x_lo = min(indices_x[0], indices_y[0])
-        x_hi = max(indices_x[-1], indices_y[-1])
-        margin = max(1, (x_hi - x_lo) * 0.03)
-        self.axes.set_xlim(x_lo - margin, x_hi + margin)
-
-        # Re-scale axes
-        self.axes.relim(visible_only=True)
-
-        if self._max_tracking_enabled:
-            self.track_max_lines_from_current()
-
-        if ymin is not None and ymax is not None:
-            self.axes.set_ylim(ymin, ymax)
-        else:
-            self._apply_current_y_limits()
-
-        if self._pin_enabled and (
-            (self._pin_x_line is None or not self._pin_x_line.get_visible())
-            or (self._pin_y_line is None or not self._pin_y_line.get_visible())
-        ):
-            self.capture_pin_lines_from_current()
-
-        # Refresh canvas. draw_idle: Qt merges several requests into one redraw and keeps
-        # the GUI responsive (a full matplotlib draw takes tens of ms).
-        self.draw_idle()
-        return self.axes.get_ylim()
-
-
 class Tabs(QWidget):
     def __init__(
         self,
@@ -2443,17 +1944,20 @@ class Tabs(QWidget):
             self._editor
             and obj is self._editor
             and event.type() == QEvent.Type.KeyPress
+            and event.key() == Qt.Key.Key_Escape
         ):
-            if event.key() == Qt.Key.Key_Escape:
-                self._cancel_rename()
-                return True
+            self._cancel_rename()
+            return True
 
         # Click anywhere outside editor
-        if self._editor and event.type() == QEvent.Type.MouseButtonPress:
-            if not self._editor.geometry().contains(
+        if (
+            self._editor
+            and event.type() == QEvent.Type.MouseButtonPress
+            and not self._editor.geometry().contains(
                 self._editor.mapFromGlobal(event.globalPos())
-            ):
-                self._commit_rename()
+            )
+        ):
+            self._commit_rename()
 
         return super().eventFilter(obj, event)
 
@@ -2621,10 +2125,7 @@ class Sidebar(QScrollArea):
         self.toggle_button.setFixedSize(30, 30)
         self.toggle_button.clicked.connect(self.toggle_expanded)
 
-        try:
-            self.previous_expanded_width = self.get_expanded_width()
-        except Exception:
-            self.previous_expanded_width = 200
+        self.previous_expanded_width = 200
 
         self.set_expanded_state(expanded_state)
 
@@ -2902,7 +2403,7 @@ class SidebarWindow(QMainWindow):
         # Subclasses can populate this default container via self.main_widget = some_widget
         placehoder_widget = QLabel("Change by setting self.main_widget (QWidget)")
         placehoder_widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self._main_widget = placehoder_widget
+        self._main_widget: QWidget = placehoder_widget
 
         self.title_bar_and_main_widget_widget = QWidget()
         self.title_bar_and_main_widget_layout = QVBoxLayout(
@@ -3067,10 +2568,7 @@ class SidebarWindow(QMainWindow):
 
         self.on_close_function()
         for thread in self.threads:
-            try:
-                thread.quit()
-            except Exception:
-                pass
+            thread.quit()
 
     def _add_output_terminal(self):
         self.output_terminal = OutputTerminal()
@@ -3121,6 +2619,7 @@ class ImageWindow(SidebarWindow):
         add_output_terminal=True,
         image_widget=None,
         side_widget=None,
+        side_widget_position="right",  # "left": between the sidebar and the image
     ):
         super().__init__(
             title=title,
@@ -3223,12 +2722,15 @@ class ImageWindow(SidebarWindow):
         self.main_widget_layout = QVBoxLayout(self.main_widget)
         self.main_widget_layout.setContentsMargins(0, 0, 0, 0)
         self.main_widget_layout.setSpacing(0)
-        # side_widget (e.g. a power bar) sits right of the panels, without a splitter handle
+        # side_widget (e.g. a power bar) sits left (next to the sidebar) or right of the
+        # image, without a splitter handle
         content_row = QHBoxLayout()
         content_row.setContentsMargins(0, 0, 0, 0)
         content_row.setSpacing(0)
+        if side_widget is not None and side_widget_position == "left":
+            content_row.addWidget(side_widget, 0)
         content_row.addWidget(self.content_horizontal_splitter, 1)
-        if side_widget is not None:
+        if side_widget is not None and side_widget_position != "left":
             content_row.addWidget(side_widget, 0)
         self.main_widget_layout.addLayout(content_row, 1)
 
@@ -3278,13 +2780,10 @@ class ImageWindow(SidebarWindow):
         widgets = [root_widget]
         widgets.extend(root_widget.findChildren(QWidget))
         for widget in widgets:
-            try:
-                style = widget.style()
-                if style is not None:
-                    style.unpolish(widget)
-                    style.polish(widget)
-            except Exception:
-                pass
+            style = widget.style()
+            if style is not None:
+                style.unpolish(widget)
+                style.polish(widget)
             widget.update()
 
     def _on_window_resize(self, event):
@@ -3327,6 +2826,13 @@ class ImageWindow(SidebarWindow):
 
 ################################################
 # backend and helper functions
+
+
+class _NoWheelSlider(QSlider):
+    """Ignores the mouse wheel, so scrolling the sidebar never moves it by accident."""
+
+    def wheelEvent(self, event):
+        event.ignore()
 
 
 class _FloatSpinBox(QDoubleSpinBox):
@@ -3584,12 +3090,6 @@ def _qcolor_to_css(color):
     return color.name(QColor.NameFormat.HexRgb)
 
 
-def _qcolor_to_mpl_rgb(color):
-    if not isinstance(color, QColor):
-        color = QColor(color)
-    return (color.redF(), color.greenF(), color.blueF())
-
-
 def _blend_qcolors(color_a, color_b, mix):
     if not isinstance(color_a, QColor):
         color_a = QColor(color_a)
@@ -3617,136 +3117,6 @@ _QT_THEME_EVENT_TYPES = {
 
 # app = QApplication.instance()
 # palette = app.palette() if app is not None else canvas.palette()
-
-
-def apply_matplotlib_palette_theme(canvas, axes_list=None):
-    app = QApplication.instance()
-    if app is not None:
-        palette = app.palette()
-    else:
-        palette = canvas.palette()
-    window_color = palette.color(QPalette.ColorRole.Window)
-    base_color = palette.color(QPalette.ColorRole.Base)
-    text_qcolor = palette.color(QPalette.ColorRole.WindowText)
-
-    # Some Qt styles keep Base bright even in dark mode; prefer Window when Base is lighter.
-    axes_qcolor = (
-        base_color if base_color.value() <= window_color.value() else window_color
-    )
-    is_dark_theme = window_color.value() < 128
-    edge_qcolor = _blend_qcolors(
-        axes_qcolor, text_qcolor, 0.45 if is_dark_theme else 0.25
-    )
-    grid_qcolor = _blend_qcolors(
-        axes_qcolor, text_qcolor, 0.3 if is_dark_theme else 0.18
-    )
-
-    figure_bg = _qcolor_to_mpl_rgb(window_color)
-    axes_bg = _qcolor_to_mpl_rgb(axes_qcolor)
-    text_color = _qcolor_to_mpl_rgb(text_qcolor)
-    grid_color = _qcolor_to_mpl_rgb(grid_qcolor)
-    edge_color = _qcolor_to_mpl_rgb(edge_qcolor)
-
-    if axes_list is None:
-        axes_list = tuple(canvas.fig.axes)
-
-    # setStyleSheet below sends the canvas a palette/style change event, which asks for this
-    # theme again. Without this check that loops forever: endless full matplotlib redraws
-    # of every plot, which made the whole GUI sluggish.
-    theme_key = (
-        window_color.rgba(),
-        axes_qcolor.rgba(),
-        text_qcolor.rgba(),
-        tuple(id(ax) for ax in axes_list),
-    )
-    if getattr(canvas, "_applied_theme_key", None) == theme_key:
-        return
-    canvas._applied_theme_key = theme_key
-
-    canvas.fig.patch.set_facecolor(figure_bg)
-    canvas.setStyleSheet(f"background-color: {_qcolor_to_css(window_color)};")
-
-    for ax in axes_list:
-        ax.set_facecolor(axes_bg)
-        ax.title.set_color(text_color)
-        ax.xaxis.label.set_color(text_color)
-        ax.yaxis.label.set_color(text_color)
-        for axis in (ax.xaxis, ax.yaxis):
-            formatter = axis.get_major_formatter()
-            if hasattr(formatter, "set_useOffset"):
-                formatter.set_useOffset(False)
-            offset_text = axis.get_offset_text()
-            if offset_text is not None:
-                offset_text.set_color(text_color)
-        ax.tick_params(axis="both", colors=text_color)
-        for spine in ax.spines.values():
-            spine.set_color(edge_color)
-        ax.grid(
-            True,
-            linestyle="--",
-            linewidth=0.8,
-            alpha=0.85 if is_dark_theme else 0.65,
-            color=grid_color,
-        )
-
-        legend = ax.get_legend()
-        if legend is not None:
-            frame = legend.get_frame()
-            frame.set_facecolor(axes_bg)
-            frame.set_edgecolor(edge_color)
-            for text in legend.get_texts():
-                text.set_color(text_color)
-
-    canvas.draw_idle()
-
-
-def _theme_adjusted_reference_qcolor(widget, base_color):
-    palette = widget.palette()
-    window_color = palette.color(QPalette.ColorRole.Window)
-    text_color = palette.color(QPalette.ColorRole.WindowText)
-    highlight_color = palette.color(QPalette.ColorRole.Highlight)
-    if not isinstance(base_color, QColor):
-        base_color = QColor(base_color)
-    is_dark_theme = window_color.value() < 128
-    target = QColor("white") if is_dark_theme else QColor("black")
-    adjusted = _blend_qcolors(base_color, target, 0.4 if is_dark_theme else 0.18)
-    adjusted = _blend_qcolors(
-        adjusted,
-        highlight_color if is_dark_theme else text_color,
-        0.18 if is_dark_theme else 0.08,
-    )
-    return adjusted
-
-
-def palette_dialog_button_stylesheet(widget):
-    palette = widget.palette()
-    bg = palette.color(QPalette.ColorRole.Button)
-    fg = palette.color(QPalette.ColorRole.ButtonText)
-    border = palette.color(QPalette.ColorRole.Mid)
-    highlight = palette.color(QPalette.ColorRole.Highlight)
-    window = palette.color(QPalette.ColorRole.Window)
-    is_dark_theme = window.value() < 128
-    hover_bg = _blend_qcolors(bg, highlight, 0.18 if is_dark_theme else 0.10)
-    pressed_bg = QColor(hover_bg).darker(108 if is_dark_theme else 104)
-    focus_border = _blend_qcolors(border, highlight, 0.65 if is_dark_theme else 0.45)
-    return (
-        "QPushButton { "
-        f"background-color: {bg.name(QColor.NameFormat.HexRgb)}; "
-        f"color: {fg.name(QColor.NameFormat.HexRgb)}; "
-        f"border: 1px solid {border.name(QColor.NameFormat.HexRgb)}; "
-        "border-radius: 4px; padding: 4px 10px; } "
-        "QPushButton:hover { "
-        f"background-color: {hover_bg.name(QColor.NameFormat.HexRgb)}; "
-        f"border: 1px solid {focus_border.name(QColor.NameFormat.HexRgb)}; "
-        "} "
-        "QPushButton:pressed { "
-        f"background-color: {pressed_bg.name(QColor.NameFormat.HexRgb)}; "
-        f"border: 1px solid {focus_border.name(QColor.NameFormat.HexRgb)}; "
-        "} "
-        "QPushButton:focus { "
-        f"border: 1px solid {focus_border.name(QColor.NameFormat.HexRgb)}; "
-        "}"
-    )
 
 
 def _palette_running_button_stylesheet(widget):

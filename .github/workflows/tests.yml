@@ -14,5 +14,5 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest PySide6 numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
+      - run: pip install pytest PySide6 pyqtgraph numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
       - run: python -m pytest

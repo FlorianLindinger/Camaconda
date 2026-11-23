@@ -14,7 +14,6 @@ from cameras import (  # noqa: F401
     pointgrey,
     seek,
     simulated,
-    video_file,
 )
 from cameras.base import (
     Camera,

@@ -6,7 +6,6 @@ import pytest
 import tifffile
 
 from analysis.processing import PowerScale
-from cameras.video_file import VideoFileCamera
 from core.saving import (
     RecordingFormat,
     SnapshotFormat,
@@ -32,9 +31,6 @@ def test_snapshot_formats(tmp_path, fmt):
             np.testing.assert_array_equal(tif.pages[2].asarray(), MINUS)
             info = json.loads(tif.pages[0].description)["camaconda_snapshot"]
             assert info == {"fit": {"d": 1}}
-    if fmt is SnapshotFormat.NPZ:
-        data = np.load(path)
-        np.testing.assert_array_equal(data["raw_minus_background"], MINUS)
 
 
 def test_unique_path_does_not_overwrite(tmp_path):
@@ -46,7 +42,7 @@ def test_unique_path_does_not_overwrite(tmp_path):
 
 def test_strip_ending():
     assert (
-        strip_ending(__import__("pathlib").Path("x/a.npz"), [".tif", ".npz"]).name
+        strip_ending(__import__("pathlib").Path("x/a.png"), [".tif", ".png"]).name
         == "a"
     )
 
@@ -62,10 +58,11 @@ def test_raw_recording_is_replayable(tmp_path):
         recorder.add(np.full((4, 5), i, np.uint16), RGB)
     recorder.stop()
     assert finished == [path] and recorder.frames_written == 3
-    camera = VideoFileCamera(path)
-    camera.open()
-    assert camera.num_frames == 3 and camera.zero_level == 10.0 and camera.fps == 15.0
-    np.testing.assert_array_equal(camera.read(), np.full((4, 5), 0))
+    with tifffile.TiffFile(path) as tif:
+        assert len(tif.pages) == 3
+        info = json.loads(tif.pages[0].description)["camaconda_video"]
+        assert info == {"zero_level": 10.0, "full_scale": 20.0, "fps": 15.0}
+        np.testing.assert_array_equal(tif.pages[0].asarray(), np.full((4, 5), 0))
 
 
 def test_recording_stops_after_max_seconds(tmp_path):

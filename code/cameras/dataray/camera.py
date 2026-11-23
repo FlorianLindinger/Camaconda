@@ -1,5 +1,6 @@
 """DataRay WinCam beam profiler via the DATARAYOCX ActiveX control (comtypes)."""
 
+import sys
 import time
 
 import numpy as np
@@ -23,17 +24,26 @@ class DataRayCamera(Camera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
-        if not _control_installed():
+        bits = control_bitness()
+        if not bits:
             return []
-        return [Source(DATARAY_KEY, "DataRay WinCam (ActiveX, experimental)")]
+        note = "experimental" if _PYTHON_BITS in bits else f"{min(bits)}-bit control!"
+        return [Source(DATARAY_KEY, f"DataRay WinCam (ActiveX, {note})")]
 
     @classmethod
     def from_key(cls, key):
         return cls() if key == DATARAY_KEY else None
 
     def open(self) -> None:
-        import comtypes  # noqa: PLC0415
-        import comtypes.client  # noqa: PLC0415
+        bits = control_bitness()
+        if bits and _PYTHON_BITS not in bits:
+            raise ConnectionError(
+                f"only the {min(bits)}-bit DataRay control is installed, this Python is "
+                f"{_PYTHON_BITS}-bit. Ask DataRay for the {_PYTHON_BITS}-bit OCX (see the "
+                "README, 'SDKs and drivers')."
+            )
+        import comtypes
+        import comtypes.client
 
         try_call(comtypes.CoInitialize)
         try:
@@ -87,14 +97,29 @@ class DataRayCamera(Camera):
         return f"DataRay WinCam (camera {settings.CAMERA_INDEX})"
 
 
+def control_bitness() -> set[int]:
+    """Which DataRay controls are registered: {32}, {64}, {32, 64} or empty."""
+    try:
+        import winreg
+    except ImportError:  # not Windows
+        return set()
+    found = set()
+    for bits, view in ((32, winreg.KEY_WOW64_32KEY), (64, winreg.KEY_WOW64_64KEY)):
+        try:
+            access = winreg.KEY_READ | view
+            with winreg.OpenKey(
+                winreg.HKEY_CLASSES_ROOT, settings.PROG_ID + r"\CLSID", 0, access
+            ) as key:
+                clsid = winreg.QueryValue(key, None)
+            with winreg.OpenKey(
+                winreg.HKEY_CLASSES_ROOT, rf"CLSID\{clsid}\InprocServer32", 0, access
+            ):
+                found.add(bits)
+        except OSError:
+            continue
+    return found
+
+
 # --- Private helpers ---
 
-
-def _control_installed() -> bool:
-    try:
-        import winreg  # noqa: PLC0415
-
-        winreg.CloseKey(winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, settings.PROG_ID))
-        return True
-    except OSError:
-        return False
+_PYTHON_BITS = 64 if sys.maxsize > 2**32 else 32

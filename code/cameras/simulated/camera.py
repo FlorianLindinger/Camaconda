@@ -16,8 +16,7 @@ On top: a background gradient, large warm/cold spots, vignetting, fixed-pattern 
 temporal noise, hot pixels and a slow drift. Pixel values use the FLIR Boson scale, so the
 % values in the GUI match the numbers below.
 
-Export it as a file: ``python -m cameras.simulated test_video.tif`` (16 bit with
-calibration, playable by the "Video file" source) or ``... test_video.mp4`` (color preview).
+Export it as a file: ``python -m cameras.simulated.camera test_video.tif`` (16 bit with calibration) or ``... test_video.mp4`` (color preview).
 """
 
 import argparse
@@ -30,8 +29,8 @@ import numpy as np
 import tifffile
 
 from cameras import boson
-from cameras.base import Camera, Source, register_camera
-from cameras.simulated.settings import (  # noqa: F401  # re-exported
+from cameras.base import Camera, register_camera
+from cameras.simulated.settings import (  # re-exported
     DRIFT_PERCENT,
     FIXED_NOISE_PERCENT,
     FPS,
@@ -41,11 +40,6 @@ from cameras.simulated.settings import (  # noqa: F401  # re-exported
     HEIGHT,
     HOT_PIXEL_COUNT,
     HOT_PIXEL_PERCENT,
-    M2_TEST_M2,
-    M2_TEST_PIXEL_SIZE_UM,
-    M2_TEST_WAIST_DIAMETER_PX,
-    M2_TEST_WAIST_POSITION_MM,
-    M2_TEST_WAVELENGTH_NM,
     MAIN_BEAM_DIAMETER_PX,
     MAIN_BEAM_PERCENT,
     MOVING_DIAMETER_RANGE_PX,
@@ -63,7 +57,7 @@ from cameras.simulated.settings import (  # noqa: F401  # re-exported
     WEAK_BEAM_PERCENT,
     WIDTH,
 )
-from cameras.video_file import video_description
+from core.saving import video_description
 
 SIMULATED_KEY = "simulated"  # source key of the test video
 
@@ -81,29 +75,8 @@ class Beam:
     angle_rad: float = 0.0
 
 
-def set_stage_position(position_mm: float | None) -> None:
-    """Used by ``stages.simulated``: ``None`` = normal scenario, else the M² test beam."""
-    global _stage_position_mm  # noqa: PLW0603  # module-level link between two simulations
-    _stage_position_mm = position_mm
-
-
-def m2_test_diameter_px(z_mm: float) -> float:
-    """Ground truth of the M² test beam: 1/e² diameter in pixels at stage position z."""
-    d0_um = M2_TEST_WAIST_DIAMETER_PX * M2_TEST_PIXEL_SIZE_UM
-    rayleigh_mm = (
-        np.pi * (d0_um * 1e-3) ** 2 / (4 * M2_TEST_M2 * M2_TEST_WAVELENGTH_NM * 1e-6)
-    )
-    return M2_TEST_WAIST_DIAMETER_PX * np.sqrt(
-        1 + ((z_mm - M2_TEST_WAIST_POSITION_MM) / rayleigh_mm) ** 2
-    )
-
-
 def scenario_beams(t: float, width=WIDTH, height=HEIGHT) -> list[Beam]:
     """Ground truth: the beams visible at time ``t`` (seconds, wraps around)."""
-    if _stage_position_mm is not None:
-        d = m2_test_diameter_px(_stage_position_mm)
-        peak = MAIN_BEAM_PERCENT * (M2_TEST_WAIST_DIAMETER_PX / d) ** 2  # same power
-        return [Beam(peak, width / 2.0, height / 2.0, d, d)]
     t = float(t) % SCENARIO_LENGTH_S
     cx, cy = width / 2.0, height / 2.0
     main = MAIN_BEAM_DIAMETER_PX
@@ -159,9 +132,7 @@ class SimulatedBeamCamera(Camera):
         self._next_frame_t = 0.0
         self._open = False
 
-    @classmethod
-    def list_sources(cls) -> list[Source]:
-        return [Source(SIMULATED_KEY, "Test video: SIMULATED beam, no camera needed")]
+    # not in the dropdown: switched on with "Debug: simulated beam" (Advanced section)
 
     @classmethod
     def from_key(cls, key):
@@ -169,6 +140,9 @@ class SimulatedBeamCamera(Camera):
 
     def set_gain(self, value: float) -> None:
         self._renderer.beam_gain = max(0.0, float(value))
+
+    def gain_limits(self) -> tuple[float, float] | None:
+        return 0.0, 3.0
 
     def open(self) -> None:
         self._frame_idx = 0
@@ -327,7 +301,6 @@ def main(argv=None):
 # --- Private helpers ---
 
 _NOISE_BANK_SIZE = 8
-_stage_position_mm = None
 
 
 if __name__ == "__main__":

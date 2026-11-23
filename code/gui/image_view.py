@@ -209,18 +209,30 @@ class ROIRect(QGraphicsRectItem):
             min_size = 8.0
             # Ensure width/height don't flip and respect minimum size
             # If we're dragging the left side, don't let it pass Right-min_size
-            if self._mode in (_DragMode.L, _DragMode.TL, _DragMode.BL):
-                if new_r.left() > r0.right() - min_size:
-                    new_r.setLeft(r0.right() - min_size)
-            if self._mode in (_DragMode.R, _DragMode.TR, _DragMode.BR):
-                if new_r.right() < r0.left() + min_size:
-                    new_r.setRight(r0.left() + min_size)
-            if self._mode in (_DragMode.T, _DragMode.TL, _DragMode.TR):
-                if new_r.top() > r0.bottom() - min_size:
-                    new_r.setTop(r0.bottom() - min_size)
-            if self._mode in (_DragMode.B, _DragMode.BL, _DragMode.BR):
-                if new_r.bottom() < r0.top() + min_size:
-                    new_r.setBottom(r0.top() + min_size)
+            left, right = (
+                (_DragMode.L, _DragMode.TL, _DragMode.BL),
+                (
+                    _DragMode.R,
+                    _DragMode.TR,
+                    _DragMode.BR,
+                ),
+            )
+            top, bottom = (
+                (_DragMode.T, _DragMode.TL, _DragMode.TR),
+                (
+                    _DragMode.B,
+                    _DragMode.BL,
+                    _DragMode.BR,
+                ),
+            )
+            if self._mode in left and new_r.left() > r0.right() - min_size:
+                new_r.setLeft(r0.right() - min_size)
+            if self._mode in right and new_r.right() < r0.left() + min_size:
+                new_r.setRight(r0.left() + min_size)
+            if self._mode in top and new_r.top() > r0.bottom() - min_size:
+                new_r.setTop(r0.bottom() - min_size)
+            if self._mode in bottom and new_r.bottom() < r0.top() + min_size:
+                new_r.setBottom(r0.top() + min_size)
 
             self.setPos(new_r.topLeft())
             self.setRect(0, 0, new_r.width(), new_r.height())
@@ -425,7 +437,7 @@ class XMarkerItem(QGraphicsRectItem):
 
 
 class ImageView(QGraphicsView):
-    """Image with ROI rectangle, X marker, reference crosshair, grid and ruler.
+    """Image with ROI rectangle, X marker, grid and ruler.
 
     Ctrl+click emits ``pixel_ctrl_clicked(x, y)`` (image pixel), e.g. to mark dead pixels.
     """
@@ -434,7 +446,6 @@ class ImageView(QGraphicsView):
 
     def __init__(self, pixmap: QPixmap):
         super().__init__()
-        self._reference = None  # (x, y, circle diameter in px or 0)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # Explicitly disable smoothing/aliasing to see pixels as pixels
         self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -553,18 +564,11 @@ class ImageView(QGraphicsView):
             self.x_marker.restore_state(
                 float(x), float(y), user_positioned=bool(round(float(user_positioned)))
             )
-        except Exception:
-            pass
+        except (TypeError, ValueError):
+            pass  # a damaged saved state: keep the default position
 
     def set_grid_line_count(self, count: int):
         self._grid_line_count = max(0, int(count))
-        self.viewport().update()
-
-    def set_reference(self, x=None, y=None, circle_diameter_px=0.0):
-        """Crosshair at (x, y) image pixels, optionally with a circle (e.g. fiber MFD)."""
-        self._reference = (
-            None if x is None else (float(x), float(y), float(circle_diameter_px))
-        )
         self.viewport().update()
 
     def mousePressEvent(self, event):
@@ -599,7 +603,6 @@ class ImageView(QGraphicsView):
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
-        self._draw_reference(painter)
         self._draw_ruler(painter)
         if self._grid_line_count <= 0:
             return
@@ -649,24 +652,6 @@ class ImageView(QGraphicsView):
             return
         x, y, w, h = rect_tuple
         self.roi.set_roi_geometry(x, y, w, h)
-
-    def _draw_reference(self, painter):
-        if self._reference is None:
-            return
-        x, y, diameter = self._reference
-        size = max(8.0, 0.04 * self.img_item.sceneBoundingRect().width())
-        painter.save()
-        for color, width in ((QColor(0, 0, 0, 200), 3), (QColor("#7cf2c8"), 1)):
-            pen = QPen(color)
-            pen.setWidth(width)
-            pen.setCosmetic(True)
-            painter.setPen(pen)
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawLine(QPointF(x - size, y), QPointF(x + size, y))
-            painter.drawLine(QPointF(x, y - size), QPointF(x, y + size))
-            if diameter > 0:
-                painter.drawEllipse(QPointF(x, y), diameter / 2, diameter / 2)
-        painter.restore()
 
     def _draw_ruler(self, painter):
         """Scale bar in the bottom left corner, drawn in screen pixels (stays sharp)."""

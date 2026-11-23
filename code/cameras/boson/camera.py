@@ -1,12 +1,14 @@
-"""FLIR Boson thermal camera: 16-bit video over USB (UVC) + serial control (FLIR SDK)."""
+"""FLIR Boson thermal camera: 16-bit video over USB (UVC) + serial commands (control.py)."""
 
 import re
 
 import cv2
 import numpy as np
+import serial
 
 from cameras.base import Camera, Source, register_camera, try_call
 from cameras.boson import settings
+from cameras.boson.control import BosonControl, BosonError
 from cameras.discovery import (
     delivers_16_bit_video,
     list_com_ports,
@@ -41,7 +43,7 @@ class BosonCamera(Camera):
         self.width = settings.WIDTH
         self.height = settings.HEIGHT
         self.serial_number = None
-        self._control = None
+        self._control: BosonControl | None = None
         self._capture = None
 
     @classmethod
@@ -88,8 +90,7 @@ class BosonCamera(Camera):
             capture.set(cv2.CAP_PROP_CONVERT_RGB, 0)
         if not self._capture.isOpened():
             raise ConnectionError(f"can't open video device {self.device_idx}")
-        if self.com_port is not None:
-            self._open_control()
+        self._open_control()
 
     def read(self) -> np.ndarray | None:
         if self._capture is None:
@@ -102,15 +103,17 @@ class BosonCamera(Camera):
 
     def run_self_correction(self) -> None:
         if self._control is not None:
-            with suppress_print():
-                self._control.bosonRunFFC()
+            self._control.run_ffc()
 
     def close(self) -> None:
         with suppress_print():
             if self._capture is not None:
                 try_call(self._capture.release)
-            if self._control is not None:
-                try_call(self._control.Close)
+        control = self._control
+        if control is not None:
+            if settings.MANUAL_FFC:  # leave the camera as it was before
+                try_call(lambda: control.set_ffc_auto(True))
+            control.close()
         self._capture = None
         self._control = None
 
@@ -121,37 +124,24 @@ class BosonCamera(Camera):
         return f"FLIR Boson{serial}{port}, video device {self.device_idx}"
 
     def _open_control(self) -> None:
-        # Imported here: loads a DLL, only needed for a Boson.
-        from cameras.boson.flir_sdk.ClientFiles_Python import (
-            Client_API,
-        )
-
-        with suppress_print():
-            self._control = try_call(
-                lambda: Client_API.pyClient(manualport=self.com_port)
-            )
-            self.serial_number = self._read_serial_number()
-        if self.serial_number is None:
+        if self.com_port is None:
+            return
+        control = BosonControl(self.com_port)
+        try:
+            control.open()
+            self.serial_number = control.camera_serial()
+            if settings.MANUAL_FFC:
+                control.set_ffc_auto(False)
+        except (serial.SerialException, BosonError) as e:
+            control.close()
             # The picture comes from the USB video device, not from the COM port, so it works
             # with any COM port. Only the serial commands (e.g. FFC) need the right one.
             print(
-                f"[Warning] No Boson answered on {self.com_port}. The image works, but "
-                "camera commands like the background self-correction (FFC) won't."
+                f"[Warning] No Boson answered on {self.com_port} ({e}). The image works, "
+                "but camera commands like the background self-correction (FFC) won't."
             )
-            if self._control is not None:
-                try_call(self._control.Close)
-            self._control = None
-
-    def _read_serial_number(self):
-        if self._control is None:
-            return None
-        result = try_call(self._control.bosonGetCameraSN)
-        if not result:
-            return None
-        return_code, serial_number = result
-        if getattr(return_code, "value", 1) != 0:
-            return None
-        return serial_number
+            return
+        self._control = control
 
 
 def find_video_index(com_port=None):

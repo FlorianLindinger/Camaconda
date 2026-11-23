@@ -9,14 +9,14 @@ import sys
 
 
 def main() -> int:
-    from PySide6.QtWidgets import QApplication  # noqa: PLC0415
+    from PySide6.QtWidgets import QApplication
 
-    from gui.splash import Splash  # noqa: PLC0415  # light: Qt only
+    from gui.splash import Splash  # light: Qt only
 
     app = QApplication(sys.argv)
     splash = Splash()
     splash.step("Loading image processing")
-    from gui.main_window import MainWindow  # noqa: PLC0415
+    from gui.main_window import MainWindow
 
     splash.step("Looking for cameras")
     window = MainWindow()

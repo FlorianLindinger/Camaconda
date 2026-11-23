@@ -1,16 +1,18 @@
+import json
+
 import cv2
 import numpy as np
 import pytest
+import tifffile
 
 from cameras import boson
 from cameras.simulated import (
-    SCENARIO_LENGTH_S,
     FrameRenderer,
     SimulatedBeamCamera,
     scenario_beams,
     write_test_video,
 )
-from cameras.video_file import VideoFileCamera
+from cameras.simulated.settings import SCENARIO_LENGTH_S
 
 SPAN = boson.FULL_SCALE - boson.ZERO_LEVEL
 
@@ -59,8 +61,10 @@ def test_camera_interface():
 
 def test_exported_tiff_round_trips(tmp_path):
     path = write_test_video(tmp_path / "test_video.tif", seconds=0.3, fps=10)
-    camera = VideoFileCamera(path)
-    camera.open()
-    assert camera.num_frames == 3
-    assert camera.zero_level == pytest.approx(boson.ZERO_LEVEL)
-    np.testing.assert_array_equal(camera.read(), FrameRenderer().render(0.0, 0))
+    with tifffile.TiffFile(path) as tif:
+        assert len(tif.pages) == 3
+        info = json.loads(tif.pages[0].description)["camaconda_video"]
+        assert info["zero_level"] == pytest.approx(boson.ZERO_LEVEL)
+        np.testing.assert_array_equal(
+            tif.pages[0].asarray(), FrameRenderer().render(0.0, 0)
+        )

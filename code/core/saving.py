@@ -2,6 +2,7 @@
 
 import json
 import queue
+import re
 import threading
 import time
 from datetime import datetime
@@ -15,7 +16,6 @@ import tifffile
 
 import config
 from analysis.processing import PowerScale
-from cameras.video_file import video_description
 
 
 class SnapshotFormat(Enum):
@@ -24,7 +24,6 @@ class SnapshotFormat(Enum):
 
     TIFF = ("TIFF: color + raw data", ".tif")
     PNG = ("PNG: color image only", ".png")
-    NPZ = ("NumPy .npz: raw data only", ".npz")
 
     @property
     def label(self) -> str:
@@ -36,7 +35,7 @@ class SnapshotFormat(Enum):
 
 
 class RecordingFormat(Enum):
-    RAW_TIFF = ("Raw TIFF (all bits, replayable as video file)", ".tif")
+    RAW_TIFF = ("Raw TIFF (all bits)", ".tif")
     COLOR_MP4 = ("Color MP4 (as shown, small)", ".mp4")
 
     @property
@@ -66,7 +65,7 @@ def unique_path(path_without_ending: Path, ending: str, overwrite=False) -> Path
     return path
 
 
-def strip_ending(path: Path, endings) -> Path:
+def strip_ending(path: Path, endings: list[str]) -> Path:
     name = path.name
     for ending in sorted(endings, key=len, reverse=True):
         if name.lower().endswith(ending):
@@ -105,11 +104,6 @@ def save_snapshot(
     elif fmt is SnapshotFormat.PNG:
         cv2.imwrite(str(path), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
         path.with_name(path.name + ".json").write_text(description, encoding="utf-8")
-    else:
-        arrays = {"raw": raw}
-        if raw_minus_background is not None:
-            arrays["raw_minus_background"] = raw_minus_background
-        np.savez_compressed(path, info=np.array(description), **arrays)
     return path
 
 
@@ -121,19 +115,36 @@ def saved_path_html(path: Path) -> str:
     return f"Saved {file_link} in {folder_link}"
 
 
-def save_background(frames: list[np.ndarray]) -> np.ndarray:
-    """Average ``frames``, save them as the background file and return the background."""
-    background = np.mean(np.stack(frames).astype(np.float64), axis=0)
-    background = np.rint(background).astype(frames[0].dtype)
-    config.BACKGROUND_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tifffile.imwrite(config.BACKGROUND_PATH, background)
+def background_path(camera_type: str) -> Path:
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", camera_type).strip("_") or "camera"
+    return config.BACKGROUND_DIR / f"{safe}.tiff"
+
+
+def save_background(frames: list[np.ndarray], camera_type: str) -> np.ndarray:
+    """Average ``frames`` (float32: keeps the precision gained by averaging), save them as
+    this camera type's background and return it."""
+    background = np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
+    path = background_path(camera_type)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tifffile.imwrite(path, background, compression="zlib")
     return background
 
 
-def load_background() -> np.ndarray | None:
-    if not config.BACKGROUND_PATH.exists():
+def load_background(camera_type: str) -> np.ndarray | None:
+    path = background_path(camera_type)
+    if not path.exists():
         return None
-    return tifffile.imread(config.BACKGROUND_PATH)
+    return tifffile.imread(path).astype(np.float32)
+
+
+def video_description(zero_level: float, full_scale: float, fps: float) -> str:
+    """JSON stored in the first page of a raw recording: power scale and frame rate."""
+    values = {
+        "zero_level": float(zero_level),
+        "full_scale": float(full_scale),
+        "fps": float(fps),
+    }
+    return json.dumps({"camaconda_video": values})
 
 
 def timestamp() -> str:

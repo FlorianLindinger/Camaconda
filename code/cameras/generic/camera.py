@@ -71,6 +71,11 @@ class GenericCamera(Camera):
             self._capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)  # DirectShow: manual
             self._capture.set(cv2.CAP_PROP_EXPOSURE, float(value))
 
+    def exposure_limits(self) -> tuple[float, float] | None:
+        if self.backend == cv2.CAP_DSHOW:  # log2 of seconds: 1/8192 s ... 1 s
+            return float(settings.DIRECTSHOW_MIN_EXPOSURE), 0.0
+        return None  # other backends use other units
+
     def set_gain(self, value: float) -> None:
         if self._capture is not None:
             self._capture.set(cv2.CAP_PROP_GAIN, float(value))

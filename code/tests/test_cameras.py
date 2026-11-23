@@ -1,9 +1,9 @@
-import importlib.util
+import struct
+import sys
+import types
 
-import cv2
 import numpy as np
 import pytest
-import tifffile
 
 from cameras import Camera, create_camera, list_sources
 from cameras.base import camera_type_for_device, to_grayscale
@@ -11,8 +11,6 @@ from cameras.boson import BosonCamera
 from cameras.generic import GenericCamera
 from cameras.pointgrey import PointGreyCamera
 from cameras.simulated import SIMULATED_KEY, SimulatedBeamCamera
-from cameras.video_file import VideoFileCamera, video_description
-from core.saving import SnapshotFormat, save_snapshot
 
 
 def test_to_grayscale_handles_common_layouts():
@@ -46,7 +44,6 @@ def test_create_camera_from_keys(monkeypatch):
     boson = create_camera("video:1")
     assert isinstance(boson, BosonCamera) and boson.device_idx == 1
     assert isinstance(create_camera(SIMULATED_KEY), SimulatedBeamCamera)
-    assert isinstance(create_camera("file"), VideoFileCamera)
     with pytest.raises(ValueError, match="Unknown"):
         create_camera("nonsense")
 
@@ -54,56 +51,7 @@ def test_create_camera_from_keys(monkeypatch):
 def test_list_sources_offers_test_video(monkeypatch):
     monkeypatch.setattr("cameras.base.list_video_devices", lambda: ["Webcam"])
     keys = [source.key for source in list_sources()]
-    assert "video:0" in keys and SIMULATED_KEY in keys
-
-
-def test_video_file_reads_calibration_and_loops(tmp_path):
-    frames = np.arange(3 * 4 * 5, dtype=np.uint16).reshape(3, 4, 5)
-    path = tmp_path / "video.tif"
-    with tifffile.TiffWriter(path) as tif:
-        for i, frame in enumerate(frames):
-            description = video_description(100.0, 200.0, 1000.0) if i == 0 else None
-            tif.write(frame, description=description, metadata=None)
-    camera = VideoFileCamera(path)
-    camera.open()
-    assert (camera.zero_level, camera.full_scale, camera.fps) == (100.0, 200.0, 1000.0)
-    played = [camera.read() for _ in range(4)]
-    np.testing.assert_array_equal(played[3], frames[0])  # looped
-    camera.close()
-    assert not camera.is_connected()
-
-
-def test_video_file_plays_raw_page_of_a_snapshot(tmp_path):
-    raw = np.full((4, 6), 30000, dtype=np.uint16)
-    path = save_snapshot(
-        tmp_path / "snap",
-        SnapshotFormat.TIFF,
-        np.zeros((4, 6, 3), np.uint8),
-        raw,
-        raw.astype(np.int32) - 29000,
-        {"note": "test"},
-    )
-    camera = VideoFileCamera(path, fps=500)
-    camera.open()
-    assert camera.num_frames == 1
-    np.testing.assert_array_equal(camera.read(), raw)
-
-
-def test_video_file_avi_is_converted_to_grayscale(tmp_path):
-    path = tmp_path / "clip.avi"
-    writer = cv2.VideoWriter(str(path), cv2.VideoWriter.fourcc(*"MJPG"), 50.0, (32, 24))
-    for value in (0, 128, 255):
-        writer.write(np.full((24, 32, 3), value, dtype=np.uint8))
-    writer.release()
-    camera = VideoFileCamera(path)
-    camera.open()
-    frame = camera.read()
-    assert camera.full_scale == 255.0 and frame.shape == (24, 32)
-
-
-def test_missing_video_file_raises(tmp_path):
-    with pytest.raises(FileNotFoundError):
-        VideoFileCamera(tmp_path / "missing.tif").open()
+    assert "video:0" in keys and SIMULATED_KEY not in keys  # debug option only
 
 
 @pytest.mark.parametrize(
@@ -116,14 +64,18 @@ def test_generic_camera_full_scale(dtype, bit_depth, expected):
     assert camera.full_scale == expected
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("PySpin") is not None, reason="PySpin installed"
-)
-def test_pointgrey_without_pyspin_explains_what_to_install():
+def test_pointgrey_without_sdk_explains_what_to_install(monkeypatch):
+    from cameras.pointgrey import backends, flycapture
+
+    monkeypatch.setattr(
+        backends.PySpinBackend, "available", classmethod(lambda c: False)
+    )
+    monkeypatch.setattr(flycapture, "find_library", lambda: None)
     camera = PointGreyCamera()
     with pytest.raises(ImportError, match="Spinnaker"):
         camera.open()
     camera.close()  # safe after a failed open
+    assert PointGreyCamera.missing_software() == "Spinnaker + PySpin or FlyCapture2"
 
 
 def test_every_registered_camera_is_a_camera():
@@ -158,7 +110,7 @@ def test_seek_frames_are_flat_field_corrected():
             return bytearray(chunk)
 
     camera = seek.SeekCamera()
-    camera._device = FakeDevice([seek._FRAME_SHUTTER, seek._FRAME_IMAGE])  # noqa: SLF001
+    camera._device = FakeDevice([seek._FRAME_SHUTTER, seek._FRAME_IMAGE])
     image = camera.read()
     assert image.shape == (240, 320)
     # image (0x4100 + 100) + zero level (0x4000) - flat field (0x4100)
@@ -203,6 +155,249 @@ def test_hikmicro_reads_the_raw_rows(monkeypatch):
 
 def test_dataray_is_only_offered_when_installed():
     from cameras.dataray import DataRayCamera
-    from cameras.dataray.camera import _control_installed
+    from cameras.dataray.camera import control_bitness
 
-    assert (DataRayCamera.list_sources() != []) == _control_installed()
+    assert (DataRayCamera.list_sources() != []) == bool(control_bitness())
+
+
+# --- FLIR Boson serial commands ---
+
+
+class _FakeBosonPort:
+    """Answers each command frame like a Boson: same sequence/id, return code 0."""
+
+    def __init__(self, answers):
+        self.answers = answers  # function id -> payload
+        self.sent = []
+        self._out = b""
+
+    def reset_input_buffer(self):
+        self._out = b""
+
+    def write(self, frame):
+        from cameras.boson import control
+
+        sequence, function_id, _, payload = control.decode_frame(frame)
+        self.sent.append((function_id, payload))
+        body = struct.pack(">BIII", 0, sequence, function_id, 0)
+        body += self.answers.get(function_id, b"")
+        body += struct.pack(">H", control._crc(body))
+        self._out = b"\x00\x01" + bytes([control.START]) + control._escape(body)
+        self._out += bytes([control.END])
+
+    def read(self, n=1):
+        data, self._out = self._out[:n], self._out[n:]
+        return data
+
+    def close(self):
+        pass
+
+
+def test_boson_frames_round_trip_with_escaping():
+    from cameras.boson.control import decode_frame, encode_frame
+
+    payload = bytes([0x8E, 0x9E, 0xAE, 0x00])
+    frame = encode_frame(0x8E, 0x00050012, payload)
+    assert frame.count(0x8E) == 1 and frame.count(0xAE) == 1  # only the markers
+    assert decode_frame(frame) == (0x8E, 0x00050012, 0xFFFFFFFF, payload)
+    broken = bytearray(frame)
+    broken[-3] ^= 0x01  # damage the checksum
+    from cameras.boson.control import BosonError
+
+    with pytest.raises(BosonError):
+        decode_frame(bytes(broken))
+
+
+def test_boson_commands_over_fake_port():
+    from cameras.boson import control
+
+    port = _FakeBosonPort(
+        {
+            control.GET_CAMERA_SERIAL: struct.pack(">I", 123456),
+            control.GET_FFC_MODE: struct.pack(">I", control.FFC_AUTO),
+            control.GET_FPA_TEMPERATURE: struct.pack(">H", 315),
+        }
+    )
+    boson = control.BosonControl("COM9")
+    boson._serial = port
+    assert boson.camera_serial() == 123456
+    assert boson.ffc_is_auto()
+    assert boson.fpa_temperature_c() == pytest.approx(31.5)
+    boson.run_ffc()
+    boson.set_ffc_auto(False)
+    assert port.sent[-2] == (control.RUN_FFC, b"")
+    assert port.sent[-1] == (
+        control.SET_FFC_MODE,
+        struct.pack(">I", control.FFC_MANUAL),
+    )
+
+
+def test_boson_camera_uses_serial_control(monkeypatch):
+    from cameras.boson import camera as boson_camera
+    from cameras.boson import control
+
+    port = _FakeBosonPort({control.GET_CAMERA_SERIAL: struct.pack(">I", 42)})
+    monkeypatch.setattr(control.serial, "Serial", lambda *a, **k: port)
+    monkeypatch.setattr(boson_camera.settings, "MANUAL_FFC", True)
+    camera = BosonCamera(com_port="COM9", device_idx=0)
+    camera._open_control()
+    assert camera.serial_number == 42 and camera.supports_self_correction
+    camera.run_self_correction()
+    camera.close()
+    sent = [function_id for function_id, _ in port.sent]
+    assert sent == [
+        control.GET_CAMERA_SERIAL,
+        control.SET_FFC_MODE,  # manual
+        control.RUN_FFC,
+        control.SET_FFC_MODE,  # back to automatic on close
+    ]
+
+
+def test_boson_without_answer_keeps_image_only(monkeypatch, capsys):
+    from cameras.boson import control
+
+    class SilentPort(_FakeBosonPort):
+        def write(self, frame):
+            self._out = b""
+
+    monkeypatch.setattr(control.serial, "Serial", lambda *a, **k: SilentPort({}))
+    camera = BosonCamera(com_port="COM9", device_idx=0)
+    monkeypatch.setattr(control.BosonControl, "__init__", _fast_timeout_init)
+    camera._open_control()
+    assert not camera.supports_self_correction
+    assert "No Boson answered on COM9" in capsys.readouterr().out
+
+
+def _fast_timeout_init(self, port, timeout_s=1.0):
+    self.port, self.timeout_s, self._serial, self._sequence = port, 0.05, None, 0
+
+
+# --- PointGrey through PySpin (fake PySpin module) ---
+
+
+class _FakeSpinNode:
+    def __init__(self, value=None, minimum=None, maximum=None):
+        self.value, self.minimum, self.maximum = value, minimum, maximum
+
+    def GetValue(self):
+        return self.value
+
+    def SetValue(self, value):
+        self.value = value
+
+    def GetMin(self):
+        return self.minimum
+
+    def GetMax(self):
+        return self.maximum
+
+
+class _FakeSpinImage:
+    def __init__(self, frame):
+        self.frame = frame
+
+    def IsIncomplete(self):
+        return False
+
+    def GetNDArray(self):
+        return self.frame
+
+    def Release(self):
+        pass
+
+
+class _FakeSpinCamera:
+    def __init__(self):
+        self.PixelFormat = _FakeSpinNode()
+        self.AcquisitionMode = _FakeSpinNode()
+        self.ExposureAuto = _FakeSpinNode()
+        self.GainAuto = _FakeSpinNode()
+        self.GammaEnable = _FakeSpinNode(True)
+        self.DeviceModelName = _FakeSpinNode("Blackfly S")
+        self.ExposureTime = _FakeSpinNode(1000.0, minimum=12.0, maximum=30e6)
+        self.Gain = _FakeSpinNode(0.0, minimum=0.0, maximum=24.0)
+        self.frame = (np.arange(12, dtype=np.uint16) * 1000).reshape(3, 4)
+        self.streaming = False
+
+    def Init(self):
+        pass
+
+    def DeInit(self):
+        pass
+
+    def GetTLStreamNodeMap(self):
+        return types.SimpleNamespace(GetNode=lambda name: None)
+
+    def GetTLDeviceNodeMap(self):
+        return types.SimpleNamespace(GetNode=lambda name: self.DeviceModelName)
+
+    def BeginAcquisition(self):
+        self.streaming = True
+
+    def EndAcquisition(self):
+        self.streaming = False
+
+    def GetNextImage(self, timeout_ms):
+        return _FakeSpinImage(self.frame)
+
+    def IsValid(self):
+        return True
+
+    def IsStreaming(self):
+        return self.streaming
+
+
+@pytest.fixture
+def fake_pyspin(monkeypatch):
+    from cameras.pointgrey import backends
+
+    camera = _FakeSpinCamera()
+    cam_list = types.SimpleNamespace(
+        GetSize=lambda: 1, GetByIndex=lambda i: camera, Clear=lambda: None
+    )
+    system = types.SimpleNamespace(
+        GetCameras=lambda: cam_list, ReleaseInstance=lambda: None
+    )
+    pyspin = types.ModuleType("PySpin")
+    names = {
+        "System": types.SimpleNamespace(GetInstance=lambda: system),
+        "CEnumerationPtr": lambda node: node,
+        "CStringPtr": lambda node: node,
+        "IsAvailable": lambda node: node is not None,
+        "IsWritable": lambda node: node is not None,
+        "IsReadable": lambda node: node is not None,
+        "AcquisitionMode_Continuous": "Continuous",
+        "PixelFormat_Mono16": "Mono16",
+        "PixelFormat_Mono8": "Mono8",
+        "ExposureAuto_Off": "Off",
+        "GainAuto_Off": "Off",
+    }
+    for name, value in names.items():
+        setattr(pyspin, name, value)
+    monkeypatch.setitem(sys.modules, "PySpin", pyspin)
+    monkeypatch.setattr(
+        backends.PySpinBackend, "available", classmethod(lambda c: True)
+    )
+    return camera
+
+
+def test_pointgrey_through_pyspin(fake_pyspin):
+    from cameras.pointgrey.camera import list_spinnaker_cameras
+
+    assert list_spinnaker_cameras() == ["Blackfly S"]
+    camera = PointGreyCamera()
+    camera.open()
+    assert fake_pyspin.PixelFormat.value == "Mono16" and camera.full_scale == 65535.0
+    assert fake_pyspin.ExposureAuto.value == "Off"
+    assert fake_pyspin.GammaEnable.value is False  # linear response
+    assert camera.minimum_exposure() == 12.0
+    assert camera.exposure_limits() == (12.0, 30e6)
+    assert camera.gain_limits() == (0.0, 24.0)
+    frame = camera.read()
+    assert frame is not None
+    np.testing.assert_array_equal(frame, fake_pyspin.frame)
+    camera.set_exposure(50.0)
+    assert fake_pyspin.ExposureTime.value == 50.0
+    assert camera.is_connected() and "Blackfly S" in camera.description
+    camera.close()
+    assert not camera.is_connected()

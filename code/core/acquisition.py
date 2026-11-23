@@ -31,10 +31,12 @@ from analysis.processing import (
     orient,
     parse_color_to_rgb,
 )
+from analysis.second_moments import second_moment_widths
 from cameras import Camera, create_camera
 from core.saving import (
     SnapshotFormat,
     VideoRecorder,
+    background_path,
     load_background,
     save_background,
     save_snapshot,
@@ -198,6 +200,7 @@ class AcquisitionLoop:
         self._showing_disconnected = False
         self._applied_controls = {}
         self._background_until = 0.0
+        self._peak_hold = None
         self._background = None
         self._background_rejected = False
         self._display_average = RollingAverage()
@@ -224,6 +227,10 @@ class AcquisitionLoop:
 
     # --- requests from the GUI thread ---
 
+    def reset_peak_hold(self) -> None:
+        """Forget the brightest pixel seen so far (power bar peak line)."""
+        self._peak_hold = None
+
     def request_reconnect(self) -> None:
         self._reconnect_requested = True
 
@@ -240,7 +247,8 @@ class AcquisitionLoop:
         self._background_frames_needed = True
 
     def background_exists(self) -> bool:
-        return self._background is not None or config.BACKGROUND_PATH.exists()
+        camera = self.camera.camera
+        return camera is not None and background_path(camera.type_name).exists()
 
     @property
     def fps(self):
@@ -288,13 +296,15 @@ class AcquisitionLoop:
         self.shared.power_scale.set(scale)
         max_percent = float(scale.to_percent(raw.max()))
         self._track_power(max_percent)
+        if self._peak_hold is None or max_percent > self._peak_hold:
+            self._peak_hold = max_percent
         # median and 5th percentile of a pixel sample (fast) for the power bar
         low, median = np.percentile(raw[::4, ::4], (5, 50))
         pixel_percent = (float(scale.to_percent(low)), float(scale.to_percent(median)))
 
         background = self._valid_background(raw)
         minus_bg = (
-            np.subtract(raw, background, dtype=np.int32)
+            np.subtract(raw, background, dtype=np.float32)
             if background is not None
             else None
         )
@@ -319,10 +329,6 @@ class AcquisitionLoop:
         self.shared.display_frame.set(display_frame)
         self._submit_fit_job(analysis_frame)
 
-        if settings.digital_exposure != 1.0:
-            # display only (measurements keep the real values): brighter signal above 0 %
-            zero = 0.0 if minus_bg is not None else scale.zero_level
-            display_frame = (display_frame - zero) * settings.digital_exposure + zero
         limits = colormap_limits(
             display_frame,
             settings.colormap_mode,
@@ -330,7 +336,7 @@ class AcquisitionLoop:
             minus_bg is not None,
             settings.colormap_custom_percent,
         )
-        rgb = apply_colormap(display_frame, limits)
+        rgb = apply_colormap(display_frame, limits, settings.colormap)
         self.recorder.add(oriented_raw, rgb)
         self._draw_fit_overlay(rgb)
         if camera.is_simulated:
@@ -344,6 +350,8 @@ class AcquisitionLoop:
 
     def reset_display(self) -> None:
         """Forget everything that belongs to the previous camera or connection."""
+        self._background = None  # backgrounds are per camera type
+        self._background_rejected = False
         self._display_average.reset()
         self._analysis_average.reset()
         self.shared.display_rgb.set(no_camera_image())
@@ -359,7 +367,7 @@ class AcquisitionLoop:
         if self._snapshot_request is not None or self._background_frames_needed:
             print("[Problem] Snapshot/background cancelled: the camera changed")
             self._snapshot_request = None
-            self._background_frames_needed = 0
+            self._background_frames_needed = False
             self.signals.action_finished.emit("snapshot")
             self.signals.action_finished.emit("background")
 
@@ -371,8 +379,11 @@ class AcquisitionLoop:
             return None
         if self._background_rejected:
             return None
+        camera = self.camera.camera
+        if camera is None:
+            return None
         if self._background is None:
-            self._background = load_background()
+            self._background = load_background(camera.type_name)
         problem = None
         if self._background is None:
             problem = "Take a background first"
@@ -393,11 +404,16 @@ class AcquisitionLoop:
         if time.perf_counter() < self._background_until:
             return
         frames, self._background_frames = self._background_frames, []
-        self._background_frames_needed = 0
+        self._background_frames_needed = False
+
+        camera = self.camera.camera
+        if camera is None:
+            return
+        camera_type = camera.type_name
 
         def job():
             try:
-                self._background = save_background(frames)
+                self._background = save_background(frames, camera_type)
                 self._background_rejected = False
                 print("Saved background")
             except Exception as e:  # noqa: BLE001
@@ -441,7 +457,7 @@ class AcquisitionLoop:
                 path = save_snapshot(
                     request.path_without_ending,
                     request.fmt,
-                    apply_colormap(shown, limits),
+                    apply_colormap(shown, limits, settings.colormap),
                     raw,
                     minus,
                     info,
@@ -461,7 +477,7 @@ class AcquisitionLoop:
         camera = self.camera.camera
         fit = self.shared.fit_result.get()
         scale = self.shared.power_scale.get()
-        info = {
+        info: dict[str, object] = {
             "time": timestamp(),
             "camera": camera.description if camera else None,
             "pixel_size_um": settings.pixel_size_um,
@@ -474,12 +490,7 @@ class AcquisitionLoop:
             "mirror": settings.mirror,
         }
         if fit is not None and settings.fit_enabled:
-            summary = FitSummary.from_fit(
-                fit,
-                settings.pixel_size_um,
-                reference_px=settings.reference_px,
-                fiber_mfd_um=settings.fiber_mfd_um,
-            )
+            summary = FitSummary.from_fit(fit, settings.pixel_size_um)
             info["fit"] = {
                 "d_short_um": summary.d_short_um,
                 "d_long_um": summary.d_long_um,
@@ -581,7 +592,11 @@ class AcquisitionLoop:
             )
             self._overlay_key = key
         blend_cached_two_tone_fit_ellipse_inplace(
-            rgb, self._overlay, *self._fit_colors, config.FIT_ELLIPSE_ALPHA
+            rgb,
+            self._overlay,
+            self._fit_colors[0],
+            self._fit_colors[1],
+            config.FIT_ELLIPSE_ALPHA,
         )
 
     def _track_power(self, max_percent) -> None:
@@ -622,26 +637,50 @@ class AcquisitionLoop:
         fit = self.shared.fit_result.get()
         if self.settings.fit_enabled and fit is not None:
             settings = self.settings
-            fit_texts = FitSummary.from_fit(
-                fit,
-                settings.pixel_size_um,
-                reference_px=settings.reference_px,
-                fiber_mfd_um=settings.fiber_mfd_um,
-            ).texts()
+            fit_texts = FitSummary.from_fit(fit, settings.pixel_size_um).texts()
         low, high = (float(scale.to_percent(v, background_subtracted)) for v in limits)
         status = Status(
             max_percent=max_percent,
-            fps=round_significant(self._fps, 2) if self._fps else None,
+            fps=float(round_significant(self._fps, 2)) if self._fps else None,
             fit_fps=self.shared.fit_fps.get() if self.settings.fit_enabled else None,
             fit_texts=fit_texts,
             image_range_percent=(low, high),
             low_percent=pixel_percent[0],
+            peak_hold_percent=self._peak_hold,
+            second_moment_texts=self._second_moments(),
             median_percent=pixel_percent[1],
         )
         if status != self._last_status:
             self.signals.status.emit(status)
             self._last_status = status
             self._last_status_time = now
+
+    def _second_moments(self) -> tuple[str, str]:
+        """ISO 11146 D4σ widths of the ROI (analysis frame) as title texts."""
+        settings = self.settings
+        if not settings.second_moments_enabled:
+            self.shared.second_moments.set(None)
+            return ("", "")
+        frame = self.shared.analysis_frame.get()
+        if frame is None:
+            return ("", "")
+        crop = frame
+        if settings.use_roi and settings.roi_rect is not None:
+            x, y, w, h = settings.roi_rect
+            crop = frame[max(0, y) : max(0, y + h), max(0, x) : max(0, x + w)]
+        moments = second_moment_widths(crop) if crop.size else None
+        if moments is None:
+            self.shared.second_moments.set(None)
+            return ("", "")
+        um = settings.pixel_size_um
+        major, minor = moments.d_major * um, moments.d_minor * um
+        self.shared.second_moments.set({"d4s_major_um": major, "d4s_minor_um": minor})
+        angle = np.degrees(moments.angle_rad) % 180
+        full = (
+            "D4σ (ISO 11146, = 1/e² for a Gaussian) Minor|Major [µm]: "
+            f"{minor:.0f} | {major:.0f} | Angle: {angle:.1f}°"
+        )
+        return (full, f"D4σ [µm]: {minor:.0f}|{major:.0f}")
 
     def _on_recording_finished(self, path) -> None:
         recorder = self.recorder
@@ -766,7 +805,7 @@ class FitLoop:
         if self._fit_count >= config.FIT_FPS_AVERAGING_FITS:
             now = time.perf_counter()
             fit_fps = self._fit_count / max(now - self._fit_clock, 1e-9)
-            self.shared.fit_fps.set(round_significant(fit_fps, 2))
+            self.shared.fit_fps.set(float(round_significant(fit_fps, 2)))
             self._fit_clock = now
             self._fit_count = 0
 
@@ -798,7 +837,12 @@ class MetricsLoop:
             self.shared.metrics_series.set(None)
 
         time.sleep(config.METRICS_COLLECT_PERIOD_S)
-        if not (self.settings.metrics_enabled or self.stability.running):
+        settings = self.settings
+        if not (
+            settings.metrics_enabled
+            or settings.logging_enabled
+            or self.stability.running
+        ):
             return
         sample = self._sample()
         if sample is None:
@@ -807,11 +851,12 @@ class MetricsLoop:
         if self._t0 is None:
             self._t0 = now
         sample["t"] = now - self._t0
-        for key, value in sample.items():
-            self._history[key].append(value)
+        for key in METRIC_KEYS:
+            self._history[key].append(sample.get(key, np.nan))
         self.shared.metrics_series.set(
             {k: np.asarray(v, np.float64) for k, v in self._history.items()}
         )
+        self.shared.latest_metrics.set(dict(sample))
         self.stability.add(now, sample)
 
     def _sample(self) -> dict | None:
@@ -837,6 +882,7 @@ class MetricsLoop:
             "mean": float(scale.to_percent(roi.mean(dtype=np.float64), subtracted)),
             "pixels": float(roi.size),
         }
+        sample["sum"] = sample["mean"] * sample["pixels"] / 1000.0
         # power-weighted centroid above the ROI median (robust start for pointing)
         weights = np.maximum(roi - np.median(roi), 0)
         total = float(weights.sum())
@@ -859,9 +905,16 @@ class MetricsLoop:
         ):
             d_avg = 0.5 * (fit[3] + fit[4])
             if 0 < d_avg <= config.METRICS_WIDTH_MAX_FACTOR * max(x2 - x1, y2 - y1):
+                summary = FitSummary.from_fit(fit, um)
                 sample["width_um"] = d_avg * um
                 sample["fit_x_um"] = fit[1] * um
                 sample["fit_y_um"] = fit[2] * um
+                sample["fit_d_short_um"] = summary.d_short_um
+                sample["fit_d_long_um"] = summary.d_long_um
+                sample["fit_ellipticity"] = summary.ellipticity
+                sample["fit_angle_deg"] = summary.angle_deg
+                sample["fit_error_percent"] = summary.error_percent
+        sample.update(self.shared.second_moments.get() or {})
         return sample
 
 

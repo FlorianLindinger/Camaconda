@@ -1,26 +1,22 @@
 # FLIR Boson
 
-The image works without anything extra: the Boson is a normal USB video device (16-bit,
-pre-AGC). Camera commands over the COM port need FLIR's Boson SDK. Camaconda uses them for
-the background self-correction (FFC, every `RUN_SELF_CORRECTION_EVERY_S`) and to show the
-serial number. Without the SDK the Boson still does its own automatic FFC.
+The image needs nothing extra: the Boson is a normal USB video device (16-bit, pre-AGC).
+Camera commands go over the Boson's COM port with Camaconda's own small implementation of
+FLIR's serial protocol (`control.py`, only needs `pyserial`). No FLIR SDK is needed.
 
-## Installing the SDK
+Camaconda uses the commands for:
 
-FLIR's licence does not allow passing the SDK on, so it is not part of this repository.
+* the flat field correction (FFC) every `RUN_SELF_CORRECTION_EVERY_S` (`config.py`),
+* `MANUAL_FFC` in `settings.py`: `True` stops the camera from running FFC on its own, so no
+  FFC (frozen image for a moment, small level jump) interrupts a stability run or a log.
+  Camaconda switches the camera back to automatic FFC when it closes it,
+* the serial number shown in the terminal and stored in snapshots.
 
-1. Download the "Boson SDK" from FLIR (Teledyne FLIR, Boson product page, *Software*).
-2. Copy the SDK's Python files into `code/cameras/boson/flir_sdk/`, so that
-   `code/cameras/boson/flir_sdk/ClientFiles_Python/Client_API.py` exists
-   (also `CommunicationFiles/` and `FSLP_Files/`).
-3. Restart Camaconda. The terminal shows the serial number when it connects.
+If no Boson answers on the COM port, the image still works and the camera does its own
+automatic FFC.
 
-## Licence notes (not legal advice)
-
-The SDK licence lets developers use it internally to build applications for FLIR devices
-and distribute those applications. It forbids giving the SDK itself to third parties, and it
-forbids applications built with the SDK that "contain functionality that could be used with
-non-FLIR thermal imaging products". Camaconda also supports non-FLIR thermal cameras
-(HIKMICRO, Seek), so don't distribute a copy of Camaconda that includes the SDK.
+The frame format and function ids are the ones FLIR's SDK uses (also used by the open-source
+[flirpy](https://github.com/LJMUAstroecology/flirpy), MIT). The FLIR SDK is not used and not
+needed; an old copy in `flir_sdk/` is ignored by git and can be deleted.
 
 Settings: `settings.py`.

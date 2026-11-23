@@ -6,8 +6,6 @@ Change values here and restart. Everything you set in the GUI (widgets, pixel si
 
 from pathlib import Path
 
-import cv2
-
 APP_NAME = "Camaconda"
 
 
@@ -31,9 +29,11 @@ CODE_DIR = Path(__file__).resolve().parent
 
 CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative snapshot/recording paths
 
-GUI_STATE_PATH = CODE_DIR / "camaconda_gui_state.ini"  # widget states between runs
-BACKGROUND_PATH = CODE_DIR / "background.tiff"  # from "Take Background"
-DEAD_PIXELS_PATH = CODE_DIR / "dead_pixels.json"  # marked pixels per camera type
+# this computer's data (not in git): GUI state, backgrounds and dead pixels per camera type
+LOCAL_DATA_DIR = CODE_DIR / "local_data"
+GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
+BACKGROUND_DIR = LOCAL_DATA_DIR / "backgrounds"  # one float32 TIFF per camera type
+DEAD_PIXELS_PATH = LOCAL_DATA_DIR / "dead_pixels.json"
 ICON_PATH = CODE_DIR / "gui" / "icon.png"
 
 
@@ -41,7 +41,7 @@ ICON_PATH = CODE_DIR / "gui" / "icon.png"
 #  Look
 # ════════════════════════════════════════════════════════════════════════════════════════
 
-COLORMAP = cv2.COLORMAP_JET  # any cv2.COLORMAP_...
+DEFAULT_COLORMAP = "Jet"  # start value of the color map dropdown
 POWER_BAR_WIDTH_PX = 64
 
 GRID_COLOR = "gray"
@@ -92,7 +92,7 @@ FIT_MAX_EVALUATIONS = 50
 
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 0.1
-METRICS_MAX_HISTORY_S = 600  # longest selectable "History [s]"
+METRICS_MAX_HISTORY_S = 999  # longest selectable "History [s]"
 METRICS_HISTORY_LENGTH = round(METRICS_MAX_HISTORY_S / METRICS_COLLECT_PERIOD_S)
 METRICS_PLOT_REFRESH_S = 0.25  # redraws one of the 4 plots: each once per second
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count

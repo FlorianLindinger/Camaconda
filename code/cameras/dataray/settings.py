@@ -1,7 +1,8 @@
 """DataRay WinCam (WinCamD etc.) beam profiler through DataRay's ActiveX control.
 
-Needs the DataRay software installed. Its ActiveX control (OCX) is 32-bit by default and
-can't be loaded by 64-bit Python: ask DataRay support for the 64-bit OCX.
+Needs the DataRay software installed. Its ActiveX control (OCX) must have the same bitness
+as Python (normally 64-bit). If only the 32-bit control is installed, the dropdown says so:
+ask DataRay support for the 64-bit OCX (a 32-bit helper process would be the fallback).
 Experimental: written from DataRay's documentation and the msl-equipment project.
 """
 

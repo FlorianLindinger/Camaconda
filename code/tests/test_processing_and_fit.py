@@ -157,15 +157,6 @@ def test_suppress_print_only_affects_this_thread(capsys):
     assert "hidden" not in out and "visible" in out and "after" in out
 
 
-def test_fiber_coupling_efficiency():
-    from analysis.processing import fiber_coupling_efficiency
-
-    assert fiber_coupling_efficiency(100, 100, 0.0, (0, 0), 100) == pytest.approx(1.0)
-    assert fiber_coupling_efficiency(200, 200, 0.0, (0, 0), 100) == pytest.approx(0.64)
-    shifted = fiber_coupling_efficiency(100, 100, 0.0, (50, 0), 100)
-    assert shifted == pytest.approx(np.exp(-1.0))  # offset = w: exp(-2 w² / 2 w²)
-
-
 def test_gaussian_image_peaks_at_center():
     from analysis.processing import gaussian_image
 
@@ -173,17 +164,6 @@ def test_gaussian_image_peaks_at_center():
     assert image.shape == (7, 11)
     assert np.unravel_index(np.argmax(image), image.shape) == (3, 5)
     assert image.max() == pytest.approx(11.0)
-
-
-def test_caustic_fit_recovers_m2():
-    from analysis.m2 import fit_caustic
-    from cameras.simulated import M2_TEST_M2, M2_TEST_PIXEL_SIZE_UM, m2_test_diameter_px
-
-    z = np.linspace(-150, 190, 15)
-    d = [m2_test_diameter_px(v) * M2_TEST_PIXEL_SIZE_UM for v in z]
-    fit = fit_caustic(z, d, 1064.0)
-    assert fit.m2 == pytest.approx(M2_TEST_M2, rel=1e-6)
-    assert fit.waist_position_mm == pytest.approx(20.0)
 
 
 def test_stability_statistics():
@@ -209,3 +189,44 @@ def test_outlier_pixels_found():
     image[10, 20] = 5000
     assert find_outlier_pixels(image, 8) == [(10, 20)]
     assert displayed_to_raw_pixel((0, 0), (60, 50), 90, False) == (0, 59)
+
+
+def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
+    from analysis.second_moments import second_moment_widths
+
+    yy, xx = np.mgrid[0:200, 0:240].astype(np.float64)
+    angle = 0.4
+    c, s = np.cos(angle), np.sin(angle)
+    xp, yp = c * (xx - 120) + s * (yy - 100), -s * (xx - 120) + c * (yy - 100)
+    image = 1000 * np.exp(-8 * ((xp / 60) ** 2 + (yp / 30) ** 2)) + 50  # + background
+    moments = second_moment_widths(image)
+    assert moments.d_major == pytest.approx(60, rel=0.02)
+    assert moments.d_minor == pytest.approx(30, rel=0.02)
+    assert (moments.center_x, moments.center_y) == (
+        pytest.approx(120),
+        pytest.approx(100),
+    )
+
+
+def test_colormap_luts():
+    from analysis.processing import COLORMAPS, colormap_lut
+
+    for name in COLORMAPS:
+        assert colormap_lut(name).shape == (256, 1, 3)
+    assert (colormap_lut("Gray")[:, 0, 0] == np.arange(256)).all()
+
+
+def test_data_logger(tmp_path):
+    from core.data_log import DataLogger
+
+    logger = DataLogger()
+    logger.start(tmp_path / "log.csv", ["max", "fps"], interval_s=0.01)
+    import time
+
+    for value in range(3):
+        logger.add({"max": value, "fps": 30})
+        time.sleep(0.02)
+    logger.stop()
+    lines = (tmp_path / "log.csv").read_text(encoding="utf-8").splitlines()
+    assert lines[0] == "time,elapsed [s],ROI max power [%],camera fps"
+    assert len(lines) == 4

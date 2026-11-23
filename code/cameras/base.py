@@ -1,7 +1,8 @@
 """Camera interface and registry. See README.md "Adding a camera"."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import ClassVar
+from typing import ClassVar, TypeVar, overload
 
 import cv2
 import numpy as np
@@ -43,7 +44,7 @@ class Camera:
     is_fallback: ClassVar[bool] = False
 
     #: Pixel pitch in µm if known (the GUI remembers a value per camera type).
-    pixel_size_um: ClassVar[float | None] = None
+    pixel_size_um: float | None = None
     #: Unit of ``set_exposure``/``set_gain`` values, e.g. "µs" / "dB"; None = no control.
     exposure_unit: ClassVar[str | None] = None
     gain_unit: ClassVar[str | None] = None
@@ -56,6 +57,11 @@ class Camera:
     def list_sources(cls) -> list[Source]:
         """Dropdown entries this type offers itself (besides claimed video devices)."""
         return []
+
+    @classmethod
+    def missing_software(cls) -> str | None:
+        """What must be installed before this type can work (shown in the dropdown)."""
+        return None
 
     @classmethod
     def from_key(cls, key: str) -> "Camera | None":
@@ -85,6 +91,23 @@ class Camera:
     def set_gain(self, value: float) -> None:
         """Only called if ``gain_unit`` is set (from the camera thread)."""
         raise NotImplementedError
+
+    def exposure_limits(self) -> tuple[float, float] | None:
+        """(shortest, longest) exposure in ``exposure_unit``, known after ``open``.
+
+        Sets the range of the GUI's exposure slider. The GUI also starts a camera type it
+        has never seen with the shortest exposure, so a strong beam can't saturate (or
+        damage) the sensor before anyone touched the setting. None = unknown.
+        """
+        return None
+
+    def gain_limits(self) -> tuple[float, float] | None:
+        """(lowest, highest) gain in ``gain_unit``, known after ``open``; None = unknown."""
+        return None
+
+    def minimum_exposure(self) -> float | None:
+        limits = self.exposure_limits()
+        return limits[0] if limits is not None else None
 
     def run_self_correction(self) -> None:
         """Camera-internal background correction (e.g. a flat field correction)."""
@@ -124,7 +147,10 @@ def list_sources() -> list[Source]:
     names = list_video_devices()
     for index, name in enumerate(names):
         cls = camera_type_for_device(name)
-        type_text = f" ({cls.type_name})" if cls is not None else ""
+        type_text = ""
+        if cls is not None:
+            missing = cls.missing_software()
+            type_text = f" ({cls.type_name}{f', needs {missing}' if missing else ''})"
         sources.append(
             Source(f"{VIDEO_DEVICE_PREFIX}{index}", f"{index}: {name}{type_text}")
         )
@@ -171,6 +197,14 @@ def to_grayscale(frame: np.ndarray) -> np.ndarray:
     raise ValueError(f"Unsupported frame shape {frame.shape}")
 
 
+T = TypeVar("T")
+D = TypeVar("D")
+
+
+@overload
+def try_call(function: Callable[[], T]) -> T | None: ...
+@overload
+def try_call(function: Callable[[], T], default: D) -> T | D: ...
 def try_call(function, default=None):
     """Call ``function`` and return ``default`` if it raises (for optional camera features)."""
     try:

@@ -4,30 +4,33 @@ import builtins
 import threading
 import traceback
 from contextlib import contextmanager
+from typing import Generic, TypeVar
 
 import numpy as np
 
+T = TypeVar("T")
 
-class LockedValue:
+
+class LockedValue(Generic[T]):
     """Thread-safe box for one value: ``get()`` / ``set(value)``.
 
     Used as a "mailbox" between threads: the producer replaces the value, the consumer reads
     the latest one.
     """
 
-    def __init__(self, value=None):
+    def __init__(self, value: T):
         self._lock = threading.Lock()
         self._value = value
 
-    def get(self):
+    def get(self) -> T:
         with self._lock:
             return self._value
 
-    def set(self, value) -> None:
+    def set(self, value: T) -> None:
         with self._lock:
             self._value = value
 
-    def swap(self, value=None):
+    def swap(self, value: T) -> T:
         """Set ``value`` and return the previous one (e.g. take a job out of the box)."""
         with self._lock:
             previous, self._value = self._value, value
@@ -81,7 +84,7 @@ def round_significant(x, digits=4, return_string=False, fixed_length=False):
     if isinstance(x, str):
         try:
             x = float(x)
-        except Exception:
+        except ValueError:
             return x
 
     # zero case

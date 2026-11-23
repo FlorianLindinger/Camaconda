@@ -2,6 +2,10 @@
 ================= CAMACONDA ================
 ============================================
 
+have too much power banner abvoe all. even sidebars
+
+get FLIR's Spinnaker SDK  fromp that camera softawre
+
 have popup with manual information and option to close and never show again indicated by existance of file or setting or sometihng. do i want to somehow add that to pyappte,plate. might as well
 Indicate Minimum pixel for fit or disable minimum 
 Position again time 

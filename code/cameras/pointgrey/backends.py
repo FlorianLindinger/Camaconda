@@ -1,0 +1,217 @@
+"""Two ways to reach a PointGrey camera: Spinnaker (PySpin) or the older FlyCapture2.
+
+* PySpin: FLIR's binding for the Spinnaker SDK, a wheel from the Spinnaker download that
+  must match the installed Spinnaker version and the Python version.
+* FlyCapture2: FLIR's older SDK (still the one for many PointGrey cameras), used through its
+  C library with ctypes (flycapture.py), so it works with any Python version.
+
+Spinnaker and FlyCapture2 each bring their own driver; the camera works with the one whose
+driver it currently uses. Both backends offer the same small ``SpinnakerBackend`` interface.
+"""
+
+import numpy as np
+
+from cameras.base import try_call
+from cameras.pointgrey import settings
+
+
+class SpinnakerBackend:
+    """One opened camera. ``open`` raises ``ConnectionError`` if there is none."""
+
+    name = ""
+
+    def __init__(self):
+        self.model = ""
+        self.full_scale = 255.0
+        self.exposure_limits_us: tuple[float, float] | None = None
+        self.gain_limits_db: tuple[float, float] | None = None
+
+    @classmethod
+    def available(cls) -> bool:
+        raise NotImplementedError
+
+    @classmethod
+    def camera_names(cls) -> list[str]:
+        """Model names of the connected cameras (index = position in the list)."""
+        raise NotImplementedError
+
+    def open(self, index: int, disable_auto: bool, prefer_16_bit: bool) -> None:
+        raise NotImplementedError
+
+    def read(self, timeout_ms: int) -> np.ndarray | None:
+        raise NotImplementedError
+
+    def set_exposure_us(self, value: float) -> None:
+        raise NotImplementedError
+
+    def set_gain_db(self, value: float) -> None:
+        raise NotImplementedError
+
+    def is_connected(self) -> bool:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        raise NotImplementedError
+
+
+class PySpinBackend(SpinnakerBackend):
+    name = "pyspin"
+
+    def __init__(self):
+        super().__init__()
+        self._pyspin = None
+        self._system = None
+        self._cam_list = None
+        self._cam = None
+
+    @classmethod
+    def available(cls) -> bool:
+        return _importable("PySpin")
+
+    @classmethod
+    def camera_names(cls) -> list[str]:
+        import PySpin
+
+        system = PySpin.System.GetInstance()
+        cam_list = system.GetCameras()
+        try:
+            names = []
+            for i in range(cam_list.GetSize()):
+                nodemap = cam_list.GetByIndex(i).GetTLDeviceNodeMap()
+                node = PySpin.CStringPtr(nodemap.GetNode("DeviceModelName"))
+                names.append(
+                    node.GetValue() if PySpin.IsReadable(node) else f"camera {i}"
+                )
+            return names
+        finally:
+            cam_list.Clear()
+            system.ReleaseInstance()
+
+    def open(self, index, disable_auto, prefer_16_bit):
+        import PySpin
+
+        self._pyspin = PySpin
+        self._system = PySpin.System.GetInstance()
+        self._cam_list = self._system.GetCameras()
+        count = self._cam_list.GetSize()
+        if index >= count:
+            raise ConnectionError(_no_camera_text(count, index))
+        cam = self._cam_list.GetByIndex(index)
+        self._cam = cam
+        cam.Init()
+        self.model = str(try_call(lambda: cam.DeviceModelName.GetValue(), ""))
+        try_call(
+            lambda: cam.AcquisitionMode.SetValue(PySpin.AcquisitionMode_Continuous)
+        )
+        # Keep latency low: always hand out the newest frame.
+        handling = PySpin.CEnumerationPtr(
+            cam.GetTLStreamNodeMap().GetNode("StreamBufferHandlingMode")
+        )
+        if PySpin.IsAvailable(handling) and PySpin.IsWritable(handling):
+            handling.SetIntValue(handling.GetEntryByName("NewestOnly").GetValue())
+        for pixel_format in _pixel_formats(prefer_16_bit):
+            value = getattr(PySpin, f"PixelFormat_{pixel_format}")
+            if try_call(lambda v=value: cam.PixelFormat.SetValue(v) or True, False):
+                self.full_scale = _full_scale(pixel_format)
+                break
+        if disable_auto:
+            try_call(lambda: cam.ExposureAuto.SetValue(PySpin.ExposureAuto_Off))
+            try_call(lambda: cam.GainAuto.SetValue(PySpin.GainAuto_Off))
+            try_call(lambda: cam.GammaEnable.SetValue(False))  # linear response
+        self.exposure_limits_us = try_call(
+            lambda: (float(cam.ExposureTime.GetMin()), float(cam.ExposureTime.GetMax()))
+        )
+        self.gain_limits_db = try_call(
+            lambda: (float(cam.Gain.GetMin()), float(cam.Gain.GetMax()))
+        )
+        cam.BeginAcquisition()
+
+    def read(self, timeout_ms):
+        if self._cam is None:
+            return None
+        image = self._cam.GetNextImage(timeout_ms)
+        try:
+            if image.IsIncomplete():
+                return None
+            return np.array(image.GetNDArray(), copy=True)
+        finally:
+            image.Release()
+
+    def set_exposure_us(self, value):
+        cam, pyspin = self._cam, self._pyspin
+        if cam is not None and pyspin is not None:
+            try_call(lambda: cam.ExposureAuto.SetValue(pyspin.ExposureAuto_Off))
+            cam.ExposureTime.SetValue(float(value))
+
+    def set_gain_db(self, value):
+        cam, pyspin = self._cam, self._pyspin
+        if cam is not None and pyspin is not None:
+            try_call(lambda: cam.GainAuto.SetValue(pyspin.GainAuto_Off))
+            cam.Gain.SetValue(float(value))
+
+    def is_connected(self):
+        cam = self._cam
+        return cam is not None and bool(
+            try_call(lambda: cam.IsValid() and cam.IsStreaming(), False)
+        )
+
+    def close(self):
+        cam = self._cam
+        if cam is not None:
+            try_call(cam.EndAcquisition)
+            try_call(cam.DeInit)
+        # Spinnaker needs every camera reference gone before ReleaseInstance:
+        self._cam = None
+        cam = None
+        if self._cam_list is not None:
+            try_call(self._cam_list.Clear)
+        self._cam_list = None
+        if self._system is not None:
+            try_call(self._system.ReleaseInstance)
+        self._system = None
+
+
+def backend_class() -> type[SpinnakerBackend]:
+    """The backend chosen by ``BACKEND`` in settings.py ("auto": PySpin, else FlyCapture2)."""
+    from cameras.pointgrey.flycapture import FlyCaptureBackend
+
+    choice = settings.BACKEND
+    classes = (PySpinBackend, FlyCaptureBackend)
+    if choice not in ("auto", *(cls.name for cls in classes)):
+        raise ValueError(
+            f'BACKEND must be "auto", "pyspin" or "flycapture", not "{choice}" '
+            "(cameras/pointgrey/settings.py)"
+        )
+    for cls in classes:
+        if choice in ("auto", cls.name) and cls.available():
+            return cls
+    if choice != "auto":
+        raise ImportError(
+            f'BACKEND = "{choice}" (cameras/pointgrey/settings.py), but it is not installed.'
+        )
+    raise ImportError(
+        "Neither PySpin nor FlyCapture2 is installed. Install FLIR's Spinnaker SDK and its "
+        "PySpin wheel (newer cameras), or FlyCapture2 (older SDK, many PointGrey cameras); "
+        "see the README, 'SDKs and drivers'."
+    )
+
+
+# --- Private helpers ---
+
+
+def _importable(module: str) -> bool:
+    import importlib.util
+
+    return importlib.util.find_spec(module) is not None
+
+
+def _pixel_formats(prefer_16_bit: bool) -> list[str]:
+    return ["Mono16", "Mono8"] if prefer_16_bit else ["Mono8"]
+
+
+def _full_scale(pixel_format: str) -> float:
+    return 65535.0 if pixel_format == "Mono16" else 255.0
+
+
+def _no_camera_text(count: int, index: int) -> str:
+    return f"Spinnaker found {count} camera(s), no camera with index {index}"

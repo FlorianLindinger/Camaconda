@@ -1,4 +1,7 @@
-"""PointGrey / FLIR Spinnaker camera settings."""
+"""PointGrey / FLIR machine vision camera settings."""
+
+# "auto" (PySpin if installed, else FlyCapture2), "pyspin" or "flycapture"
+BACKEND = "auto"
 
 DEVICE_NAME_HINTS = ("point grey", "pointgrey", "blackfly", "grasshopper", "chameleon")
 SWITCH_OFF_AUTOMATICS = (

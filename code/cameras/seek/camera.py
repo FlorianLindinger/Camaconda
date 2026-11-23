@@ -54,7 +54,7 @@ class SeekCamera(Camera):
 
     def open(self) -> None:
         try:
-            import usb.core  # noqa: PLC0415  # pip install pyusb libusb
+            import usb.core  # pip install pyusb libusb
         except ImportError as e:
             raise ImportError("pyusb is missing: pip install pyusb libusb") from e
         backend = _libusb_backend()
@@ -104,7 +104,7 @@ class SeekCamera(Camera):
         if self._device is not None:
             for _ in range(3):
                 try_call(lambda: self._set(_SET_OPERATION_MODE, b"\x00\x00"))
-            import usb.util  # noqa: PLC0415
+            import usb.util
 
             try_call(lambda: usb.util.dispose_resources(self._device))
         self._device = None
@@ -193,8 +193,8 @@ def _fix_pixels(image, mask):
 def _libusb_backend():
     """pyusb backend using the libusb DLL from the ``libusb`` pip package if available."""
     try:
-        import libusb  # noqa: PLC0415
-        import usb.backend.libusb1  # noqa: PLC0415
+        import libusb
+        import usb.backend.libusb1
 
         return usb.backend.libusb1.get_backend(
             find_library=lambda _name: libusb.dll._name

@@ -7,6 +7,7 @@ license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
     "PySide6",
+    "pyqtgraph",
     "numpy",
     "scipy",
     "numba",
@@ -20,7 +21,11 @@ dependencies = [
 [project.optional-dependencies]
 test = ["pytest"]
 seek = ["pyusb", "libusb"]  # Seek Thermal CompactPRO
-# PointGrey cameras: install FLIR's Spinnaker SDK and its PySpin wheel separately.
+# PointGrey cameras: FLIR's PySpin ("spinnaker-python"). PyPI only has an old version
+# (2.4, Python 3.8), so install the wheel from the Spinnaker download instead, e.g.
+#   pip install "spinnaker_python-<version>-cp3XX-cp3XX-win_amd64.whl"
+# (see README, "SDKs and drivers"); this extra then just names it:
+pointgrey = ["spinnaker-python"]
 
 [tool.pytest.ini_options]
 testpaths = ["code/tests"]

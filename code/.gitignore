@@ -2,16 +2,13 @@
 __pycache__/
 
 # local state of the app (not shared)
-camaconda_gui_state.ini
-background.tiff
+local_data/
 
-# exported test videos and recordings (python -m camaconda.cameras.simulated ...)
+# exported test videos (python -m cameras.simulated.camera ...)
 test_video.tif
 test_video.mp4
 
-# marked dead pixels (per camera, local)
-dead_pixels.json
 
-# FLIR Boson SDK: FLIR's licence forbids passing it on. Download it yourself
-# (see cameras/boson/README.md) and put it into this folder.
+# old location of FLIR's Boson SDK (no longer used; its licence forbids passing it on, so
+# it stays ignored in case a copy is still there)
 cameras/boson/flir_sdk/

@@ -97,7 +97,38 @@ def colormap_limits(
     return vmin, vmax
 
 
-def apply_colormap(image, limits) -> np.ndarray:
+#: color maps for the dropdown: name -> OpenCV color map (None = gray)
+COLORMAPS = {
+    "Jet": cv2.COLORMAP_JET,
+    "Turbo": cv2.COLORMAP_TURBO,
+    "Inferno": cv2.COLORMAP_INFERNO,
+    "Magma": cv2.COLORMAP_MAGMA,
+    "Plasma": cv2.COLORMAP_PLASMA,
+    "Viridis": cv2.COLORMAP_VIRIDIS,
+    "Hot": cv2.COLORMAP_HOT,
+    "Rainbow": cv2.COLORMAP_RAINBOW,
+    "Bone": cv2.COLORMAP_BONE,
+    "Gray": None,
+}
+
+
+def colormap_lut(name: str) -> np.ndarray:
+    """256 x 1 x 3 RGB lookup table of a color map from ``COLORMAPS``."""
+    lut = _lut_cache.get(name)
+    if lut is None:
+        gray_ramp = np.arange(256, dtype=np.uint8).reshape(256, 1)
+        cv2_map = COLORMAPS.get(name, cv2.COLORMAP_JET)
+        if cv2_map is None:
+            lut = np.ascontiguousarray(np.repeat(gray_ramp[:, :, None], 3, axis=2))
+        else:
+            lut = np.ascontiguousarray(
+                cv2.applyColorMap(gray_ramp, cv2_map)[:, :, ::-1]
+            )
+        _lut_cache[name] = lut
+    return lut
+
+
+def apply_colormap(image, limits, colormap="Jet") -> np.ndarray:
     """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax)."""
     vmin, vmax = limits
     # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
@@ -105,7 +136,7 @@ def apply_colormap(image, limits) -> np.ndarray:
     scaled = np.asarray(image, dtype=np.float32) - np.float32(vmin)
     scaled *= np.float32(255.0 / (vmax - vmin))
     np.clip(scaled, 0.0, 255.0, out=scaled)
-    return cv2.applyColorMap(scaled.astype(np.uint8), _colormap_lut_rgb())
+    return cv2.applyColorMap(scaled.astype(np.uint8), colormap_lut(colormap))
 
 
 def parse_color_to_rgb(color_value, fallback="gray") -> tuple[int, int, int]:
@@ -115,7 +146,8 @@ def parse_color_to_rgb(color_value, fallback="gray") -> tuple[int, int, int]:
     except ValueError:
         rgb = matplotlib.colors.to_rgb(fallback)
         print(f'[Warning] Invalid color "{color_value}", using "{fallback}".')
-    return tuple(round(c * 255) for c in rgb)
+    r, g, b = (round(c * 255) for c in rgb)
+    return r, g, b
 
 
 def full_to_downscaled_px(position, scale):
@@ -150,27 +182,13 @@ class FitSummary:
     center_x_px: float
     center_y_px: float
     error_percent: float
-    offset_um: tuple[float, float] | None = None  # center - reference marker (x, y)
-    coupling: float | None = None  # estimated fiber coupling efficiency 0..1
 
     @classmethod
-    def from_fit(cls, fit_result, pixel_size_um, reference_px=None, fiber_mfd_um=0.0):
+    def from_fit(cls, fit_result, pixel_size_um):
         _amp, x, y, d_x, d_y, angle_rad, _offset, rel_error = fit_result
         angle_deg = float(np.degrees(angle_rad))
         if d_y > d_x:
             angle_deg += 90.0
-        offset_um = coupling = None
-        if reference_px is not None:
-            dx_px, dy_px = x - reference_px[0], y - reference_px[1]
-            offset_um = (dx_px * pixel_size_um, dy_px * pixel_size_um)
-            if fiber_mfd_um > 0:
-                coupling = fiber_coupling_efficiency(
-                    d_x * pixel_size_um,
-                    d_y * pixel_size_um,
-                    angle_rad,
-                    offset_um,
-                    fiber_mfd_um,
-                )
         return cls(
             d_short_um=min(d_x, d_y) * pixel_size_um,
             d_long_um=max(d_x, d_y) * pixel_size_um,
@@ -178,8 +196,6 @@ class FitSummary:
             center_x_px=float(x),
             center_y_px=float(y),
             error_percent=rel_error * 100.0,
-            offset_um=offset_um,
-            coupling=coupling,
         )
 
     @property
@@ -207,47 +223,22 @@ class FitSummary:
                 f"<span style='color: {color}; font-weight: 700;'>{escape(text)}</span>"
             )
 
-        reference = coupling = ""
-        if self.offset_um is not None:
-            ox, oy = (round(v, 1) for v in self.offset_um)
-            reference = f"Δref x|y [µm]: {ox} | {oy} | "
-        if self.coupling is not None:
-            coupling = f"Coupling ≈ {self.coupling * 100:.0f}% | "
         full = (
             f"Fit Diameter (1/e\u00b2) Short|Long|Avg [µm]: {short} | {long_} | {avg} | "
             f"Ellipticity: {ell} | Angle: {angle}° | Center x|y [px]: {cx} | {cy} | "
-            f"{reference}{coupling}{error_html(f'{err}% error')}"
+            f"{error_html(f'{err}% error')}"
         )
         medium = (
             f"D(1/e\u00b2) Sh.|Lo.|Avg [µm]: {short}|{long_}|{avg} | Ell. {ell} | {angle}° | "
-            f"{reference}{coupling}{error_html(f'{err}% err.')}"
+            f"{error_html(f'{err}% err.')}"
         )
         compact = (
-            f"D [µm]: {short}|{long_}|{avg}|{ell}|{angle}°|{coupling}"
-            f"{error_html(f'{err}%')}"
+            f"D [µm]: {short}|{long_}|{avg}|{ell}|{angle}°|{error_html(f'{err}%')}"
         )
         return full, medium, compact
 
     def plain_text(self) -> str:
         return strip_html(self.texts()[0])
-
-
-def fiber_coupling_efficiency(d_x_um, d_y_um, angle_rad, offset_um, mfd_um) -> float:
-    """Overlap of the fitted Gaussian beam with a Gaussian fiber mode (0..1).
-
-    Assumes the camera sees the fiber facet plane (1:1) and flat wavefronts (beam waist at
-    the facet). Per beam axis i: 2 w_i w_f / (w_i² + w_f²) * exp(-2 o_i² / (w_i² + w_f²))
-    with w = 1/e² radius and o the offset along that axis.
-    """
-    w_fiber = mfd_um / 2.0
-    c, s = np.cos(angle_rad), np.sin(angle_rad)
-    dx, dy = offset_um
-    efficiency = 1.0
-    for d_um, offset in ((d_x_um, c * dx + s * dy), (d_y_um, -s * dx + c * dy)):
-        w = d_um / 2.0
-        sum_sq = w * w + w_fiber * w_fiber
-        efficiency *= 2 * w * w_fiber / sum_sq * np.exp(-2 * offset * offset / sum_sq)
-    return float(efficiency)
 
 
 def gaussian_image(fit_result, x0, y0, width, height) -> np.ndarray:
@@ -267,17 +258,10 @@ def strip_html(text) -> str:
 
 
 def average_frames(frames):
-    first_frame = np.asarray(frames[0])
+    """Mean of ``frames``: one frame stays as it is, several give float32 (no rounding)."""
     if len(frames) == 1:
-        return first_frame.copy()
-
-    mean_frame = np.mean(
-        np.stack([np.asarray(frame, dtype=np.float64) for frame in frames], axis=0),
-        axis=0,
-    )
-    if np.issubdtype(first_frame.dtype, np.integer):
-        return np.rint(mean_frame).astype(first_frame.dtype)
-    return mean_frame.astype(first_frame.dtype, copy=False)
+        return np.asarray(frames[0]).copy()
+    return np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
 
 
 def draw_text_box_multiline(
@@ -598,15 +582,3 @@ def draw_grid_lines_inplace(image, line_count=0, color=(170, 170, 170), alpha=0.
 # --- Private helpers ---
 
 _lut_cache: dict = {}
-
-
-def _colormap_lut_rgb():
-    """256 x 1 x 3 RGB lookup table usable as a user color map in ``cv2.applyColorMap``."""
-    lut = _lut_cache.get(config.COLORMAP)
-    if lut is None:
-        gray_ramp = np.arange(256, dtype=np.uint8).reshape(256, 1)
-        lut = np.ascontiguousarray(
-            cv2.applyColorMap(gray_ramp, config.COLORMAP)[:, :, ::-1]
-        )
-        _lut_cache[config.COLORMAP] = lut
-    return lut
