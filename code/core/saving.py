@@ -9,6 +9,7 @@ from datetime import datetime
 from enum import Enum
 from html import escape
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import cv2
 import numpy as np
@@ -47,10 +48,10 @@ class RecordingFormat(Enum):
         return self.value[1]
 
 
-def resolve_save_path(text: str) -> Path:
-    """User path text -> absolute path. Relative paths go into the captures folder."""
+def resolve_save_path(text: str, group: str = "") -> Path:
+    """Resolve relative names under the given capture subgroup."""
     path = Path(str(text).strip() or "capture").expanduser()
-    return path if path.is_absolute() else config.CAPTURES_DIR / path
+    return path if path.is_absolute() else config.CAPTURES_DIR / group / path
 
 
 def unique_path(path_without_ending: Path, ending: str, overwrite=False) -> Path:
@@ -126,7 +127,13 @@ def save_background(frames: list[np.ndarray], camera_type: str) -> np.ndarray:
     background = np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
     path = background_path(camera_type)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tifffile.imwrite(path, background, compression="zlib")
+    with NamedTemporaryFile(dir=path.parent, suffix=".tiff", delete=False) as temporary:
+        draft = Path(temporary.name)
+    try:
+        tifffile.imwrite(draft, background, compression="zlib")
+        draft.replace(path)
+    finally:
+        draft.unlink(missing_ok=True)
     return background
 
 
@@ -239,7 +246,7 @@ class VideoRecorder:
                         frame,
                         compression="zlib",
                         compressionargs={"level": 1},
-                        predictor=True,
+                        predictor=frame.dtype.kind in "iu",
                         description=description,
                         metadata=None,
                     )

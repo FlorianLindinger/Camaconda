@@ -20,19 +20,29 @@ pip install PySide6 pyqtgraph numpy scipy numba opencv-python matplotlib tifffil
 
 Then run `python code/main.py`.
 
-Pick the camera in the dropdown at the top of the sidebar. Without a camera, tick
-*Advanced → Debug: Simulated Beam Instead of Camera*. The image, the title and the power bar
-are marked "SIMULATED" while it runs.
+Pick a camera in the source dropdown at the top of the sidebar. Enable *Debug: Simulated
+Beam Instead of Camera* in *Advanced* to use the test video. Its entry disappears when
+you select another source or turn the toggle off. Turning it off restores the last
+camera selection.
 
 ## Cameras
 
-The dropdown lists every video device by name, the COM ports and the other sources below. The
-camera type is detected from the device. Each type lives in its own folder
+The dropdown lists video devices by name, detected FLIR COM ports, and the other sources
+below. It puts integrated cameras last. Other cameras are ordered by the most recent
+USB arrival when Windows provides it, then by the last successful connection in the app.
+The camera type is detected from the device. Each type lives in its own folder
 `code/cameras/<type>/` with `camera.py` and a `settings.py` for its fixed settings (pixel
 values for 0/100 %, resolution, ...). Pixel size, exposure and gain are set in the GUI and
-remembered per camera type, like the background and the dead pixel list. The first time a
+remembered per camera type, like the background and the dead pixel list. Pixel size uses
+the camera's value when available and otherwise starts unset. Enter 0 to clear it.
+Exposure and gain have sliders when their ranges are known. Hold Shift while pressing an
+arrow key on a focused slider to move ten steps. For generic OpenCV cameras,
+set `GAIN_LIMITS` in `code/cameras/generic/settings.py` to enable a gain slider.
+The first time a
 camera type is used, its exposure starts at the shortest value the camera allows (if the
 camera reports it), so a strong beam can't saturate the sensor right away.
+
+The Colors menu starts with Jet + Gray, then promotes recently selected colormaps.
 
 | Camera | Needs | Notes |
 | --- | --- | --- |
@@ -45,8 +55,11 @@ camera reports it), so a strong beam can't saturate the sensor right away.
 
 The "% power" scale: each camera says which raw value is 0 % and which is 100 %. For the Boson
 0 % is about the background and 100 % the maximum allowed power. *Camera exposure/gain* change
-the camera itself (if it supports it). The color range (*Rel.* = automatic, *Abs.*, *Custom*)
-only changes the display; measurements always use the real values.
+the camera itself (if it supports it). The color range (*Image*, *100%*, or *Custom*)
+and *Digital gain* control the displayed colors and color captures. The linked Digital
+gain sliders in Camera and the bottom bar multiply brightness above the selected
+color range's lower bound. At 1× the color range is used as set. Measurements, power
+warnings, and raw captures use the original camera values.
 
 ### SDKs and drivers
 
@@ -144,51 +157,115 @@ Spinnaker and PySpin are FLIR's proprietary software under FLIR's licence: free 
 
 ## Using it
 
-Hover over any setting for a tooltip. *Help → Keyboard Shortcuts* (F1) lists all shortcuts.
+Hover over any setting for a tooltip. Click *Help* in the bottom bar for keyboard
+shortcuts and mouse controls.
 
-* **Window:** the sidebar holds the settings (Ctrl+H hides it). The plots are dock panels:
-  drag a panel's title to rearrange, stack or undock it; *View* switches panels on and off
-  and *View → Reset Panel Layout* restores the default. The layout is remembered. Hidden
-  panels aren't redrawn. The status bar shows the camera, frame and fit rates, and ● REC /
-  ● LOG while recording or logging.
+* **Window** — The views sit beside the sidebar. Drag a tab out of its strip or drag a
+  panel by its title bar to split the workspace or tab it with another panel. Drag along
+  the strip to reorder tabs. *Back to tabs* returns a split panel to the main tab strip.
+  The layout is remembered.
+  Drag the divider above Messages to resize the output area. Messages stays on the
+  latest lines when it was already at the bottom. Wheel scrolling over sidebar controls
+  scrolls the sidebar. Ctrl+H toggles it. The bottom bar includes *Take BG*, *Snapshot*, fit widths, and the latest
+  message. Camaconda uses a period as the decimal separator.
 * **Plots** (pyqtgraph): mouse wheel zooms (over an axis: only that axis), dragging moves,
-  right click → *Y axis* sets exact limits, double click or the small "A" button in the
-  corner goes back to automatic limits.
+  right click → *Y axis* sets exact limits. In Metrics, double-click also opens this
+  menu. In other plots, double-click resets the limits. Use the small "A" button in the
+  corner to return to automatic limits.
 * **Background:** block the beam, click *Take Background* (Ctrl+B, averages *Average over*
-  seconds), then tick *Subtract Background*. One background is stored per camera type in
+  seconds), then tick *Subtract Background* in the sidebar or *Subtract BG* on the bottom
+  bar. With the beam blocked, you can also tick either checkbox directly to capture a
+  missing background and enable subtraction after saving. One background is stored per
+  camera type in
   `code/local_data/backgrounds/` as 32-bit float TIFF (keeps the sub-count precision of the
   average).
-* **ROI:** drag/resize the red rectangle; with *Use ROI* the fit, profile and metrics only use
-  it. Arrow keys move the selected ROI or X marker.
-* **Averaging:** *Avgs. (shown image)* smooths only the display; *Avgs. (fit and plots)* is
-  the separate average used for the measurement.
-* **Colors:** *Colors* picks the color map (Jet, Turbo, Inferno, Magma, Plasma, Viridis, Hot,
-  Rainbow, Bone, Gray); the *Color Range* sets which values its ends mean.
+* **ROI:** drag/resize the red rectangle; with *Use ROI (for all)* in the ROI group, the fit, profiles and metrics only use
+  it. *Show X* and *Show Circle* enable independent markers. Drag from inside the circle
+  or move the selected ROI or marker with the arrow keys. The X takes priority where the
+  markers overlap. In Display, set each marker to *Manual* or *Snap to peak* to follow
+  the brightest pixel in the active region.
+* **Averaging:** *Camera → Average frames* applies a moving average before display,
+  analysis and saving. *Avgs. (fit and plots)* adds averaging for measurements. The
+  power bar's fill and warning use the brightest pixel in the current full camera frame.
+* **Colors:** *Colors* picks the color map. The default, *Jet + Gray*, ramps from black to gray over the
+  lowest eighth of the displayed range and blends into standard Jet by one quarter.
+  *Gray 64*, *Gray 8*, and *Green Scale* use discrete levels. *White Hot* and *Black Hot*
+  use standard and inverted grayscale. *Beam Rainbow*, *Thermal Rainbow*, *Ironbow*,
+  *Fire*, and *Ice* are gradients inspired by camera and beam-profiler palettes.
+  *Color Range* sets the palette endpoints. *Shown range* reports the averaged image's
+  actual minimum and maximum before color clipping. *Use Current Range* copies those
+  values into *Custom* and selects it. *Use current ROI range* copies the active
+  ROI's minimum and maximum instead.
 * **Power bar:** the number and bar show the brightest pixel (the number also above 100 %);
-  the white line is the median of all pixels, the cyan line the level 5 % of the pixels are
-  below (background and noise), the red line the highest pixel seen so far (peak hold).
+  cyan, white, and yellow mark the 5th, 50th, and 95th percentiles of the averaged ROI.
+  Violet marks its mean and red its peak since reset. When *Use ROI* is off, the lines
+  use the full averaged image, with sampled percentiles.
   Double-click the bar, use its right-click menu or press Ctrl+P to reset the peak line.
-* **Fit and widths:** the Gaussian fit gives 1/e² diameters, ellipticity, angle and fit error.
-  *ISO 11146 D4σ widths* adds the second-moment diameters (4 × standard deviation along the
-  principal axes, background from the border, iterated in an aperture of 3 × the diameter).
-  For a Gaussian beam D4σ equals the 1/e² diameter, so the two can be compared directly;
-  D4σ also works for beams that are not Gaussian (it includes power in the wings, the fit
-  doesn't).
-* **Panels:** *Profile* (mean/max along x and y, dashed: the fitted Gaussian), *Metrics*
-  (width and power over time, up to 999 s; 📌 pins values, *Max*/*Min* track extremes),
-  *Stability* (records for N minutes, then mean, std, peak-to-peak, drift and pointing; saves
-  CSV), *3D Height Map* (the ROI as a rotatable surface in the same colors) and *ROI View*.
-* **Dead pixels:** *Detect in Background* finds hot/dead pixels; Ctrl+click the image marks or
+* **Fit and measurements:** the Gaussian fit gives 1/e² diameters, ellipticity, angle and
+  fit error. Enable *Symmetric Gaussian* to fit a circular spot with a shared diameter.
+  The Fit controls allow the center anywhere in the image and widths larger than the ROI
+  by default. Turn either option off to constrain the center or the X and Y diameters to
+  the ROI. The minimum and maximum width fields apply to both 1/e² diameters in pixels,
+  even when the ROI is off. Choose µm in *Width limit units* when the camera has a pixel
+  size set. Pixel and micrometer values are saved separately. Physical limits pause
+  when pixel size is unset. Leave a field blank to omit that limit.
+  Toggle the ellipse, minor and major diameter lines, and hollow center circle independently.
+  The fit strokes scale with the displayed ROI size.
+  *Gaussian fit error* in Metrics plots the RMS residual as a percentage of the fitted
+  frame's intensity range. The error appears automatically wherever other fit results
+  are shown. Set the yellow, orange, and red thresholds under *Fit → Fit error colors*.
+  Below the first threshold the error is white. The bottom bar marks fit values in red
+  within 0.5 px of a center bound or 1% of a width bound. Hover over *Near fit limit*
+  to see whether the ROI, camera edge, or a numeric bound is involved and where to
+  change it. The *Measurements* sidebar group enables ISO 11146
+  D4σ and D80 for live readouts. The *Bottom bar* group picks which results to display,
+  and their plots can be enabled independently in *Metrics*. D4σ gives the minor and
+  major second-moment widths. D80 is the
+  diameter enclosing 80% of the background-corrected signal around its centroid, using
+  the ROI border median as the baseline and positive residuals as signal. Both work
+  independently of the Gaussian fit. *D80 as 1/e² diameter* scales the readout and plot by
+  √(2 / ln 5) for comparison with a circular Gaussian. CSV keeps the original D80.
+  D4σ and the fitted diameters already match the 1/e² convention for a Gaussian.
+  Sizes appear in pixels until a pixel size is set.
+* **Panels:** *Profile Mean* and *Profile Max* (along x and y, dashed: the fitted Gaussian), *Metrics*
+  (width and power over time, up to 999 s; 📌 pins values, *Max*/*Min* track extremes
+  with labeled reference lines). Use the *Metrics* sidebar group to show or hide each
+  metric independently. Drag plot title bars inside the *Metrics* tab to rearrange or tab
+  plots, and drag the dividers to resize them. Camaconda remembers the plot layout.
+  Fit center X/Y and peak pixel X/Y each have their own dockable plot. Positions use
+  full-image pixels measured from the upper-left corner. The fitted minor and major
+  diameters, D4σ minor and major widths, and D80 also have individual plots and can be
+  logged to CSV. Pan and zoom stay within the configured Metrics history window.
+  The Profile fit overlays, Metrics history, and ROI color matching controls sit in their
+  respective tab headers.
+* **Bottom bar:** choose individual live readings and set their maximum update rate
+  (default 2 Hz) in the *Bottom bar* sidebar group. Readings use three significant digits while decimals
+  are needed, then round to a whole number without dropping integer digits. The latest
+  message sits on the right when *Messages* is enabled, with the full summary on hover.
+  *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
+  and saves CSV. The tab strip also includes *3D Height Map* (the ROI as a rotatable
+  surface in the same colors) and *ROI View*. The height map has *Front* and *Back*
+  views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.
+  Check *Fix min* or *Fix max* to hold that height-axis limit. Edit its value for a
+  custom limit or uncheck it to resume automatic scaling.
+* **Dead pixels:** Under *Advanced → Dead Pixels*, *Detect in Background* finds hot/dead
+  pixels. Ctrl+click the image marks or
   unmarks one. Marked pixels are replaced by the median of their neighbors (per camera type).
-* **Snapshot** (Ctrl+S): TIFF (color preview for Explorer + raw data) or PNG. Fit results and
-  settings are stored in the file. *Also Save Annotated Screenshot* saves a PNG of the window
-  with the results written below. Relative paths go to `captures/`.
+* **Snapshot** (Ctrl+S) saves the averaged camera image. TIFF stores a color preview, raw
+  pixel values (averaged if configured), and a background-subtracted page when applicable. Its metadata is embedded.
+  PNG stores the color image and writes metadata to a separate JSON file. *Also Save
+  Annotated Screenshot* saves an extra PNG of the visible main panel and power bar with
+  measurement details below. Relative paths use `captures/snapshots/` and
+  `captures/screenshots/`. An absolute snapshot path saves the screenshot beside it.
 * **Recording** (Ctrl+R): raw TIFF (all bits) or color MP4, with a maximum length and "keep
-  every n-th frame".
+  every n-th frame". Relative paths use `captures/recordings/`.
 * **Data log** (Ctrl+L): tick the metrics, set *Every [s]* and *For [min]* (0 = until
-  stopped); writes one CSV row per sample with date/time and elapsed seconds.
-* **Power warning:** above `MAX_POWER_ALLOWED_PERCENT` a red banner shows; the terminal prints
-  (with date and time) how long and how high the power was above the limit.
+  stopped); writes one CSV row per sample with date/time and elapsed seconds. Relative paths
+  use `captures/logs/`. Stability runs save data and statistics in `captures/stability/`.
+* **Power warning:** above `MAX_POWER_ALLOWED_PERCENT` a red banner spans the top of the window.
+  The terminal prints how long and how high the power was above the limit, with date and time.
+  An amber banner in the same position indicates that a previously connected camera has
+  stopped responding. It clears on reconnection or when you choose another source.
 * Widget states are remembered between runs (`code/local_data/gui_state.ini`);
   *Advanced → Reset GUI on Next Start* forgets them. `code/local_data/` holds everything that
   belongs to this computer and is not in git.

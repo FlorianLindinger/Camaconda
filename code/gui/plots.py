@@ -7,6 +7,8 @@ button in its corner.
 
 import numpy as np
 import pyqtgraph as pg
+from analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
+from gui.qt_helpers import DockArea
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
@@ -22,6 +24,26 @@ PLOT_HELP = (
     "Mouse wheel: zoom (over an axis: only that axis) | drag: move | right click: menu "
     "with exact axis limits | double click or the 'A' button: automatic limits"
 )
+
+SIZE_PLOT_LABELS = {
+    "fit_d_short": "Fit minor diameter",
+    "fit_d_long": "Fit major diameter",
+    "d4s_minor": "D4σ minor width",
+    "d4s_major": "D4σ major width",
+    "d80": "D80",
+}
+METRIC_LABELS = {
+    "width": "Average fit width",
+    "max": "Max power",
+    "mean": "Mean power",
+    "sum": "Sum power",
+    "fit_x": "Fit center X",
+    "peak_x": "Peak pixel X",
+    "fit_y": "Fit center Y",
+    "peak_y": "Peak pixel Y",
+    "fit_error": "Gaussian fit error",
+    **SIZE_PLOT_LABELS,
+}
 
 pg.setConfigOptions(antialias=False)
 
@@ -72,13 +94,25 @@ class MetricTimePlot(LivePlot):
             angle=0, pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine)
         )
         self._extremes = {}
-        for kind, style in (
-            ("max", Qt.PenStyle.DashLine),
-            ("min", Qt.PenStyle.DotLine),
-        ):
-            line = pg.InfiniteLine(angle=0, pen=pg.mkPen(color, width=1.2, style=style))
+        for kind, position in (("max", 0.9), ("min", 0.1)):
+            line = pg.InfiniteLine(
+                angle=0,
+                label=kind.upper(),
+                labelOpts={"position": position},
+            )
+            line.setZValue(10)
             self._extremes[kind] = {"enabled": False, "value": None, "line": line}
+        self.apply_theme()
         self._y = np.empty(0)
+
+    def apply_theme(self):
+        super().apply_theme()
+        text = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        for kind, extreme in getattr(self, "_extremes", {}).items():
+            style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
+            line = extreme["line"]
+            line.setPen(pg.mkPen(text, width=3, style=style))
+            line.label.setColor(text)
 
     def update_plot(self, t, y, xlim=None):
         t = np.asarray(t, dtype=np.float64)
@@ -137,23 +171,54 @@ class MetricTimePlot(LivePlot):
                     self.addItem(extreme["line"])
 
 
-class MetricsTimePlots(QWidget):
-    """Width and power of the ROI over time: four plots with a shared time axis."""
+class PositionTimePlot(LivePlot):
+    """One position coordinate over time, with gaps for missing samples."""
 
-    def __init__(self):
+    def __init__(self, color):
+        super().__init__(x_label="time [s]")
+        self.curve = self.plot([], [], pen=pg.mkPen(color, width=1.5))
+
+    def update_plot(self, t, values):
+        self.curve.setData(t, values, connect="finite")
+
+    def reset_history(self):
+        self.update_plot([], [])
+
+
+class MetricsTimePlots(QWidget):
+    """ROI power, width, and positions over time with a shared time axis."""
+
+    def __init__(self, history_control=None):
         super().__init__()
-        self.avg_plot = MetricTimePlot("Avg width [µm]", "#d627cf")
-        self.max_plot = MetricTimePlot("Max power [%]", "#1f77b4")
-        self.mean_plot = MetricTimePlot("Mean power [%]", "#ff7f0e")
-        self.int_plot = MetricTimePlot("Sum power [%·px/1000]", "#2ca02c", True)
-        for plot in self.plots[1:]:
-            plot.setXLink(self.avg_plot)
-        self.pin_button = _toggle("📌", "Pin the current values as reference lines")
+        self.setObjectName("metrics_plot_layout")
+        self.avg_plot = MetricTimePlot("", "#d627cf", show_xlabel=True)
+        self.max_plot = MetricTimePlot("", "#1f77b4", show_xlabel=True)
+        self.mean_plot = MetricTimePlot("", "#ff7f0e", show_xlabel=True)
+        self.int_plot = MetricTimePlot("", "#2ca02c", show_xlabel=True)
+        self.position_plots = {
+            "fit_x": PositionTimePlot("#1f77b4"),
+            "fit_y": PositionTimePlot("#1f77b4"),
+            "peak_x": PositionTimePlot("#ff7f0e"),
+            "peak_y": PositionTimePlot("#ff7f0e"),
+        }
+        self._metric_plots = dict(zip(("width", "max", "mean", "sum"), self.plots))
+        self._metric_plots.update(self.position_plots)
+        self.size_plots = {
+            key: MetricTimePlot("", "#d627cf", show_xlabel=True)
+            for key in SIZE_PLOT_LABELS
+        }
+        self._metric_plots.update(self.size_plots)
+        self.fit_error_plot = MetricTimePlot("", "#9467bd", show_xlabel=True)
+        self._metric_plots["fit_error"] = self.fit_error_plot
+        self._size_plot_unit = None
+        self._d80_normalized = False
+        self._history_window = None
+        self.pin_button = _toggle("📌", "Pin the current width and power values")
         self.track_max_button = _toggle(
-            "Max", "Show the highest value since switching on"
+            "Max", "Track the highest width and power values since switching on"
         )
         self.track_min_button = _toggle(
-            "Min", "Show the lowest value since switching on"
+            "Min", "Track the lowest width and power values since switching on"
         )
         self.pin_button.toggled.connect(self._on_pin_toggled)
         self.track_max_button.toggled.connect(lambda on: self._track("max", on))
@@ -162,50 +227,161 @@ class MetricsTimePlots(QWidget):
         title.setStyleSheet("font-weight: 700;")
         header = QHBoxLayout()
         header.addWidget(title, 1)
+        if history_control is not None:
+            header.addWidget(history_control)
         for button in (self.track_min_button, self.track_max_button, self.pin_button):
             header.addWidget(button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(0)
         layout.addLayout(header)
-        for plot in self.plots:
-            layout.addWidget(plot, 1)
+        self.plot_area = DockArea()
+        self.plot_docks = {}
+        for key, title, plot in (
+            ("width", "Avg width [µm]", self.avg_plot),
+            ("max", "Max power [%]", self.max_plot),
+            ("mean", "Mean power [%]", self.mean_plot),
+            ("sum", "Sum power [%·px/1000]", self.int_plot),
+            ("x", "Fit center X [px]", self.position_plots["fit_x"]),
+            ("y", "Fit center Y [px]", self.position_plots["fit_y"]),
+            ("peak_x", "Peak pixel X [px]", self.position_plots["peak_x"]),
+            ("peak_y", "Peak pixel Y [px]", self.position_plots["peak_y"]),
+            ("fit_error", "Gaussian fit error [%]", self.fit_error_plot),
+            *(
+                (key, label, self.size_plots[key])
+                for key, label in SIZE_PLOT_LABELS.items()
+            ),
+        ):
+            area = (
+                Qt.DockWidgetArea.RightDockWidgetArea
+                if plot in self.position_plots.values()
+                else Qt.DockWidgetArea.LeftDockWidgetArea
+            )
+            self.plot_docks[plot] = self.plot_area.add_panel(
+                f"metric_{key}", title, plot, area
+            )
+        self._shown_plots = set(self.plot_docks)
+        for plot in (*self.size_plots.values(), self.fit_error_plot):
+            self.plot_docks[plot].hide()
+            self._shown_plots.discard(plot)
+        self._empty_label = QLabel("Choose metrics in the sidebar.")
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        layout.addWidget(self.plot_area, 1)
+        layout.addWidget(self._empty_label, 1)
+        self._sync_visible_plots()
+
+    def get_saved_state(self):
+        return self.plot_area.saveState()
+
+    def restore_saved_state(self, state):
+        self.plot_area.restoreState(state)
+        for plot, dock in self.plot_docks.items():
+            if (
+                self.plot_area.dockWidgetArea(dock)
+                == Qt.DockWidgetArea.NoDockWidgetArea
+            ):
+                self.plot_area.addDockWidget(
+                    Qt.DockWidgetArea.RightDockWidgetArea, dock
+                )
+            visible = plot in self._shown_plots
+            if visible == dock.isHidden():
+                dock.setVisible(visible)
+
+    def set_metric_visible(self, key, visible):
+        plot = self._metric_plots[key]
+        self.plot_docks[plot].setVisible(visible)
+        if visible:
+            self._shown_plots.add(plot)
+        else:
+            self._shown_plots.discard(plot)
+        self._sync_visible_plots()
+
+    def _sync_visible_plots(self):
+        visible = [plot for plot in self.plot_docks if plot in self._shown_plots]
+        self._time_leader = next(iter(visible), None)
+        for plot in self.plot_docks:
+            plot.setXLink(self._time_leader if plot in visible[1:] else None)
+        self.plot_area.setVisible(bool(visible))
+        self._empty_label.setVisible(not visible)
 
     @property
     def plots(self):
         return (self.avg_plot, self.max_plot, self.mean_plot, self.int_plot)
 
-    def update_plot(self, series, seconds_back=None):
+    @property
+    def tracked_plots(self):
+        return (*self.plots, *self.size_plots.values(), self.fit_error_plot)
+
+    def set_history_window(self, seconds_back):
+        seconds_back = max(1.0, float(seconds_back))
+        if seconds_back == self._history_window:
+            return
+        self._history_window = seconds_back
+        for plot in self._metric_plots.values():
+            plot.setLimits(xMin=-seconds_back, xMax=0, maxXRange=seconds_back)
+            plot.setXRange(-seconds_back, 0, padding=0)
+
+    def set_d80_normalized(self, enabled):
+        if enabled != self._d80_normalized:
+            self._d80_normalized = enabled
+            plot = self.size_plots["d80"]
+            plot.reset_history()
+            self._update_d80_title(self._size_plot_unit or "px")
+
+    def _update_d80_title(self, unit):
+        title = "D80 (Gaussian 1/e² equivalent)" if self._d80_normalized else "D80"
+        self.plot_docks[self.size_plots["d80"]].setWindowTitle(f"{title} [{unit}]")
+
+    def update_plot(self, series, seconds_back=None, pixel_size_um=None):
         """``series``: dict of arrays from ``acquisition.MetricsLoop`` (power in %)."""
         t = series["t"]
         if len(t) == 0:
             return
         t_past = t - t[-1]  # negative values in the past, 0 = now
         keep = np.ones(t.size, dtype=bool)
-        xlim = None
         if seconds_back is not None:
-            seconds_back = max(1.0, float(seconds_back))
-            keep = t_past >= -seconds_back
-            xlim = (-seconds_back, 0.0)
+            self.set_history_window(seconds_back)
+        if self._history_window is not None:
+            keep = t_past >= -self._history_window
         integrated = series["mean"] * series["pixels"] / 1000.0
         values = (series["width_um"], series["max"], series["mean"], integrated)
+        times = t_past[keep]
         for plot, data in zip(self.plots, values):
-            plot.update_plot(t_past[keep], data[keep], xlim=xlim)
+            plot.update_plot(times, data[keep])
+        for key, plot in self.position_plots.items():
+            plot.update_plot(times, series[f"{key}_px"][keep])
+        unit = "µm" if pixel_size_um is not None else "px"
+        if unit != self._size_plot_unit:
+            for key, plot in self.size_plots.items():
+                self.plot_docks[plot].setWindowTitle(
+                    f"{SIZE_PLOT_LABELS[key]} [{unit}]"
+                )
+                plot.reset_history()
+            self._size_plot_unit = unit
+            self._update_d80_title(unit)
+        for key, plot in self.size_plots.items():
+            if plot in self._shown_plots:
+                scale = pixel_size_um or 1.0
+                if key == "d80" and self._d80_normalized:
+                    scale *= D80_TO_GAUSSIAN_DIAMETER
+                plot.update_plot(times, series[f"{key}_px"][keep] * scale)
+        if self.fit_error_plot in self._shown_plots:
+            self.fit_error_plot.update_plot(times, series["fit_error_percent"][keep])
         if self.pin_button.isChecked():
-            for plot in self.plots:
+            for plot in self.tracked_plots:
                 if not plot.has_pin():
                     plot.set_pin_value(plot.get_current_value())
 
     def reset_history(self):
-        for plot in self.plots:
+        for plot in self._metric_plots.values():
             plot.reset_history()
 
     def _track(self, kind, enabled):
-        for plot in self.plots:
+        for plot in self.tracked_plots:
             plot.set_extreme_tracking_enabled(kind, enabled)
 
     def _on_pin_toggled(self, enabled):
-        for plot in self.plots:
+        for plot in self.tracked_plots:
             if enabled:
                 plot.set_pin_value(plot.get_current_value())
             else:
@@ -217,7 +393,7 @@ class ProfilePlot(LivePlot):
 
     def __init__(self):
         super().__init__(x_label="relative pixel", y_label="power [%]")
-        self.addLegend(offset=(5, 5))
+        self.legend = self.addLegend(offset=(5, 5))
         colors = ("#1f77b4", "#ff7f0e")
         dash, dot = Qt.PenStyle.DashLine, Qt.PenStyle.DotLine
         self.curves = [
@@ -227,6 +403,7 @@ class ProfilePlot(LivePlot):
         self.fit_curves = [
             self.plot([], [], pen=pg.mkPen(c, style=dash)) for c in colors
         ]
+        self._fit_legend_visible = False
         self._pins = [
             pg.InfiniteLine(angle=0, pen=pg.mkPen(c, style=dash)) for c in colors
         ]
@@ -256,6 +433,14 @@ class ProfilePlot(LivePlot):
 
     def set_fit_curves(self, x_values=None, y_values=None):
         """Dashed profiles of the fitted Gaussian (None hides them)."""
+        fit_visible = x_values is not None or y_values is not None
+        if fit_visible != self._fit_legend_visible:
+            for curve, name in zip(self.fit_curves, ("horizontal fit", "vertical fit")):
+                if fit_visible:
+                    self.legend.addItem(curve, name)
+                else:
+                    self.legend.removeItem(curve)
+            self._fit_legend_visible = fit_visible
         for curve, values in zip(self.fit_curves, (x_values, y_values)):
             if values is None:
                 curve.setData([], [])
@@ -273,8 +458,9 @@ class ProfilePlot(LivePlot):
         self._remove(self._max_lines)
 
     def reset_history(self):
-        for curve in self.curves + self.fit_curves:
+        for curve in self.curves:
             curve.setData([], [])
+        self.set_fit_curves()
         self.set_pin_lines_enabled(self._pin_enabled)
         self.set_max_tracking_enabled(self._max_enabled)
 

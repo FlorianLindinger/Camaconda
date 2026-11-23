@@ -78,3 +78,23 @@ def test_recording_stops_after_max_seconds(tmp_path):
     time.sleep(0.1)
     recorder.add(RAW, np.zeros((16, 16, 3), np.uint8))
     assert not recorder.is_recording
+
+
+def test_background_save_failure_preserves_previous_file(tmp_path, monkeypatch):
+    import config
+    from core.saving import background_path, save_background
+
+    monkeypatch.setattr(config, "BACKGROUND_DIR", tmp_path)
+    original = np.full((4, 4), 15, dtype=np.uint16)
+    save_background([original], "camera")
+
+    def fail_write(path, *_args, **_kwargs):
+        path.write_bytes(b"partial TIFF")
+        raise OSError("simulated write failure")
+
+    monkeypatch.setattr(tifffile, "imwrite", fail_write)
+    with pytest.raises(OSError):
+        save_background([original + 1], "camera")
+    path = background_path("camera")
+    np.testing.assert_array_equal(tifffile.imread(path), original)
+    assert list(tmp_path.iterdir()) == [path]

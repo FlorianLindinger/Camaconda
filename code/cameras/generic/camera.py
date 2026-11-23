@@ -80,6 +80,9 @@ class GenericCamera(Camera):
         if self._capture is not None:
             self._capture.set(cv2.CAP_PROP_GAIN, float(value))
 
+    def gain_limits(self) -> tuple[float, float] | None:
+        return settings.GAIN_LIMITS
+
     def is_connected(self) -> bool:
         return self._capture is not None and bool(self._capture.isOpened())
 

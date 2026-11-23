@@ -6,4 +6,7 @@ BIT_DEPTH = (
 # shortest DirectShow exposure (log2 of seconds: -13 = 1/8192 s), used the first time a
 # camera type is seen; cameras that can't go this low use their own minimum
 DIRECTSHOW_MIN_EXPOSURE = -13
+# Optional (minimum, maximum) in the camera driver's own OpenCV gain units.
+# OpenCV does not report the range for generic video devices.
+GAIN_LIMITS = None
 BACKEND = None  # None = DirectShow on Windows, else automatic; or e.g. cv2.CAP_MSMF

@@ -48,11 +48,11 @@ class BosonCamera(Camera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
-        sources = []
-        for port, description, is_flir in list_com_ports():
-            note = "FLIR Boson" if is_flir else "FLIR Boson? not a FLIR device"
-            sources.append(Source(port, f"{port}: {description} ({note})"))
-        return sources
+        return [
+            Source(port, f"{port}: {description} (FLIR Boson)")
+            for port, description, is_flir in list_com_ports()
+            if is_flir
+        ]
 
     @classmethod
     def from_key(cls, key):

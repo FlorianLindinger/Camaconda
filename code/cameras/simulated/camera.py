@@ -132,8 +132,6 @@ class SimulatedBeamCamera(Camera):
         self._next_frame_t = 0.0
         self._open = False
 
-    # not in the dropdown: switched on with "Debug: simulated beam" (Advanced section)
-
     @classmethod
     def from_key(cls, key):
         return cls() if key == SIMULATED_KEY else None

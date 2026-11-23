@@ -11,6 +11,7 @@ from analysis.processing import (
     apply_colormap,
     colormap_limits,
     downscaled_to_full_px,
+    draw_fit_guides,
     full_to_downscaled_px,
     orient,
 )
@@ -67,6 +68,34 @@ def test_small_beam_is_fitted():
 
 def test_flat_image_gives_no_fit():
     assert fit_2d_gaussian(np.full((20, 20), 7.0)) is None
+
+
+@pytest.mark.parametrize(
+    ("minor", "major", "center", "lit", "dark"),
+    [
+        (True, False, False, (20, 25), (25, 28)),
+        (False, True, False, (25, 28), (20, 25)),
+        (False, False, True, (21, 25), (25, 25)),
+    ],
+)
+def test_fit_guides_follow_rotated_axes_independently(minor, major, center, lit, dark):
+    image = np.zeros((51, 51, 3), np.uint8)
+    draw_fit_guides(
+        image, 25, 25, 10, 16, np.pi / 2, minor=minor, major=major, center=center
+    )
+    assert np.all(image[lit] == 255)
+    assert np.all(image[dark] == 0)
+
+
+def test_symmetric_fit_constrains_an_oval_and_reports_its_residual():
+    y, x = np.mgrid[:57, :73]
+    image = 4 + 400 * np.exp(-8 * (((x - 35) / 25) ** 2 + ((y - 27) / 15) ** 2))
+    ellipse = fit_2d_gaussian(image)
+    circle = fit_2d_gaussian(image, symmetric=True)
+    assert ellipse[3] != pytest.approx(ellipse[4])
+    assert circle[3] == circle[4] and circle[5] == 0
+    assert circle[1:3] == pytest.approx((35, 27), abs=0.1)
+    assert circle[-1] > ellipse[-1] + 0.01
 
 
 def test_ellipticity():
@@ -212,8 +241,26 @@ def test_colormap_luts():
     from analysis.processing import COLORMAPS, colormap_lut
 
     for name in COLORMAPS:
-        assert colormap_lut(name).shape == (256, 1, 3)
+        lut = colormap_lut(name)
+        assert lut.shape == (256, 1, 3) and lut.dtype == np.uint8
     assert (colormap_lut("Gray")[:, 0, 0] == np.arange(256)).all()
+    jet_gray = colormap_lut("Jet + Gray")[:, 0, :]
+    np.testing.assert_array_equal(jet_gray[0], [0, 0, 0])
+    np.testing.assert_array_equal(jet_gray[32], [96, 96, 96])
+    assert np.all(jet_gray[:33] == jet_gray[:33, :1])
+    np.testing.assert_array_equal(jet_gray[64:], colormap_lut("Jet")[64:, 0, :])
+
+    for name, levels in (("Gray 8", 8), ("Gray 64", 64)):
+        gray = colormap_lut(name)[:, 0]
+        assert np.unique(gray[:, 0]).size == levels
+        assert np.all(gray == gray[:, :1])
+        np.testing.assert_array_equal(gray[[0, -1], 0], [0, 255])
+
+    green = colormap_lut("Green Scale")[:, 0]
+    assert np.unique(green[:, 1]).size == 128
+    assert not green[:, (0, 2)].any()
+    np.testing.assert_array_equal(colormap_lut("White Hot"), colormap_lut("Gray"))
+    np.testing.assert_array_equal(colormap_lut("Black Hot"), colormap_lut("Gray")[::-1])
 
 
 def test_data_logger(tmp_path):
@@ -230,3 +277,10 @@ def test_data_logger(tmp_path):
     lines = (tmp_path / "log.csv").read_text(encoding="utf-8").splitlines()
     assert lines[0] == "time,elapsed [s],ROI max power [%],camera fps"
     assert len(lines) == 4
+
+
+def test_fit_summary_without_pixel_size():
+    summary = FitSummary.from_fit((1, 12.5, 7.0, 10.0, 20.0, 0.0, 0, 0.03), None)
+    assert summary.d_short_um is None
+    assert summary.ellipticity == 0.5
+    assert "Short|Long|Avg [px]: 10 | 20 | 15" in summary.plain_text()

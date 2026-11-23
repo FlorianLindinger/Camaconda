@@ -15,12 +15,56 @@ def list_video_devices() -> list[str]:
 
     Windows only; returns an empty list elsewhere or if the names can't be read.
     """
+    return [name for name, _ in list_video_device_paths()]
+
+
+def list_video_device_paths() -> list[tuple[str, str]]:
+    """DirectShow names and device paths in capture-index order."""
     if sys.platform != "win32":
         return []
     try:
-        return _directshow_video_device_names()
+        return _directshow_video_devices()
     except Exception:  # noqa: BLE001
         return []
+
+
+def usb_arrival_order(paths: list[str]) -> dict[str, int]:
+    """Windows USB device arrival timestamps for the supplied DirectShow paths."""
+    if sys.platform != "win32":
+        return {}
+
+    from ctypes import Structure, WinDLL, byref, c_ubyte, c_uint32, c_uint64, c_wchar_p
+    from uuid import UUID
+
+    class DevPropKey(Structure):
+        _fields_ = [("fmtid", c_ubyte * 16), ("pid", c_uint32)]
+
+    cfg = WinDLL("cfgmgr32")
+    # DEVPKEY_Device_LastArrivalDate, stored as a Windows FILETIME.
+    key = DevPropKey(
+        (c_ubyte * 16).from_buffer_copy(
+            UUID("83da6326-97a6-4088-9453-a1923f573b29").bytes_le
+        ),
+        102,
+    )
+    arrivals = {}
+    for path in paths:
+        parts = path.casefold().partition("usb#")[2].split("#")
+        if len(parts) < 3 or not parts[0].startswith("vid_"):
+            continue
+        instance = "\\".join(("USB", *parts[:2]))
+        node = c_uint32()
+        if cfg.CM_Locate_DevNodeW(byref(node), c_wchar_p(instance), 0) != 0:
+            continue
+        stamp = c_uint64()
+        size = c_uint32(8)
+        prop_type = c_uint32()
+        result = cfg.CM_Get_DevNode_PropertyW(
+            node, byref(key), byref(prop_type), byref(stamp), byref(size), 0
+        )
+        if result == 0 and size.value == 8 and prop_type.value == 0x10:
+            arrivals[path] = stamp.value
+    return arrivals
 
 
 def list_com_ports() -> list[tuple[str, str, bool]]:
@@ -56,8 +100,8 @@ def delivers_16_bit_video(device_idx: int) -> bool:
 # --- Private helpers ---
 
 
-def _directshow_video_device_names() -> list[str]:
-    """Read the DirectShow video input device names through COM (needs ``comtypes``)."""
+def _directshow_video_devices() -> list[tuple[str, str]]:
+    """Read DirectShow video device names and paths through COM."""
     import warnings
     from ctypes import POINTER, c_int, c_ulong, c_void_p
 
@@ -134,15 +178,19 @@ def _directshow_video_device_names() -> list[str]:
         GUID("{860BB310-5D01-11d0-BD3B-00A0C911CE86}"),
         0,  # video input devices
     )
-    names = []
+    devices = []
     if not monikers:  # no video device at all
-        return names
+        return devices
     while True:
         moniker, fetched = monikers.Next(1)
         if not fetched:
-            return names
+            return devices
         properties = moniker.BindToStorage(None, None, IPropertyBag._iid_)
-        names.append(str(properties.Read("FriendlyName", pErrorLog=None)))
+        name = str(properties.Read("FriendlyName", pErrorLog=None))
+        path = _try(
+            lambda properties=properties: properties.Read("DevicePath", pErrorLog=None)
+        )
+        devices.append((name, str(path or "")))
 
 
 def _try(function, default=None):

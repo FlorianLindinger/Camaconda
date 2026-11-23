@@ -1,4 +1,4 @@
-"""Dock panels: stability measurement and 3-D height map."""
+"""Analysis panels: stability measurement and 3-D height map."""
 
 from datetime import datetime
 
@@ -6,13 +6,17 @@ import numpy as np
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
+from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QFont, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QGridLayout,
+    QHBoxLayout,
     QLabel,
     QSizePolicy,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -44,7 +48,7 @@ class StabilityPanel(QWidget):
         self.start_button.setToolTip(
             "Records max/mean power, fit diameter, fit center and centroid every "
             f"{config.METRICS_COLLECT_PERIOD_S:g} s. At the end the samples and statistics "
-            "are saved as CSV in the captures folder."
+            "are saved as CSV in captures/stability."
         )
         self.progress_label = QLabel("")
         self.stats_label = QLabel("Start a run to see statistics.")
@@ -119,7 +123,9 @@ class StabilityPanel(QWidget):
             return
         name = f"stability_{datetime.now():%Y-%m-%d_%H-%M-%S}.csv"
         path = stability.save_csv(
-            config.CAPTURES_DIR / name, series, stability.statistics(series)
+            config.CAPTURES_DIR / "stability" / name,
+            series,
+            stability.statistics(series),
         )
         print(f"Saved stability data {path} (+ _stats.csv)")
 
@@ -128,16 +134,30 @@ class HeightMapPanel(QWidget):
     """Rotatable 3-D height map of the ROI in the same colors as the image.
 
     Drag with the left mouse button to rotate, with the right one to zoom. Updates pause
-    while you drag. Matplotlib draws it (slower than the 2-D plots), so it refreshes about
-    twice a second and uses at most ``MAX_GRID`` x ``MAX_GRID`` points.
+    while you drag. The refresh interval is limited by ``config.HEIGHT_MAP_REFRESH_S``,
+    and the surface uses at most ``MAX_GRID`` x ``MAX_GRID`` points.
     """
 
     MAX_GRID = 70
 
     def __init__(self):
         super().__init__()
+        self.setObjectName("height_map_limits")
         self.figure = Figure(figsize=(5, 4), dpi=100)
         self.axes = self.figure.add_subplot(111, projection="3d")
+        self.axes.set_xlabel("x [px]")
+        self.axes.set_ylabel("y [px]")
+        self.axes.set_zlabel("power [%]")
+        self.axes.invert_yaxis()  # image rows go down
+        self._surface = Poly3DCollection([], linewidths=0, antialiased=False)
+        self.axes.add_collection(self._surface, autolim=False)
+        self._mesh_key = None
+        self._vertices = np.empty((0, 4, 3), dtype=np.float64)
+        self._face_colors = None
+        self._fixed_height_limits: list[float | None] = [None, None]
+        self._auto_height_limits = self.axes.get_zlim()
+        self._color_palette = config.DEFAULT_COLORMAP
+        self._colors = ListedColormap(colormap_lut(self._color_palette)[:, 0] / 255.0)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setToolTip(
             "Left drag: rotate | right drag: zoom | the colors follow the image's color map"
@@ -152,11 +172,57 @@ class HeightMapPanel(QWidget):
         self.canvas.mpl_connect(
             "button_release_event", lambda _e: self._set_dragging(False)
         )
-        self._view = (35, -60)
+        self.view_buttons = {}
+        views = QHBoxLayout()
+        for name, elev, azim, direction in (
+            ("Front", 0, -90, "Look from negative y at the x–power plane"),
+            ("Back", 0, 90, "Look from positive y at the x–power plane"),
+            ("Left", 0, 180, "Look from negative x at the y–power plane"),
+            ("Right", 0, 0, "Look from positive x at the y–power plane"),
+            ("Top", 90, -90, "Look straight down at the x–y image plane"),
+        ):
+            button = QToolButton()
+            button.setText(name)
+            button.setToolTip(direction)
+            button.clicked.connect(
+                lambda _checked=False, elev=elev, azim=azim: self._set_view(elev, azim)
+            )
+            views.addWidget(button)
+            self.view_buttons[name] = button
+        views.addStretch()
+        limits = QHBoxLayout()
+        self.height_locks = []
+        self.height_fields = []
+        for index, name in enumerate(("min", "max")):
+            lock = QCheckBox(f"Fix {name} [%]")
+            lock.setToolTip(
+                f"Keep the current height {name}; then edit its value if needed."
+            )
+            lock.toggled.connect(
+                lambda fixed, index=index: self._toggle_height_limit(index, fixed)
+            )
+            field = FloatSelector(
+                lambda value, index=index: self._edit_height_limit(index, value),
+                start_value=self._auto_height_limits[index],
+                min_float=-1e6,
+                max_float=1e6,
+            )
+            field.widget.setAccessibleName(f"Height {name} [%]")
+            field.setToolTip(
+                "Enter a height in percent. The minimum must be below the maximum."
+            )
+            field.setEnabled(False)
+            self.height_locks.append(lock)
+            self.height_fields.append(field)
+            limits.addWidget(lock)
+            limits.addWidget(field)
+        limits.addStretch()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(views)
+        layout.addLayout(limits)
         layout.addWidget(self.canvas)
-        self._apply_theme()
+        self.apply_theme()
 
     def update_map(self, frame, limits, colormap, to_percent) -> None:
         """``frame``: the ROI (raw values); ``limits``: the image's color map limits."""
@@ -164,29 +230,126 @@ class HeightMapPanel(QWidget):
             return
         step = max(1, int(np.ceil(max(frame.shape) / self.MAX_GRID)))
         z = np.asarray(frame[::step, ::step], dtype=np.float64)
+        heights = to_percent(z)
+        rows, columns = z.shape
+        key = (rows, columns, step)
+        if key != self._mesh_key:
+            y, x = np.mgrid[: rows - 1, : columns - 1] * step
+            self._vertices = np.empty((x.size, 4, 3), dtype=np.float64)
+            self._vertices[:, :, 0] = x.reshape(-1, 1) + (0, step, step, 0)
+            self._vertices[:, :, 1] = y.reshape(-1, 1) + (0, 0, step, step)
+            self._mesh_key = key
+            self.axes.set_autoscale_on(True)
+
+        # Per face: upper-left, upper-right, lower-right, lower-left.
+        self._vertices[:, :, 2] = np.stack(
+            (heights[:-1, :-1], heights[:-1, 1:], heights[1:, 1:], heights[1:, :-1]),
+            axis=-1,
+        ).reshape(-1, 4)
+        if colormap != self._color_palette:
+            self._colors = ListedColormap(colormap_lut(colormap)[:, 0] / 255.0)
+            self._color_palette = colormap
         low, high = limits
-        colors = ListedColormap(colormap_lut(colormap)[:, 0, :] / 255.0)
-        normalized = np.clip((z - low) / max(high - low, 1e-12), 0, 1)
-        y, x = np.mgrid[0 : z.shape[0], 0 : z.shape[1]] * step
-        ax = self.axes
-        self._view = (ax.elev, ax.azim)
-        ax.clear()
-        ax.plot_surface(
-            x, y, to_percent(z), facecolors=colors(normalized), linewidth=0, antialiased=False,
-            rstride=1, cstride=1, shade=False,
-        )  # fmt: skip
-        ax.set_xlabel("x [px]")
-        ax.set_ylabel("y [px]")
-        ax.set_zlabel("power [%]")
-        ax.invert_yaxis()  # image rows go down
-        ax.view_init(*self._view)
-        self._apply_theme()
+        face_values = z[:-1, :-1].ravel()
+        normalized = np.clip((face_values - low) / max(high - low, 1e-12), 0, 1)
+        self._face_colors = self._colors(normalized)
+
+        finite = heights[np.isfinite(heights)]
+        z_bounds = [finite.min(), finite.max()] if finite.size else [0.0, 0.0]
+        self.axes.auto_scale_xyz(
+            [0, (columns - 1) * step], [0, (rows - 1) * step], z_bounds
+        )
+        self._auto_height_limits = self.axes.get_zlim()
+        self._apply_height_limits()
+
+    def get_saved_state(self):
+        return self._fixed_height_limits.copy()
+
+    def restore_saved_state(self, limits):
+        low, high = limits
+        if low is not None and high is not None and low >= high:
+            return
+        self._fixed_height_limits[:] = (low, high)
+        for index, lock in enumerate(self.height_locks):
+            fixed = self._fixed_height_limits[index] is not None
+            lock.blockSignals(True)
+            lock.setChecked(fixed)
+            lock.blockSignals(False)
+            self.height_fields[index].setEnabled(fixed)
+        self._apply_height_limits()
+
+    def _toggle_height_limit(self, index, fixed):
+        self._fixed_height_limits[index] = (
+            self.axes.get_zlim()[index] if fixed else None
+        )
+        self.height_fields[index].setEnabled(fixed)
+        self._apply_height_limits()
+
+    def _edit_height_limit(self, index, value):
+        other = self._fixed_height_limits[1 - index]
+        if other is None or (value < other if index == 0 else value > other):
+            self._fixed_height_limits[index] = value
+        self._apply_height_limits()
+
+    def _apply_height_limits(self):
+        auto_low, auto_high = self._auto_height_limits
+        fixed_low, fixed_high = self._fixed_height_limits
+        low = auto_low if fixed_low is None else fixed_low
+        high = auto_high if fixed_high is None else fixed_high
+        if low >= high:
+            span = auto_high - auto_low
+            if fixed_low is None:
+                low = high - span
+            else:
+                high = low + span
+        if self.axes.get_zlim() != (low, high):
+            self.axes.set_zlim(low, high, auto=True)
+        for field, value in zip(self.height_fields, (low, high)):
+            shown = round(value, 2)
+            if field.get() != shown:
+                field.set(shown)
+        if self._face_colors is not None:
+            heights = self._vertices[:, :, 2]
+            valid = np.isfinite(heights).all(axis=1)
+            if fixed_low is not None:
+                valid &= (heights >= low).all(axis=1)
+            if fixed_high is not None:
+                valid &= (heights <= high).all(axis=1)
+            self._surface.set_verts(
+                self._vertices if valid.all() else self._vertices[valid]
+            )
+            self._surface.set_facecolor(
+                self._face_colors if valid.all() else self._face_colors[valid]
+            )
         self.canvas.draw_idle()
+
+    def _set_view(self, elev, azim):
+        self.axes.view_init(elev, azim)
+        self._update_axis_visibility()
+        self.canvas.draw_idle()
+
+    def _update_axis_visibility(self):
+        ax = self.axes
+        elev, azim = np.deg2rad((ax.elev, ax.azim))
+        level = np.isclose(np.sin(elev), 0)
+        collapsed = (
+            level and np.isclose(np.sin(azim), 0),
+            level and np.isclose(np.cos(azim), 0),
+            np.isclose(np.cos(elev), 0),
+        )
+        for axis, edge_on in zip((ax.xaxis, ax.yaxis, ax.zaxis), collapsed):
+            visible = self._dragging or not edge_on
+            axis.set_visible(visible)
+            axis.label.set_visible(visible)
+            axis.get_offset_text().set_visible(visible)
+            axis.set_tick_params(which="both", bottom=visible, labelbottom=visible)
 
     def _set_dragging(self, dragging):
         self._dragging = dragging
+        self._update_axis_visibility()
+        self.canvas.draw_idle()
 
-    def _apply_theme(self):
+    def apply_theme(self):
         palette = QApplication.palette()
         background = palette.color(QPalette.ColorRole.Base).name()
         text = palette.color(QPalette.ColorRole.WindowText).name()
@@ -196,3 +359,4 @@ class HeightMapPanel(QWidget):
         for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
             axis.label.set_color(text)
             axis.set_tick_params(colors=text)
+        self.canvas.draw_idle()

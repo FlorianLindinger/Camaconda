@@ -11,6 +11,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
+# A circular Gaussian encloses fraction 1 - exp(-2 r²/w²) inside radius r.
+D80_TO_GAUSSIAN_DIAMETER = np.sqrt(2.0 / np.log(5.0))
+
 
 @dataclass(frozen=True)
 class SecondMoments:
@@ -64,6 +67,30 @@ def second_moment_widths(
     return result
 
 
+def encircled_power_d80(image) -> float | None:
+    """Diameter in pixels enclosing 80% of the signal around its centroid.
+
+    Estimate the baseline from the ROI border and use positive, finite residuals
+    as weights. Each pixel contributes at its center.
+    """
+    data = np.asarray(image, dtype=np.float64)
+    if not data.size:
+        return None
+    baseline = _background_level(data)
+    mask = np.isfinite(data) & (data > baseline)
+    ys, xs = np.nonzero(mask)
+    if not xs.size:
+        return None
+    weights = data[mask] - baseline
+    total = weights.sum()
+    cx = np.dot(xs, weights) / total
+    cy = np.dot(ys, weights) / total
+    radius_sq = (xs - cx) ** 2 + (ys - cy) ** 2
+    order = np.argsort(radius_sq)
+    cutoff = np.searchsorted(np.cumsum(weights[order]), 0.8 * total)
+    return float(2.0 * np.sqrt(radius_sq[order[cutoff]]))
+
+
 # --- Private helpers ---
 
 
@@ -79,7 +106,8 @@ def _background_level(data):
             data[:, -border:].ravel(),
         ]
     )
-    return float(np.median(edges))
+    finite = edges[np.isfinite(edges)]
+    return float(np.median(finite)) if finite.size else 0.0
 
 
 def _from_moments(cx, cy, sxx, syy, sxy) -> SecondMoments:

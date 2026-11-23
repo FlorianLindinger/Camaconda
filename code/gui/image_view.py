@@ -1,11 +1,21 @@
-"""The main image view: zoomable image with ROI rectangle, X marker, grid and ruler."""
+"""The main image view: zoomable image with ROI rectangle, markers, grid and ruler."""
 
 from enum import IntEnum
 
 import matplotlib.colors
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QBrush, QColor, QCursor, QFont, QPainter, QPen, QPixmap
+from PySide6.QtGui import (
+    QBrush,
+    QColor,
+    QCursor,
+    QFont,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPen,
+    QPixmap,
+)
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsPixmapItem,
@@ -415,7 +425,7 @@ class XMarkerItem(QGraphicsRectItem):
         )
 
     def keyPressEvent(self, ev):
-        step = 1
+        step = 10 if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
         k = ev.key()
         if k == Qt.Key.Key_Left:
             self._move_by(-step, 0)
@@ -436,8 +446,30 @@ class XMarkerItem(QGraphicsRectItem):
         super().keyPressEvent(ev)
 
 
+class CircleMarkerItem(XMarkerItem):
+    """Movable circle with a full hit area and a transparent center."""
+
+    def boundingRect(self):
+        return self.rect().adjusted(-3, -3, 3, 3)
+
+    def shape(self):
+        outline = QPainterPath()
+        outline.addEllipse(self.rect())
+        stroker = QPainterPathStroker()
+        stroker.setWidth(6)
+        return outline.united(stroker.createStroke(outline))
+
+    def paint(self, painter, option, widget=None):
+        painter.save()
+        painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(self._build_pen())
+        painter.drawEllipse(self.rect())
+        painter.restore()
+
+
 class ImageView(QGraphicsView):
-    """Image with ROI rectangle, X marker, grid and ruler.
+    """Image with ROI rectangle, markers, grid and ruler.
 
     Ctrl+click emits ``pixel_ctrl_clicked(x, y)`` (image pixel), e.g. to mark dead pixels.
     """
@@ -480,11 +512,16 @@ class ImageView(QGraphicsView):
         self.roi.setPos(cx, cy)
         self.scene.addItem(self.roi)  # type: ignore
         self.x_marker = XMarkerItem(img_rect, size=config.X_MARKER_SIZE_PX)
-        self.x_marker.set_center(img_rect.center().x(), img_rect.center().y())
-        self.x_marker.setZValue(2.0)
-        self.x_marker.setVisible(False)
-        self.scene.addItem(self.x_marker)  # type: ignore
+        self.circle_marker = CircleMarkerItem(
+            img_rect, size=config.CIRCLE_MARKER_DIAMETER_PX
+        )
+        self.markers = (self.x_marker, self.circle_marker)
+        for marker in self.markers:
+            marker.setZValue(2.0)
+            marker.setVisible(False)
+            self.scene.addItem(marker)
 
+        self.x_marker.setZValue(3.0)  # The X receives clicks where the markers overlap.
         self.setSceneRect(img_rect)
         self._queue_fit_in_view()
         self._grid_line_count = 7
@@ -513,7 +550,8 @@ class ImageView(QGraphicsView):
             self.roi.img_rect = img_rect
             self._clamp_roi_to_image(img_rect)
             self._queue_fit_in_view()
-        self.x_marker.update_size_for_image(img_rect)
+            for marker in self.markers:
+                marker.update_size_for_image(img_rect)
 
     def _clamp_roi_to_image(self, img_rect: QRectF):
         """Keep the ROI inside the image when the camera (and so the image size) changes."""
@@ -531,41 +569,40 @@ class ImageView(QGraphicsView):
         self.roi.setVisible(visible)
 
     def set_x_marker_visible(self, visible: bool):
-        self.x_marker.setVisible(bool(visible))
+        self._set_marker_visible(self.x_marker, visible)
+
+    def set_circle_marker_visible(self, visible: bool):
+        self._set_marker_visible(self.circle_marker, visible)
+
+    def _set_marker_visible(self, marker, visible):
+        marker.setVisible(visible)
         if visible:
-            if not self.x_marker.has_user_position():
-                roi_center = self.current_roi().center()
-                self.x_marker.set_center(roi_center.x(), roi_center.y())
-            self.focus_x_marker()
+            if not marker.has_user_position():
+                center = self.current_roi().center()
+                marker.set_center(center.x(), center.y())
+            self._focus_marker(marker)
         else:
-            self.x_marker.cancel_interaction()
+            marker.cancel_interaction()
+
+    def _focus_marker(self, marker):
+        self.setFocus(Qt.FocusReason.OtherFocusReason)
+        marker.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def focus_x_marker(self):
-        self.setFocus(Qt.FocusReason.OtherFocusReason)
-        self.x_marker.setFocus(Qt.FocusReason.OtherFocusReason)
+        self._focus_marker(self.x_marker)
 
     def x_marker_center(self):
-        if not self.x_marker.isVisible():
-            return None
-        return self.x_marker.center_in_image()
+        return self.x_marker.center_in_image() if self.x_marker.isVisible() else None
 
     def x_marker_half_size(self):
         return self.x_marker.half_size_in_image()
 
     def get_x_marker_state(self):
-        center = self.x_marker.center_in_image()
-        return (center.x(), center.y(), 1 if self.x_marker.has_user_position() else 0)
+        return self._marker_state(self.x_marker)
 
     def set_x_marker_state(self, state_tuple):
-        if not state_tuple or len(state_tuple) < 3:
-            return
-        try:
-            x, y, user_positioned = state_tuple[:3]
-            self.x_marker.restore_state(
-                float(x), float(y), user_positioned=bool(round(float(user_positioned)))
-            )
-        except (TypeError, ValueError):
-            pass  # a damaged saved state: keep the default position
+        if state_tuple and len(state_tuple) >= 3:
+            self._restore_marker_state(self.x_marker, state_tuple[:3])
 
     def set_grid_line_count(self, count: int):
         self._grid_line_count = max(0, int(count))
@@ -588,51 +625,41 @@ class ImageView(QGraphicsView):
         self.viewport().update()
 
     def get_saved_state(self) -> str:
-        """ROI and X marker as text for the GUI state file."""
-        roi = ",".join(f"{v:.1f}" for v in self.get_roi_rect())
-        marker = ",".join(f"{v:.1f}" for v in self.get_x_marker_state())
-        return f"{roi};{marker}"
+        """Save ROI and marker positions for the next session."""
+        fields = [",".join(f"{v:.1f}" for v in self.get_roi_rect())]
+        for marker in self.markers:
+            x, y, positioned = self._marker_state(marker)
+            fields.append(f"{x:.1f},{y:.1f},{positioned}")
+        return ";".join(fields)
 
     def restore_saved_state(self, text) -> None:
+        roi_text, *marker_fields = str(text).split(";")
         try:
-            roi_text, marker_text = str(text).split(";")
             self.set_roi_rect(tuple(float(v) for v in roi_text.split(",")))
-            self.set_x_marker_state(tuple(float(v) for v in marker_text.split(",")))
         except ValueError:
+            pass
+        for marker, field in zip(self.markers, marker_fields):
+            self._restore_marker_state(marker, field.split(","))
+
+    @staticmethod
+    def _marker_state(marker):
+        center = marker.center_in_image()
+        return center.x(), center.y(), int(marker.has_user_position())
+
+    @staticmethod
+    def _restore_marker_state(marker, state):
+        try:
+            x, y, positioned = (float(v) for v in state)
+            marker.restore_state(x, y, user_positioned=bool(round(positioned)))
+        except (TypeError, ValueError):
             pass
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
         self._draw_ruler(painter)
-        if self._grid_line_count <= 0:
-            return
-        img_rect = self.img_item.sceneBoundingRect()
-        draw_rect = rect.intersected(img_rect)
-        if not draw_rect.isValid() or draw_rect.isEmpty():
-            return
-        long_len = max(float(img_rect.width()), float(img_rect.height()))
-        if long_len <= 0:
-            return
-        spacing = long_len / float(self._grid_line_count + 1)
-        if spacing <= 0:
-            return
-        r, g, b = _grid_rgb()
-        a = int(np.clip(config.GRID_ALPHA, 0.0, 1.0) * 255)
-        pen = QPen(QColor(int(r), int(g), int(b), int(a)))
-        pen.setCosmetic(True)
-        pen.setWidth(1)
-        painter.setPen(pen)
-        for i in range(1, self._grid_line_count + 1):
-            x = float(img_rect.left()) + i * spacing
-            if draw_rect.left() <= x <= draw_rect.right():
-                painter.drawLine(
-                    QPointF(x, draw_rect.top()), QPointF(x, draw_rect.bottom())
-                )
-            y = float(img_rect.top()) + i * spacing
-            if draw_rect.top() <= y <= draw_rect.bottom():
-                painter.drawLine(
-                    QPointF(draw_rect.left(), y), QPointF(draw_rect.right(), y)
-                )
+        draw_image_grid(
+            painter, self.img_item.sceneBoundingRect(), self._grid_line_count, rect
+        )
 
     def current_roi(self) -> QRectF:
         return self.roi.roi_rect_in_image()
@@ -696,6 +723,42 @@ class ImageView(QGraphicsView):
         painter.restore()
 
 
+def draw_image_grid(
+    painter: QPainter,
+    image_rect: QRectF,
+    count: int,
+    visible_rect: QRectF | None = None,
+):
+    """Draw a square grid with one-device-pixel lines inside the image."""
+    if count <= 0:
+        return
+    draw_rect = (
+        image_rect if visible_rect is None else visible_rect.intersected(image_rect)
+    )
+    if draw_rect.isEmpty():
+        return
+    spacing = max(image_rect.width(), image_rect.height()) / (count + 1)
+    r, g, b = parse_color_to_rgb(config.GRID_COLOR)
+    alpha = int(np.clip(config.GRID_ALPHA, 0.0, 1.0) * 255)
+    pen = QPen(QColor(r, g, b, alpha))
+    pen.setCosmetic(True)
+    pen.setWidth(1)
+    painter.save()
+    painter.setPen(pen)
+    for i in range(1, count + 1):
+        x = image_rect.left() + i * spacing
+        if draw_rect.left() <= x <= draw_rect.right():
+            painter.drawLine(
+                QPointF(x, draw_rect.top()), QPointF(x, draw_rect.bottom())
+            )
+        y = image_rect.top() + i * spacing
+        if draw_rect.top() <= y <= draw_rect.bottom():
+            painter.drawLine(
+                QPointF(draw_rect.left(), y), QPointF(draw_rect.right(), y)
+            )
+    painter.restore()
+
+
 # --- Private helpers ---
 
 
@@ -711,7 +774,3 @@ def _nice_length(value):
 
 
 _ROI_COLORS = tuple(qcolor(c) for c in config.ROI_RECT_COLORS)
-
-
-def _grid_rgb():
-    return parse_color_to_rgb(config.GRID_COLOR)

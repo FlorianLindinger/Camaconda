@@ -26,12 +26,20 @@ FIT_RESULT_FIELDS = (
 
 
 def fit_2d_gaussian(
-    image, maxfev=500, initial_guess=None, center_x_bounds=None, center_y_bounds=None
+    image,
+    maxfev=500,
+    initial_guess=None,
+    center_x_bounds=None,
+    center_y_bounds=None,
+    symmetric=False,
+    y_diameter_ratio=1.0,
 ):
     """Fit the model to ``image``. Returns the ``FIT_RESULT_FIELDS`` tuple or ``None``.
 
     ``initial_guess`` (e.g. the previous fit) is only used while the beam is still there.
     ``center_x_bounds`` / ``center_y_bounds`` limit where the center may end up.
+    A symmetric fit shares one diameter. ``y_diameter_ratio`` compensates for
+    unequal x and y downsampling before the fit.
     The relative error is the RMS residual divided by the image's value range.
     """
     image = np.asarray(image, dtype=np.float64, order="C")
@@ -82,18 +90,37 @@ def fit_2d_gaussian(
             [vrange, w / 2.0, h / 2.0, max(3.0, w / 4.0), max(3.0, h / 4.0), 0.0, vmin],
             dtype=np.float64,
         )
+    if symmetric:
+        diameter = (p0[3] + p0[4] / y_diameter_ratio) / 2
+        lb[3] = max(lb[3], lb[4] / y_diameter_ratio)
+        ub[3] = min(ub[3], ub[4] / y_diameter_ratio)
+        keep = [0, 1, 2, 3, 6]
+        p0, lb, ub = p0[keep], lb[keep], ub[keep]
+        p0[3] = diameter
     span = ub - lb
     p0 = np.minimum(np.maximum(p0, lb + 0.01 * span), ub - 0.01 * span)
 
     x2d, y2d = _grids(h, w)
     target = image.ravel()
 
+    def parameters(p):
+        if symmetric:
+            amp, x, y, diameter, offset = p
+            return (amp, x, y, diameter, diameter * y_diameter_ratio, 0.0, offset)
+        return p
+
     def residuals(p):
-        model, *_ = _model_and_jacobian(x2d, y2d, *p)
+        model, *_ = _model_and_jacobian(x2d, y2d, *parameters(p))
         return model - target
 
     def jacobian(p):
-        _, *columns = _model_and_jacobian(x2d, y2d, *p)
+        _, *columns = _model_and_jacobian(x2d, y2d, *parameters(p))
+        if symmetric:
+            columns = [
+                *columns[:3],
+                columns[3] + y_diameter_ratio * columns[4],
+                columns[6],
+            ]
         return np.column_stack(columns)
 
     try:
@@ -131,7 +158,7 @@ def fit_2d_gaussian(
 
     rms = np.sqrt(np.mean(res.fun * res.fun))
     relative_rms = rms / max(vrange, np.finfo(np.float64).eps)
-    return (*(float(v) for v in res.x), float(relative_rms))
+    return (*(float(v) for v in parameters(res.x)), float(relative_rms))
 
 
 def estimate_gaussian_diameter(image) -> float:

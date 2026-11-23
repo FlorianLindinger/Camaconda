@@ -13,6 +13,8 @@ LOG_METRICS = {
     "sum": "ROI sum power [%·px/1000]",
     "fit_d_short_um": "fit diameter short [µm]",
     "fit_d_long_um": "fit diameter long [µm]",
+    "fit_d_short_px": "fit diameter short [px]",
+    "fit_d_long_px": "fit diameter long [px]",
     "width_um": "fit diameter average [µm]",
     "fit_ellipticity": "fit ellipticity",
     "fit_angle_deg": "fit angle [°]",
@@ -23,6 +25,10 @@ LOG_METRICS = {
     "centroid_y_um": "centroid y [µm]",
     "d4s_major_um": "D4σ major [µm]",
     "d4s_minor_um": "D4σ minor [µm]",
+    "d4s_major_px": "D4σ major [px]",
+    "d4s_minor_px": "D4σ minor [px]",
+    "d80_px": "D80 [px]",
+    "d80_um": "D80 [µm]",
     "fps": "camera fps",
 }
 

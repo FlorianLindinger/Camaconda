@@ -2,7 +2,36 @@
 ================= CAMACONDA ================
 ============================================
 
-have too much power banner abvoe all. even sidebars
+"""
+Yes, Camaconda’s plot menu can be customized in code. There’s no in-app menu editor right now.
+
+We can hide or reorder entries, rename them, or add shortcuts like Reset axes, Set Y range, and Copy plot. In Metrics, right-click and double-click would both open the same customized menu.
+"""
+
+haver eervryhwer option to use roi or not for stuff
+
+have separcee color option in ROI. hm. ROI needs kind of all option of display that are for full. shoudl i just copy all over or have all separate with options to follow or kind of get rid of complicaiton and use either or or zoom? if speare it would still be nice to have option to follow full cmap
+move the color stuff in distaply under a color subcategrtoy. Have a copy of the color subcatorgy under the fit tab but not in subcatregroy but 
+
+fit vlaues jiggle in bottom bar
+
+make spome plots not hortzonaly moveable and resible. like metric and profile?
+
+think about sidebar ordering and subgrouping
+
+draggable tabs fixing. also for metrics. ask what options are
+
+does disconnecting boson work`?
+
+add option to account for 2photon absoprtion in image. i guess when processing raw. i guess sqrt all.
+
+wincam features
+
+check default values
+
+add toggleable maximum point and i guess a setting for pixel blur applied before finding max
+
+i guess toggleable if scrollable zoom view in full image is roi or if roi sqare is ROI
 
 get FLIR's Spinnaker SDK  fromp that camera softawre
 

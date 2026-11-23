@@ -7,7 +7,11 @@ from typing import ClassVar, TypeVar, overload
 import cv2
 import numpy as np
 
-from cameras.discovery import list_video_devices
+from cameras.discovery import (
+    list_video_device_paths,
+    list_video_devices,
+    usb_arrival_order,
+)
 
 VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
 
@@ -20,6 +24,18 @@ class Source:
         str  # what create_camera() gets and the GUI remembers, e.g. "COM5" or "video:1"
     )
     description: str  # what the dropdown shows
+    device_path: str = ""
+    usb_arrival: int = 0
+    integrated: bool = False
+
+    @property
+    def history_key(self) -> str:
+        """Prefer a hardware identity because DirectShow indices can move."""
+        if self.device_path:
+            return self.device_path.casefold()
+        if self.key.startswith(VIDEO_DEVICE_PREFIX) and ": " in self.description:
+            return VIDEO_DEVICE_PREFIX + self.description.split(": ", 1)[1].casefold()
+        return self.key
 
 
 class Camera:
@@ -144,17 +160,33 @@ def camera_type_for_device(name: str) -> type[Camera] | None:
 def list_sources() -> list[Source]:
     """All dropdown entries: video devices (with detected type), then each type's own."""
     sources = []
-    names = list_video_devices()
-    for index, name in enumerate(names):
+    devices = list_video_device_paths()
+    arrivals = usb_arrival_order([path for _, path in devices if path])
+    for index, (name, path) in enumerate(devices):
         cls = camera_type_for_device(name)
         type_text = ""
         if cls is not None:
             missing = cls.missing_software()
             type_text = f" ({cls.type_name}{f', needs {missing}' if missing else ''})"
-        sources.append(
-            Source(f"{VIDEO_DEVICE_PREFIX}{index}", f"{index}: {name}{type_text}")
+        integrated = any(
+            hint in name.casefold()
+            for hint in (
+                "integrated camera",
+                "integrated webcam",
+                "built-in camera",
+                "built-in webcam",
+            )
         )
-    if not names:  # names unknown (not Windows): offer the first few devices
+        sources.append(
+            Source(
+                f"{VIDEO_DEVICE_PREFIX}{index}",
+                f"{index}: {name}{type_text}",
+                path,
+                arrivals.get(path, 0),
+                integrated,
+            )
+        )
+    if not devices:  # names unknown (not Windows): offer the first few devices
         sources += [
             Source(f"{VIDEO_DEVICE_PREFIX}{i}", f"video device {i}") for i in range(3)
         ]

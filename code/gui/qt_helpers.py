@@ -37,6 +37,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QTextCursor,
+    QTextDocumentFragment,
 )
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
@@ -44,6 +45,7 @@ from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
     QComboBox,
+    QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
     QFrame,
@@ -596,7 +598,7 @@ class IntSelector(ValueWidget):
 
     @_block_widget_signals
     def set(self, value):
-        self.widget.setValue(value)
+        self.widget.setValue(int(value))
         self._update_compact_min_width()
 
     def get(self):
@@ -658,8 +660,10 @@ class FloatSelector(ValueWidget):
         self.widget.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
         self._update_compact_min_width()
 
-    def add_slider(self, steps=1000):
-        """A slider under the field, hidden until ``set_slider_range`` gives it a range.
+    def add_slider(self, steps=1000, *, inline=False):
+        """A slider hidden until ``set_slider_range`` gives it a range.
+
+        With a side label, ``inline`` puts the slider between the label and value.
         Dragging changes the value at once; the field still takes exact values."""
         self.slider = _NoWheelSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(0, int(steps))
@@ -667,7 +671,18 @@ class FloatSelector(ValueWidget):
         self.slider.hide()
         self._slider_range: tuple[float, float] | None = None
         self._slider_log = False
-        self.layout().addWidget(self.slider)
+        layout = self.layout()
+        row = layout.itemAt(0).layout() if inline else None
+        if isinstance(row, QHBoxLayout):
+            row.insertWidget(1, self.slider, 1)
+        else:
+            self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+            self.setStyleSheet(
+                "FloatSelector { border: 1px solid palette(mid); border-radius: 4px; }"
+            )
+            layout.setContentsMargins(6, 4, 6, 4)
+            layout.setSpacing(4)
+            layout.addWidget(self.slider)
         self.widget.valueChanged.connect(self._sync_slider)
 
     def set_slider_range(self, limits, logarithmic=False):
@@ -855,7 +870,7 @@ class Slider(ValueWidget):
         self.max_val = max_val
 
         # slider
-        self.slider = QSlider(Qt.Orientation.Horizontal)
+        self.slider = _NoWheelSlider(Qt.Orientation.Horizontal)
         self.slider.setRange(self.min_val, self.max_val)
         self.slider.valueChanged.connect(self.trigger)
 
@@ -1078,13 +1093,11 @@ class CommandLine(QWidget):
 
 
 class OutputTerminal(QWidget):
-    """Meant for output only. Use CommandLine for input.
-
-    if replace_print==True (default) it will replace the global print funcatin such that all prints land in the terminal. original_print will be available and act as old print.
-    """
+    """Display messages and optionally mirror print calls."""
 
     # signal for thread safety for external log call
-    _append_log_signal = Signal(str)
+    _append_log_signal = Signal(str, bool)
+    message_changed = Signal(str)
 
     def __init__(
         self,
@@ -1102,6 +1115,10 @@ class OutputTerminal(QWidget):
         self.widget = QTextBrowser()
         self.widget.setReadOnly(True)
         self.widget.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
+        self._follow_messages = True
+        scrollbar = self.widget.verticalScrollBar()
+        scrollbar.valueChanged.connect(self._on_message_scroll)
+        scrollbar.rangeChanged.connect(self._on_message_range_changed)
         self._update_minimum_height()
         self.widget.setOpenExternalLinks(False)
         self.widget.setOpenLinks(False)
@@ -1134,7 +1151,8 @@ class OutputTerminal(QWidget):
             self._append_log, type=Qt.ConnectionType.QueuedConnection
         )
 
-        if copy_prints_to_log == True:
+        self._print_hook = None
+        if copy_prints_to_log:
             self.builtins_original_print = builtins.print
 
             def _print_and_log(*args, **kwargs):
@@ -1149,24 +1167,39 @@ class OutputTerminal(QWidget):
                     *args, sep=sep, end=end, file=file, flush=fl
                 )
 
-            builtins.print = _print_and_log
+            self._print_hook = _print_and_log
+            builtins.print = self._print_hook
 
     def changeEvent(self, event):
         super().changeEvent(event)
-        if event.type() == QEvent.Type.FontChange:
+        if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
             self._update_minimum_height()
 
     def _update_minimum_height(self):
-        """Room for ``min_lines`` lines of text, whatever the font size."""
+        """Reserve full text lines even when the horizontal scrollbar appears."""
         line = self.widget.fontMetrics().lineSpacing()
         frame = 2 * self.widget.frameWidth() + 2 * int(
             self.widget.document().documentMargin()
         )
-        self.widget.setMinimumHeight(line * self.min_lines + frame)
+        scrollbar = self.widget.horizontalScrollBar().sizeHint().height()
+        self.widget.setMinimumHeight(line * self.min_lines + frame + scrollbar)
 
-    def _append_log(self, html):
+    def _on_message_scroll(self, value):
+        self._follow_messages = value == self.widget.verticalScrollBar().maximum()
+
+    def _on_message_range_changed(self, low, high):
+        if low == high:
+            self._follow_messages = True
+        if self._follow_messages:
+            self.widget.verticalScrollBar().setValue(high)
+
+    def _append_log(self, html, show_in_status):
         # runs on GUI thread
         self.widget.append(html)
+        if show_in_status:
+            message = QTextDocumentFragment.fromHtml(html).toPlainText().strip()
+            if message:
+                self.message_changed.emit(message)
         if self.max_history:
             doc = self.widget.document()
             while doc.blockCount() > self.max_history:
@@ -1214,6 +1247,7 @@ class OutputTerminal(QWidget):
                 bold = True
 
         lines = text.split("\n")
+        show_in_status = True
         for i, line in enumerate(lines):
             if i == len(lines) - 1 and line == "":
                 break
@@ -1229,13 +1263,16 @@ class OutputTerminal(QWidget):
             if bold:
                 html = f"<b>{html}</b>"
 
-            if i != len(lines) - 1:
-                self._append_log_signal.emit(html)
-            else:
-                self._append_log_signal.emit(html + "<br>")
+            if i == len(lines) - 1:
+                html += "<br>"
+            has_text = bool(line.strip())
+            self._append_log_signal.emit(html, show_in_status and has_text)
+            if has_text:
+                show_in_status = False
 
     def clear(self):
         self.widget.clear()
+        self.message_changed.emit("")
 
     def _auto_color(self, line):
         """Errors red, warnings/problems orange; a traceback block stays red."""
@@ -1251,8 +1288,8 @@ class OutputTerminal(QWidget):
         return None
 
     def closeEvent(self, event):
-        if hasattr(builtins, "original_print"):
-            builtins.print = builtins.original_print
+        if builtins.print is self._print_hook:
+            builtins.print = self.builtins_original_print
         super().closeEvent(event)
 
 
@@ -1281,12 +1318,28 @@ class Dropdown(ValueWidget):
 
         _place_label(self, label, label_pos)
 
+    def refresh_values_on_open(self, get_values):
+        show_popup = self.widget.showPopup
+
+        def refresh_and_show():
+            self.set_values(get_values())
+            show_popup()
+
+        self.widget.showPopup = refresh_and_show
+
     @_block_widget_signals
     def set(self, value):
         self.widget.setCurrentText(value)
 
     def get(self):
         return self.widget.currentText()
+
+    @_block_widget_signals
+    def set_values(self, values):
+        current = self.get()
+        self.widget.clear()
+        self.widget.addItems(values)
+        self.widget.setCurrentText(current)
 
 
 class SourceDropdown(ValueWidget):
@@ -1363,7 +1416,13 @@ class CollapsibleSection(ValueWidget):
         self.toggle.setText(title)
         self.toggle.setCheckable(True)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.toggle.setStyleSheet("QToolButton { border: none; font-weight: 700; }")
+        self.toggle.setStyleSheet(
+            "QToolButton { background: palette(midlight); color: palette(window-text); "
+            "border: 1px solid palette(mid); border-radius: 3px; "
+            "font-weight: 700; padding: 4px 6px; text-align: left; }"
+            "QToolButton:hover { background: palette(highlight); "
+            "color: palette(highlighted-text); }"
+        )
         self.toggle.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
@@ -1591,8 +1650,8 @@ class Switch(ValueWidget):
         button = self.group.checkedButton()
         return button.text() if button is not None else ""
 
-    def set(self, value: Literal[0, 1]):
-        button = self.group.button(value)
+    def set(self, value: Literal[0, 1] | str):
+        button = self.group.button(int(value))
         if button is not None:
             button.setChecked(True)
 
@@ -1718,8 +1777,12 @@ class Checkbox(ValueWidget):
 
     @_block_widget_signals
     def set(self, value):
-        value = bool(value)
-        self.widget.setChecked(value)
+        checked = (
+            value.strip().lower() in ("true", "1")
+            if isinstance(value, str)
+            else bool(value)
+        )
+        self.widget.setChecked(checked)
 
     def get(self):
         return bool(self.widget.isChecked())
@@ -2090,7 +2153,35 @@ class Tabs(QWidget):
         self._rename_index = None
 
 
+class DockArea(QMainWindow):
+    """Embedded dock layout that permits movement within the owning window."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowFlags(Qt.WindowType.Widget)
+        self.setDockOptions(
+            QMainWindow.DockOption.AllowTabbedDocks
+            | QMainWindow.DockOption.AllowNestedDocks
+        )
+        self.setTabPosition(
+            Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North
+        )
+
+    def createPopupMenu(self):
+        return None  # The default menu can hide docks.
+
+    def add_panel(self, name, title, widget, area=Qt.DockWidgetArea.LeftDockWidgetArea):
+        dock = QDockWidget(title, self)
+        dock.setObjectName(name)
+        dock.setFeatures(QDockWidget.DockWidgetFeature.DockWidgetMovable)
+        dock.setWidget(widget)
+        self.addDockWidget(area, dock)
+        return dock
+
+
 class Sidebar(QScrollArea):
+    _wheel_controls = (QComboBox, QAbstractSpinBox, QSlider)
+
     def __init__(
         self,
         parent_self,
@@ -2125,10 +2216,11 @@ class Sidebar(QScrollArea):
         self.toggle_button.setFixedSize(30, 30)
         self.toggle_button.clicked.connect(self.toggle_expanded)
 
-        self.previous_expanded_width = 200
-
-        self.set_expanded_state(expanded_state)
-
+        self.column = QWidget()
+        self.column_layout = QVBoxLayout(self.column)
+        self.column_layout.setContentsMargins(0, 0, 0, 0)
+        self.column_layout.addWidget(self, 1)
+        self.column.setVisible(expanded_state)
         self._start_width = start_width
         QTimer.singleShot(0, self._set_start_width)
 
@@ -2136,33 +2228,19 @@ class Sidebar(QScrollArea):
     def parent_splitter(self):
         return self.parent_self.sidebar_main_splitter
 
-    def expand(self):
-        if self.is_expanded() == False:
-            self.show()
-
-    def collapse(self):
-        if self.is_expanded() == True:
-            self.hide()
-
     def set_expanded_state(self, expanded_state):
-        if self.is_expanded() != expanded_state:
-            self.toggle_expanded()
+        self.column.setVisible(expanded_state)
 
     def toggle_expanded(self):
-        if self.is_expanded():
-            self.hide()
-        else:
-            self.show()
+        self.set_expanded_state(not self.is_expanded())
 
     def is_expanded(self):
-        return self.isVisible()
+        return not self.column.isHidden()
 
     def set_width(self, width):
         width = int(width)
         total_frame_width = sum(self.parent_splitter.sizes())
         self.parent_splitter.setSizes([width, max(1, total_frame_width - width)])
-        if width > 0:
-            self.expand()
 
     def set_expanded_width(self, width):
         self.set_width(width)
@@ -2171,9 +2249,16 @@ class Sidebar(QScrollArea):
         return self.parent_splitter.sizes()[0]
 
     def add_line(self, height=2):
-        self._layout.insertWidget(
-            self._layout.count() - self._strech_at_end, horizontal_line(height)
-        )
+        divider = QFrame()
+        divider.setFixedHeight(height)
+        divider.setStyleSheet("background-color: palette(mid); border: none;")
+        self._layout.insertWidget(self._layout.count() - self._strech_at_end, divider)
+
+    def eventFilter(self, obj, event):
+        if event.type() == QEvent.Type.Wheel and isinstance(obj, self._wheel_controls):
+            self.wheelEvent(event)
+            return True
+        return super().eventFilter(obj, event)
 
     def add(self, *widgets_or_layouts, line_after=True):
 
@@ -2200,6 +2285,9 @@ class Sidebar(QScrollArea):
                 self._layout.insertLayout(
                     self._layout.count() - self._strech_at_end, elem
                 )
+        for control in self._widget.findChildren(QWidget):
+            if isinstance(control, self._wheel_controls):
+                control.installEventFilter(self)
         # add line on next add
         self._add_line_before_next_add = line_after
 
@@ -2242,6 +2330,7 @@ class GuiStateStore(QSettings):
         sidebar = self.window.sidebar
         self.setValue("sidebar/expanded", sidebar.is_expanded())
         self.setValue("sidebar/width", sidebar.get_expanded_width())
+        self.sync()
 
     def restore_state(self):
         if (geometry := self.value("window/geometry")) is not None:
@@ -2359,18 +2448,7 @@ class SidebarWindow(QMainWindow):
         self.top_banner.setMinimumHeight(84)
         self.top_banner.hide()
 
-        # modify top banner from SidebarWindow parent class
-        bg_qcolor = QColor("#ff0000")
-        fg_qcolor = QColor("#ffffff")
-        self.top_banner.setStyleSheet(
-            "QLabel { "
-            f"background-color: {bg_qcolor.name(QColor.NameFormat.HexRgb)}; "
-            f"color: {fg_qcolor.name(QColor.NameFormat.HexRgb)}; "
-            "border: none; "
-            "border-radius: 0px; "
-            "padding: 18px 24px; "
-            "}"
-        )
+        self.set_banner_colors("#ff0000", "#ffffff")
 
         ############################################
         # handle main+sidebar widget and layout
@@ -2410,13 +2488,9 @@ class SidebarWindow(QMainWindow):
             self.title_bar_and_main_widget_widget
         )
         self.title_bar_and_main_widget_layout.setSpacing(0)  # remove space
-        self.title_bar_and_main_widget_layout.addWidget(self.top_banner)
         self.title_bar_and_main_widget_layout.setContentsMargins(
             0, 0, 0, 0
         )  # remove space
-        self.title_bar_and_main_widget_layout.addLayout(
-            self.toggle_button_and_title_widget_layout, 0
-        )  # 0 stretch so not expanding vertically
         self.title_bar_and_main_widget_layout.addWidget(
             self._main_widget, 1
         )  # >0 stretch so expanding vertically
@@ -2424,7 +2498,7 @@ class SidebarWindow(QMainWindow):
         # Main splitter (sidebar | everything else)
         self.sidebar_main_splitter = horizontal_splitter()
         self.sidebar_main_splitter.setObjectName("sidebar_main_splitter")
-        self.sidebar_main_splitter.addWidget(self.sidebar)
+        self.sidebar_main_splitter.addWidget(self.sidebar.column)
         self.sidebar_main_splitter.addWidget(self.title_bar_and_main_widget_widget)
         self.sidebar_main_splitter.setStretchFactor(0, 0)
         self.sidebar_main_splitter.setStretchFactor(1, 1)
@@ -2435,12 +2509,15 @@ class SidebarWindow(QMainWindow):
         # frame layout
 
         self.sidebar_and_title_bar_and_main_widget = QWidget()
-        frame_layout = QHBoxLayout(self.sidebar_and_title_bar_and_main_widget)
-        frame_layout.addWidget(self.sidebar_main_splitter)
+        frame_layout = QVBoxLayout(self.sidebar_and_title_bar_and_main_widget)
+        frame_layout.setSpacing(0)
+        frame_layout.addWidget(self.top_banner)
+        frame_layout.addLayout(self.toggle_button_and_title_widget_layout)
+        frame_layout.addWidget(self.sidebar_main_splitter, 1)
         self.setCentralWidget(self.sidebar_and_title_bar_and_main_widget)
 
         if add_output_terminal:
-            QTimer.singleShot(0, self._add_output_terminal)
+            self._add_output_terminal()
 
     ########################################
     # general gethods:
@@ -2482,6 +2559,16 @@ class SidebarWindow(QMainWindow):
         self._set_main_widget(widget)
 
     #######################################
+
+    def set_banner_colors(self, background, foreground):
+        style = (
+            "QLabel { "
+            f"background-color: {background}; color: {foreground}; "
+            "border: none; border-radius: 0px; padding: 18px 24px; "
+            "}"
+        )
+        if style != self.top_banner.styleSheet():
+            self.top_banner.setStyleSheet(style)
 
     def set_banner_text(self, text):
         text = str(text)
@@ -2569,10 +2656,20 @@ class SidebarWindow(QMainWindow):
         self.on_close_function()
         for thread in self.threads:
             thread.quit()
+        if self.output_terminal is not None:
+            self.output_terminal.close()
 
     def _add_output_terminal(self):
-        self.output_terminal = OutputTerminal()
-        self.sidebar.add(self.output_terminal)
+        self.output_terminal = OutputTerminal(min_lines=1)
+        splitter = vertical_splitter()
+        splitter.setObjectName("sidebar_messages_splitter")
+        splitter.setChildrenCollapsible(False)
+        splitter.addWidget(self.sidebar)
+        splitter.addWidget(self.output_terminal)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 0)
+        self.sidebar.column_layout.addWidget(splitter, 1)
+        splitter.setSizes([650, 155])
 
     #######################################
     # Q event handlers (aka replacing Q parent class methods)
@@ -2833,6 +2930,24 @@ class _NoWheelSlider(QSlider):
 
     def wheelEvent(self, event):
         event.ignore()
+
+    def keyPressEvent(self, event):
+        directions = {
+            Qt.Key.Key_Left: -1,
+            Qt.Key.Key_Down: -1,
+            Qt.Key.Key_Right: 1,
+            Qt.Key.Key_Up: 1,
+        }
+        direction = directions.get(event.key())
+        if direction is None or event.modifiers() != Qt.KeyboardModifier.ShiftModifier:
+            super().keyPressEvent(event)
+            return
+        if self.invertedControls() != (
+            event.key() in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.isRightToLeft()
+        ):
+            direction = -direction
+        self.setValue(self.value() + direction * self.singleStep() * 10)
+        event.accept()
 
 
 class _FloatSpinBox(QDoubleSpinBox):

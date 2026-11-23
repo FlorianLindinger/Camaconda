@@ -11,7 +11,8 @@ from dataclasses import dataclass, field
 import numpy as np
 from PySide6.QtCore import QObject, Signal
 
-from analysis.processing import ColormapMode, PowerScale
+import config
+from analysis.processing import ColormapMode, FitSummary, PowerScale
 from core.utils import LockedValue
 
 
@@ -23,22 +24,29 @@ def _box() -> LockedValue:
 class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
     subtract_background: bool = False
-    display_average_frames: int = 1  # moving average of the shown image
+    camera_average_frames: int = 1  # moving average before display, analysis and saving
     analysis_average_frames: int = 1  # moving average used for fit, profile and metrics
     rotation_deg: int = 0
     mirror: bool = False
-    colormap: str = "Jet"  # name in analysis.processing.COLORMAPS
+    colormap: str = config.DEFAULT_COLORMAP  # name in analysis.processing.COLORMAPS
     colormap_mode: ColormapMode = ColormapMode.RELATIVE
     colormap_custom_percent: tuple[float, float] = (0.0, 100.0)
+    digital_gain: float = 1.0  # display multiplier above the colormap's lower bound
     fit_enabled: bool = False
+    symmetric_fit: bool = False
     show_fit: bool = True
+    show_fit_minor: bool = False
+    show_fit_major: bool = False
+    show_fit_center: bool = False
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
     metrics_enabled: bool = False
     logging_enabled: bool = False  # the data logger needs metrics samples
     second_moments_enabled: bool = False
+    d80_enabled: bool = False
+    size_plots: frozenset[str] = frozenset()
     window_minimized: bool = False
-    pixel_size_um: float = 12.0
+    pixel_size_um: float | None = None
     # camera units (see Camera.exposure_unit); None = leave the camera as it is:
     exposure: float | None = None
     gain: float | None = None
@@ -57,6 +65,7 @@ class FitJob:
     center_bounds: tuple[float, float, float, float] | None = (
         None  # x_lo, x_hi, y_lo, y_hi
     )
+    symmetric: bool = False
 
 
 @dataclass(frozen=True)
@@ -66,12 +75,26 @@ class Status:
     max_percent: float | None = None
     fps: float | None = None
     fit_fps: float | None = None
-    fit_texts: tuple[str, str, str] = ("", "", "")  # full, medium, compact
-    image_range_percent: tuple[float, float] | None = None  # shown image min/max
-    peak_hold_percent: float | None = None  # brightest pixel since the last reset
-    second_moment_texts: tuple[str, str] = ("", "")  # full, short
-    median_percent: float | None = None  # of all pixels
-    low_percent: float | None = None  # 5th percentile of all pixels
+    fit_summary: FitSummary | None = None
+    image_range_percent: tuple[float, float] | None = (
+        None  # displayed data min/max before colormap clipping
+    )
+    roi_range_percent: tuple[float, float] | None = None
+    peak_hold_percent: float | None = None  # highest averaged ROI pixel since reset
+    d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
+    d80_px: float | None = None
+    roi_sum_percent: float | None = None
+    peak_xy_px: tuple[int, int] | None = None
+    median_percent: float | None = None  # median of the pixel sample
+    low_percent: float | None = None  # 5th percentile of the pixel sample
+    high_percent: float | None = None  # 95th percentile of the pixel sample
+    mean_percent: float | None = None  # arithmetic mean over the active region
+
+    @property
+    def fit_texts(self) -> tuple[str, str, str]:
+        return (
+            self.fit_summary.texts() if self.fit_summary is not None else ("", "", "")
+        )
 
 
 @dataclass
@@ -106,12 +129,14 @@ class SharedData:
     latest_metrics: LockedValue[dict | None] = field(
         default_factory=_box
     )  # newest sample
-    second_moments: LockedValue[dict | None] = field(default_factory=_box)  # in µm
+    beam_sizes: LockedValue[dict | None] = field(default_factory=_box)
 
 
 class AppSignals(QObject):
     status = Signal(object)  # Status
     source_changed = Signal(object)  # the connected Camera or None
-    action_finished = Signal(str)  # "snapshot", "background", "recording"
+    connection_lost = Signal(str)  # key of the source that dropped
+    action_finished = Signal(str)  # "snapshot" or "recording"
+    background_finished = Signal(object, bool)  # BackgroundRequest, saved successfully
     background_switched_off = Signal()
     print_html = Signal(str)  # colored message for the terminal

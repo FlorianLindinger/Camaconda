@@ -17,7 +17,6 @@ APP_NAME = "Camaconda"
 # (FLIR Boson: 0 % ≈ background, 100 % = maximum allowed power).
 MAX_POWER_ALLOWED_PERCENT = 100.0
 
-DEFAULT_PIXEL_SIZE_UM = 5.0  # for cameras that don't know theirs (GUI value wins)
 RUN_SELF_CORRECTION_EVERY_S = 120  # camera's own bg correction (Boson FFC); 0 = off
 
 
@@ -27,7 +26,7 @@ RUN_SELF_CORRECTION_EVERY_S = 120  # camera's own bg correction (Boson FFC); 0 =
 
 CODE_DIR = Path(__file__).resolve().parent
 
-CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative snapshot/recording paths
+CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 
 # this computer's data (not in git): GUI state, backgrounds and dead pixels per camera type
 LOCAL_DATA_DIR = CODE_DIR / "local_data"
@@ -41,7 +40,7 @@ ICON_PATH = CODE_DIR / "gui" / "icon.png"
 #  Look
 # ════════════════════════════════════════════════════════════════════════════════════════
 
-DEFAULT_COLORMAP = "Jet"  # start value of the color map dropdown
+DEFAULT_COLORMAP = "Jet + Gray"  # start value of the color map dropdown
 POWER_BAR_WIDTH_PX = 64
 
 GRID_COLOR = "gray"
@@ -69,6 +68,7 @@ ROI_VIEW_SUPERSAMPLE_BELOW_PX = 150  # ROIs smaller than this are shown with ...
 ROI_VIEW_SUPERSAMPLE_FACTOR = 3  # ... pixels repeated this many times (sharper lines)
 
 X_MARKER_SIZE_PX = 24
+CIRCLE_MARKER_DIAMETER_PX = 36
 X_MARKER_THICKNESS = 2
 
 
@@ -94,13 +94,14 @@ FIT_MAX_EVALUATIONS = 50
 METRICS_COLLECT_PERIOD_S = 0.1
 METRICS_MAX_HISTORY_S = 999  # longest selectable "History [s]"
 METRICS_HISTORY_LENGTH = round(METRICS_MAX_HISTORY_S / METRICS_COLLECT_PERIOD_S)
-METRICS_PLOT_REFRESH_S = 0.25  # redraws one of the 4 plots: each once per second
+METRICS_PLOT_REFRESH_S = 0.25  # refresh interval for the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
 METRICS_FIT_WARMUP_S = 0.25
 METRICS_WIDTH_MAX_FACTOR = 2.0  # fit widths above this many ROI sizes are ignored
 
 # screen updates
 PROFILE_PLOT_REFRESH_S = 0.2  # a Matplotlib redraw costs ~20-50 ms
+HEIGHT_MAP_REFRESH_S = 0.25  # live 3D surface refresh interval
 STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
 IMAGE_VIEW_FIT_REFRESH_MS = 16
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something

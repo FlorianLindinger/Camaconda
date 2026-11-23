@@ -53,19 +53,25 @@ class RollingAverage:
         self._frames = []
         self._sum = None
 
-    def add(self, frame: np.ndarray, length: int) -> np.ndarray:
+    def add(self, frame: np.ndarray, length: int, *, fractional=False) -> np.ndarray:
         length = max(1, int(length))
         if length == 1:
             self.reset()
             return frame
         frame = frame.astype(np.int64 if frame.dtype.kind in "iu" else np.float64)
-        if self._sum is None or self._sum.shape != frame.shape:
+        if (
+            self._sum is None
+            or self._sum.shape != frame.shape
+            or self._sum.dtype != frame.dtype
+        ):
             self.reset()
             self._sum = np.zeros_like(frame)
         self._frames.append(frame)
         self._sum += frame
         while len(self._frames) > length:
             self._sum -= self._frames.pop(0)
+        if fractional:
+            return np.divide(self._sum, len(self._frames), dtype=np.float32)
         if frame.dtype.kind == "i":
             return (self._sum // len(self._frames)).astype(np.int32)
         return self._sum / len(self._frames)
@@ -82,33 +88,84 @@ def orient(image: np.ndarray, rotation_deg: int, mirror: bool) -> np.ndarray:
 
 
 def colormap_limits(
-    image, mode, scale: PowerScale, background_subtracted, custom_percent
+    image,
+    mode,
+    scale: PowerScale,
+    background_subtracted,
+    custom_percent,
+    *,
+    image_range=None,
+    digital_gain: float = 1.0,
 ):
-    """(vmin, vmax) raw values that map to the ends of the color map."""
+    """Raw values that map to the ends of the color map, including display gain."""
     if mode == ColormapMode.RELATIVE:
-        values = np.asarray(image)  # no float copy: min/max work on any dtype
-        vmin, vmax = float(values.min()), float(values.max())
+        if image_range is None:
+            values = np.asarray(image)  # min/max work without copying the pixels
+            image_range = float(values.min()), float(values.max())
+        vmin, vmax = image_range
     else:
         low, high = (0.0, 100.0) if mode == ColormapMode.ABSOLUTE else custom_percent
         vmin = float(scale.to_raw(low, background_subtracted))
         vmax = float(scale.to_raw(high, background_subtracted))
     if vmax <= vmin:
         vmax = vmin + 1.0
+    if digital_gain != 1.0:
+        vmax = vmin + (vmax - vmin) / digital_gain
     return vmin, vmax
 
 
-#: color maps for the dropdown: name -> OpenCV color map (None = gray)
+#: Dropdown order favors common general-purpose palettes. RGB gradient stops are
+#: hand-tuned from vendor palette swatches.
 COLORMAPS = {
+    "Jet + Gray": cv2.COLORMAP_JET,
+    "Gray": None,
     "Jet": cv2.COLORMAP_JET,
+    "Viridis": cv2.COLORMAP_VIRIDIS,
     "Turbo": cv2.COLORMAP_TURBO,
+    "White Hot": None,
+    "Ironbow": (
+        "#000000",
+        "#1e0a40",
+        "#551075",
+        "#a3226a",
+        "#dc493a",
+        "#fd9221",
+        "#fff066",
+        "#fffbed",
+    ),
+    "Rainbow": cv2.COLORMAP_RAINBOW,
+    "Hot": cv2.COLORMAP_HOT,
     "Inferno": cv2.COLORMAP_INFERNO,
     "Magma": cv2.COLORMAP_MAGMA,
     "Plasma": cv2.COLORMAP_PLASMA,
-    "Viridis": cv2.COLORMAP_VIRIDIS,
-    "Hot": cv2.COLORMAP_HOT,
-    "Rainbow": cv2.COLORMAP_RAINBOW,
+    "Black Hot": None,
+    "Thermal Rainbow": (
+        "#100023",
+        "#500078",
+        "#002bd8",
+        "#00c9de",
+        "#21d84b",
+        "#eeec00",
+        "#e51600",
+        "#ffa000",
+        "#fffce2",
+    ),
+    "Beam Rainbow": (
+        "#200040",
+        "#2020b0",
+        "#007aff",
+        "#00eeff",
+        "#25cf32",
+        "#ffeb00",
+        "#ff7700",
+        "#ff0000",
+    ),
+    "Fire": ("#000000", "#3d0010", "#970012", "#e43f08", "#ff9f12", "#fff26b"),
+    "Ice": ("#11001e", "#3b1e75", "#264aa6", "#187ec1", "#30b9d1", "#b3faff"),
     "Bone": cv2.COLORMAP_BONE,
-    "Gray": None,
+    "Green Scale": None,
+    "Gray 64": None,
+    "Gray 8": None,
 }
 
 
@@ -117,13 +174,41 @@ def colormap_lut(name: str) -> np.ndarray:
     lut = _lut_cache.get(name)
     if lut is None:
         gray_ramp = np.arange(256, dtype=np.uint8).reshape(256, 1)
-        cv2_map = COLORMAPS.get(name, cv2.COLORMAP_JET)
-        if cv2_map is None:
-            lut = np.ascontiguousarray(np.repeat(gray_ramp[:, :, None], 3, axis=2))
+        palette = COLORMAPS.get(name, cv2.COLORMAP_JET)
+        if isinstance(palette, tuple):
+            stops = np.array([matplotlib.colors.to_rgb(color) for color in palette])
+            anchors = np.linspace(0, 255, len(stops))
+            channels = [
+                np.interp(gray_ramp[:, 0], anchors, channel) for channel in stops.T
+            ]
+            lut = np.rint(np.stack(channels, axis=-1)[:, None, :] * 255).astype(
+                np.uint8
+            )
+        elif palette is None:
+            levels = {"Gray 64": 64, "Gray 8": 8, "Green Scale": 128}.get(name)
+            if levels is not None:
+                bins = gray_ramp.astype(np.uint16) * levels // 256
+                gray_ramp = np.rint(bins * (255 / (levels - 1))).astype(np.uint8)
+            if name == "Black Hot":
+                gray_ramp = 255 - gray_ramp
+            lut = np.repeat(gray_ramp[:, :, None], 3, axis=2)
+            if name == "Green Scale":
+                lut[:, :, (0, 2)] = 0
         else:
             lut = np.ascontiguousarray(
-                cv2.applyColorMap(gray_ramp, cv2_map)[:, :, ::-1]
+                cv2.applyColorMap(gray_ramp, palette)[:, :, ::-1]
             )
+        if name == "Jet + Gray":
+            gray_end, jet_start = 32, 64
+            gray = np.array([96, 96, 96], dtype=np.uint8)
+            lut[:gray_end, 0] = np.rint(
+                np.linspace(np.zeros(3), gray, gray_end, endpoint=False)
+            ).astype(np.uint8)
+            lut[gray_end:jet_start, 0] = np.rint(
+                np.linspace(
+                    gray, lut[jet_start, 0], jet_start - gray_end, endpoint=False
+                )
+            ).astype(np.uint8)
         _lut_cache[name] = lut
     return lut
 
@@ -174,14 +259,15 @@ def fit_error_color(error_percent: float) -> str:
 
 @dataclass(frozen=True)
 class FitSummary:
-    """A fit converted to what the GUI shows (µm, degrees, %)."""
+    """A Gaussian fit with optional conversion from pixels to micrometers."""
 
-    d_short_um: float
-    d_long_um: float
+    d_short_px: float
+    d_long_px: float
     angle_deg: float  # long axis, counter-clockwise from horizontal, 0-180
     center_x_px: float
     center_y_px: float
     error_percent: float
+    pixel_size_um: float | None
 
     @classmethod
     def from_fit(cls, fit_result, pixel_size_um):
@@ -190,27 +276,49 @@ class FitSummary:
         if d_y > d_x:
             angle_deg += 90.0
         return cls(
-            d_short_um=min(d_x, d_y) * pixel_size_um,
-            d_long_um=max(d_x, d_y) * pixel_size_um,
+            d_short_px=min(d_x, d_y),
+            d_long_px=max(d_x, d_y),
             angle_deg=(-angle_deg) % 180.0,
             center_x_px=float(x),
             center_y_px=float(y),
             error_percent=rel_error * 100.0,
+            pixel_size_um=pixel_size_um,
         )
 
     @property
-    def d_avg_um(self) -> float:
-        return (self.d_short_um + self.d_long_um) / 2
+    def d_short_um(self) -> float | None:
+        return (
+            None if self.pixel_size_um is None else self.d_short_px * self.pixel_size_um
+        )
+
+    @property
+    def d_long_um(self) -> float | None:
+        return (
+            None if self.pixel_size_um is None else self.d_long_px * self.pixel_size_um
+        )
+
+    @property
+    def d_avg_um(self) -> float | None:
+        if self.pixel_size_um is None:
+            return None
+        return (self.d_short_px + self.d_long_px) * self.pixel_size_um / 2
 
     @property
     def ellipticity(self) -> float:
         """Short / long diameter (1 = round), as in ISO 11146."""
-        return self.d_short_um / self.d_long_um if self.d_long_um > 0 else float("nan")
+        return self.d_short_px / self.d_long_px if self.d_long_px > 0 else float("nan")
 
     def texts(self) -> tuple[str, str, str]:
-        """Full, medium and compact HTML line for the title bar."""
+        """Full, medium and compact fit results in the available unit."""
+        scale = self.pixel_size_um if self.pixel_size_um is not None else 1.0
+        unit = "µm" if self.pixel_size_um is not None else "px"
         short, long_, avg = (
-            round(v) for v in (self.d_short_um, self.d_long_um, self.d_avg_um)
+            f"{v * scale:.4g}"
+            for v in (
+                self.d_short_px,
+                self.d_long_px,
+                (self.d_short_px + self.d_long_px) / 2,
+            )
         )
         angle = round(self.angle_deg, 1)
         ell = f"{self.ellipticity:.2f}"
@@ -224,21 +332,43 @@ class FitSummary:
             )
 
         full = (
-            f"Fit Diameter (1/e\u00b2) Short|Long|Avg [µm]: {short} | {long_} | {avg} | "
+            f"Fit Diameter (1/e\u00b2) Short|Long|Avg [{unit}]: {short} | {long_} | {avg} | "
             f"Ellipticity: {ell} | Angle: {angle}° | Center x|y [px]: {cx} | {cy} | "
             f"{error_html(f'{err}% error')}"
         )
         medium = (
-            f"D(1/e\u00b2) Sh.|Lo.|Avg [µm]: {short}|{long_}|{avg} | Ell. {ell} | {angle}° | "
-            f"{error_html(f'{err}% err.')}"
+            f"<b>Fit 1/e²</b> · Short {short} / Long {long_} / Avg {avg} {unit}"
+            f" · {error_html(f'{err}% error')}"
         )
-        compact = (
-            f"D [µm]: {short}|{long_}|{avg}|{ell}|{angle}°|{error_html(f'{err}%')}"
-        )
+        compact = f"<b>Fit 1/e²</b> · {short} × {long_} {unit} (avg {avg})"
         return full, medium, compact
 
     def plain_text(self) -> str:
         return strip_html(self.texts()[0])
+
+
+def draw_fit_guides(image, x, y, d_x, d_y, angle, *, minor, major, center):
+    """Draw optional principal-axis diameters and a center ring on an RGB image."""
+    from math import cos, sin
+
+    vx, vy = cos(angle), sin(angle)
+    axes = [(d_x, vx, vy), (d_y, -vy, vx)]
+    if d_x > d_y:
+        axes.reverse()
+    lines = [
+        (diameter * dx / 2, diameter * dy / 2)
+        for enabled, (diameter, dx, dy) in zip((minor, major), axes)
+        if enabled
+    ]
+    for dx, dy in lines:
+        start = (round(x - dx), round(y - dy))
+        end = (round(x + dx), round(y + dy))
+        cv2.line(image, start, end, (0, 0, 0), 3)
+        cv2.line(image, start, end, (255, 255, 255), 1)
+    if center:
+        point = (round(x), round(y))
+        cv2.circle(image, point, 4, (0, 0, 0), 3)
+        cv2.circle(image, point, 4, (255, 255, 255), 1)
 
 
 def gaussian_image(fit_result, x0, y0, width, height) -> np.ndarray:
@@ -492,7 +622,7 @@ def blend_cached_two_tone_fit_ellipse_inplace(image, overlay, color_1, color_2, 
         blend_points_inplace(view, ys_dash, xs_dash, color_2, alpha)
 
 
-def invert_x_marker_inplace(
+def invert_marker_inplace(
     image,
     center_x,
     center_y,
@@ -500,6 +630,8 @@ def invert_x_marker_inplace(
     thickness=1,
     line_type=cv2.LINE_8,
     supersample_factor=1,
+    *,
+    circle=False,
 ):
     h, w = image.shape[:2]
     if h <= 0 or w <= 0:
@@ -515,33 +647,24 @@ def invert_x_marker_inplace(
         cy = cy * float(sf) + 0.5 * float(sf - 1)
     thickness_i = max(1, round(thickness))
 
-    p1 = (cx - half, cy - half)
-    p2 = (cx + half, cy + half)
-    p3 = (cx - half, cy + half)
-    p4 = (cx + half, cy - half)
-
     mask = np.zeros((h, w), dtype=np.uint8)
-    cv2.line(
-        mask,
-        (round(p1[0]), round(p1[1])),
-        (round(p2[0]), round(p2[1])),
-        255,
-        thickness_i,
-        line_type,
-    )
-    cv2.line(
-        mask,
-        (round(p3[0]), round(p3[1])),
-        (round(p4[0]), round(p4[1])),
-        255,
-        thickness_i,
-        line_type,
-    )
+    if circle:
+        cv2.circle(
+            mask, (round(cx), round(cy)), round(half), 255, thickness_i, line_type
+        )
+    else:
+        left, right = round(cx - half), round(cx + half)
+        top, bottom = round(cy - half), round(cy + half)
+        cv2.line(mask, (left, top), (right, bottom), 255, thickness_i, line_type)
+        cv2.line(mask, (left, bottom), (right, top), 255, thickness_i, line_type)
 
     valid = mask > 0
     if not np.any(valid):
         return
     image[valid] = 255 - image[valid]
+
+
+invert_x_marker_inplace = invert_marker_inplace
 
 
 def draw_grid_lines_inplace(image, line_count=0, color=(170, 170, 170), alpha=0.35):

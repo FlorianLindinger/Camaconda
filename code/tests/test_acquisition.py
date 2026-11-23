@@ -1,10 +1,14 @@
+import time
+
 import numpy as np
+import pytest
 
 import config
+from analysis.processing import ColormapMode
 from cameras import Camera
 from core import acquisition
-from core.acquisition import AcquisitionLoop, CameraHandler
-from core.state import AppSignals, Settings, SharedData
+from core.acquisition import AcquisitionLoop, CameraHandler, FitLoop, MetricsLoop
+from core.state import AppSignals, FitJob, Settings, SharedData
 
 
 class FakeCamera(Camera):
@@ -48,12 +52,19 @@ def test_handler_reconnects_when_frames_stop(monkeypatch, qapp):
     patch_camera(monkeypatch, FakeCamera())  # "connected" but never sends a frame
     monkeypatch.setattr(config, "WARN_AFTER_NO_FRAMES_S", 0.0)
     monkeypatch.setattr(config, "RECONNECT_AFTER_NO_FRAMES_S", 0.0)
-    handler = CameraHandler(AppSignals())
+    signals = AppSignals()
+    lost = []
+    signals.connection_lost.connect(lost.append)
+    handler = CameraHandler(signals)
+    assert handler.connect("COM9")
+    handler.disconnect()
+    assert lost == []
     assert handler.connect("COM9")
     assert handler.read() is None  # starts the timer
     handler._read_failure_start -= 1.0
     assert handler.read() is None
     assert not handler.connected
+    assert lost == ["COM9"]
 
 
 def make_loop(monkeypatch, frames):
@@ -73,6 +84,35 @@ def test_loop_produces_display_and_analysis_frames(monkeypatch, qapp):
     assert shared.display_rgb.get().shape == (10, 8, 3)  # rotated
     assert shared.analysis_frame.get().shape == (10, 8)
     assert shared.power_scale.get().full_scale == 20.0
+    loop.shutdown()
+
+
+@pytest.mark.parametrize(
+    ("mode", "gained_colors"),
+    [
+        (ColormapMode.ABSOLUTE, [0, 102, 204, 255]),
+        (ColormapMode.RELATIVE, [0, 170, 255, 255]),
+    ],
+)
+def test_digital_gain_changes_colors_but_not_measurements(
+    monkeypatch, qapp, mode, gained_colors
+):
+    frame = np.array([[10, 12, 14, 16]], dtype=np.uint16)
+    loop, settings, shared = make_loop(monkeypatch, [frame, frame])
+    settings.colormap_mode = mode
+    settings.colormap = "Gray"
+    loop.step()
+    original_colors = shared.display_rgb.get().copy()
+    original_status = loop._last_status
+
+    settings.digital_gain = 2.0
+    loop._last_status_time = float("-inf")
+    loop.step()
+    colors = shared.display_rgb.get()
+    assert not np.array_equal(colors, original_colors)
+    np.testing.assert_array_equal(colors[0, :, 0], gained_colors)
+    np.testing.assert_array_equal(shared.analysis_frame.get(), frame)
+    assert loop._last_status == original_status
     loop.shutdown()
 
 
@@ -105,9 +145,12 @@ def test_background_missing_switches_subtraction_off(monkeypatch, tmp_path, qapp
 def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp):
     from core.saving import SnapshotFormat
 
-    loop, _settings, _shared = make_loop(
+    loop, settings, _shared = make_loop(
         monkeypatch, [np.full((4, 4), 15, np.uint16)] * 4
     )
+    settings.colormap = "Gray"
+    settings.colormap_mode = ColormapMode.ABSOLUTE
+    settings.digital_gain = 2.0
     loop.step()
     loop.request_snapshot(
         tmp_path / "snap", SnapshotFormat.TIFF, frames=2, overwrite=False
@@ -119,6 +162,8 @@ def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp):
 
     with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
         assert "camera" in tif.pages[0].description
+        assert '"digital_gain": 2.0' in tif.pages[0].description
+        assert np.all(tif.pages[0].asarray() == 255)
         np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 15))
     loop.shutdown()
 
@@ -140,8 +185,157 @@ def test_background_duration(monkeypatch, tmp_path, qapp):
         monkeypatch, [np.full((4, 4), 15, np.uint16)] * 5
     )
     loop.step()
-    loop.request_background(0.0)  # 0 s: one frame is enough
+    results = []
+    loop.signals.background_finished.connect(
+        lambda request, saved: results.append((request, saved))
+    )
+    request = loop.request_background(0.0)  # 0 s: one frame is enough
+    assert request is not None
     loop.step()
     loop._save_executor.shutdown(wait=True)
+    qapp.processEvents()
+    assert results == [(request, True)]
     assert (tmp_path / "camera.tiff").exists()  # per camera type (fake type_name)
     loop.shutdown()
+
+
+def test_metrics_positions_use_full_image_coordinates_with_roi():
+    settings = Settings(use_roi=True, roi_rect=(2, 3, 5, 5), fit_enabled=True)
+    shared = SharedData()
+    frame = np.zeros((9, 10), dtype=np.float32)
+    frame[0, 0], frame[6, 3] = 200, 100
+    shared.analysis_frame.set(frame)
+    shared.fit_result.set((100, 3.25, 6.5, 3, 4, 0, 0, 0.01))
+    shared.fit_result_time.set(time.time())
+    loop = MetricsLoop(settings, shared)
+
+    sample = loop._sample()
+    assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
+    assert (sample["fit_x_px"], sample["fit_y_px"]) == (3.25, 6.5)
+    assert (sample["fit_d_short_px"], sample["fit_d_long_px"]) == (3, 4)
+    assert sample["fit_error_percent"] == 1.0
+    assert np.isnan(sample["fit_x_um"])
+    shared.fit_result_time.set(time.time() - config.METRICS_FIT_FRESHNESS_S - 1)
+    sample = loop._sample()
+    assert "fit_x_px" not in sample and "fit_y_px" not in sample
+    assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
+
+
+def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(monkeypatch):
+    from analysis.fitting import fit_2d_gaussian
+
+    monkeypatch.setattr(config, "FIT_MAX_DIMENSION_PX", 50)
+    y, x = np.mgrid[:107, :181]
+    image = 3 + 80 * np.exp(-8 * ((x - 93) ** 2 + (y - 48) ** 2) / 52**2)
+    loop = FitLoop(Settings(), SharedData())
+    monkeypatch.setattr(loop, "_run", lambda args: fit_2d_gaussian(*args))
+    result = loop._fit(FitJob(0, image, symmetric=True))
+    assert result[1:3] == pytest.approx((93, 48), abs=0.2)
+    assert result[3] == result[4] == pytest.approx(52, rel=0.02)
+    assert result[5] == 0
+
+
+def test_model_free_sizes_are_sampled_from_roi_without_fit(monkeypatch):
+    monkeypatch.setattr(config, "METRICS_COLLECT_PERIOD_S", 0)
+    settings = Settings(
+        use_roi=True,
+        roi_rect=(2, 2, 81, 81),
+        metrics_enabled=True,
+        size_plots=frozenset(("d4s_major", "d80")),
+        pixel_size_um=2,
+    )
+    rows, columns = np.ogrid[-42:43, -42:43]
+    frame = np.exp(-(rows**2 + columns**2) / 128) + 12
+    frame[0, 0] = 1e6
+    shared = SharedData()
+    shared.analysis_frame.set(frame)
+    loop = MetricsLoop(settings, shared)
+    loop.step()
+    values = shared.latest_metrics.get()
+    assert values["d80_px"] == pytest.approx(16 * np.sqrt(2 * np.log(5)), abs=0.35)
+    assert values["d80_um"] == pytest.approx(2 * values["d80_px"])
+    assert values["d4s_major_px"] == pytest.approx(32, abs=0.1)
+    assert "fit_d_short_px" not in values
+    assert shared.metrics_series.get()["d80_px"][-1] == values["d80_px"]
+
+
+def test_power_status_reports_high_percentile_and_full_frame_mean(monkeypatch, qapp):
+    frame = np.full((8, 8), 11, dtype=np.uint16)
+    frame[::4, ::4] = [[10, 12], [14, 18]]
+    loop, _, _ = make_loop(monkeypatch, [frame])
+    statuses = []
+    loop.signals.status.connect(statuses.append)
+    loop.step()
+    loop.step()
+    assert statuses[-1].high_percent == pytest.approx(74)
+    assert statuses[-1].mean_percent == pytest.approx((frame.mean() - 10) * 10)
+    loop.shutdown()
+
+
+@pytest.mark.parametrize("mode", list(ColormapMode))
+def test_actual_image_range_and_roi_power_markers_with_camera_average(
+    monkeypatch, qapp, mode
+):
+    monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
+    first = np.full((8, 8), 11, dtype=np.uint16)
+    second = np.full((8, 8), 13, dtype=np.uint16)
+    first[3:5, 2:4] = [[11, 13], [15, 17]]
+    second[3:5, 2:4] = [[14, 16], [18, 20]]
+    first[0, 0], second[0, 0] = 29, 31
+    loop, settings, shared = make_loop(monkeypatch, [first, second, second])
+    settings.camera_average_frames = 2
+    settings.analysis_average_frames = 2
+    settings.roi_rect = (2, 3, 2, 2)
+    settings.colormap_mode = mode
+    settings.colormap_custom_percent = (40, 60)
+    statuses = []
+    loop.signals.status.connect(statuses.append)
+
+    loop.step()
+    loop.step()
+    status = statuses[-1]
+    assert status.max_percent == pytest.approx(210)
+    assert status.image_range_percent == pytest.approx((20, 200))
+    assert status.roi_range_percent == pytest.approx((25, 85))
+    assert status.peak_hold_percent == pytest.approx(85)
+    assert status.mean_percent == pytest.approx(55)
+    assert status.median_percent == pytest.approx(55)
+    assert status.low_percent == pytest.approx(28)
+    assert status.high_percent == pytest.approx(82)
+    assert shared.display_frame.get()[3, 2] == pytest.approx(12.5)
+    assert shared.analysis_frame.get()[3, 2] == pytest.approx(11.75)
+
+    settings.roi_rect = (6, 6, 2, 2)
+    loop.step()
+    assert statuses[-1].peak_hold_percent == pytest.approx(30)
+    loop.shutdown()
+
+
+def test_camera_average_applies_to_snapshot_and_recorded_raw_tiff(
+    monkeypatch, tmp_path, qapp
+):
+    import tifffile
+    from core.saving import RecordingFormat, SnapshotFormat
+
+    first = np.full((8, 8), 11, dtype=np.uint16)
+    second = np.full_like(first, 14)
+    loop, settings, shared = make_loop(monkeypatch, [first, second])
+    settings.camera_average_frames = 2
+    loop.step()
+    loop.request_snapshot(
+        tmp_path / "snap", SnapshotFormat.TIFF, frames=1, overwrite=False
+    )
+    video = loop.recorder.start(
+        tmp_path / "video", RecordingFormat.RAW_TIFF, shared.power_scale.get(), 30
+    )
+    loop.step()
+    loop.shutdown()
+
+    np.testing.assert_array_equal(
+        tifffile.imread(video), np.full_like(first, 12.5, dtype=np.float32)
+    )
+    with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
+        assert '"camera_average_frames": 2' in tif.pages[0].description
+        np.testing.assert_array_equal(
+            tif.pages[1].asarray(), np.full_like(first, 12.5, dtype=np.float32)
+        )

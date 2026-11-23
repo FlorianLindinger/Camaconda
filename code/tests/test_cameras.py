@@ -48,10 +48,22 @@ def test_create_camera_from_keys(monkeypatch):
         create_camera("nonsense")
 
 
-def test_list_sources_offers_test_video(monkeypatch):
-    monkeypatch.setattr("cameras.base.list_video_devices", lambda: ["Webcam"])
-    keys = [source.key for source in list_sources()]
-    assert "video:0" in keys and SIMULATED_KEY not in keys  # debug option only
+def test_list_sources_filters_serial_ports_and_reports_usb_metadata(monkeypatch):
+    monkeypatch.setattr(
+        "cameras.base.list_video_device_paths",
+        lambda: [("Integrated Camera", "built-in"), ("External Camera", "external")],
+    )
+    monkeypatch.setattr("cameras.base.usb_arrival_order", lambda _: {"external": 100})
+    monkeypatch.setattr(
+        "cameras.boson.camera.list_com_ports",
+        lambda: [("COM3", "Newport", False), ("COM7", "Boson", True)],
+    )
+    sources = {source.key: source for source in list_sources()}
+    assert sources["video:0"].integrated
+    assert sources["video:1"].usb_arrival == 100
+    assert "COM7" in sources
+    assert "COM3" not in sources
+    assert SIMULATED_KEY not in sources
 
 
 @pytest.mark.parametrize(
