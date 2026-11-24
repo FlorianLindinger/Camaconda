@@ -6,7 +6,7 @@ FLIR's serial protocol (`control.py`, only needs `pyserial`). No FLIR SDK is nee
 
 Camaconda uses the commands for:
 
-* the flat field correction (FFC) every `RUN_SELF_CORRECTION_EVERY_S` (`config.py`),
+* the flat field correction (FFC) every `RUN_SELF_CORRECTION_EVERY_S` (`settings.py`, with a per-camera override in the GUI),
 * `MANUAL_FFC` in `settings.py`: `True` stops the camera from running FFC on its own, so no
   FFC (frozen image for a moment, small level jump) interrupts a stability run or a log.
   Camaconda switches the camera back to automatic FFC when it closes it,
@@ -16,7 +16,6 @@ If no Boson answers on the COM port, the image still works and the camera does i
 automatic FFC.
 
 The frame format and function ids are the ones FLIR's SDK uses (also used by the open-source
-[flirpy](https://github.com/LJMUAstroecology/flirpy), MIT). The FLIR SDK is not used and not
-needed; an old copy in `flir_sdk/` is ignored by git and can be deleted.
+[flirpy](https://github.com/LJMUAstroecology/flirpy), MIT).
 
 Settings: `settings.py`.

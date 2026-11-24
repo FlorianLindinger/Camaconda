@@ -2,10 +2,10 @@
 
 import cv2
 import numpy as np
+from core.utils import suppress_print
 
 from cameras.base import Camera, register_camera, try_call
-from cameras.hikmicro import settings
-from core.utils import suppress_print
+from cameras.hikmicro_mini2 import settings
 
 
 @register_camera
@@ -13,7 +13,8 @@ class HikmicroCamera(Camera):
     """Opens the camera's UVC stream unconverted (YUY2, 256 x 392) and returns the 16-bit
     sensor rows. Needs DirectShow; the Windows Media Foundation backend crashes on it."""
 
-    type_name = "HIKMICRO"
+    type_name = "HIKMICRO Mini2"
+    max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = settings.ZERO_LEVEL
@@ -69,4 +70,4 @@ class HikmicroCamera(Camera):
 
     @property
     def description(self) -> str:
-        return f"HIKMICRO thermal camera (video device {self.device_idx})"
+        return f"{self.type_name} (video device {self.device_idx})"

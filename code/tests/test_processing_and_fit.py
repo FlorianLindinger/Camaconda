@@ -1,7 +1,9 @@
+from collections.abc import Sequence
+from pathlib import Path
+
 import cv2
 import numpy as np
 import pytest
-
 from analysis.fitting import ellipticity, fit_2d_gaussian
 from analysis.processing import (
     ColormapMode,
@@ -19,8 +21,8 @@ from cameras.simulated import FrameRenderer, scenario_beams
 from core.utils import LockedValue, com_port_sort_key, suppress_print
 
 
-def fit_frame(frame, **kwargs):
-    result = fit_2d_gaussian(frame, maxfev=200, **kwargs)
+def fit_frame(frame: np.ndarray, *, initial_guess: Sequence[float] | None = None):
+    result = fit_2d_gaussian(frame, maxfev=200, initial_guess=initial_guess)
     assert result is not None
     _amp, x, y, d_x, d_y, _angle, _offset, rel_error = result
     return x, y, sorted([d_x, d_y]), rel_error
@@ -78,7 +80,9 @@ def test_flat_image_gives_no_fit():
         (False, False, True, (18, 25), (25, 25)),
     ],
 )
-def test_fit_guides_follow_rotated_axes_independently(minor, major, center, lit, dark):
+def test_fit_guides_follow_rotated_axes_independently(
+    minor: bool, major: bool, center: bool, lit: tuple[int, int], dark: tuple[int, int]
+):
     image = np.zeros((51, 51, 3), np.uint8)
     draw_fit_guides(
         image, 25, 25, 20, 24, np.pi / 2, minor=minor, major=major, center=center
@@ -88,7 +92,7 @@ def test_fit_guides_follow_rotated_axes_independently(minor, major, center, lit,
 
 
 @pytest.mark.parametrize("center", [False, True])
-def test_fit_axes_keep_center_circle_clear(center):
+def test_fit_axes_keep_center_circle_clear(center: bool):
     image = np.full((71, 71, 3), 64, np.uint8)
     ring_only = image.copy()
     draw_fit_guides(
@@ -128,6 +132,7 @@ def test_symmetric_fit_constrains_an_oval_and_reports_its_residual():
     image = 4 + 400 * np.exp(-8 * (((x - 35) / 25) ** 2 + ((y - 27) / 15) ** 2))
     ellipse = fit_2d_gaussian(image)
     circle = fit_2d_gaussian(image, symmetric=True)
+    assert ellipse is not None and circle is not None
     assert ellipse[3] != pytest.approx(ellipse[4])
     assert circle[3] == circle[4] and circle[5] == 0
     assert circle[1:3] == pytest.approx((35, 27), abs=0.1)
@@ -209,7 +214,7 @@ def test_utils():
     ]
 
 
-def test_suppress_print_only_affects_this_thread(capsys):
+def test_suppress_print_only_affects_this_thread(capsys: pytest.CaptureFixture[str]):
     import threading
 
     with suppress_print():
@@ -265,6 +270,7 @@ def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
     xp, yp = c * (xx - 120) + s * (yy - 100), -s * (xx - 120) + c * (yy - 100)
     image = 1000 * np.exp(-8 * ((xp / 60) ** 2 + (yp / 30) ** 2)) + 50  # + background
     moments = second_moment_widths(image)
+    assert moments is not None
     assert moments.d_major == pytest.approx(60, rel=0.02)
     assert moments.d_minor == pytest.approx(30, rel=0.02)
     assert (moments.center_x, moments.center_y) == (
@@ -280,11 +286,12 @@ def test_colormap_luts():
         lut = colormap_lut(name)
         assert lut.shape == (256, 1, 3) and lut.dtype == np.uint8
     assert (colormap_lut("Gray")[:, 0, 0] == np.arange(256)).all()
-    jet_gray = colormap_lut("Jet + Gray")[:, 0, :]
-    np.testing.assert_array_equal(jet_gray[0], [0, 0, 0])
-    np.testing.assert_array_equal(jet_gray[32], [96, 96, 96])
-    assert np.all(jet_gray[:33] == jet_gray[:33, :1])
-    np.testing.assert_array_equal(jet_gray[64:], colormap_lut("Jet")[64:, 0, :])
+    default = colormap_lut("Default")[:, 0, :]
+    assert next(iter(COLORMAPS)) == "Default"
+    np.testing.assert_array_equal(default[0], [0, 0, 0])
+    np.testing.assert_array_equal(default[-1], [255, 255, 255])
+    assert np.all(default[:9] == default[:9, :1])
+    assert default[23, 2] > default[23, 0]
 
     for name, levels in (("Gray 8", 8), ("Gray 64", 64)):
         gray = colormap_lut(name)[:, 0]
@@ -299,7 +306,7 @@ def test_colormap_luts():
     np.testing.assert_array_equal(colormap_lut("Black Hot"), colormap_lut("Gray")[::-1])
 
 
-def test_data_logger(tmp_path):
+def test_data_logger(tmp_path: Path):
     from core.data_log import DataLogger
 
     logger = DataLogger()
@@ -320,3 +327,43 @@ def test_fit_summary_without_pixel_size():
     assert summary.d_short_um is None
     assert summary.ellipticity == 0.5
     assert "Short|Long|Avg [px]: 10 | 20 | 15" in summary.plain_text()
+
+
+def test_gaussian_intensity_supports_fixed_and_one_sided_bounds():
+    y, x = np.indices((49, 51))
+    image = 35 * np.exp(-8 * (((x - 25) / 17) ** 2 + ((y - 24) / 21) ** 2)) - 4
+    fixed = fit_2d_gaussian(image, amplitude_bounds=(35, 35), offset_bounds=(-4, -4))
+    assert fixed is not None
+    assert fixed[0] == 35 and fixed[6] == -4
+    assert fixed[-1] < 1e-6
+    bounded = fit_2d_gaussian(
+        image, amplitude_bounds=(None, 30), offset_bounds=(None, -4)
+    )
+    assert bounded is not None
+    assert bounded[0] == pytest.approx(30, abs=1e-4)
+    assert bounded[6] <= -4
+
+
+def test_gaussian_peak_constraint_combines_with_amplitude_and_offset_bounds():
+    y, x = np.indices((49, 51))
+    image = 35 * np.exp(-8 * (((x - 25) / 17) ** 2 + ((y - 24) / 21) ** 2)) - 4
+    fixed_peak = fit_2d_gaussian(image, peak_bounds=(31, 31))
+    assert fixed_peak is not None
+    assert fixed_peak[0] + fixed_peak[6] == pytest.approx(31)
+    assert fixed_peak[-1] < 1e-6
+    limited_peak = fit_2d_gaussian(
+        image, amplitude_bounds=(20, 40), offset_bounds=(-5, -3), peak_bounds=(15, 25)
+    )
+    assert limited_peak is not None
+    assert 20 <= limited_peak[0] <= 40
+    assert -5 <= limited_peak[6] <= -3
+    assert limited_peak[0] + limited_peak[6] == pytest.approx(25, abs=1e-4)
+    assert (
+        fit_2d_gaussian(
+            image,
+            amplitude_bounds=(35, 35),
+            offset_bounds=(-4, -4),
+            peak_bounds=(None, 30),
+        )
+        is None
+    )

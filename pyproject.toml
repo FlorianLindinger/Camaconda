@@ -30,3 +30,6 @@ pointgrey = ["spinnaker-python"]
 [tool.pytest.ini_options]
 testpaths = ["code/tests"]
 pythonpath = ["code"]
+
+[tool.pyrefly]
+search-path = ["code"]

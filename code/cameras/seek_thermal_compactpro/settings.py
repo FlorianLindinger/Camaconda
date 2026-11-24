@@ -16,3 +16,6 @@ ZERO_LEVEL = 0x4000
 FULL_SCALE = 0x4000 + 4000  # raw value shown as 100 %; adjust to your scene
 PIXEL_SIZE_UM = 12.0
 FIX_DEAD_PIXELS = True  # replace the dead pixels the camera shows in its first frame
+
+# Power warning threshold in camera-scaled percent.
+MAX_POWER_ALLOWED_PERCENT = 100.0

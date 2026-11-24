@@ -2,6 +2,8 @@
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
 from typing import ClassVar, TypeVar, overload
 
 import cv2
@@ -68,6 +70,18 @@ class Camera:
     zero_level: float = 0.0
     full_scale: float = 255.0
     supports_self_correction = False
+    max_power_allowed_percent: float = 100.0
+    run_self_correction_every_s: float = 0.0
+    source_identity: str = ""
+    serial_number: int | str | None = None
+    dead_pixels: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def calibration_key(self) -> str:
+        """Filesystem-safe key for this camera within its back end."""
+        serial = self.serial_number
+        identity = f"serial:{serial}" if serial is not None else self.source_identity
+        return sha256(identity.encode("utf-8")).hexdigest()[:20]
 
     @classmethod
     def list_sources(cls) -> list[Source]:
@@ -171,10 +185,11 @@ def list_sources() -> list[Source]:
         integrated = any(
             hint in name.casefold()
             for hint in (
-                "integrated camera",
-                "integrated webcam",
-                "built-in camera",
-                "built-in webcam",
+                "integrated",
+                "built-in",
+                "builtin",
+                "internal camera",
+                "internal webcam",
             )
         )
         sources.append(
@@ -186,10 +201,13 @@ def list_sources() -> list[Source]:
                 integrated,
             )
         )
-    if not devices:  # names unknown (not Windows): offer the first few devices
-        sources += [
-            Source(f"{VIDEO_DEVICE_PREFIX}{i}", f"video device {i}") for i in range(3)
-        ]
+    if not devices:
+        for node in sorted(Path("/dev").glob("video[0-9]*")):
+            index = node.name.removeprefix("video")
+            if index.isdecimal():
+                sources.append(
+                    Source(f"{VIDEO_DEVICE_PREFIX}{index}", f"Camera {index}")
+                )
     for cls in camera_types():
         sources += cls.list_sources()
     return sources
@@ -207,10 +225,14 @@ def create_camera(key: str) -> Camera:
         for cls in candidates:
             camera = cls.from_video_device(index, name)
             if camera is not None:
+                devices = list_video_device_paths()
+                path = devices[index][1] if 0 <= index < len(devices) else ""
+                camera.source_identity = path.casefold() or key
                 return camera
     for cls in camera_types():
         camera = cls.from_key(key)
         if camera is not None:
+            camera.source_identity = key
             return camera
     raise ValueError(f'Unknown camera source "{key}"')
 

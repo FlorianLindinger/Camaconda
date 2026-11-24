@@ -13,11 +13,7 @@ APP_NAME = "Camaconda"
 #  Measurement
 # ════════════════════════════════════════════════════════════════════════════════════════
 
-# "TOO MUCH POWER" banner above this. The camera defines 0 % and 100 %
-# (FLIR Boson: 0 % ≈ background, 100 % = maximum allowed power).
-MAX_POWER_ALLOWED_PERCENT = 100.0
-
-RUN_SELF_CORRECTION_EVERY_S = 120  # camera's own bg correction (Boson FFC); 0 = off
+CAMERA_RUN_REMINDER_S = 24 * 60 * 60
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -28,11 +24,10 @@ CODE_DIR = Path(__file__).resolve().parent
 
 CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 
-# this computer's data (not in git): GUI state, backgrounds and dead pixels per camera type
+# This computer's GUI state and camera calibration (ignored by Git).
 LOCAL_DATA_DIR = CODE_DIR / "local_data"
 GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
-BACKGROUND_DIR = LOCAL_DATA_DIR / "backgrounds"  # one float32 TIFF per camera type
-DEAD_PIXELS_PATH = LOCAL_DATA_DIR / "dead_pixels.json"
+CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
 ICON_PATH = CODE_DIR / "gui" / "icon.png"
 
 
@@ -40,8 +35,9 @@ ICON_PATH = CODE_DIR / "gui" / "icon.png"
 #  Look
 # ════════════════════════════════════════════════════════════════════════════════════════
 
-DEFAULT_COLORMAP = "Jet + Gray"  # start value of the color map dropdown
-POWER_BAR_WIDTH_PX = 64
+DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
+POWER_BAR_WIDTH_PX = 74
+COLORMAP_HISTORY_DELAY_MS = 10 * 60 * 1000
 
 GRID_COLOR = "gray"
 GRID_ALPHA = 0.5  # 0 = invisible, 1 = solid
@@ -95,7 +91,7 @@ FIT_MAX_EVALUATIONS = 50
 
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 0.1
-METRICS_MAX_HISTORY_S = 999  # longest selectable "History [s]"
+METRICS_MAX_HISTORY_S = 3600  # longest selectable "History [s]"
 METRICS_HISTORY_LENGTH = round(METRICS_MAX_HISTORY_S / METRICS_COLLECT_PERIOD_S)
 METRICS_PLOT_REFRESH_S = 0.25  # refresh interval for the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count

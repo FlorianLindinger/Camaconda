@@ -5,7 +5,7 @@ import struct
 import numpy as np
 
 from cameras.base import Camera, Source, register_camera, try_call
-from cameras.seek import settings
+from cameras.seek_thermal_compactpro import settings
 
 SEEK_KEY = "seek"
 
@@ -35,6 +35,7 @@ _FRAME_FIRST = 4  # first frame after start: shows the dead pixels
 @register_camera
 class SeekCamera(Camera):
     type_name = "Seek Thermal CompactPRO"
+    max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = settings.ZERO_LEVEL
     full_scale = settings.FULL_SCALE
@@ -46,6 +47,8 @@ class SeekCamera(Camera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
+        if try_call(_find_device) is None:
+            return []
         return [Source(SEEK_KEY, "Seek Thermal CompactPRO (USB, needs pyusb + WinUSB)")]
 
     @classmethod
@@ -53,16 +56,7 @@ class SeekCamera(Camera):
         return cls() if key == SEEK_KEY else None
 
     def open(self) -> None:
-        try:
-            import usb.core  # pip install pyusb libusb
-        except ImportError as e:
-            raise ImportError("pyusb is missing: pip install pyusb libusb") from e
-        backend = _libusb_backend()
-        device = usb.core.find(
-            idVendor=settings.USB_VENDOR_ID,
-            idProduct=settings.USB_PRODUCT_ID,
-            backend=backend,
-        )
+        device = _find_device()
         if device is None:
             raise ConnectionError(
                 "no Seek CompactPRO found (plugged in? WinUSB driver installed with Zadig?)"
@@ -188,6 +182,19 @@ def _fix_pixels(image, mask):
         means = np.nanmean(neighbors, axis=0)
     fixed[mask] = means[mask]
     return np.nan_to_num(fixed, nan=float(np.nanmedian(fixed))).astype(np.uint16)
+
+
+def _find_device():
+    try:
+        import usb.core  # pip install pyusb libusb
+    except ImportError as e:
+        raise ImportError("pyusb is missing: pip install pyusb libusb") from e
+    backend = _libusb_backend()
+    return usb.core.find(
+        idVendor=settings.USB_VENDOR_ID,
+        idProduct=settings.USB_PRODUCT_ID,
+        backend=backend,
+    )
 
 
 def _libusb_backend():

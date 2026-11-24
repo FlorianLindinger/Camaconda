@@ -1,7 +1,9 @@
 """Statistics of a stability measurement (pointing, power and width over time)."""
 
 import csv
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 
@@ -17,10 +19,21 @@ QUANTITIES = (
 )
 
 
-def statistics(series: dict) -> list[dict]:
+class StabilityStatistics(TypedDict):
+    quantity: str
+    unit: str
+    mean: float
+    std: float
+    rel_std_percent: float
+    peak_to_peak: float
+    drift_per_min: float
+    samples: int
+
+
+def statistics(series: Mapping[str, np.ndarray]) -> list[StabilityStatistics]:
     """Per quantity: mean, std, relative std, peak-to-peak and linear drift per minute."""
     t = series.get("t", np.asarray([]))
-    rows = []
+    rows: list[StabilityStatistics] = []
     for key, label, unit in QUANTITIES:
         values = series.get(key)
         if values is None:
@@ -61,7 +74,7 @@ def statistics(series: dict) -> list[dict]:
     return rows
 
 
-def statistics_text(rows: list[dict]) -> str:
+def statistics_text(rows: Sequence[StabilityStatistics]) -> str:
     """Fixed-width table for the GUI."""
     lines = [f"{'':22} {'mean':>9} {'std':>8} {'std%':>6} {'p-p':>8} {'drift/min':>9}"]
     for r in rows:
@@ -73,7 +86,9 @@ def statistics_text(rows: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def save_csv(path: Path, series: dict, rows: list[dict]) -> Path:
+def save_csv(
+    path: Path, series: Mapping[str, np.ndarray], rows: Sequence[StabilityStatistics]
+) -> Path:
     """Samples and statistics as two CSV files (``path`` and ``path``_stats.csv)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     keys = [k for k in series if len(series[k])]
@@ -93,7 +108,7 @@ def save_csv(path: Path, series: dict, rows: list[dict]) -> Path:
 # --- Private helpers ---
 
 
-def _radial_pointing_std(series):
+def _radial_pointing_std(series: Mapping[str, np.ndarray]) -> float | None:
     x, y = series.get("fit_x_um"), series.get("fit_y_um")
     if x is None or y is None:
         return None
@@ -104,7 +119,7 @@ def _radial_pointing_std(series):
     return float(np.sqrt(np.mean(dx * dx + dy * dy)))
 
 
-def _fmt(value):
+def _fmt(value: float | None) -> str:
     if value is None or not np.isfinite(value):
         return "-"
     return f"{value:.3g}"

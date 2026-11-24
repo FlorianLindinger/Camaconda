@@ -1,13 +1,16 @@
 """Finding cameras: video device names (Windows DirectShow) and FLIR COM ports."""
 
 import sys
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import cv2
 import numpy as np
-
 from core.utils import com_port_sort_key, suppress_print
 
 FLIR_USB_VENDOR_ID = 0x09CB
+_T = TypeVar("_T")
+_D = TypeVar("_D")
 
 
 def list_video_devices() -> list[str]:
@@ -82,6 +85,36 @@ def list_com_ports() -> list[tuple[str, str, bool]]:
     return sorted(ports, key=lambda port: com_port_sort_key(port[0]))
 
 
+def has_present_usb_device(*name_parts: str) -> bool:
+    """Look up a connected USB device by its Windows display or manufacturer name."""
+    if sys.platform != "win32":
+        return False
+    from ctypes import WinDLL, byref, c_ulong, create_unicode_buffer
+
+    cfg = WinDLL("cfgmgr32")
+    present = 0x100  # CM_GETIDLIST_FILTER_PRESENT
+    size = c_ulong()
+    if cfg.CM_Get_Device_ID_List_SizeW(byref(size), None, present) != 0:
+        return False
+    ids = create_unicode_buffer(size.value)
+    if cfg.CM_Get_Device_ID_ListW(None, ids, size, present) != 0:
+        return False
+    for instance in "".join(ids).split("\0"):
+        if not instance.upper().startswith("USB\\"):
+            continue
+        device = c_ulong()
+        if cfg.CM_Locate_DevNodeW(byref(device), instance, 0) != 0:
+            continue
+        for key in (1, 12, 13):  # device description, manufacturer, friendly name
+            value = create_unicode_buffer(512)
+            length = c_ulong(1024)
+            if cfg.CM_Get_DevNode_Registry_PropertyW(
+                device, key, None, value, byref(length), 0
+            ) == 0 and any(part in value.value.casefold() for part in name_parts):
+                return True
+    return False
+
+
 def delivers_16_bit_video(device_idx: int) -> bool:
     """True if the device sends 16-bit frames when asked for Y16 (what a Boson does)."""
     with suppress_print():
@@ -92,7 +125,7 @@ def delivers_16_bit_video(device_idx: int) -> bool:
             capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter.fourcc("Y", "1", "6", " "))
             capture.set(cv2.CAP_PROP_CONVERT_RGB, 0)
             success, frame = capture.read()
-            return bool(success) and frame is not None and frame.dtype == np.uint16
+            return success and frame is not None and frame.dtype == np.uint16
         finally:
             capture.release()
 
@@ -111,11 +144,24 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
         from comtypes import COMMETHOD, GUID, HRESULT, IUnknown
         from comtypes.persist import IPropertyBag
 
+    if TYPE_CHECKING:
+        class _VideoPropertyBag(Protocol):
+            # The comtypes wrapper supplies an omitted in/out VARIANT.
+            def Read(self, pszPropName: str, *, pErrorLog: None) -> object: ...
+
     class IMoniker(IUnknown):
         _iid_ = GUID("{0000000F-0000-0000-C000-000000000046}")
 
+        if TYPE_CHECKING:
+            def BindToStorage(
+                self, pbc: c_void_p | None, pmkToLeft: c_void_p | None, riid: GUID
+            ) -> _VideoPropertyBag: ...
+
     class IEnumMoniker(IUnknown):
         _iid_ = GUID("{00000102-0000-0000-C000-000000000046}")
+
+        if TYPE_CHECKING:
+            def Next(self, celt: int) -> tuple[IMoniker, int]: ...
 
     # Only BindToStorage is called; the methods before it keep the vtable order right.
     IMoniker._methods_ = [
@@ -156,16 +202,20 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
 
     class ICreateDevEnum(IUnknown):
         _iid_ = GUID("{29840822-5B84-11D0-BD3B-00A0C911CE86}")
-        _methods_ = [
-            COMMETHOD(
-                [],
-                HRESULT,
-                "CreateClassEnumerator",
-                (["in"], POINTER(GUID), "clsid"),
-                (["out"], POINTER(POINTER(IEnumMoniker)), "ppEnum"),
-                (["in"], c_ulong, "flags"),
-            ),
-        ]
+
+        if TYPE_CHECKING:
+            def CreateClassEnumerator(self, clsid: GUID, flags: int) -> IEnumMoniker | None: ...
+
+    ICreateDevEnum._methods_ = [
+        COMMETHOD(
+            [],
+            HRESULT,
+            "CreateClassEnumerator",
+            (["in"], POINTER(GUID), "clsid"),
+            (["out"], POINTER(POINTER(IEnumMoniker)), "ppEnum"),
+            (["in"], c_ulong, "flags"),
+        ),
+    ]
 
     try:
         comtypes.CoInitialize()
@@ -193,7 +243,7 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
         devices.append((name, str(path or "")))
 
 
-def _try(function, default=None):
+def _try(function: Callable[[], _T], default: _D | None = None) -> _T | _D | None:
     """Call ``function`` and return ``default`` if it raises (for optional camera features)."""
     try:
         return function()
@@ -201,7 +251,7 @@ def _try(function, default=None):
         return default
 
 
-def _first_not_none(*values):
+def _first_not_none(*values: _T | None) -> _T | None:
     for value in values:
         if value is not None:
             return value

@@ -2,21 +2,22 @@
 
 import json
 import queue
-import re
 import threading
 import time
+from collections.abc import Callable
 from datetime import datetime
 from enum import Enum
 from html import escape
+from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import config
 import cv2
 import numpy as np
 import tifffile
-
-import config
 from analysis.processing import PowerScale
+from cameras.base import Camera
 
 
 class SnapshotFormat(Enum):
@@ -48,13 +49,13 @@ class RecordingFormat(Enum):
         return self.value[1]
 
 
-def resolve_save_path(text: str, group: str = "") -> Path:
+def resolve_save_path(text: str | Path, group: str = "") -> Path:
     """Resolve relative names under the given capture subgroup."""
     path = Path(str(text).strip() or "capture").expanduser()
     return path if path.is_absolute() else config.CAPTURES_DIR / group / path
 
 
-def unique_path(path_without_ending: Path, ending: str, overwrite=False) -> Path:
+def unique_path(path_without_ending: Path, ending: str, overwrite: bool = False) -> Path:
     """``path + ending``; with ``overwrite=False`` adds _0, _1, ... if the file exists."""
     path = path_without_ending.with_name(path_without_ending.name + ending)
     if overwrite:
@@ -80,8 +81,8 @@ def save_snapshot(
     rgb: np.ndarray,
     raw: np.ndarray,
     raw_minus_background: np.ndarray | None,
-    info: dict,
-    overwrite=False,
+    info: dict[str, object],
+    overwrite: bool = False,
 ) -> Path:
     """Save one snapshot. ``info`` (fit, power, settings, ...) is stored as JSON."""
     path = unique_path(path_without_ending, fmt.ending, overwrite)
@@ -116,16 +117,62 @@ def saved_path_html(path: Path) -> str:
     return f"Saved {file_link} in {folder_link}"
 
 
-def background_path(camera_type: str) -> Path:
-    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", camera_type).strip("_") or "camera"
-    return config.BACKGROUND_DIR / f"{safe}.tiff"
+def camera_data_path(camera: Camera) -> Path:
+    module = type(camera).__module__.split(".")
+    backend = module[-2] if len(module) > 2 else module[-1]
+    return config.CAMERA_DATA_DIR / backend / camera.calibration_key
 
 
-def save_background(frames: list[np.ndarray], camera_type: str) -> np.ndarray:
+def load_dead_pixels(camera: Camera) -> tuple[tuple[int, int], ...]:
+    path = camera_data_path(camera) / "dead_pixels.json"
+    try:
+        pixels = json.loads(path.read_text(encoding="utf-8"))
+        return tuple(
+            (row, col)
+            for row, col in pixels
+            if isinstance(row, int) and isinstance(col, int) and row >= 0 and col >= 0
+        )
+    except (OSError, TypeError, ValueError):
+        return ()
+
+
+def save_dead_pixels(camera: Camera, pixels: tuple[tuple[int, int], ...]) -> None:
+    _write_calibration_json(camera_data_path(camera) / "dead_pixels.json", pixels)
+
+
+def load_camera_limits(camera: Camera) -> None:
+    path = camera_data_path(camera) / "limits.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    for name in ("max_power_allowed_percent", "run_self_correction_every_s"):
+        value = data.get(name)
+        if isinstance(value, (int, float)) and 0 <= value and isfinite(value):
+            setattr(camera, name, float(value))
+
+
+def save_camera_limits(camera: Camera) -> None:
+    _write_calibration_json(
+        camera_data_path(camera) / "limits.json",
+        {
+            "max_power_allowed_percent": camera.max_power_allowed_percent,
+            "run_self_correction_every_s": camera.run_self_correction_every_s,
+        },
+    )
+
+
+def background_path(camera: Camera) -> Path:
+    return camera_data_path(camera) / "background.tiff"
+
+
+def save_background(frames: list[np.ndarray], camera: Camera) -> np.ndarray:
     """Average ``frames`` (float32: keeps the precision gained by averaging), save them as
-    this camera type's background and return it."""
+    this camera's background and return it."""
     background = np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
-    path = background_path(camera_type)
+    path = background_path(camera)
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, suffix=".tiff", delete=False) as temporary:
         draft = Path(temporary.name)
@@ -137,8 +184,8 @@ def save_background(frames: list[np.ndarray], camera_type: str) -> np.ndarray:
     return background
 
 
-def load_background(camera_type: str) -> np.ndarray | None:
-    path = background_path(camera_type)
+def load_background(camera: Camera) -> np.ndarray | None:
+    path = background_path(camera)
     if not path.exists():
         return None
     return tifffile.imread(path).astype(np.float32)
@@ -166,13 +213,15 @@ class VideoRecorder:
     thread when the recording ends.
     """
 
-    def __init__(self, on_finished=None):
+    def __init__(self, on_finished: Callable[[Path], None] | None = None):
         self.on_finished = on_finished
-        self._queue = queue.Queue(maxsize=config.RECORDING_QUEUE_FRAMES)
-        self._thread = None
+        self._queue: queue.Queue[np.ndarray | None] = queue.Queue(
+            maxsize=config.RECORDING_QUEUE_FRAMES
+        )
+        self._thread: threading.Thread | None = None
         self._accepting = False
         self._lock = threading.Lock()
-        self.path = None
+        self.path: Path | None = None
         self.frames_written = 0
         self.frames_dropped = 0
 
@@ -180,8 +229,16 @@ class VideoRecorder:
     def is_recording(self) -> bool:
         return self._accepting
 
-    def start(self, path_without_ending: Path, fmt: RecordingFormat, scale: PowerScale,
-              fps: float, max_seconds=0.0, every_nth=1, overwrite=False) -> Path:  # fmt: skip
+    def start(
+        self,
+        path_without_ending: Path,
+        fmt: RecordingFormat,
+        scale: PowerScale,
+        fps: float,
+        max_seconds: float = 0.0,
+        every_nth: float | str = 1,
+        overwrite: bool = False,
+    ) -> Path:
         self.stop()
         self.path = unique_path(path_without_ending, fmt.ending, overwrite)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -221,7 +278,7 @@ class VideoRecorder:
         except queue.Full:
             self.frames_dropped += 1
 
-    def stop(self, wait=True) -> None:
+    def stop(self, wait: bool = True) -> None:
         with self._lock:
             if self._accepting:
                 self._accepting = False
@@ -230,7 +287,9 @@ class VideoRecorder:
         if wait and thread is not None and thread is not threading.current_thread():
             thread.join()
 
-    def _write_loop(self, path, fmt, scale, fps):
+    def _write_loop(
+        self, path: Path, fmt: RecordingFormat, scale: PowerScale, fps: float
+    ) -> None:
         writer = None
         try:
             if fmt is RecordingFormat.RAW_TIFF:
@@ -274,3 +333,21 @@ class VideoRecorder:
             finally:
                 if self.on_finished is not None:
                     self.on_finished(path)
+
+
+# --- Private helpers ---
+
+
+def _write_calibration_json(
+    path: Path, data: dict[str, float] | tuple[tuple[int, int], ...]
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        dir=path.parent, mode="w", encoding="utf-8", suffix=".json", delete=False
+    ) as temporary:
+        draft = Path(temporary.name)
+    try:
+        draft.write_text(json.dumps(data), encoding="utf-8")
+        draft.replace(path)
+    finally:
+        draft.unlink(missing_ok=True)

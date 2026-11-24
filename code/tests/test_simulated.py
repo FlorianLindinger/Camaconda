@@ -4,8 +4,7 @@ import cv2
 import numpy as np
 import pytest
 import tifffile
-
-from cameras import boson
+from cameras import flir_boson
 from cameras.simulated import (
     FrameRenderer,
     SimulatedBeamCamera,
@@ -14,11 +13,11 @@ from cameras.simulated import (
 )
 from cameras.simulated.settings import SCENARIO_LENGTH_S
 
-SPAN = boson.FULL_SCALE - boson.ZERO_LEVEL
+SPAN = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
 
 
 def to_percent(values):
-    return (np.asarray(values, dtype=np.float64) - boson.ZERO_LEVEL) / SPAN * 100.0
+    return (np.asarray(values, dtype=np.float64) - flir_boson.ZERO_LEVEL) / SPAN * 100.0
 
 
 def test_scenario_covers_the_test_cases():
@@ -64,7 +63,7 @@ def test_exported_tiff_round_trips(tmp_path):
     with tifffile.TiffFile(path) as tif:
         assert len(tif.pages) == 3
         info = json.loads(tif.pages[0].description)["camaconda_video"]
-        assert info["zero_level"] == pytest.approx(boson.ZERO_LEVEL)
+        assert info["zero_level"] == pytest.approx(flir_boson.ZERO_LEVEL)
         np.testing.assert_array_equal(
             tif.pages[0].asarray(), FrameRenderer().render(0.0, 0)
         )

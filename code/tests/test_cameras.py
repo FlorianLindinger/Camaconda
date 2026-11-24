@@ -4,13 +4,30 @@ import types
 
 import numpy as np
 import pytest
-
 from cameras import Camera, create_camera, list_sources
 from cameras.base import camera_type_for_device, to_grayscale
-from cameras.boson import BosonCamera
+from cameras.flir_boson import BosonCamera
+from cameras.flir_pointgrey import PointGreyCamera
 from cameras.generic import GenericCamera
-from cameras.pointgrey import PointGreyCamera
 from cameras.simulated import SIMULATED_KEY, SimulatedBeamCamera
+
+
+def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
+    from cameras import camera_types
+    from cameras.template_company_series.camera import YourCompanyYourSeriesCamera
+    from core.saving import camera_data_path
+
+    expected = {
+        "FLIR Boson": "flir_boson",
+        "DataRay WinCam": "dataray_wincam",
+        "FLIR / Point Grey": "flir_pointgrey",
+        "HIKMICRO Mini2": "hikmicro_mini2",
+        "Seek Thermal CompactPRO": "seek_thermal_compactpro",
+    }
+    registered = {camera.type_name: camera for camera in camera_types()}
+    assert YourCompanyYourSeriesCamera not in registered.values()
+    for name, folder in expected.items():
+        assert camera_data_path(registered[name]()).parent.name == folder
 
 
 def test_to_grayscale_handles_common_layouts():
@@ -55,7 +72,7 @@ def test_list_sources_filters_serial_ports_and_reports_usb_metadata(monkeypatch)
     )
     monkeypatch.setattr("cameras.base.usb_arrival_order", lambda _: {"external": 100})
     monkeypatch.setattr(
-        "cameras.boson.camera.list_com_ports",
+        "cameras.flir_boson.camera.list_com_ports",
         lambda: [("COM3", "Newport", False), ("COM7", "Boson", True)],
     )
     sources = {source.key: source for source in list_sources()}
@@ -77,7 +94,7 @@ def test_generic_camera_full_scale(dtype, bit_depth, expected):
 
 
 def test_pointgrey_without_sdk_explains_what_to_install(monkeypatch):
-    from cameras.pointgrey import backends, flycapture
+    from cameras.flir_pointgrey import backends, flycapture
 
     monkeypatch.setattr(
         backends.PySpinBackend, "available", classmethod(lambda c: False)
@@ -100,7 +117,7 @@ def test_every_registered_camera_is_a_camera():
 def test_seek_frames_are_flat_field_corrected():
     import struct
 
-    from cameras.seek import camera as seek
+    from cameras.seek_thermal_compactpro import camera as seek
 
     class FakeDevice:
         def __init__(self, frame_ids):
@@ -130,7 +147,7 @@ def test_seek_frames_are_flat_field_corrected():
 
 
 def test_seek_dead_pixels_are_filled_from_neighbors():
-    from cameras.seek.camera import _fix_pixels
+    from cameras.seek_thermal_compactpro.camera import _fix_pixels
 
     image = np.full((5, 5), 100, np.uint16)
     image[2, 2] = 0
@@ -139,8 +156,8 @@ def test_seek_dead_pixels_are_filled_from_neighbors():
 
 
 def test_hikmicro_reads_the_raw_rows(monkeypatch):
-    from cameras.hikmicro import camera as hik
-    from cameras.hikmicro import settings
+    from cameras.hikmicro_mini2 import camera as hik
+    from cameras.hikmicro_mini2 import settings
 
     raw = np.arange(256 * 192, dtype="<u2").reshape(192, 256)
     frame = np.zeros(256 * settings.FRAME_HEIGHT * 2, np.uint8)
@@ -165,11 +182,17 @@ def test_hikmicro_reads_the_raw_rows(monkeypatch):
     np.testing.assert_array_equal(camera.read(), raw)
 
 
-def test_dataray_is_only_offered_when_installed():
-    from cameras.dataray import DataRayCamera
-    from cameras.dataray.camera import control_bitness
+def test_dataray_is_only_offered_when_installed_and_present(monkeypatch):
+    from cameras.dataray_wincam import DataRayCamera
+    from cameras.dataray_wincam import camera as backend
 
-    assert (DataRayCamera.list_sources() != []) == bool(control_bitness())
+    monkeypatch.setattr(backend, "control_bitness", lambda: {64})
+    monkeypatch.setattr(backend, "has_present_usb_device", lambda *_parts: False)
+    assert DataRayCamera.list_sources() == []
+    monkeypatch.setattr(backend, "has_present_usb_device", lambda *_parts: True)
+    assert DataRayCamera.list_sources()
+    monkeypatch.setattr(backend, "control_bitness", lambda: set())
+    assert DataRayCamera.list_sources() == []
 
 
 # --- FLIR Boson serial commands ---
@@ -187,7 +210,7 @@ class _FakeBosonPort:
         self._out = b""
 
     def write(self, frame):
-        from cameras.boson import control
+        from cameras.flir_boson import control
 
         sequence, function_id, _, payload = control.decode_frame(frame)
         self.sent.append((function_id, payload))
@@ -206,7 +229,7 @@ class _FakeBosonPort:
 
 
 def test_boson_frames_round_trip_with_escaping():
-    from cameras.boson.control import decode_frame, encode_frame
+    from cameras.flir_boson.control import decode_frame, encode_frame
 
     payload = bytes([0x8E, 0x9E, 0xAE, 0x00])
     frame = encode_frame(0x8E, 0x00050012, payload)
@@ -214,14 +237,14 @@ def test_boson_frames_round_trip_with_escaping():
     assert decode_frame(frame) == (0x8E, 0x00050012, 0xFFFFFFFF, payload)
     broken = bytearray(frame)
     broken[-3] ^= 0x01  # damage the checksum
-    from cameras.boson.control import BosonError
+    from cameras.flir_boson.control import BosonError
 
     with pytest.raises(BosonError):
         decode_frame(bytes(broken))
 
 
 def test_boson_commands_over_fake_port():
-    from cameras.boson import control
+    from cameras.flir_boson import control
 
     port = _FakeBosonPort(
         {
@@ -245,8 +268,8 @@ def test_boson_commands_over_fake_port():
 
 
 def test_boson_camera_uses_serial_control(monkeypatch):
-    from cameras.boson import camera as boson_camera
-    from cameras.boson import control
+    from cameras.flir_boson import camera as boson_camera
+    from cameras.flir_boson import control
 
     port = _FakeBosonPort({control.GET_CAMERA_SERIAL: struct.pack(">I", 42)})
     monkeypatch.setattr(control.serial, "Serial", lambda *a, **k: port)
@@ -266,7 +289,7 @@ def test_boson_camera_uses_serial_control(monkeypatch):
 
 
 def test_boson_without_answer_keeps_image_only(monkeypatch, capsys):
-    from cameras.boson import control
+    from cameras.flir_boson import control
 
     class SilentPort(_FakeBosonPort):
         def write(self, frame):
@@ -361,7 +384,7 @@ class _FakeSpinCamera:
 
 @pytest.fixture
 def fake_pyspin(monkeypatch):
-    from cameras.pointgrey import backends
+    from cameras.flir_pointgrey import backends
 
     camera = _FakeSpinCamera()
     cam_list = types.SimpleNamespace(
@@ -394,7 +417,7 @@ def fake_pyspin(monkeypatch):
 
 
 def test_pointgrey_through_pyspin(fake_pyspin):
-    from cameras.pointgrey.camera import list_spinnaker_cameras
+    from cameras.flir_pointgrey.camera import list_spinnaker_cameras
 
     assert list_spinnaker_cameras() == ["Blackfly S"]
     camera = PointGreyCamera()

@@ -9,6 +9,5 @@ test_video.tif
 test_video.mp4
 
 
-# old location of FLIR's Boson SDK (no longer used; its licence forbids passing it on, so
-# it stays ignored in case a copy is still there)
-cameras/boson/flir_sdk/
+# Local FLIR SDK files
+cameras/flir_boson/flir_sdk/

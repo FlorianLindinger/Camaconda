@@ -1,9 +1,8 @@
 import time
 
+import config
 import numpy as np
 import pytest
-
-import config
 from analysis.processing import ColormapMode
 from cameras import Camera
 from core import acquisition
@@ -46,6 +45,17 @@ def test_handler_reports_failed_connection_once(monkeypatch, capsys, qapp):
     assert not handler.connect("COM9")
     assert camera.closed
     assert capsys.readouterr().out.count("Can't connect") == 1
+
+
+@pytest.mark.parametrize("full_scale", [10, 9, float("nan"), float("inf")])
+def test_handler_rejects_invalid_camera_power_scale(monkeypatch, capsys, qapp, full_scale):
+    camera = FakeCamera()
+    camera.full_scale = full_scale
+    patch_camera(monkeypatch, camera)
+    handler = CameraHandler(AppSignals())
+    assert not handler.connect("COM9")
+    assert camera.closed
+    assert "Invalid camera power scale" in capsys.readouterr().out
 
 
 def test_handler_reconnects_when_frames_stop(monkeypatch, qapp):
@@ -97,6 +107,8 @@ def test_loop_produces_display_and_analysis_frames(monkeypatch, qapp):
 def test_digital_gain_changes_colors_but_not_measurements(
     monkeypatch, qapp, mode, gained_colors
 ):
+    from dataclasses import replace
+
     frame = np.array([[10, 12, 14, 16]], dtype=np.uint16)
     loop, settings, shared = make_loop(monkeypatch, [frame, frame])
     settings.colormap_mode = mode
@@ -104,6 +116,7 @@ def test_digital_gain_changes_colors_but_not_measurements(
     loop.step()
     original_colors = shared.display_rgb.get().copy()
     original_status = loop._last_status
+    assert original_status is not None
 
     settings.digital_gain = 2.0
     loop._last_status_time = float("-inf")
@@ -112,7 +125,11 @@ def test_digital_gain_changes_colors_but_not_measurements(
     assert not np.array_equal(colors, original_colors)
     np.testing.assert_array_equal(colors[0, :, 0], gained_colors)
     np.testing.assert_array_equal(shared.analysis_frame.get(), frame)
-    assert loop._last_status == original_status
+    status = loop._last_status
+    assert status is not None
+    changed_limits = status.colormap_limits_percent
+    assert changed_limits != original_status.colormap_limits_percent
+    assert status == replace(original_status, colormap_limits_percent=changed_limits)
     loop.shutdown()
 
 
@@ -130,7 +147,7 @@ def test_loop_reports_power_peak(monkeypatch, capsys, qapp):
 
 
 def test_background_missing_switches_subtraction_off(monkeypatch, tmp_path, qapp):
-    monkeypatch.setattr(config, "BACKGROUND_DIR", tmp_path)
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     loop, settings, _shared = make_loop(monkeypatch, [np.ones((4, 4), np.uint16)] * 3)
     switched_off = []
     loop.signals.background_switched_off.connect(lambda: switched_off.append(True))
@@ -142,15 +159,17 @@ def test_background_missing_switches_subtraction_off(monkeypatch, tmp_path, qapp
     loop.shutdown()
 
 
-def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp):
+@pytest.mark.parametrize("two_photon, expected_preview", [(False, 63), (True, 255)])
+def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp, two_photon, expected_preview):
     from core.saving import SnapshotFormat
 
     loop, settings, _shared = make_loop(
-        monkeypatch, [np.full((4, 4), 15, np.uint16)] * 4
+        monkeypatch, [np.full((4, 4), 10.625, np.float32)] * 4
     )
     settings.colormap = "Gray"
     settings.colormap_mode = ColormapMode.ABSOLUTE
-    settings.digital_gain = 2.0
+    settings.digital_gain = 4.0
+    settings.two_photon_correction = two_photon
     loop.step()
     loop.request_snapshot(
         tmp_path / "snap", SnapshotFormat.TIFF, frames=2, overwrite=False
@@ -162,25 +181,32 @@ def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp):
 
     with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
         assert "camera" in tif.pages[0].description
-        assert '"digital_gain": 2.0' in tif.pages[0].description
-        assert np.all(tif.pages[0].asarray() == 255)
-        np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 15))
+        assert '"digital_gain": 4.0' in tif.pages[0].description
+        assert f'"two_photon_correction": {str(two_photon).lower()}' in tif.pages[0].description
+        assert np.all(tif.pages[0].asarray() == expected_preview)
+        np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 10.625))
     loop.shutdown()
 
 
 def test_dead_pixels_are_corrected(monkeypatch, qapp):
+    monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
     frame = np.full((6, 6), 15, np.uint16)
-    frame[2, 3] = 60000
-    loop, settings, shared = make_loop(monkeypatch, [frame.copy()] * 3)
-    settings.dead_pixels = ((2, 3),)
+    hot_frame = frame.copy()
+    hot_frame[2, 3] = 30
+    loop, _settings, shared = make_loop(monkeypatch, [frame, hot_frame])
+    alerts = []
+    loop.signals.power_saturated.connect(alerts.append)
     loop.step()
+    loop.camera.camera.dead_pixels = ((2, 3),)
     loop.step()
     assert shared.analysis_frame.get()[2, 3] == 15
+    assert alerts == [200]
+    assert loop._last_status.max_percent == 200
     loop.shutdown()
 
 
 def test_background_duration(monkeypatch, tmp_path, qapp):
-    monkeypatch.setattr(config, "BACKGROUND_DIR", tmp_path)
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     loop, _settings, _shared = make_loop(
         monkeypatch, [np.full((4, 4), 15, np.uint16)] * 5
     )
@@ -195,7 +221,7 @@ def test_background_duration(monkeypatch, tmp_path, qapp):
     loop._save_executor.shutdown(wait=True)
     qapp.processEvents()
     assert results == [(request, True)]
-    assert (tmp_path / "camera.tiff").exists()  # per camera type (fake type_name)
+    assert acquisition.background_path(request.camera).exists()
     loop.shutdown()
 
 
@@ -204,19 +230,18 @@ def test_metrics_positions_use_full_image_coordinates_with_roi():
     shared = SharedData()
     frame = np.zeros((9, 10), dtype=np.float32)
     frame[0, 0], frame[6, 3] = 200, 100
-    shared.analysis_frame.set(frame)
     shared.fit_result.set((100, 3.25, 6.5, 3, 4, 0, 0, 0.01))
     shared.fit_result_time.set(time.time())
     loop = MetricsLoop(settings, shared)
 
-    sample = loop._sample()
+    sample = loop._sample(frame)
     assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
     assert (sample["fit_x_px"], sample["fit_y_px"]) == (3.25, 6.5)
     assert (sample["fit_d_short_px"], sample["fit_d_long_px"]) == (3, 4)
     assert sample["fit_error_percent"] == 1.0
     assert np.isnan(sample["fit_x_um"])
     shared.fit_result_time.set(time.time() - config.METRICS_FIT_FRESHNESS_S - 1)
-    sample = loop._sample()
+    sample = loop._sample(frame)
     assert "fit_x_px" not in sample and "fit_y_px" not in sample
     assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
 
@@ -262,7 +287,9 @@ def test_fit_limits_follow_the_job_that_produced_the_result(monkeypatch):
         assert shared.fit_limit_result.get() == (result, reasons)
 
 
-def test_fit_width_job_distinguishes_roi_and_micrometer_caps(qapp):
+def test_fit_width_job_distinguishes_roi_and_micrometer_caps(
+    qapp, monkeypatch: pytest.MonkeyPatch
+):
     settings = Settings(
         fit_enabled=True,
         roi_rect=(15, 15, 40, 70),
@@ -277,7 +304,10 @@ def test_fit_width_job_distinguishes_roi_and_micrometer_caps(qapp):
     acquisition._submit_fit_job(np.zeros((100, 100)))
     job = shared.fit_job.get()
     assert job.diameter_bounds_px == ((10, 40), (10, 55))
-    loop._fit = lambda _: (1, 33, 35, 39.8, 54.9, 0, 0, 0)
+    def fit_in_bounds(_job: FitJob) -> tuple[float, ...]:
+        return (1, 33, 35, 39.8, 54.9, 0, 0, 0)
+
+    monkeypatch.setattr(loop, "_fit", fit_in_bounds)
     loop.step()
     assert shared.fit_limit_result.get()[1] == ("ROI width", "max width [µm]")
     settings.pixel_size_um = None
@@ -327,14 +357,14 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(monkeypatch):
         use_roi=True,
         roi_rect=(2, 2, 81, 81),
         metrics_enabled=True,
-        size_plots=frozenset(("d4s_major", "d80")),
+        size_plots=frozenset(("d4s_average", "d80")),
         pixel_size_um=2,
     )
     rows, columns = np.ogrid[-42:43, -42:43]
     frame = np.exp(-(rows**2 + columns**2) / 128) + 12
     frame[0, 0] = 1e6
     shared = SharedData()
-    shared.analysis_frame.set(frame)
+    shared.metrics_frame.set((time.perf_counter(), frame))
     loop = MetricsLoop(settings, shared)
     loop.step()
     values = shared.latest_metrics.get()
@@ -343,6 +373,75 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(monkeypatch):
     assert values["d4s_major_px"] == pytest.approx(32, abs=0.1)
     assert "fit_d_short_px" not in values
     assert shared.metrics_series.get()["d80_px"][-1] == values["d80_px"]
+
+    elliptical = np.exp(-(rows**2 / 72 + columns**2 / 128)) + 12
+    shared.metrics_frame.set((time.perf_counter(), elliptical))
+    loop.step()
+    values = shared.latest_metrics.get()
+    assert values["d4s_average_px"] == pytest.approx(28, abs=0.1)
+    assert values["d4s_average_um"] == pytest.approx(56, abs=0.2)
+    assert shared.metrics_series.get()["d4s_average_px"][-1] == values["d4s_average_px"]
+
+
+def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(monkeypatch):
+    monkeypatch.setattr(acquisition.time, "sleep", lambda _: None)
+    settings = Settings(metrics_enabled=True)
+    shared = SharedData()
+    loop = MetricsLoop(settings, shared)
+    frame = np.ones((4, 4))
+    shared.metrics_frame.set((10.0, frame))
+    loop.step()
+    before = shared.metrics_series.get()
+    assert before["max"].tolist() == [100]
+    loop.step()  # camera still has the same frame
+    assert shared.metrics_series.get() is before
+
+    settings.window_minimized = True
+    settings.logging_enabled = True
+    shared.metrics_frame.set((10.2, frame * 0.5))
+    loop.step()
+    assert shared.latest_metrics.get()["max"] == 50
+    assert shared.metrics_series.get() is before
+
+    settings.window_minimized = False
+    settings.logging_enabled = False
+    shared.metrics_frame.set((10.4, frame * 0.75))
+    loop.step()
+    after = shared.metrics_series.get()
+    assert after["t"] == pytest.approx([0, 0.2, 0.4])
+    np.testing.assert_allclose(after["max"], [100, np.nan, 75])
+
+    # The window can pause and resume without the loop seeing a disabled tick.
+    loop.pause_history()
+    shared.metrics_frame.set((10.5, frame))
+    loop.step()
+    np.testing.assert_allclose(
+        shared.metrics_series.get()["max"], [100, np.nan, 75, np.nan, 100]
+    )
+
+
+def test_two_photon_changes_analysis_but_preserves_raw_power_and_alerts(monkeypatch, qapp):
+    monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
+    frame = np.tile(np.array([9, 10, 12.5, 20], dtype=np.float32), (4, 1))
+    loop, settings, shared = make_loop(monkeypatch, [frame, frame, frame - 2, frame])
+    settings.two_photon_correction = True
+    statuses, alerts = [], []
+    loop.signals.status.connect(statuses.append)
+    loop.signals.power_saturated.connect(alerts.append)
+    loop.step()
+    np.testing.assert_allclose(shared.display_frame.get()[0], [10, 10, 15, 20])
+    np.testing.assert_allclose(shared.analysis_frame.get(), shared.display_frame.get())
+    np.testing.assert_allclose(frame[0], [9, 10, 12.5, 20])
+    assert statuses[-1].max_percent == 100
+    assert statuses[-1].two_photon_corrected
+    assert statuses[-1].colormap_limits_percent == (0, 100)
+    assert statuses[-1].roi_power_range_percent == (-10, 100)
+    assert statuses[-1].mean_percent == pytest.approx(28.75)
+    loop.step()
+    loop.step()
+    loop.step()
+    assert alerts == [100, 100]
+    loop.shutdown()
 
 
 def test_power_status_reports_high_percentile_and_full_frame_mean(monkeypatch, qapp):
@@ -371,6 +470,8 @@ def test_actual_image_range_and_roi_power_markers_with_camera_average(
     loop, settings, shared = make_loop(monkeypatch, [first, second, second])
     settings.camera_average_frames = 2
     settings.analysis_average_frames = 2
+    settings.metrics_average_frames = 1
+    settings.metrics_enabled = True
     settings.roi_rect = (2, 3, 2, 2)
     settings.colormap_mode = mode
     settings.colormap_custom_percent = (40, 60)
@@ -383,17 +484,20 @@ def test_actual_image_range_and_roi_power_markers_with_camera_average(
     assert status.max_percent == pytest.approx(210)
     assert status.image_range_percent == pytest.approx((20, 200))
     assert status.roi_range_percent == pytest.approx((25, 85))
-    assert status.peak_hold_percent == pytest.approx(85)
+    assert status.peak_hold_percent == pytest.approx(210)
     assert status.mean_percent == pytest.approx(55)
     assert status.median_percent == pytest.approx(55)
     assert status.low_percent == pytest.approx(28)
     assert status.high_percent == pytest.approx(82)
     assert shared.display_frame.get()[3, 2] == pytest.approx(12.5)
     assert shared.analysis_frame.get()[3, 2] == pytest.approx(11.75)
+    assert shared.metrics_frame.get()[1][3, 2] == pytest.approx(12.5)
+    settings.metrics_average_frames = 2
 
     settings.roi_rect = (6, 6, 2, 2)
     loop.step()
-    assert statuses[-1].peak_hold_percent == pytest.approx(30)
+    assert statuses[-1].peak_hold_percent == pytest.approx(210)
+    assert shared.metrics_frame.get()[1][3, 2] == pytest.approx(14)
     loop.shutdown()
 
 
@@ -425,3 +529,66 @@ def test_camera_average_applies_to_snapshot_and_recorded_raw_tiff(
         np.testing.assert_array_equal(
             tif.pages[1].asarray(), np.full_like(first, 12.5, dtype=np.float32)
         )
+
+
+def test_continuous_camera_reminder_fires_once_and_restarts_after_pause(
+    monkeypatch, qapp
+):
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(now=100.0)
+    monkeypatch.setattr(acquisition.time, "monotonic", lambda: clock.now)
+    signals = AppSignals()
+    notifications = []
+    signals.camera_run_reminder.connect(notifications.append)
+    handler = CameraHandler(signals)
+    handler.camera = FakeCamera()
+    handler.track_run_reminder()
+    clock.now += config.CAMERA_RUN_REMINDER_S - 1
+    handler.track_run_reminder()
+    assert notifications == []
+    clock.now += 1
+    handler.track_run_reminder()
+    handler.track_run_reminder()
+    assert notifications == [handler.camera.description]
+    handler.reset_run_reminder()
+    handler.track_run_reminder()
+    clock.now += config.CAMERA_RUN_REMINDER_S
+    handler.track_run_reminder()
+    assert len(notifications) == 2
+
+
+def test_profile_averaging_uses_acquired_frames_and_resets_on_roi_change():
+    settings = Settings(profile_averages={"profile": 2, "profile_max": 1})
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+    try:
+        first = np.array([[0, 2], [4, 6]], dtype=np.float32)
+        loop._collect_profiles(first, None)
+        loop._collect_profiles(first + 4, None)
+        _, profiles = shared.profiles.get()
+        np.testing.assert_array_equal(profiles["profile"][0], [4, 6])
+        np.testing.assert_array_equal(profiles["profile_max"][0], [8, 10])
+        settings.roi_rect = (0, 0, 2, 1)
+        loop._collect_profiles(first, None)
+        _, profiles = shared.profiles.get()
+        np.testing.assert_array_equal(profiles["profile"][0], [0, 2])
+    finally:
+        loop.shutdown()
+
+
+def test_power_peak_uses_unaveraged_full_frame_even_with_roi(monkeypatch):
+    baseline = np.full((5, 5), 12, np.uint16)
+    transient = baseline.copy()
+    transient[0, 0] = 19
+    loop, settings, _shared = make_loop(monkeypatch, [baseline, transient, baseline])
+    settings.roi_rect = (1, 1, 3, 3)
+    settings.camera_average_frames = 3
+    try:
+        for _ in range(3):
+            loop.step()
+        assert loop._peak_hold == 90
+        loop.reset_peak_hold()
+        assert loop._peak_hold is None
+    finally:
+        loop.shutdown()

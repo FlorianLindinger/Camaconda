@@ -10,3 +10,6 @@ DIRECTSHOW_MIN_EXPOSURE = -13
 # OpenCV does not report the range for generic video devices.
 GAIN_LIMITS = None
 BACKEND = None  # None = DirectShow on Windows, else automatic; or e.g. cv2.CAP_MSMF
+
+# Power warning threshold in camera-scaled percent.
+MAX_POWER_ALLOWED_PERCENT = 100.0

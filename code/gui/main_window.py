@@ -1,71 +1,33 @@
 """The main window: sidebar settings, live image, power bar, and analysis tabs."""
 
-import json
 import time
 from dataclasses import replace
 from decimal import Decimal
 from math import ceil, isfinite
-
-import cv2
-import numpy as np
-from PySide6.QtCore import (
-    QCoreApplication,
-    QEvent,
-    QLocale,
-    QPointF,
-    QRectF,
-    Qt,
-    QTimer,
-    Slot,
-)
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QFont,
-    QFontMetrics,
-    QImage,
-    QKeySequence,
-    QMouseEvent,
-    QPainter,
-    QPixmap,
-)
-from PySide6.QtWidgets import (
-    QHBoxLayout,
-    QInputDialog,
-    QLabel,
-    QListWidget,
-    QListWidgetItem,
-    QMenu,
-    QMessageBox,
-    QPushButton,
-    QSizePolicy,
-    QStyle,
-    QSplitter,
-    QToolButton,
-    QVBoxLayout,
-    QWidget,
-    QApplication,
-    QDockWidget,
-    QTabBar,
-)
+from pathlib import Path
 
 import config
+import cv2
+import numpy as np
 from analysis.processing import (
     COLORMAPS,
     ColormapMode,
+    PowerScale,
     apply_colormap,
     blend_two_tone_fit_ellipse_inplace,
     colormap_limits,
+    colormap_lut,
     draw_fit_guides,
     fit_error_color,
     gaussian_image,
     invert_marker_inplace,
+    linearize_two_photon,
     orient,
     parse_color_to_rgb,
     strip_html,
 )
 from analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
-from cameras import Source, list_sources
+from cameras import Camera, Source, list_sources
 from cameras.simulated import SIMULATED_KEY
 from core.acquisition import AcquisitionLoop, BackgroundRequest, FitLoop, MetricsLoop
 from core.data_log import LOG_METRICS, DataLogger
@@ -75,13 +37,20 @@ from core.saving import (
     SnapshotFormat,
     load_background,
     resolve_save_path,
+    save_camera_limits,
+    save_dead_pixels,
     saved_path_html,
     strip_ending,
     timestamp,
     unique_path,
 )
 from core.state import AppSignals, Settings, SharedData, Status
-from gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView, draw_image_grid
+from gui.image_view import (
+    THEME_REFRESH_EVENT_TYPES,
+    ImageView,
+    draw_image_grid,
+    draw_image_ruler,
+)
 from gui.panels import HeightMapPanel, StabilityPanel
 from gui.plots import (
     METRIC_LABELS,
@@ -105,6 +74,53 @@ from gui.qt_helpers import (
     LoopThread,
     RadioButtons,
     SourceDropdown,
+    complete_order,
+    edit_item_order,
+)
+from PySide6.QtCore import (
+    QCoreApplication,
+    QEvent,
+    QLocale,
+    QPointF,
+    QRectF,
+    Qt,
+    QTimer,
+    Slot,
+)
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QFont,
+    QFontMetrics,
+    QIcon,
+    QImage,
+    QKeySequence,
+    QMouseEvent,
+    QPainter,
+    QPalette,
+    QPen,
+    QPixmap,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QDockWidget,
+    QFileDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QSplitter,
+    QStyle,
+    QSystemTrayIcon,
+    QTabBar,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
 )
 
 SNAPSHOT_ENDINGS = (
@@ -120,25 +136,30 @@ BOTTOM_READOUTS = {
     "fit_error": "Fit error",
     "fit_ellipticity": "Fit ellipticity",
     "fit_angle": "Fit angle",
-    "fit_x": "Fit center X",
-    "fit_y": "Fit center Y",
+    "fit_x": "Fit center horizontal",
+    "fit_y": "Fit center vertical",
     "d4s_minor": "D4σ minor width",
     "d4s_major": "D4σ major width",
+    "d4s_average": "D4σ average width",
     "d80": "D80",
     "frame_max": "Full image max power",
     "roi_max": "ROI max power",
     "roi_mean": "ROI mean power",
     "roi_sum": "ROI sum power",
-    "peak_x": "Peak pixel X",
-    "peak_y": "Peak pixel Y",
+    "peak_x": "Peak pixel horizontal",
+    "peak_y": "Peak pixel vertical",
     "fps": "Camera FPS",
     "fit_fps": "Fit FPS",
+    "metrics_fps": "Metrics redraw FPS",
+    "x_marker": "X marker position (horizontal, vertical)",
+    "circle_marker": "Circle marker position (horizontal, vertical)",
 }
 DEFAULT_BOTTOM_READOUTS = {
     "fps",
     "fit_fps",
+    "metrics_fps",
 }
-MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d80")
+MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d80")
 FIT_BOTTOM_VALUES = {
     "fit_minor",
     "fit_major",
@@ -148,6 +169,17 @@ FIT_BOTTOM_VALUES = {
     "fit_x",
     "fit_y",
 }
+BOTTOM_BUTTONS = {
+    "help": "Help",
+    "background": "Take background",
+    "subtract": "Subtract background",
+    "snapshot": "Snapshot",
+    "screenshot": "Annotated screenshot",
+    "exposure": "Camera integration time",
+    "visual_gain": "Visual gain",
+    "record": "Start/stop recording",
+}
+BOTTOM_RATE_READOUTS = {"fps", "fit_fps", "metrics_fps"}
 FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"}
 SHORTCUT_HELP = (
     """<b>Keyboard</b><br>
@@ -181,12 +213,14 @@ class DockWorkspace(DockArea):
         super().__init__()
         self._tab_press = None
         self._return_buttons = {}
+        self._dock_titles = {}
         self._layout_timer = QTimer(self, singleShot=True, interval=0)
         self._layout_timer.timeout.connect(self._refresh_tab_controls)
         self._layout_timer.start()
 
-    def watch_dock(self, dock: QDockWidget, button: QToolButton):
+    def watch_dock(self, dock: QDockWidget, button: QToolButton, title: QLabel):
         self._return_buttons[dock] = button
+        self._dock_titles[dock] = title
         dock.visibilityChanged.connect(lambda _visible: self._layout_timer.start())
 
     def return_to_tabs(self, dock):
@@ -202,13 +236,7 @@ class DockWorkspace(DockArea):
         return self.saveState()
 
     def restore_saved_state(self, state):
-        if isinstance(state, dict):
-            self.restoreState(state["layout"])
-            for dock in self._return_buttons:
-                if dock.objectName() in state.get("minimized", ()):
-                    self.return_to_tabs(dock)
-        else:
-            self.restoreState(state)
+        self.restoreState(state)
         self._layout_timer.start()
 
     def _main_tab_group(self):
@@ -227,6 +255,14 @@ class DockWorkspace(DockArea):
         home = self._main_tab_group()
         for dock, button in self._return_buttons.items():
             button.setVisible(dock not in home)
+            tabbed = bool(self.tabifiedDockWidgets(dock))
+            title = self._dock_titles[dock]
+            title.setVisible(not tabbed)
+            bar = title.parentWidget()
+            compact = tabbed and dock in home and dock.objectName() != "view_roi"
+            maximum = 0 if compact else 16777215
+            if bar.maximumHeight() != maximum:
+                bar.setMaximumHeight(maximum)
 
     def event(self, event):
         if event.type() == QEvent.Type.LayoutRequest and hasattr(self, "_layout_timer"):
@@ -343,6 +379,7 @@ class MainWindow(ImageWindow):
         self._last_status = Status()
         self._fit_error_thresholds = config.FIT_ERROR_THRESHOLDS
         self._last_bottom_update = float("-inf")
+        self._last_range_update = float("-inf")
         self._grid_lines = 0
         self._background_request: BackgroundRequest | None = None
         self._enable_after_background = False
@@ -363,6 +400,10 @@ class MainWindow(ImageWindow):
             side_widget_position="left",  # always next to the sidebar
         )
         self.setLocale(locale)
+        self._bottom_order = complete_order(
+            self.gui_state.value("bottom_bar/readout_order", ["fit_error"], type=list),
+            BOTTOM_READOUTS,
+        )
         self._recent_cameras = self.gui_state.value(
             "camera/recent_successes", [], type=list
         )
@@ -371,8 +412,14 @@ class MainWindow(ImageWindow):
             for name in self.gui_state.value("display/recent_colormaps", [], type=list)
             if name in COLORMAPS
         ]
+        self._colormap_history_timer = QTimer(self, singleShot=True)
+        self._colormap_history_timer.setInterval(config.COLORMAP_HISTORY_DELAY_MS)
+        self._colormap_history_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._colormap_history_timer.timeout.connect(self._commit_recent_colormap)
         self.image_view = image_view  # same widget as self.image, with its real type
         self.signals.status.connect(self._on_status)
+        self.signals.camera_run_reminder.connect(self._notify_camera_run)
+        self.signals.power_saturated.connect(self._notify_saturation)
         self.signals.source_changed.connect(self._on_source_changed)
         self.signals.connection_lost.connect(self._on_connection_lost)
         self.signals.action_finished.connect(self._on_action_finished)
@@ -389,6 +436,12 @@ class MainWindow(ImageWindow):
         self.power_column.layout().insertWidget(
             0, self.sidebar.toggle_button, alignment=Qt.AlignmentFlag.AlignHCenter
         )
+        self._last_metrics_plot_draw_t = 0.0
+        self._metrics_fps = None
+        self._tray_notification = None
+        self._saturation_tint = False
+        self._power_palette_key = None
+        self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
         self._build_sidebar()
         self._build_docks()
         self._build_shortcuts()
@@ -403,8 +456,7 @@ class MainWindow(ImageWindow):
         ]
         self._log_timer = QTimer(self)
         self._log_timer.timeout.connect(self._log_tick)
-        self._last_metrics_plot_draw_t = 0.0
-        self._last_profile_plot_t = 0.0
+        self._last_profile_plot_t = {}
         self._last_height_map_t = 0.0
         self._layout_interaction_deadline = 0.0
         self._last_interaction_display_t = 0.0
@@ -420,6 +472,7 @@ class MainWindow(ImageWindow):
         self.power_bar = ColoredProgressBar(min_val=0.0, max_val=100.0, label=False)
         self.power_bar.progress.setOrientation(Qt.Orientation.Vertical)
         self.power_bar.progress.set_tick_overlay(True, tick_count=11)
+        self.power_bar.progress.level_changed.connect(self._on_power_level_dragged)
         self.power_bar.setSizePolicy(
             QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
         )
@@ -428,7 +481,7 @@ class MainWindow(ImageWindow):
         self.power_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         font = QFont(self.power_label.font())
         font.setBold(True)
-        font.setPointSize(10)
+        font.setPointSize(15)
         self.power_label.setFont(font)
         self.power_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
@@ -451,9 +504,31 @@ class MainWindow(ImageWindow):
             empty_text="No camera selected",
         )
         self.source_dropdown.restore_closed_state = False
+        self.max_power_selector = FloatSelector(
+            lambda value: self._set_camera_limit("max_power_allowed_percent", value),
+            start_value=100,
+            min_float=0,
+            max_float=1e6,
+            decimals=2,
+            label="Power warning [%]",
+            restore_closed_state=False,
+        )
+        self.correction_interval_selector = FloatSelector(
+            lambda value: self._set_camera_limit("run_self_correction_every_s", value),
+            start_value=0,
+            min_float=0,
+            max_float=1e7,
+            decimals=1,
+            label="Self-correction [s]",
+            restore_closed_state=False,
+        )
+        self.correction_interval_selector.setToolTip("0 disables scheduled correction.")
+        self.max_power_selector.setEnabled(False)
+        self.correction_interval_selector.hide()
         self.pixel_size_selector = FloatSelector(
             self._on_pixel_size_change, start_value=0.0, min_float=0.0,
             max_float=1000.0, step=0.1, decimals=2, label="Pixel size [µm]",
+            select_all_on_focus=True,
         )  # fmt: skip
         self.pixel_size_selector.widget.setSpecialValueText("Unset")
         self.pixel_size_selector.setEnabled(False)
@@ -494,8 +569,7 @@ class MainWindow(ImageWindow):
             lambda v: setattr(s, "camera_average_frames", int(v)),
             label="Average frames", start_value=1, min_int=1, max_int=1000,
         )  # fmt: skip
-        # Keep the previous preference when the averaging control moves to Camera.
-        self.camera_avg_selector.setObjectName("display_average_frames")
+        self.camera_avg_selector.setObjectName("camera_average_frames")
 
         # background
         self.take_bg_button = Button(self._on_take_background_click, "Take Background")
@@ -517,7 +591,11 @@ class MainWindow(ImageWindow):
             on_select_function=self._on_colormap_change,
             label="Colors",
         )
-        self.colormap_dropdown.widget.textActivated.connect(self._remember_colormap)
+        combo = self.colormap_dropdown.widget
+        combo.textActivated.connect(self._on_colormap_change)
+        self.colormap_dropdown.preview_on_highlight(self._preview_colormap)
+        self._colormap_popup_view = combo.view()
+        self._colormap_popup_view.installEventFilter(self)
         self.colormap_dropdown.refresh_values_on_open(self._colormap_entries)
         self.colormap_dropdown.setObjectName("colormap")
         self.colormap_dropdown.set(config.DEFAULT_COLORMAP)
@@ -533,16 +611,31 @@ class MainWindow(ImageWindow):
         self.cmap_min_selector = FloatSelector(
             lambda _v: self._on_custom_range_change(), start_value=0.0, min_float=-1e6,
             max_float=1e6, step=0.5, decimals=1, label="Min [%]",
+            select_all_on_focus=True,
         )  # fmt: skip
         self.cmap_min_selector.setObjectName("colormap_min")
         self.cmap_max_selector = FloatSelector(
             lambda _v: self._on_custom_range_change(), start_value=100.0, min_float=-1e6,
             max_float=1e6, step=0.5, decimals=1, label="Max [%]",
+            select_all_on_focus=True,
         )  # fmt: skip
         self.cmap_max_selector.setObjectName("colormap_max")
-        self.cmap_range_label = QLabel("Shown range -- - -- %")
+        self.power_bar_colormap = Checkbox(
+            lambda _: self._update_power_palette(), "Match power bar to image colors"
+        )
+        self.power_bar_colormap.setObjectName("power_bar_colormap")
+        self.two_photon_checkbox = Checkbox(
+            self._on_two_photon_change, "Two-photon correction (square root)"
+        )
+        self.two_photon_checkbox.setObjectName("two_photon_correction")
+        self.two_photon_checkbox.setToolTip(
+            "Use for an unsaturated camera signal proportional to excitation squared. "
+            "The power bar and raw recordings still use camera data."
+        )
+        self.cmap_range_label = QLabel("Current full range: —")
+        self.cmap_roi_range_label = QLabel("Current ROI range: —")
         self.cmap_use_current_button = Button(
-            self._use_current_range, "Use Current Range"
+            self._use_current_range, "Use current full range"
         )
         self.cmap_use_roi_range_button = Button(
             lambda: self._use_current_range(roi=True), "Use current ROI range"
@@ -584,12 +677,23 @@ class MainWindow(ImageWindow):
             self._toggle_roi, "Use ROI (for all)", start_value=True
         )
         self.use_roi_checkbox.setObjectName("use_roi")
+        self.show_roi_checkbox = Checkbox(
+            lambda _value: self._toggle_roi(self.use_roi_checkbox.get()),
+            "Show ROI outline",
+            start_value=True,
+        )
+        self.show_roi_checkbox.setObjectName("show_roi_outline")
         self.roi_same_cmap_checkbox = Checkbox()
         self.roi_same_cmap_checkbox.widget.setText("Match Full Image colors")
         self.roi_same_cmap_checkbox.setObjectName("roi_same_cmap")
+        self.roi_ruler_checkbox = Checkbox(label="Ruler")
+        self.roi_ruler_checkbox.setObjectName("roi_show_ruler")
+        self.roi_ruler_checkbox.setToolTip(
+            "Distance is measured between the centers of the end ticks."
+        )
         self.analysis_avg_selector = IntSelector(
-            lambda v: setattr(s, "analysis_average_frames", int(v)),
-            label="Avgs. (fit and plots)", start_value=1, min_int=1, max_int=1000,
+            lambda v: self._change_fit_constraint("analysis_average_frames", int(v)),
+            label="Fit average frames", start_value=1, min_int=1, max_int=1000,
         )  # fmt: skip
         self.analysis_avg_selector.setObjectName("analysis_average_frames")
         self.symmetric_fit_checkbox = Checkbox(
@@ -619,7 +723,7 @@ class MainWindow(ImageWindow):
         )
         self.fit_width_larger_than_roi.setObjectName("fit_width_larger_than_roi")
         self.fit_width_larger_than_roi.setToolTip(
-            "When off, cap the fit's X and Y diameters at the ROI width and height."
+            "When off, cap the fit's horizontal and vertical diameters at the ROI width and height."
         )
         self.fit_width_unit = Dropdown(
             ("px", "µm"), self._on_fit_width_unit_change, "Width limit units"
@@ -633,6 +737,31 @@ class MainWindow(ImageWindow):
         self.fit_width_message = QLabel("Min width is greater than max width.")
         self.fit_width_message.setWordWrap(True)
         self.fit_width_message.hide()
+        self.fit_intensity_fields = {}
+        for name in ("amplitude", "offset", "peak"):
+            floor = -0.01 if name == "amplitude" else -1e12
+            fields = []
+            for edge in ("Min", "Max"):
+                field = FloatSelector(
+                    self._on_fit_intensity_change,
+                    start_value=floor,
+                    min_float=floor,
+                    max_float=1e12,
+                    step=1,
+                    decimals=2,
+                    label=f"{edge} {name} [counts]",
+                    empty_at_minimum=True,
+                )
+                field.setObjectName(f"fit_{edge.lower()}_{name}")
+                field.setToolTip(
+                    "Blank leaves this endpoint open. Set equal endpoints to fix the value. "
+                    "Offset is the Gaussian baseline. Peak is offset plus amplitude."
+                )
+                fields.append(field)
+            self.fit_intensity_fields[name] = fields
+        self.fit_intensity_message = QLabel()
+        self.fit_intensity_message.setWordWrap(True)
+        self.fit_intensity_message.hide()
         self.fit_error_fields = []
         for color, default in zip(
             ("Yellow", "Orange", "Red"), config.FIT_ERROR_THRESHOLDS
@@ -675,6 +804,14 @@ class MainWindow(ImageWindow):
             max_int=config.METRICS_MAX_HISTORY_S,
         )  # fmt: skip
         self.metrics_seconds_selector.setObjectName("metrics_history_s")
+        self.metrics_avg_selector = IntSelector(
+            lambda v: setattr(s, "metrics_average_frames", int(v)),
+            label="Metrics average frames",
+            start_value=1,
+            min_int=1,
+            max_int=1000,
+        )
+        self.metrics_avg_selector.setObjectName("metrics_average_frames")
         self.metric_checkboxes = {}
         for key, label in METRIC_LABELS.items():
             checkbox = Checkbox(
@@ -695,6 +832,21 @@ class MainWindow(ImageWindow):
         )
         self.bottom_messages.setObjectName("bottom_bar_messages")
         self.bottom_messages.setToolTip("Show the latest message in the bottom bar.")
+        self.bottom_font_size = IntSelector(
+            self._on_bottom_settings_change,
+            start_value=QApplication.font().pointSize(),
+            min_int=7,
+            max_int=24,
+            label="Font size [pt]",
+        )
+        self.bottom_font_size.setObjectName("bottom_bar_font_size")
+        self.bottom_button_options = {}
+        for key, title in BOTTOM_BUTTONS.items():
+            control = Checkbox(
+                self._on_bottom_settings_change, title, start_value=key != "record"
+            )
+            control.setObjectName(f"bottom_button_{key}")
+            self.bottom_button_options[key] = control
         self.bottom_readouts = {}
         for key, label in BOTTOM_READOUTS.items():
             checkbox = Checkbox(
@@ -769,7 +921,8 @@ class MainWindow(ImageWindow):
 
         # data log
         self.log_button = Button(self._on_log_click, "Start Data Log (Ctrl+L)")
-        self.log_metrics_list = QListWidget()
+        self.log_metrics_list = _LogMetricsList()
+        self.log_metrics_list.setObjectName("log_metrics")
         for key, label in LOG_METRICS.items():
             item = QListWidgetItem(label)
             item.setData(Qt.ItemDataRole.UserRole, key)
@@ -796,6 +949,10 @@ class MainWindow(ImageWindow):
         self.log_path_selector.setObjectName("log_path")
 
         # advanced
+        self.hide_integrated_camera = Checkbox(
+            label="Hide integrated cameras", start_value=True
+        )
+        self.hide_integrated_camera.setObjectName("hide_integrated_camera")
         self.simulate_warning_checkbox = Checkbox(
             lambda _v: self._update_warning_banner(), "Simulate Power Warning"
         )
@@ -814,7 +971,8 @@ class MainWindow(ImageWindow):
                 self.pixel_size_selector,
                 self.exposure_selector,
                 self.gain_selector,
-                self.digital_gain_selector,
+                self.max_power_selector,
+                self.correction_interval_selector,
                 self.rotation_radio,
                 self.mirror_checkbox,
                 self.camera_avg_selector,
@@ -824,17 +982,26 @@ class MainWindow(ImageWindow):
                 self.take_bg_button,
                 self.bg_seconds_selector,
                 self.bg_checkbox,
+                self.two_photon_checkbox,
             ),
             CollapsibleSection(
-                "Display",
+                "Colors",
+                self.digital_gain_selector,
                 self.colormap_dropdown,
                 self.cmap_radio,
                 self.cmap_min_selector,
                 self.cmap_max_selector,
                 self.cmap_range_label,
+                self.cmap_roi_range_label,
                 self.cmap_use_current_button,
                 self.cmap_use_roi_range_button,
+                self.power_bar_colormap,
+                expanded=False,
+            ),
+            CollapsibleSection(
+                "Display",
                 self.grid_lines_selector,
+                self.show_roi_checkbox,
                 self.show_x_checkbox,
                 self.show_circle_checkbox,
                 *self.marker_snap.values(),
@@ -852,6 +1019,16 @@ class MainWindow(ImageWindow):
                 *self.fit_width_um_fields,
                 self.fit_width_message,
                 CollapsibleSection(
+                    "Gaussian intensity limits",
+                    *(
+                        field
+                        for fields in self.fit_intensity_fields.values()
+                        for field in fields
+                    ),
+                    self.fit_intensity_message,
+                    expanded=False,
+                ),
+                CollapsibleSection(
                     "Fit error colors",
                     *self.fit_error_fields,
                     self.fit_error_threshold_message,
@@ -862,6 +1039,7 @@ class MainWindow(ImageWindow):
             ),
             CollapsibleSection(
                 "Metrics",
+                self.metrics_avg_selector,
                 *self.metric_checkboxes.values(),
                 self.normalize_d80,
                 expanded=False,
@@ -870,6 +1048,11 @@ class MainWindow(ImageWindow):
                 "Bottom bar",
                 self.bottom_rate,
                 self.bottom_messages,
+                self.bottom_font_size,
+                CollapsibleSection(
+                    "Buttons", *self.bottom_button_options.values(), expanded=False
+                ),
+                Button(self._edit_bottom_order, "Readout order…"),
                 *self.bottom_readouts.values(),
                 expanded=False,
             ),
@@ -902,9 +1085,13 @@ class MainWindow(ImageWindow):
             ),
             CollapsibleSection(
                 "Advanced",
+                self.hide_integrated_camera,
                 self.simulated_beam_checkbox,
                 self.simulate_warning_checkbox,
+                Button(self._save_gui_profile, "Save GUI Settings…"),
+                Button(self._load_gui_profile, "Load GUI Settings…"),
                 self.reset_gui_button,
+                Button(self._edit_sidebar_order, "Sidebar section order…"),
                 CollapsibleSection(
                     "Dead Pixels",
                     self.dead_correct_checkbox,
@@ -917,8 +1104,60 @@ class MainWindow(ImageWindow):
                 expanded=False,
             ),
         ]
-        for section in sections:
-            self.sidebar.add(section)
+        self._sidebar_sections = {
+            section.toggle.text(): section for section in sections
+        }
+        self.sidebar.add(*sections)
+        self._apply_sidebar_order(
+            self.gui_state.value("sidebar/section_order", [], type=list)
+        )
+
+    def _save_gui_profile(self):
+        selected, _ = QFileDialog.getSaveFileName(
+            self, "Save GUI Settings", "camaconda-settings.json", "Camaconda settings (*.json)"
+        )
+        if not selected:
+            return
+        path = Path(selected)
+        if not path.suffix:
+            path = path.with_suffix(".json")
+        try:
+            self.gui_state.export_profile(path)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Save GUI Settings", str(error))
+        else:
+            print(f"Saved GUI settings to {path.name}")
+
+    def _load_gui_profile(self):
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Load GUI Settings", "", "Camaconda settings (*.json)"
+        )
+        if not selected:
+            return
+        try:
+            self.gui_state.load_profile(Path(selected))
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.warning(self, "Load GUI Settings", str(error))
+        else:
+            message = "GUI settings will apply the next time Camaconda starts."
+            print(message)
+            QMessageBox.information(self, "Load GUI Settings", message)
+
+    def _apply_sidebar_order(self, saved):
+        self._sidebar_order = complete_order(saved, self._sidebar_sections)
+        self.sidebar.set_section_order(
+            [self._sidebar_sections[key] for key in self._sidebar_order]
+        )
+
+    def _edit_sidebar_order(self):
+        labels = {name: name for name in self._sidebar_sections}
+        order = edit_item_order(
+            self, "Sidebar section order", labels, self._sidebar_order
+        )
+        if order is not None:
+            self._apply_sidebar_order(order)
+            if not self.gui_state.do_not_save_on_next_close:
+                self.gui_state.setValue("sidebar/section_order", self._sidebar_order)
 
     def _build_docks(self):
         self.roi_view_image = QLabel()
@@ -929,9 +1168,12 @@ class MainWindow(ImageWindow):
         )
         self.roi_view_image.setMinimumSize(100, 100)
 
+        self._visible_docks = set()
         self.profile_plots = {}
         self.profile_fits = {}
         self.profile_panels = {}
+        self.profile_average_fields = {}
+        self.profile_rate_fields = {}
         for key in ("profile", "profile_max"):
             self._build_profile_panel(key)
 
@@ -942,7 +1184,7 @@ class MainWindow(ImageWindow):
         self.stability_panel.activity_changed.connect(
             lambda active: self._set_operation_active("stability", active)
         )
-        self.height_map_panel = HeightMapPanel()
+        self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
         self._install_plot_settings()
 
         self.workspace = DockWorkspace()
@@ -951,7 +1193,6 @@ class MainWindow(ImageWindow):
         image_layout.replaceWidget(self.image_view, self.workspace)
         image_layout.setContentsMargins(0, 0, 0, 0)
         self.docks = {}
-        self._visible_docks = set()
         for key, title, widget in (
             ("full", "Full Image", self.image_view),
             ("roi", "ROI View", self.roi_view_image),
@@ -969,16 +1210,7 @@ class MainWindow(ImageWindow):
             )
             if key != "full":
                 self.workspace.tabifyDockWidget(self.docks["full"], dock)
-        previous = self.gui_state.value("custom/view_tabs", {})
-        if self.gui_state.value("custom/dock_workspace") is None:
-            active = previous.get("active", "full")
-            if active == "profile" and self.gui_state.value(
-                "value/profile_max", 0, type=int
-            ):
-                active = "profile_max"
-        else:
-            active = "full"
-        self.docks.get(active, self.docks["full"]).raise_()
+        self.docks["full"].raise_()
 
     def _install_plot_settings(self):
         groups = {
@@ -1004,12 +1236,13 @@ class MainWindow(ImageWindow):
     def _populate_plot_settings(self, menu, panel):
         menu.clear()
         _add_plot_setting(menu, "Use ROI (for all)", self.use_roi_checkbox)
+        _add_plot_setting(menu, "Show ROI outline", self.show_roi_checkbox)
         _add_plot_setting(menu, "Subtract background", self.bg_checkbox)
         if panel == "height_map":
             self._add_height_map_settings(menu)
             return
         _add_plot_setting(
-            menu, "Analysis averaging [frames]", self.analysis_avg_selector
+            menu, "Fit average frames", self.analysis_avg_selector
         )
         fit = menu.addMenu("Fit")
         for text, control in (
@@ -1024,6 +1257,12 @@ class MainWindow(ImageWindow):
             _add_plot_setting(fit, f"{text} [{unit}] (0 = no limit)", control)
         if panel in self.profile_fits:
             _add_plot_setting(menu, "Show fit in profile", self.profile_fits[panel])
+            _add_plot_setting(
+                menu, "Average profile frames", self.profile_average_fields[panel]
+            )
+            _add_plot_setting(
+                menu, "Max redraw FPS (0 = unlimited)", self.profile_rate_fields[panel]
+            )
         elif panel == "stability":
             _add_plot_setting(
                 menu, "Duration [min]", self.stability_panel.duration_selector
@@ -1033,8 +1272,14 @@ class MainWindow(ImageWindow):
         elif panel == "metrics":
             metrics = self.roi_metrics_plot_widget
             _add_plot_setting(menu, "History [s]", self.metrics_seconds_selector)
+            _add_plot_setting(menu, "Metrics average frames", self.metrics_avg_selector)
+            _add_plot_setting(
+                menu, "Max redraw FPS (0 = unlimited)", metrics.redraw_rate
+            )
             _add_plot_setting(menu, "Show X axis", metrics.show_x_axis)
-            _add_plot_setting(menu, "Background history", metrics.background_history)
+            _add_plot_setting(
+                menu, "Record while minimized", metrics.background_history
+            )
             _add_plot_setting(menu, "D80 as 1/e² diameter", self.normalize_d80)
             plots = menu.addMenu("Show plots")
             for key, control in self.metric_checkboxes.items():
@@ -1048,6 +1293,15 @@ class MainWindow(ImageWindow):
 
     def _add_height_map_settings(self, menu):
         _add_plot_setting(menu, "Average frames", self.camera_avg_selector)
+        for control in (
+            self.height_map_panel.match_full_colors,
+            self.height_map_panel.show_fit,
+            self.height_map_panel.depth_colors,
+        ):
+            action = menu.addAction(control.label.text())
+            action.setCheckable(True)
+            action.setChecked(control.get())
+            action.triggered.connect(control.set_and_trigger)
         colors = menu.addMenu("Colors")
         for name in self._colormap_entries():
             action = colors.addAction(name)
@@ -1086,7 +1340,6 @@ class MainWindow(ImageWindow):
 
     def _select_plot_colormap(self, name):
         self.colormap_dropdown.set_and_trigger(name)
-        self._remember_colormap(name)
 
     def _build_profile_panel(self, key):
         plot = ProfilePlot()
@@ -1097,17 +1350,36 @@ class MainWindow(ImageWindow):
         show_fit = Checkbox(self._sync_fit_demand, label="Show Fit", start_value=True)
         name = "profile_show_fit" if key == "profile" else "profile_max_show_fit"
         show_fit.setObjectName(name)
-        if key == "profile_max":
-            previous = self.gui_state.value("value/profile_show_fit", True, type=bool)
-            show_fit.set(previous)
         pin = _toggle_button("📌", "Pin the current profile peaks")
         pin.toggled.connect(plot.set_pin_lines_enabled)
         track = _toggle_button(
             "Max", "Show the highest profile peaks since switching on"
         )
         track.toggled.connect(plot.set_max_tracking_enabled)
+        rate = FloatSelector(
+            start_value=1 / config.PROFILE_PLOT_REFRESH_S,
+            min_float=0,
+            max_float=240,
+            decimals=1,
+            label="Max FPS",
+        )
+        rate.widget.setSpecialValueText("Unlimited")
+        rate.setObjectName(f"{key}_redraw_fps")
+        average = IntSelector(
+            self._sync_profile_averages,
+            start_value=1,
+            min_int=1,
+            max_int=1000,
+            label="Average frames",
+        )
+        average.setObjectName(f"{key}_average_frames")
+        average.setToolTip(
+            "Average the horizontal and vertical profiles over acquired frames."
+        )
+        self.profile_rate_fields[key] = rate
+        self.profile_average_fields[key] = average
         header.addStretch()
-        for control in (show_fit, track, pin):
+        for control in (rate, average, show_fit, track, pin):
             header.addWidget(control)
         layout.addLayout(header)
         layout.addWidget(plot, 1)
@@ -1125,6 +1397,7 @@ class MainWindow(ImageWindow):
         layout.addWidget(title, 1)
         if dock.objectName() == "view_roi":
             layout.addWidget(self.roi_same_cmap_checkbox)
+            layout.addWidget(self.roi_ruler_checkbox)
         return_button = QToolButton(title_bar)
         return_button.setObjectName("return_to_tabs")
         return_button.setIcon(
@@ -1136,7 +1409,7 @@ class MainWindow(ImageWindow):
         return_button.clicked.connect(lambda: self.workspace.return_to_tabs(dock))
         return_button.hide()
         layout.addWidget(return_button)
-        self.workspace.watch_dock(dock, return_button)
+        self.workspace.watch_dock(dock, return_button, title)
         return title_bar
 
     def _on_dock_visibility(self, key, visible):
@@ -1145,8 +1418,19 @@ class MainWindow(ImageWindow):
         else:
             self._visible_docks.discard(key)
         if key == "metrics":
+            self._last_metrics_plot_draw_t = 0.0
+            self._metrics_fps = None
             self._on_metrics_visibility()
+        if key in self.profile_plots:
+            self._sync_profile_averages()
         QTimer.singleShot(0, self._sync_fit_demand)
+
+    def _sync_profile_averages(self, *_):
+        self.settings.profile_averages = {
+            key: field.get()
+            for key, field in self.profile_average_fields.items()
+            if key in self._visible_docks and not self.settings.window_minimized
+        }
 
     def _build_shortcuts(self):
         for text, shortcut, slot in (
@@ -1164,76 +1448,120 @@ class MainWindow(ImageWindow):
 
     def _build_status_bar(self):
         status_bar = self.statusBar()
+        status_bar.setStyleSheet("QStatusBar::item { border: none; }")
         self._bottom_timer = QTimer(self)
         self._bottom_timer.setSingleShot(True)
         self._bottom_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._bottom_timer.timeout.connect(self._refresh_bottom_bar)
         self.status_message = QLabel()
         self.status_message.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_message.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self.status_message.setAlignment(
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
-        self.status_fit = _BottomReadoutLabel()
-        self.status_sizes = _BottomReadoutLabel()
-        self.status_power = _BottomReadoutLabel()
-        for label in (self.status_fit, self.status_sizes, self.status_power):
-            label.setTextFormat(Qt.TextFormat.PlainText)
-            label.setMinimumWidth(1)
-            label.hide()
-        self.status_fps = QLabel()
-        self.status_fit_fps = QLabel("")
+        self.status_readouts = _BottomReadoutLabel()
+        self.status_readouts.setTextFormat(Qt.TextFormat.PlainText)
+        self.status_readouts.setMinimumWidth(1)
+        self.status_readouts.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.status_readouts.hide()
         self.status_activity = QLabel("")
+        self.status_activity.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
         self.status_activity.setStyleSheet("color: #e5484d; font-weight: 700;")
         self.status_bg_button = Button(
             self._on_take_background_click,
-            "Take BG",
+            "BG",
             tooltip="Take background (Ctrl+B)",
         )
         self.status_snapshot_button = Button(
-            self._on_snapshot_click, "Snapshot", tooltip="Save snapshot (Ctrl+S)"
+            self._on_snapshot_click, "", tooltip="Save snapshot (Ctrl+S)"
         )
+        self.status_screenshot_button = Button(
+            self._on_screenshot_click, "Screen", tooltip="Save annotated screenshot"
+        )
+        self.status_screenshot_button.widget.setAccessibleName("Save annotated screenshot")
         self.status_bg_checkbox = Checkbox(
             self._on_subtract_background_change, restore_closed_state=False
         )
-        self.status_bg_checkbox.widget.setText("Subtract BG")
+        self.status_snapshot_button.widget.setIcon(
+            _snapshot_icon(self.palette().buttonText().color())
+        )
+        self.status_snapshot_button.widget.setAccessibleName("Snapshot")
+        self.status_bg_checkbox.widget.setText("Sub. BG")
         self.status_bg_checkbox.setToolTip(
             "Subtract the saved background. Block the beam first if no background is saved."
         )
-        status_bar.addWidget(self.status_bg_button)
-        status_bar.addWidget(self.status_bg_checkbox)
-        status_bar.addWidget(self.status_snapshot_button)
         self.status_help_button = Button(
-            self._show_shortcuts,
-            "Help",
-            tooltip="Keyboard shortcuts and mouse controls",
+            self._show_shortcuts, "?", tooltip="Keyboard shortcuts and mouse controls"
         )
-        status_bar.insertWidget(0, self.status_help_button)
+        self.status_help_button.widget.setAccessibleName("Help")
+        self.status_exposure_button = Button(
+            self._edit_bottom_exposure, "Exp.", tooltip="Change camera integration time"
+        )
+        self.status_record_button = Button(
+            self._on_record_click, "Rec", tooltip="Start or stop recording (Ctrl+R)"
+        )
         self.status_digital_gain_selector = self._make_digital_gain_selector(
             inline=True
         )
-        self.status_digital_gain_selector.setFixedWidth(204)
-        status_bar.addWidget(self.status_digital_gain_selector)
-        status_bar.addWidget(self.status_fit)
-        status_bar.addWidget(self.status_sizes)
-        status_bar.addWidget(self.status_power)
-        status_bar.addWidget(QWidget(status_bar), 1)
+        self.status_digital_gain_selector.setFixedWidth(280)
+        self.status_controls = {
+            "help": self.status_help_button,
+            "background": self.status_bg_button,
+            "subtract": self.status_bg_checkbox,
+            "snapshot": self.status_snapshot_button,
+            "screenshot": self.status_screenshot_button,
+            "exposure": self.status_exposure_button,
+            "visual_gain": self.status_digital_gain_selector,
+            "record": self.status_record_button,
+        }
+        for control in self.status_controls.values():
+            status_bar.addWidget(control)
+        status_bar.addWidget(self.status_readouts, 1)
         for label in (
             self.status_activity,
-            self.status_fit_fps,
-            self.status_fps,
             self.status_message,
         ):
             status_bar.addPermanentWidget(label)
         if self.output_terminal is not None:
             self.output_terminal.message_changed.connect(self._on_message_changed)
 
+    def _edit_bottom_exposure(self):
+        label = self.exposure_selector.label.text()
+        _edit_numeric_control(self, label, self.exposure_selector)
+
+    def _update_bottom_controls(self):
+        self.status_record_button.widget.setText(
+            "Stop" if self.acquisition.recorder.is_recording else "Rec"
+        )
+        selected = set()
+        for key, control in self.status_controls.items():
+            enabled = self.bottom_button_options[key].get()
+            if key == "exposure":
+                enabled = enabled and self.exposure_selector.isEnabled()
+            if enabled:
+                selected.add(key)
+            if isinstance(control, Button):
+                button = control.widget
+                content = button.fontMetrics().horizontalAdvance(button.text())
+                width = max(27, content + 14)
+                if button.width() != width or button.minimumWidth() != width:
+                    button.setFixedWidth(width)
+        return selected
+
     def _on_message_changed(self, message):
         if message.startswith(("Connected to ", "Disconnected from ", "Traceback (")):
             return
         self.status_message.setText(
-            message if len(message) <= 15 else message[:12] + "..."
+            message if len(message) <= 24 else message[:21] + "..."
         )
         self.status_message.setToolTip(message)
+        self._refresh_bottom_bar()
 
     def _add_tooltips(self):
         tips = {
@@ -1263,11 +1591,14 @@ class MainWindow(ImageWindow):
             self.grid_lines_selector: "Number of grid lines over the image (0 = off)",
             self.show_x_checkbox: "Drag the X or move it with the arrow keys",
             self.show_circle_checkbox: "Drag from inside the circle or move it with the arrow keys. The X takes priority where they overlap.",
-            self.ruler_checkbox: "Scale bar (uses the pixel size of the Camera section)",
+            self.ruler_checkbox: "The scale bar measures between the centers of the end ticks, using Camera → Pixel size.",
             self.use_roi_checkbox: "Limit fit, profile and measurements to the red rectangle",
             self.roi_same_cmap_checkbox: "Color the ROI view like the full image (else its "
             "own min..max)",
-            self.analysis_avg_selector: "Additional averaging for fit, profile and metrics",
+            self.analysis_avg_selector: "Additional frame averaging for Gaussian fitting",
+            self.metrics_avg_selector: (
+                "Additional frame averaging for ROI power, peak position, D4σ and D80"
+            ),
             self.show_fit_checkbox: "Draw the fitted 1/e² ellipse",
             self.metrics_seconds_selector: "Time span of the Metrics panel",
             self.dead_correct_checkbox: "Replace marked pixels by their neighbors' median",
@@ -1307,9 +1638,10 @@ class MainWindow(ImageWindow):
         self._on_metrics_history_change(self.metrics_seconds_selector.get())
         self._toggle_ruler(self.ruler_checkbox.get())
         self._set_grid_lines(self.grid_lines_selector.get())
+        self._on_colormap_change(self.colormap_dropdown.get())
         self._on_colormap_mode_change(self.cmap_radio.get())
         self._on_metrics_visibility()
-        self._load_dead_pixels()
+        self._update_dead_pixel_label()
         self._sync_required_fit_error_plot()
         self._on_bottom_settings_change()
 
@@ -1326,31 +1658,21 @@ class MainWindow(ImageWindow):
                 recency.get(source.history_key, len(recency)),
             )
         )
-        entries = [(source.key, source.description) for source in sources]
+        entries = [
+            (source.key, source.description)
+            for source in sources
+            if not (self.hide_integrated_camera.get() and source.integrated)
+        ]
         if self.simulated_beam_checkbox.get():
             entries.insert(0, (SIMULATED_KEY, "Debug: Simulated Beam"))
         return entries
 
     def _restore_camera_selection(self):
-        selection = self.gui_state.value("camera/source_selection")
-        if selection is None:
-            active = self.gui_state.value("value/camera_source", "")
-            self._last_camera_source = (
-                active
-                if active and active != SIMULATED_KEY
-                else self.gui_state.value("camera/last_source", "")
-            )
-            debug = self.gui_state.value("value/debug_simulated_beam")
-            if debug is not None:
-                active = (
-                    SIMULATED_KEY
-                    if str(debug).lower() in ("true", "1")
-                    else self._last_camera_source
-                )
-        else:
-            active = selection["active"]
-            self._last_camera_source = selection["last_camera"]
-        self._apply_camera_selection(active)
+        selection = self.gui_state.value(
+            "camera/source_selection", {"active": "", "last_camera": ""}
+        )
+        self._last_camera_source = selection["last_camera"]
+        self._apply_camera_selection(selection["active"])
 
     def _toggle_simulated_beam(self, state):
         self._on_source_selected(SIMULATED_KEY if state else self._last_camera_source)
@@ -1373,13 +1695,46 @@ class MainWindow(ImageWindow):
             self.acquisition.request_reconnect()
 
     def _on_colormap_change(self, name):
-        if name in COLORMAPS:
+        if name not in COLORMAPS:
+            return
+        self.settings.colormap = name
+        if name != getattr(self, "_committed_colormap", None):
+            self._committed_colormap = name
+            self._colormap_history_timer.start()
+
+    def _preview_colormap(self, name):
+        if (
+            self.colormap_dropdown.widget.view().isVisible()
+            and name in COLORMAPS
+            and name != self.settings.colormap
+        ):
             self.settings.colormap = name
+            self._colormap_preview_changed = True
+            self._colormap_history_timer.stop()
+
+    def eventFilter(self, watched, event):
+        dropdown = getattr(self, "colormap_dropdown", None)
+        if (
+            dropdown is not None
+            and watched is getattr(self, "_colormap_popup_view", None)
+            and event.type() == QEvent.Type.Hide
+        ):
+            QTimer.singleShot(0, lambda: self._finish_colormap_preview(dropdown.get()))
+        return super().eventFilter(watched, event)
+
+    def _finish_colormap_preview(self, selected):
+        self._on_colormap_change(selected)
+        if getattr(self, "_colormap_preview_changed", False):
+            self._colormap_preview_changed = False
+            self._colormap_history_timer.start()
 
     def _colormap_entries(self):
-        return list(dict.fromkeys((*self._recent_colormaps, *COLORMAPS)))
+        return list(dict.fromkeys(("Default", *self._recent_colormaps, *COLORMAPS)))
 
-    def _remember_colormap(self, name):
+    def _commit_recent_colormap(self):
+        name = self._committed_colormap
+        if name == "Default":
+            return
         self._recent_colormaps = list(dict.fromkeys((name, *self._recent_colormaps)))
         if not self.gui_state.do_not_save_on_next_close:
             self.gui_state.setValue("display/recent_colormaps", self._recent_colormaps)
@@ -1393,7 +1748,7 @@ class MainWindow(ImageWindow):
         if not hasattr(self, "_bottom_timer"):
             return
         settings = self.settings
-        visible = self._visible_docks
+        visible = set() if settings.window_minimized else self._visible_docks
         image_overlay = bool(visible.intersection(("full", "roi"))) and (
             settings.show_fit
             or settings.show_fit_minor
@@ -1404,15 +1759,16 @@ class MainWindow(ImageWindow):
             key in visible and checkbox.get()
             for key, checkbox in self.profile_fits.items()
         )
-        fit_plot = settings.metrics_enabled and any(
+        fit_plot = settings.metrics_history_active and any(
             self.metric_checkboxes[key].get()
             for key in (*FIT_METRIC_PLOTS, "fit_error")
         )
-        fit_readout = (
+        fit_readout = not settings.window_minimized and (
             self._bottom_requires_fit_error() or self.bottom_readouts["fit_error"].get()
         )
         demand = (
             image_overlay
+            or ("height_map" in visible and self.height_map_panel.show_fit.get())
             or profile_overlay
             or fit_plot
             or fit_readout
@@ -1438,7 +1794,8 @@ class MainWindow(ImageWindow):
         for name in ("min", "max"):
             field = FloatSelector(
                 None, start_value=0, min_float=0, max_float=1e9, step=1,
-                decimals=2, label=f"{name.title()} width [{unit}]", empty_at_minimum=True,
+                decimals=0 if key == "px" else 2,
+                label=f"{name.title()} width [{unit}]", empty_at_minimum=True,
             )  # fmt: skip
             field.trigger_function = lambda _value, key=key: self._on_fit_width_change(
                 key
@@ -1449,6 +1806,32 @@ class MainWindow(ImageWindow):
             )
             fields.append(field)
         return fields
+
+    def _on_fit_intensity_change(self, _value):
+        bounds = tuple(
+            tuple(
+                field.get() if field.get() != field.get_minimum() else None
+                for field in fields
+            )
+            for fields in self.fit_intensity_fields.values()
+        )
+        invalid = any(
+            low is not None and high is not None and low > high for low, high in bounds
+        )
+        if not invalid:
+            (a_min, a_max), (o_min, o_max), (p_min, p_max) = bounds
+            lowest_peak = (a_min or 0) + o_min if o_min is not None else None
+            highest_peak = (
+                a_max + o_max if a_max is not None and o_max is not None else None
+            )
+            invalid = (
+                p_min is not None and highest_peak is not None and p_min > highest_peak
+            ) or (p_max is not None and lowest_peak is not None and p_max < lowest_peak)
+        self.fit_intensity_message.setText(
+            "These intensity limits have no common solution."
+        )
+        self.fit_intensity_message.setVisible(invalid)
+        self._change_fit_constraint("fit_intensity_bounds", bounds)
 
     def _on_fit_width_unit_change(self, unit):
         self._change_fit_constraint("fit_width_limit_unit", unit)
@@ -1506,7 +1889,7 @@ class MainWindow(ImageWindow):
 
     def _toggle_roi(self, state):
         self.settings.use_roi = bool(state)
-        self.image_view.set_roi_visible(bool(state))
+        self.image_view.set_roi_visible(bool(state) and self.show_roi_checkbox.get())
         self.roi_same_cmap_checkbox.setEnabled(bool(state))
 
     def _on_normalize_d80(self, enabled):
@@ -1521,17 +1904,19 @@ class MainWindow(ImageWindow):
         self._snap_markers()
 
     def _on_metrics_background_change(self, active):
+        was_collecting = self.settings.metrics_history_active
         self.settings.metrics_in_background = bool(active)
-        self._on_metrics_visibility()
+        self._on_metrics_visibility(was_collecting)
         self._sync_fit_demand()
 
-    def _on_metrics_visibility(self):
-        collect = (
+    def _on_metrics_visibility(self, was_collecting=None):
+        if was_collecting is None:
+            was_collecting = self.settings.metrics_history_active
+        self.settings.metrics_enabled = (
             "metrics" in self._visible_docks or self.settings.metrics_in_background
         )
-        if collect and not self.settings.metrics_enabled:
-            self.metrics_loop.request_reset()
-        self.settings.metrics_enabled = collect
+        if was_collecting and not self.settings.metrics_history_active:
+            self.metrics_loop.pause_history()
 
     def _set_metric_visible(self, key, visible):
         if key != "fit_error":
@@ -1561,11 +1946,7 @@ class MainWindow(ImageWindow):
         if self.data_log.running:
             self._stop_log()
             return
-        keys = [
-            self.log_metrics_list.item(i).data(Qt.ItemDataRole.UserRole)
-            for i in range(self.log_metrics_list.count())
-            if self.log_metrics_list.item(i).checkState() == Qt.CheckState.Checked
-        ]
+        keys = self.log_metrics_list.get_saved_state()
         if not keys:
             print("[Problem] Tick at least one value to log")
             return
@@ -1594,13 +1975,9 @@ class MainWindow(ImageWindow):
         print(f"Logging to {path.name} ...")
 
     def _log_tick(self):
-        values = dict(self.shared.latest_metrics.get() or {})
+        values: dict[str, float | None] = dict(self.shared.latest_metrics.get() or {})
         status = self._last_status
-        values["frame_max_percent"] = (
-            status.image_range_percent[1]
-            if status.image_range_percent is not None
-            else None
-        )
+        values["frame_max_percent"] = status.max_percent
         values["fps"] = status.fps
         try:
             if self.data_log.add(values):
@@ -1642,6 +2019,7 @@ class MainWindow(ImageWindow):
             self._active_operations.discard(operation)
         self._update_sleep_request()
         if operation == "stability":
+            self.settings.stability_enabled = active
             self._sync_fit_demand()
 
     def _update_sleep_request(self):
@@ -1663,10 +2041,29 @@ class MainWindow(ImageWindow):
             self.power_bar.set(status.max_percent)
             self.power_label.setText(f"{status.max_percent:.1f}%")
         self._update_power_markers(status)
+        self._update_power_palette()
         self._update_warning_banner()
-        if status.image_range_percent is not None:
-            low, high = status.image_range_percent
-            self.cmap_range_label.setText(f"Shown range {low:.1f} - {high:.1f} %")
+        now = time.monotonic()
+        if now - self._last_range_update >= 0.2:
+            self._last_range_update = now
+            for label, title, values in (
+                (
+                    self.cmap_range_label,
+                    "Current full range",
+                    status.image_range_percent,
+                ),
+                (
+                    self.cmap_roi_range_label,
+                    "Current ROI range",
+                    status.roi_range_percent,
+                ),
+            ):
+                text = (
+                    f"{values[0]:.1f} to {values[1]:.1f} %"
+                    if values is not None
+                    else "—"
+                )
+                label.setText(f"{title}: {text}")
         if not self._bottom_timer.isActive():
             remaining = 1 / self.bottom_rate.get() - (
                 time.monotonic() - self._last_bottom_update
@@ -1676,8 +2073,61 @@ class MainWindow(ImageWindow):
             else:
                 self._bottom_timer.start(ceil(1000 * remaining))
 
+    def _on_two_photon_change(self, enabled):
+        enabled = bool(enabled)
+        if enabled != self.settings.two_photon_correction:
+            self.settings.two_photon_correction = enabled
+            self._invalidate_fit()
+            self.metrics_loop.request_reset()
+            self.roi_metrics_plot_widget.reset_history()
+            for plot in self.profile_plots.values():
+                plot.reset_history()
+
+    def _on_power_level_dragged(self, fraction):
+        if self._camera is not None:
+            self.max_power_selector.set_and_trigger(round(100 * fraction, 2))
+        self._sync_power_level()
+
+    def _sync_power_level(self):
+        level = None
+        if self._camera is not None:
+            level = min(1.0, max(0.0, self._camera.max_power_allowed_percent / 100))
+        self.power_bar.progress.set_draggable_level(level)
+
+    def _update_power_palette(self):
+        status = self._last_status
+        progress = self.power_bar.progress
+        rows = max(2, progress.height() - 2)
+        key = None
+        if self.power_bar_colormap.get() and status.colormap_limits_percent is not None:
+            key = (
+                status.colormap_name, status.colormap_limits_percent,
+                status.two_photon_corrected, rows,
+            )
+        if key == self._power_palette_key:
+            return
+        self._power_palette_key = key
+        if key is None:
+            progress.set_fill_image(None)
+            return
+        name, (low, high), corrected, rows = key
+        signal = np.linspace(100, 0, rows, dtype=np.float32)
+        if corrected:
+            signal = linearize_two_photon(signal, PowerScale(0, 100))
+        indices = np.clip((signal - low) * (255 / (high - low)), 0, 255).astype(np.uint8)
+        rgb = colormap_lut(name)[indices, 0, :]
+        progress.set_fill_image(
+            QImage(rgb.tobytes(), 1, rows, 3, QImage.Format.Format_RGB888).copy()
+        )
+
     def _update_power_markers(self, status):
+        roi_range = status.roi_power_range_percent or status.roi_range_percent
         markers = (
+            (
+                roi_range[0] if roi_range is not None else None,
+                _MIN_COLOR,
+                "Blue · minimum",
+            ),
             (status.low_percent, _LOW_COLOR, "Cyan · 5th percentile"),
             (status.median_percent, _MEDIAN_COLOR, "White · median"),
             (status.mean_percent, _MEAN_COLOR, "Violet · mean"),
@@ -1688,12 +2138,18 @@ class MainWindow(ImageWindow):
             [(value, color) for value, color, _ in markers if value is not None]
         )
         text = ["Brightest pixel. Double click, right click or Ctrl+P resets the peak."]
+        if self._camera is not None:
+            text.append(
+                f"Drag the gold arrow to change the camera warning level "
+                f"({self._camera.max_power_allowed_percent:g} %)."
+            )
         if status.max_percent is not None:
             text[0] = (
                 f"Brightest pixel in the full camera frame: {status.max_percent:.1f} %"
             )
             text.append(
-                "Lines: averaged pixels in the ROI (full image with Use ROI off)."
+                "Red tracks the full-frame bar peak. Other lines use averaged ROI pixels "
+                "(full image with Use ROI off)."
             )
             text.extend(
                 f"{label}: {value:.1f} %"
@@ -1702,6 +2158,40 @@ class MainWindow(ImageWindow):
             )
             text.append("Double click, right click or Ctrl+P resets the peak.")
         self.power_column.setToolTip("\n".join(text))
+
+    @Slot(str)
+    def _notify_camera_run(self, camera_name):
+        message = (
+            f"{camera_name} has been acquiring continuously for 24 hours. "
+            "Minimize Camaconda to pause acquisition when Record while minimized is off "
+            "and no capture, stability run, or log is active."
+        )
+        print(f"[Warning] {message}")
+        self._show_tray_message(
+            "Camaconda camera reminder", message, QSystemTrayIcon.MessageIcon.Information
+        )
+
+    def _show_tray_message(self, title, message, icon_type):
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        if self._tray_notification is None:
+            icon = self.windowIcon()
+            if icon.isNull():
+                icon = self.style().standardIcon(QStyle.StandardPixmap.SP_ComputerIcon)
+            self._tray_notification = QSystemTrayIcon(icon, self)
+            self._tray_notification.setToolTip(config.APP_NAME)
+            self._tray_notification.show()
+        self._tray_notification.showMessage(title, message, icon_type)
+
+    @Slot(float)
+    def _notify_saturation(self, value):
+        if QApplication.platformName() == "windows":
+            QApplication.alert(self, 6000)
+            self._show_tray_message(
+                "Camaconda power warning",
+                f"Full-frame raw power reached {value:.1f} % of camera full scale.",
+                QSystemTrayIcon.MessageIcon.Warning,
+            )
 
     @Slot(object)
     def _on_source_changed(self, camera):
@@ -1713,6 +2203,7 @@ class MainWindow(ImageWindow):
             self._restore_background_on_connect = False
             self._set_background_subtraction(self.acquisition.background_exists())
         self._camera = camera
+        self._load_camera_limits(camera)
         if camera is not None:
             self._disconnected_source = None
             connected_key = self.acquisition.camera.source
@@ -1738,7 +2229,10 @@ class MainWindow(ImageWindow):
         )
         title = config.APP_NAME
         if camera is not None:
-            title += f" - {camera.description}"
+            description = camera.description
+            if description.startswith("OpenCV "):
+                description = description.removeprefix("OpenCV ").capitalize()
+            title += f" - {description}"
         if simulated:
             title += "   [NOT A REAL CAMERA]"
         self.setWindowTitle(title)
@@ -1748,8 +2242,11 @@ class MainWindow(ImageWindow):
         self._last_status = Status()
         self.power_bar.set(0.0)
         self.power_label.setText("--%")
-        self.cmap_range_label.setText("Shown range -- - -- %")
+        self._last_range_update = float("-inf")
+        self.cmap_range_label.setText("Current full range: —")
+        self.cmap_roi_range_label.setText("Current ROI range: —")
         self._update_power_markers(self._last_status)
+        self._update_power_palette()
         self._update_warning_banner()
         for plot in self.profile_plots.values():
             plot.reset_history()
@@ -1759,6 +2256,13 @@ class MainWindow(ImageWindow):
         self._refresh_bottom_bar()
 
     def _on_bottom_settings_change(self, *_):
+        if not hasattr(self, "status_controls"):
+            return
+        font = self.status_readouts.font()
+        if font.pointSize() != self.bottom_font_size.get():
+            font.setPointSize(self.bottom_font_size.get())
+            for widget in self.statusBar().findChildren(QWidget):
+                widget.setFont(font)
         self.settings.bottom_size_readouts = frozenset(
             key for key in MODEL_FREE_SIZES if self.bottom_readouts[key].get()
         )
@@ -1766,11 +2270,20 @@ class MainWindow(ImageWindow):
             not self._bottom_requires_fit_error()
         )
         self._sync_fit_demand()
-        self.status_message.setVisible(self.bottom_messages.get())
         self._refresh_bottom_bar()
 
     def _bottom_requires_fit_error(self):
         return any(self.bottom_readouts[key].get() for key in FIT_BOTTOM_VALUES)
+
+    def _edit_bottom_order(self):
+        order = edit_item_order(
+            self, "Bottom bar readout order", BOTTOM_READOUTS, self._bottom_order
+        )
+        if order is not None:
+            self._bottom_order = order
+            if not self.gui_state.do_not_save_on_next_close:
+                self.gui_state.setValue("bottom_bar/readout_order", order)
+            self._refresh_bottom_bar()
 
     def _refresh_bottom_bar(self):
         self._bottom_timer.stop()
@@ -1789,8 +2302,8 @@ class MainWindow(ImageWindow):
                 "fit_average": ("Avg", (short + long) / 2, unit),
                 "fit_ellipticity": ("Fit ellipticity", fit.ellipticity, ""),
                 "fit_angle": ("Fit angle", fit.angle_deg, "°"),
-                "fit_x": ("Fit X", fit.center_x_px, "px"),
-                "fit_y": ("Fit Y", fit.center_y_px, "px"),
+                "fit_x": ("Fit H", fit.center_x_px, "px"),
+                "fit_y": ("Fit V", fit.center_y_px, "px"),
             }
         pixel_size = self.settings.pixel_size_um
         scale = pixel_size or 1.0
@@ -1800,6 +2313,7 @@ class MainWindow(ImageWindow):
             minor, major, _ = status.d4s_px
             size_values["d4s_minor"] = ("D4σ min", minor * scale, unit)
             size_values["d4s_major"] = ("D4σ maj", major * scale, unit)
+            size_values["d4s_average"] = ("D4σ avg", (minor + major) / 2 * scale, unit)
         if status.d80_px is not None:
             normalized = self.normalize_d80.get()
             diameter = status.d80_px * (D80_TO_GAUSSIAN_DIAMETER if normalized else 1.0)
@@ -1808,106 +2322,131 @@ class MainWindow(ImageWindow):
                 diameter * scale,
                 unit,
             )
-        roi_max = (
-            status.roi_range_percent[1]
-            if status.roi_range_percent is not None
-            else None
-        )
+        roi_range = status.roi_power_range_percent or status.roi_range_percent
+        roi_max = roi_range[1] if roi_range is not None else None
         peak_x, peak_y = status.peak_xy_px or (None, None)
         power_values = {
             "frame_max": ("Max", status.max_percent, "%"),
             "roi_max": ("ROI max", roi_max, "%"),
             "roi_mean": ("ROI mean", status.mean_percent, "%"),
             "roi_sum": ("ROI sum", status.roi_sum_percent, "%·px/1000"),
-            "peak_x": ("Peak X", peak_x, "px"),
-            "peak_y": ("Peak Y", peak_y, "px"),
+            "peak_x": ("Peak H", peak_x, "px"),
+            "peak_y": ("Peak V", peak_y, "px"),
         }
+        for key, text, marker in (
+            ("x_marker", "X H/V", self.image_view.x_marker),
+            ("circle_marker", "O H/V", self.image_view.circle_marker),
+        ):
+            if self.bottom_readouts[key].get() and marker.isVisible():
+                center = marker.center_in_image()
+                power_values[key] = (
+                    text,
+                    f"{round(center.x())}/{round(center.y())}",
+                    "px",
+                )
         show_fit_readings = self._bottom_requires_fit_error()
-        near_limit = (
-            fit is not None
-            and (show_fit_readings or self.bottom_readouts["fit_error"].get())
-            and bool(status.fit_limits)
-        )
+        near_limit = fit is not None and bool(status.fit_limits)
+        rates = {"fps": ("FPS", status.fps, "")}
+        if "metrics" in self._visible_docks:
+            rates["metrics_fps"] = ("Metrics FPS", self._metrics_fps, "")
+        if self.settings.fit_enabled:
+            rates["fit_fps"] = ("Fit FPS", status.fit_fps, "")
         self._set_bottom_readouts(
-            self.status_fit,
-            fit_values,
+            {**fit_values, **size_values, **power_values, **rates},
             force_fit_error=show_fit_readings,
             limit_reasons=status.fit_limits if near_limit else (),
         )
-        self._set_bottom_readouts(self.status_sizes, size_values)
-        self._set_bottom_readouts(self.status_power, power_values)
-        self._set_bottom_readouts(
-            self.status_fps, {"fps": ("FPS", status.fps, "")}, placeholders=True
-        )
-        fit_rates = (
-            {"fit_fps": ("Fit FPS", status.fit_fps, "")}
-            if self.settings.fit_enabled
-            else {}
-        )
-        self._set_bottom_readouts(self.status_fit_fps, fit_rates, placeholders=True)
 
     def _set_bottom_readouts(
         self,
-        label,
         values,
         *,
-        placeholders=False,
         force_fit_error=False,
         limit_reasons=(),
     ):
-        texts = []
         details = []
-        segments = []
+        fit_segments = []
+        general_segments = []
+        rate_segments = []
         limit_color = config.FIT_ERROR_COLORS[-1] if limit_reasons else None
         if limit_reasons:
             warning = "Near fit limit"
-            texts.append(warning)
             details.append(warning)
             details.extend(_fit_limit_help(reason) for reason in limit_reasons)
-            segments.append((warning, limit_color, True))
-        for key, (short, value, unit) in values.items():
-            displayed = _format_bottom_value(value)
+            fit_segments.append((warning, limit_color, True))
+        for key in self._bottom_order:
+            if key not in values:
+                continue
+            short, value, unit = values[key]
+            displayed = (
+                value
+                if isinstance(value, str)
+                else _format_bottom_value(value, 2 if key == "fit_error" else 3)
+            )
             if (
                 unit == "px"
                 and "." in displayed
-                and key
-                in (
-                    "fit_minor",
-                    "fit_major",
-                    "fit_average",
-                    "d4s_minor",
-                    "d4s_major",
-                    "d80",
-                )
+                and key in ("fit_minor", "fit_major", "fit_average", *MODEL_FREE_SIZES)
             ):
                 displayed = displayed.rstrip("0").rstrip(".")
-            if displayed or placeholders:
+            if displayed or key in BOTTOM_RATE_READOUTS:
                 reading = " ".join(filter(None, (displayed or "--", unit)))
                 if self.bottom_readouts[key].get() or (
                     key == "fit_error" and force_fit_error
                 ):
                     details.append(f"{BOTTOM_READOUTS[key]}: {reading}")
                     text = f"{short}: {reading}"
-                    texts.append(text)
+                    is_fit = key in FIT_BOTTOM_VALUES or key == "fit_error"
+                    color = limit_color if key in FIT_BOTTOM_VALUES else None
                     if key == "fit_error" and value is not None:
-                        segments.append(
-                            (
-                                text,
-                                fit_error_color(value, self._fit_error_thresholds),
-                                True,
-                            )
-                        )
+                        color = fit_error_color(value, self._fit_error_thresholds)
+                    segment = (text, color, bool(color))
+                    # Keep leading fit readouts left-aligned while honoring custom order.
+                    if is_fit and not general_segments:
+                        fit_segments.append(segment)
                     else:
-                        segments.append((text, limit_color, bool(limit_color)))
-        if isinstance(label, _BottomReadoutLabel):
-            changed = segments != label.segments
-            label.segments = segments
-            if changed:
-                label.updateGeometry()
-        label.setText(" · ".join(texts))
-        label.update()
+                        general_segments.append(segment)
+                    if key in BOTTOM_RATE_READOUTS:
+                        rate_segments.append(segment)
+        label = self.status_readouts
+        buttons = self._update_bottom_controls()
+        controls = sum(
+            max(control.sizeHint().width(), control.minimumWidth()) + 5
+            for control in (self.status_controls[key] for key in buttons)
+        )
+        activity = (
+            self.status_activity.sizeHint().width()
+            if self.status_activity.text()
+            else 0
+        )
+        show_message = self.bottom_messages.get()
+        message = (
+            self.status_message.sizeHint().width() + 5
+            if show_message and self.status_message.text()
+            else 0
+        )
+        available = self.width() - controls - activity - 40
+        if label.segment_width(fit_segments + general_segments) + message > available:
+            if "help" in buttons:
+                buttons.remove("help")
+                available += self.status_help_button.sizeHint().width() + 5
+            general_segments = [
+                segment for segment in general_segments if segment not in rate_segments
+            ]
+            show_message = show_message and (
+                label.segment_width(fit_segments + general_segments) + message
+                <= available
+            )
+        for key, control in self.status_controls.items():
+            control.setVisible(key in buttons)
+        self.status_message.setVisible(show_message)
+        label.fit_segments = fit_segments
+        label.general_segments = general_segments
+        segments = fit_segments + general_segments
+        label.setText(" · ".join(text for text, _, _ in segments))
         label.setToolTip("\n".join(details))
-        label.setVisible(bool(texts))
+        label.setVisible(bool(segments))
+        label.update()
 
     # ------------------------------------------------------------------ Qt events
 
@@ -1916,8 +2455,20 @@ class MainWindow(ImageWindow):
 
     def changeEvent(self, event):
         if event.type() == event.Type.WindowStateChange:
+            was_collecting = self.settings.metrics_history_active
             self.settings.window_minimized = self.isMinimized()
+            if was_collecting and not self.settings.metrics_history_active:
+                self.metrics_loop.pause_history()
+            if hasattr(self, "_bottom_timer"):
+                self._sync_fit_demand()
+                self._sync_profile_averages()
+            self._last_metrics_plot_draw_t = 0.0
+            self._metrics_fps = None
         if event.type() in THEME_REFRESH_EVENT_TYPES:
+            if hasattr(self, "status_snapshot_button"):
+                self.status_snapshot_button.widget.setIcon(
+                    _snapshot_icon(self.palette().buttonText().color())
+                )
             for plot in self.findChildren(LivePlot):
                 plot.apply_theme()
             if hasattr(self, "height_map_panel"):
@@ -1933,6 +2484,8 @@ class MainWindow(ImageWindow):
         super().resizeEvent(event)
         if hasattr(self, "_layout_interaction_deadline"):
             self._mark_layout_interaction()
+        if hasattr(self, "status_controls"):
+            self._refresh_bottom_bar()
 
     def closeEvent(self, event):
         try:
@@ -1994,21 +2547,26 @@ class MainWindow(ImageWindow):
         visible = self._visible_docks
         if "roi" in visible:
             self._update_roi_view(rgb)
-        profiles = visible & self.profile_plots.keys()
-        if (
-            profiles
-            and now - self._last_profile_plot_t >= config.PROFILE_PLOT_REFRESH_S
-        ):
-            self._last_profile_plot_t = now
-            self._update_profile_plots(profiles)
+        profiles = {
+            key
+            for key in visible & self.profile_plots.keys()
+            if now - self._last_profile_plot_t.get(key, 0.0)
+            >= _redraw_period(self.profile_rate_fields[key].get())
+        }
+        if profiles:
+            for key in self._update_profile_plots(profiles):
+                self._last_profile_plot_t[key] = now
         if (
             "metrics" in visible
             and not self.roi_metrics_plot_widget.is_resizing()
-            and now - self._last_metrics_plot_draw_t >= config.METRICS_PLOT_REFRESH_S
+            and now - self._last_metrics_plot_draw_t
+            >= _redraw_period(self.roi_metrics_plot_widget.redraw_rate.get())
         ):
-            self._last_metrics_plot_draw_t = now
             series = self.shared.metrics_series.get()
             if series is not None and len(series["t"]):
+                if self._last_metrics_plot_draw_t:
+                    self._metrics_fps = 1 / (now - self._last_metrics_plot_draw_t)
+                self._last_metrics_plot_draw_t = now
                 self.roi_metrics_plot_widget.update_plot(
                     series,
                     seconds_back=self.metrics_seconds_selector.get(),
@@ -2026,20 +2584,37 @@ class MainWindow(ImageWindow):
         if frame is None or self.settings.roi_rect is None:
             return
         x, y, w, h = self.settings.roi_rect
-        crop = frame[max(0, y) : max(0, y + h), max(0, x) : max(0, x + w)]
+        x, y = max(0, x), max(0, y)
+        crop = frame[y : y + h, x : x + w]
+        if not crop.size:
+            return
+        panel = self.height_map_panel
+        same_colors = panel.match_full_colors.get()
         limits = colormap_limits(
-            frame,
-            self.settings.colormap_mode,
+            frame if same_colors else crop,
+            self.settings.colormap_mode if same_colors else ColormapMode.RELATIVE,
             self.shared.power_scale.get(),
             bool(self.shared.background_subtracted.get()),
             self.settings.colormap_custom_percent,
             digital_gain=self.settings.digital_gain,
         )
-        self.height_map_panel.update_map(
-            crop, limits, self.settings.colormap, self._to_percent
+        fit = self.shared.fit_result.get() if panel.show_fit.get() else None
+        panel.update_map(
+            crop,
+            limits,
+            self.settings.colormap,
+            self._to_percent,
+            fit=fit,
+            origin=(x, y),
         )
 
-    # ------------------------------------------------------------------ helpers (kept)
+    # ------------------------------------------------------------------ helpers
+
+    def _on_screenshot_click(self):
+        try:
+            self._save_annotated_screenshot(self._snapshot_base_path("screenshots"))
+        except OSError as error:
+            print(f"[Error] Could not save screenshot: {error}")
 
     def _save_annotated_screenshot(self, base_path):
         """PNG of the visible panels with the title text and settings written below."""
@@ -2060,7 +2635,7 @@ class MainWindow(ImageWindow):
             ),
             (
                 f"FPS: {status.fps}   Background subtracted: "
-                f"{self.settings.subtract_background}   Avgs. camera/analysis: "
+                f"{self.settings.subtract_background}   Avgs. camera/fit: "
                 f"{self.settings.camera_average_frames}/"
                 f"{self.settings.analysis_average_frames}   Pixel size: {pixel_text}"
             ),
@@ -2089,7 +2664,8 @@ class MainWindow(ImageWindow):
             self.overwrite_checkbox.get(),
         )
         path.parent.mkdir(parents=True, exist_ok=True)
-        image.save(str(path))
+        if not image.save(str(path)):
+            raise OSError(f"Could not write {path}")
         print(f"Saved screenshot {path.name}")
 
     def _update_roi_view(self, rgb):
@@ -2175,6 +2751,17 @@ class MainWindow(ImageWindow):
             painter = QPainter(pixmap)
             draw_image_grid(painter, QRectF(pixmap.rect()), self._grid_lines)
             painter.end()
+        if (
+            self.roi_ruler_checkbox.get()
+            and settings.pixel_size_um
+            and not pixmap.isNull()
+        ):
+            with QPainter(pixmap) as painter:
+                draw_image_ruler(
+                    painter,
+                    QRectF(pixmap.rect()),
+                    settings.pixel_size_um * rw / pixmap.width(),
+                )
         self.roi_view_image.setPixmap(pixmap)
 
     def _draw_roi_fit(self, pixmap, fit, x, y, rw, rh):
@@ -2240,18 +2827,14 @@ class MainWindow(ImageWindow):
                 marker.set_center(point[0] + 0.5, point[1] + 0.5)
 
     def _update_profile_plots(self, profiles):
-        frame = self.shared.analysis_frame.get()
-        if frame is None or self.settings.roi_rect is None:
-            return
-        x, y, w, h = self.settings.roi_rect
-        img_h, img_w = frame.shape[:2]
-        x1, y1, x2, y2 = max(0, x), max(0, y), min(img_w, x + w), min(img_h, y + h)
-        if x2 <= x1 or y2 <= y1:
-            return
-        crop = frame[y1:y2, x1:x2]
+        sample = self.shared.profiles.get()
+        if sample is None:
+            return ()
+        (x1, y1, x2, y2), values = sample
         fit = self.shared.fit_result.get() if self.settings.fit_enabled else None
         model = None
-        for key in profiles:
+        updated = profiles & values.keys()
+        for key in updated:
             plot = self.profile_plots[key]
             reduce = np.max if key == "profile_max" else np.mean
             if fit is not None and self.profile_fits[key].get():
@@ -2263,28 +2846,24 @@ class MainWindow(ImageWindow):
                 )
             else:
                 plot.set_fit_curves()
-            plot.update_plot(
-                self._to_percent(reduce(crop, axis=0)),
-                self._to_percent(reduce(crop, axis=1)),
-            )
-
-    def _load_dead_pixels(self):
-        if self._camera is None:
-            return
-        stored = _read_dead_pixel_file().get(self._camera.type_name, [])
-        self.settings.dead_pixels = tuple(tuple(p) for p in stored)
-        self._update_dead_pixel_label()
+            horizontal, vertical = values[key]
+            plot.update_plot(self._to_percent(horizontal), self._to_percent(vertical))
+        return updated
 
     def _store_dead_pixels(self, pixels):
-        self.settings.dead_pixels = tuple(sorted(set(pixels)))
-        if self._camera is not None:
-            data = _read_dead_pixel_file()
-            data[self._camera.type_name] = [list(p) for p in self.settings.dead_pixels]
-            config.DEAD_PIXELS_PATH.write_text(json.dumps(data), encoding="utf-8")
+        if self._camera is None:
+            return
+        pixels = tuple(sorted(set(pixels)))
+        try:
+            save_dead_pixels(self._camera, pixels)
+        except OSError as error:
+            print(f"[Error] Could not save dead pixels: {error}")
+            return
+        self._camera.dead_pixels = pixels
         self._update_dead_pixel_label()
 
     def _update_dead_pixel_label(self):
-        count = len(self.settings.dead_pixels)
+        count = len(self._camera.dead_pixels) if self._camera is not None else 0
         self.dead_count_label.setText(
             f"{count} pixel(s) marked. Ctrl+click the image to mark/unmark one."
         )
@@ -2296,7 +2875,7 @@ class MainWindow(ImageWindow):
         pixel = displayed_to_raw_pixel(
             (y, x), frame.shape[:2], self.settings.rotation_deg, self.settings.mirror
         )
-        pixels = set(self.settings.dead_pixels)
+        pixels = set(self._camera.dead_pixels)
         pixels.symmetric_difference_update({pixel})
         self._store_dead_pixels(pixels)
         state = "marked" if pixel in pixels else "unmarked"
@@ -2306,7 +2885,7 @@ class MainWindow(ImageWindow):
         if self._camera is None:
             print("[Problem] Connect a camera first")
             return
-        background = load_background(self._camera.type_name)
+        background = load_background(self._camera)
         if background is None:
             print("[Problem] Take a background first: dead pixels are found in it")
             return
@@ -2314,15 +2893,46 @@ class MainWindow(ImageWindow):
         if len(found) > 0.01 * background.size:
             print(f"[Warning] {len(found)} pixels found: too many, raise the threshold")
             return
-        self._store_dead_pixels(set(self.settings.dead_pixels) | set(found))
+        self._store_dead_pixels(set(self._camera.dead_pixels) | set(found))
         print(f"Found {len(found)} hot/dead pixel(s) in the background")
 
     def _clear_dead_pixels(self):
         self._store_dead_pixels(())
 
     def _camera_key(self, name):
-        camera_type = self._camera.type_name if self._camera else "none"
+        camera = self._camera
+        camera_type = camera.type_name if camera else "none"
         return f"camera/{camera_type}/{name}"
+
+    def _load_camera_limits(self, camera):
+        self.max_power_selector.setEnabled(camera is not None)
+        self._sync_power_level()
+        self.correction_interval_selector.setVisible(
+            camera is not None and camera.supports_self_correction
+        )
+        if camera is None:
+            self._update_dead_pixel_label()
+            return
+        for name, selector in (
+            ("max_power_allowed_percent", self.max_power_selector),
+            ("run_self_correction_every_s", self.correction_interval_selector),
+        ):
+            selector.set(getattr(camera, name))
+
+    def _set_camera_limit(self, name, value):
+        camera = self._camera
+        if camera is None:
+            return
+        previous = getattr(camera, name)
+        setattr(camera, name, value)
+        try:
+            save_camera_limits(camera)
+        except OSError as error:
+            setattr(camera, name, previous)
+            self._load_camera_limits(camera)
+            print(f"[Error] Could not save camera limits: {error}")
+        self._sync_power_level()
+        self._update_warning_banner()
 
     def _load_camera_settings(self, camera):
         """Pixel size, exposure and gain are remembered per camera type."""
@@ -2368,7 +2978,7 @@ class MainWindow(ImageWindow):
                 selector.set(float(stored))
             elif name == "exposure" and unit is not None:
                 self._start_with_minimum_exposure(camera)
-        self._load_dead_pixels()
+        self._update_dead_pixel_label()
 
     def _start_with_minimum_exposure(self, camera):
         """First time this camera type is seen: shortest exposure (safe for the sensor)."""
@@ -2410,7 +3020,7 @@ class MainWindow(ImageWindow):
             min_float=0.1,
             max_float=10.0,
             step=0.1,
-            label="Digital gain",
+            label="Gain" if inline else "Visual gain",
             label_pos="left" if inline else "top",
             restore_closed_state=not inline,
         )
@@ -2420,8 +3030,8 @@ class MainWindow(ImageWindow):
         selector.set_slider_range(
             (selector.get_minimum(), selector.get_maximum()), logarithmic=True
         )
-        selector.slider.setAccessibleName("Digital gain")
-        selector.widget.setAccessibleName("Digital gain")
+        selector.slider.setAccessibleName("Visual gain")
+        selector.widget.setAccessibleName("Visual gain")
         selector.setToolTip(
             "Software brightness. 1× leaves colors unchanged. Measurements and raw data are unaffected."
         )
@@ -2521,7 +3131,7 @@ class MainWindow(ImageWindow):
         started = False
         try:
             if self.screenshot_checkbox.get():
-                self._save_annotated_screenshot(self._snapshot_base_path("screenshots"))
+                self._on_screenshot_click()
             self.acquisition.request_snapshot(
                 base,
                 fmt,
@@ -2529,7 +3139,7 @@ class MainWindow(ImageWindow):
                 self.overwrite_checkbox.get(),
             )
             self.snapshot_button.start_running_appearance("Saving Snapshot...")
-            self.status_snapshot_button.start_running_appearance("Saving…")
+            self.status_snapshot_button.start_running_appearance("")
             started = True
         finally:
             if not started:
@@ -2548,7 +3158,7 @@ class MainWindow(ImageWindow):
         self._background_request = request
         self._set_operation_active("background", True)
         self.take_bg_button.start_running_appearance("Saving Background...")
-        self.status_bg_button.start_running_appearance("Taking BG…")
+        self.status_bg_button.start_running_appearance("BG…")
         return True
 
     @Slot(object, bool)
@@ -2631,11 +3241,26 @@ class MainWindow(ImageWindow):
 
     def _update_warning_banner(self):
         value = self._last_status.max_percent
+        limit = (
+            self._camera.max_power_allowed_percent
+            if self._camera
+            else Camera.max_power_allowed_percent
+        )
+        saturated = (
+            self._disconnected_source is None and value is not None and value >= 100
+        )
+        if saturated != self._saturation_tint:
+            self._saturation_tint = saturated
+            palette = QPalette()
+            if saturated:
+                palette.setColor(QPalette.ColorRole.Window, QColor("#a32828"))
+            self.centralWidget().setPalette(palette)
+            self.centralWidget().setAutoFillBackground(saturated)
         if self._disconnected_source is not None:
             self.set_banner_colors("#e8a100", "#151515")
             self.set_banner_text("CAMERA DISCONNECTED")
-        elif self.simulate_warning_checkbox.get() or (
-            value is not None and value > config.MAX_POWER_ALLOWED_PERCENT
+        elif saturated or self.simulate_warning_checkbox.get() or (
+            value is not None and value > limit
         ):
             self.set_banner_colors("#ff0000", "#ffffff")
             shown = f"{value:.1f}%" if value is not None else "(simulated)"
@@ -2701,28 +3326,35 @@ def _add_plot_setting(menu, label, control):
     else:
         action = menu.addAction(f"{label}…")
 
-        def edit():
-            numeric_input = (
-                QInputDialog.getInt
-                if isinstance(control, IntSelector)
-                else QInputDialog.getDouble
-            )
-            args = (
-                menu.parentWidget(),
-                label,
-                label,
-                control.get(),
-                control.get_minimum(),
-                control.get_maximum(),
-            )
-            if isinstance(control, FloatSelector):
-                args += (control.widget.decimals(),)
-            value, ok = numeric_input(*args)
-            if ok:
-                control.set_and_trigger(value)
-
-        action.triggered.connect(edit)
+        action.triggered.connect(
+            lambda: _edit_numeric_control(menu.parentWidget(), label, control)
+        )
     action.setEnabled(control.isEnabled())
+
+
+def _edit_numeric_control(parent, label, control):
+    use_integer = isinstance(control, IntSelector) or control.widget.decimals() == 0
+    args = (control.get(), control.get_minimum(), control.get_maximum())
+    if use_integer:
+        value, ok = QInputDialog.getInt(parent, label, label, *(int(v) for v in args))
+    else:
+        value, ok = QInputDialog.getDouble(
+            parent, label, label, *args, control.widget.decimals()
+        )
+    if ok:
+        control.set_and_trigger(value)
+
+
+def _snapshot_icon(color):
+    pixmap = QPixmap(16, 16)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    with QPainter(pixmap) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(color, 1.3))
+        painter.drawRoundedRect(QRectF(1.5, 5, 13, 9), 1.5, 1.5)
+        painter.drawEllipse(QRectF(5.5, 7, 5, 5))
+        painter.drawLine(5, 3, 10, 3)
+    return QIcon(pixmap)
 
 
 def _fit_limit_help(reason):
@@ -2732,81 +3364,124 @@ def _fit_limit_help(reason):
         return "Width near ROI size. Enable Fit → Allow widths larger than ROI, or resize the ROI."
     if reason == "frame edge":
         return "Center near camera frame edge. Move the beam farther inside the frame."
+    if reason.endswith(("amplitude", "offset", "peak")):
+        return f"Fit is near {reason}. Change Fit → Gaussian intensity limits."
     setting = reason[0].upper() + reason[1:]
     return f"Width near the numeric limit. Change Fit → {setting}."
 
 
 _MEDIAN_COLOR = "#ffffff"
+_MIN_COLOR = "#4f8fff"
 _LOW_COLOR = "#7cf2c8"
 _MEAN_COLOR = "#9454ed"
 _HIGH_COLOR = "#ffda44"
 _PEAK_COLOR = "#ff3b30"
 
 
+class _LogMetricsList(QListWidget):
+    def get_saved_state(self) -> list[str]:
+        return [
+            item.data(Qt.ItemDataRole.UserRole)
+            for index in range(self.count())
+            if (item := self.item(index)).checkState() == Qt.CheckState.Checked
+        ]
+
+    def restore_saved_state(self, keys):
+        selected = set(keys)
+        for index in range(self.count()):
+            item = self.item(index)
+            checked = item.data(Qt.ItemDataRole.UserRole) in selected
+            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+
+
 class _BottomReadoutLabel(QLabel):
     def __init__(self):
         super().__init__()
-        self.segments = []
+        self.fit_segments = []
+        self.general_segments = []
 
-    def sizeHint(self):
-        hint = super().sizeHint()
-        hint.setWidth(hint.width() + 4 * sum(badge for _, _, badge in self.segments))
-        return hint
+    def contextMenuEvent(self, event):
+        menu = QMenu(self)
+        menu.addAction(
+            "Copy readouts", lambda: QApplication.clipboard().setText(self.text())
+        )
+        menu.exec(event.globalPos())
+
+    def segment_width(self, segments):
+        advance = self.fontMetrics().horizontalAdvance
+        return sum(advance(text) + 4 * badge for text, _, badge in segments) + (
+            max(0, len(segments) - 1) * advance(" · ")
+        )
 
     def paintEvent(self, event):
         rect = self.contentsRect()
+        with QPainter(self) as painter:
+            fit_width = min(rect.width(), self.segment_width(self.fit_segments))
+            fit_rect = QRectF(
+                rect.left(), rect.top(), fit_width, rect.height()
+            ).toRect()
+            self._paint_segments(painter, self.fit_segments, fit_rect)
+            left = rect.left() + fit_width + (8 if fit_width else 0)
+            width = min(
+                max(0, rect.right() + 1 - left),
+                self.segment_width(self.general_segments),
+            )
+            general_rect = QRectF(
+                rect.right() + 1 - width, rect.top(), width, rect.height()
+            ).toRect()
+            self._paint_segments(painter, self.general_segments, general_rect)
+
+    def _paint_segments(self, painter, segments, rect):
         metrics = self.fontMetrics()
         normal = self.palette().windowText().color()
         x = rect.left()
-        with QPainter(self) as painter:
-            for index, (text, color, badge) in enumerate(self.segments):
-                if index:
-                    painter.setPen(normal)
-                    painter.drawText(
-                        x,
-                        rect.top(),
-                        rect.right() - x + 1,
-                        rect.height(),
-                        Qt.AlignmentFlag.AlignVCenter,
-                        " · ",
-                    )
-                    x += metrics.horizontalAdvance(" · ")
-                remaining = rect.right() - x + 1
-                if remaining <= (4 if badge else 0):
-                    break
-                text = metrics.elidedText(
-                    text, Qt.TextElideMode.ElideRight, remaining - (4 if badge else 0)
-                )
-                width = metrics.horizontalAdvance(text)
-                if badge:
-                    painter.fillRect(
-                        x, rect.top(), width + 4, rect.height(), QColor("#252525")
-                    )
-                painter.setPen(QColor(color) if color else normal)
+        for index, (text, color, badge) in enumerate(segments):
+            if index:
+                painter.setPen(normal)
                 painter.drawText(
-                    x + (2 if badge else 0),
+                    x,
                     rect.top(),
-                    width + 1,
+                    rect.right() - x + 1,
                     rect.height(),
                     Qt.AlignmentFlag.AlignVCenter,
-                    text,
+                    " · ",
                 )
-                x += width + (4 if badge else 0)
+                x += metrics.horizontalAdvance(" · ")
+            remaining = rect.right() - x + 1
+            if remaining <= (4 if badge else 0):
+                break
+            text = metrics.elidedText(
+                text, Qt.TextElideMode.ElideRight, remaining - (4 if badge else 0)
+            )
+            width = metrics.horizontalAdvance(text)
+            if badge:
+                painter.fillRect(
+                    x, rect.top(), width + 4, rect.height(), QColor("#252525")
+                )
+            painter.setPen(QColor(color) if color else normal)
+            painter.drawText(
+                x + (2 if badge else 0),
+                rect.top(),
+                width + 1,
+                rect.height(),
+                Qt.AlignmentFlag.AlignVCenter,
+                text,
+            )
+            x += width + (4 if badge else 0)
 
 
-def _format_bottom_value(value) -> str:
+def _format_bottom_value(value, digits=3) -> str:
     if value is None or not isfinite(value):
         return ""
     if value == 0:
         return "0"
     number = Decimal(str(value))
-    decimals = max(0, 2 - number.adjusted())
+    if digits == 2:
+        number = round(number, digits - 1 - number.adjusted())
+    decimals = max(0, digits - 1 - number.adjusted())
     rounded = Decimal(format(number, f".{decimals}f"))
-    return format(rounded, f".{max(0, 2 - rounded.adjusted())}f")
+    return format(rounded, f".{max(0, digits - 1 - rounded.adjusted())}f")
 
 
-def _read_dead_pixel_file() -> dict:
-    try:
-        return json.loads(config.DEAD_PIXELS_PATH.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+def _redraw_period(fps):
+    return 1 / fps if fps else 0.0

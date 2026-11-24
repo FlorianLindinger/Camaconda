@@ -7,17 +7,32 @@
 """
 
 from dataclasses import dataclass, field
-
-import numpy as np
-from PySide6.QtCore import QObject, Signal
+from typing import TypeVar
 
 import config
+import numpy as np
 from analysis.processing import ColormapMode, FitSummary, PowerScale
 from core.utils import LockedValue
+from PySide6.QtCore import QObject, Signal
+
+FitIntensityBounds = tuple[
+    tuple[float | None, float | None],
+    tuple[float | None, float | None],
+    tuple[float | None, float | None],
+]
+ProfileSample = tuple[
+    tuple[int, int, int, int], dict[str, tuple[np.ndarray, np.ndarray]]
+]
 
 
-def _box() -> LockedValue:
-    return LockedValue(None)
+FitResult = tuple[float, ...]
+MetricSample = dict[str, float]
+MetricSeries = dict[str, np.ndarray]
+_T = TypeVar("_T")
+
+
+def _box() -> LockedValue[_T | None]:
+    return LockedValue[_T | None](None)
 
 
 @dataclass
@@ -25,12 +40,18 @@ class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
     subtract_background: bool = False
     camera_average_frames: int = 1  # moving average before display, analysis and saving
-    analysis_average_frames: int = 1  # moving average used for fit, profile and metrics
+    analysis_average_frames: int = 1  # additional moving average for the fit
     rotation_deg: int = 0
     mirror: bool = False
     colormap: str = config.DEFAULT_COLORMAP  # name in analysis.processing.COLORMAPS
     colormap_mode: ColormapMode = ColormapMode.RELATIVE
     colormap_custom_percent: tuple[float, float] = (0.0, 100.0)
+    profile_averages: dict[str, int] = field(default_factory=dict)
+    fit_intensity_bounds: FitIntensityBounds = (
+        (None, None),
+        (None, None),
+        (None, None),
+    )
     digital_gain: float = 1.0  # display multiplier above the colormap's lower bound
     fit_enabled: bool = False
     symmetric_fit: bool = False
@@ -58,7 +79,19 @@ class Settings:
     exposure: float | None = None
     gain: float | None = None
     correct_dead_pixels: bool = True
-    dead_pixels: tuple = ()  # (row, col) in raw camera coordinates
+    metrics_average_frames: int = 1
+    stability_enabled: bool = False
+    two_photon_correction: bool = False
+
+    @property
+    def metrics_history_active(self) -> bool:
+        return self.metrics_enabled and (
+            not self.window_minimized or self.metrics_in_background
+        )
+
+    @property
+    def visible_size_readouts(self) -> frozenset[str]:
+        return frozenset() if self.window_minimized else self.bottom_size_readouts
 
 
 @dataclass(frozen=True)
@@ -81,6 +114,7 @@ class FitJob:
     width_limit_unit: str = "px"
     roi_width_axes: tuple[bool, bool] = (False, False)
     user_max_width_axes: tuple[bool, bool] = (True, True)
+    intensity_bounds: FitIntensityBounds = ((None, None), (None, None), (None, None))
 
 
 @dataclass(frozen=True)
@@ -96,7 +130,7 @@ class Status:
         None  # displayed data min/max before colormap clipping
     )
     roi_range_percent: tuple[float, float] | None = None
-    peak_hold_percent: float | None = None  # highest averaged ROI pixel since reset
+    peak_hold_percent: float | None = None  # highest full-frame power reading since reset
     d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
     d80_px: float | None = None
     roi_sum_percent: float | None = None
@@ -105,6 +139,11 @@ class Status:
     low_percent: float | None = None  # 5th percentile of the pixel sample
     high_percent: float | None = None  # 95th percentile of the pixel sample
     mean_percent: float | None = None  # arithmetic mean over the active region
+
+    roi_power_range_percent: tuple[float, float] | None = None
+    colormap_limits_percent: tuple[float, float] | None = None
+    colormap_name: str = ""
+    two_photon_corrected: bool = False
 
     @property
     def fit_texts(self) -> tuple[str, str, str]:
@@ -132,24 +171,30 @@ class SharedData:
     power_scale: LockedValue[PowerScale] = field(
         default_factory=lambda: LockedValue(PowerScale(0, 1))
     )
+    profiles: LockedValue[ProfileSample | None] = field(default_factory=_box)
     fit_job: LockedValue["FitJob | None"] = field(default_factory=_box)
-    fit_result: LockedValue[tuple | None] = field(
+    fit_result: LockedValue[FitResult | None] = field(
         default_factory=_box
     )  # image coordinates
-    fit_limit_result: LockedValue[tuple | None] = field(default_factory=_box)
+    fit_limit_result: LockedValue[tuple[FitResult, tuple[str, ...]] | None] = field(default_factory=_box)
     fit_result_time: LockedValue[float] = field(
         default_factory=lambda: LockedValue(float("-inf"))
     )
     fit_fps: LockedValue[float | None] = field(default_factory=_box)
     fit_epoch: LockedValue[int] = field(default_factory=lambda: LockedValue(0))
-    metrics_series: LockedValue[dict | None] = field(default_factory=_box)
-    latest_metrics: LockedValue[dict | None] = field(
+    metrics_series: LockedValue[MetricSeries | None] = field(default_factory=_box)
+    latest_metrics: LockedValue[MetricSample | None] = field(
         default_factory=_box
     )  # newest sample
-    beam_sizes: LockedValue[dict | None] = field(default_factory=_box)
+    beam_sizes: LockedValue[dict[str, float] | None] = field(default_factory=_box)
+    metrics_frame: LockedValue[tuple[float, np.ndarray] | None] = field(
+        default_factory=_box
+    )  # monotonic capture time and independently averaged frame
 
 
 class AppSignals(QObject):
+    camera_run_reminder = Signal(str)
+    power_saturated = Signal(float)
     status = Signal(object)  # Status
     source_changed = Signal(object)  # the connected Camera or None
     connection_lost = Signal(str)  # key of the source that dropped

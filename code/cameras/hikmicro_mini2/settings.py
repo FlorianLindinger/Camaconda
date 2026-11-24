@@ -18,3 +18,6 @@ RAW_FIRST_ROW = 0  # first row of the 16-bit sensor counts in the frame
 ZERO_LEVEL = 0.0
 FULL_SCALE = 65535.0
 PIXEL_SIZE_UM = 12.0  # check your model's data sheet
+
+# Power warning threshold in camera-scaled percent.
+MAX_POWER_ALLOWED_PERCENT = 100.0

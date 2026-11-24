@@ -7,12 +7,12 @@ To add a camera type, see README.md "Adding a camera".
 
 # One folder per camera type (camera.py + settings.py). Add new ones to this list.
 from cameras import (  # noqa: F401
-    boson,
-    dataray,
+    dataray_wincam,
+    flir_boson,
+    flir_pointgrey,
     generic,
-    hikmicro,
-    pointgrey,
-    seek,
+    hikmicro_mini2,
+    seek_thermal_compactpro,
     simulated,
 )
 from cameras.base import (

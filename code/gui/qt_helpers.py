@@ -1,11 +1,14 @@
+import base64
 import builtins
 import functools
+import json
 import math
 import os
 import re
 import time
 import traceback
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
 from core.utils import print_is_suppressed
@@ -15,8 +18,11 @@ os.environ["QT_API"] = "pyside6"
 
 import numpy as np
 from PySide6.QtCore import (
+    QByteArray,
     QEvent,
+    QIODevice,
     QObject,
+    QSaveFile,
     QSettings,
     QSignalBlocker,
     Qt,
@@ -43,14 +49,13 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QAbstractSpinBox,
-    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
-    QDockWidget,
-    QDoubleSpinBox,
     QDialog,
     QDialogButtonBox,
+    QDockWidget,
+    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -77,24 +82,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-
-################################################
-# code interaction with GUI
-
-
-def qt_print(*args, **kwargs):
-    """prints to the Qt terminal in current app in addition to normal print"""
-    current_app = QApplication.instance()
-    if current_app:
-        output_terminal = getattr(current_app, "output_terminal", None)
-        if output_terminal is not None:
-            output_terminal.log(*args, **kwargs)
-    sep = kwargs.pop("sep", " ")
-    end = kwargs.pop("end", "\n")
-    file = kwargs.pop("file", None)
-    flush = kwargs.pop("flush", False)
-    builtins.print(*args, sep=sep, end=end, file=file, flush=flush)
-
 
 ################################################
 # user interaction with GUI
@@ -633,11 +620,13 @@ class FloatSelector(ValueWidget):
         restore_closed_state=True,
         trigger_on_restored_state=True,
         empty_at_minimum=False,
+        select_all_on_focus=False,
     ):
         super().__init__(
             restore_closed_state=restore_closed_state,
             trigger_on_restored_state=trigger_on_restored_state,
         )
+        self._select_all_on_focus = select_all_on_focus
         self.widget = _FloatSpinBox(empty_at_minimum=empty_at_minimum)
         self.widget.valueChanged.connect(self.trigger)
 
@@ -768,7 +757,9 @@ class FloatSelector(ValueWidget):
 
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Type.FocusIn, QEvent.Type.MouseButtonPress):
-            QTimer.singleShot(0, self.widget.lineEdit().deselect)
+            editor = self.widget.lineEdit()
+            select = editor.selectAll if self._select_all_on_focus else editor.deselect
+            QTimer.singleShot(0, select)
         return super().eventFilter(obj, event)
 
 
@@ -1236,10 +1227,7 @@ class OutputTerminal(QWidget):
         bold=False,
         bg=None,
         warn=False,
-        # flush=None,
-        # file=None,
     ):
-        """flush and file args are for compatibility with print"""
         if self.enable_logging == False:
             return
 
@@ -1334,6 +1322,9 @@ class Dropdown(ValueWidget):
 
         self.widget.showPopup = refresh_and_show
 
+    def preview_on_highlight(self, callback):
+        self.widget.textHighlighted.connect(callback)
+
     @_block_widget_signals
     def set(self, value):
         self.widget.setCurrentText(value)
@@ -1423,13 +1414,7 @@ class CollapsibleSection(ValueWidget):
         self.toggle.setText(title)
         self.toggle.setCheckable(True)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
-        self.toggle.setStyleSheet(
-            "QToolButton { background: palette(midlight); color: palette(window-text); "
-            "border: 1px solid palette(mid); border-radius: 3px; "
-            "font-weight: 700; padding: 4px 6px; text-align: left; }"
-            "QToolButton:hover { background: palette(highlight); "
-            "color: palette(highlighted-text); }"
-        )
+        self._style_header(nested=False)
         self.toggle.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
         )
@@ -1439,8 +1424,8 @@ class CollapsibleSection(ValueWidget):
         self.widget = self.toggle
         self.content = QWidget()
         self.content_layout = QVBoxLayout(self.content)
-        self.content_layout.setContentsMargins(8, 0, 0, 4)
-        self.content_layout.setSpacing(4)
+        self.content_layout.setContentsMargins(6, 0, 0, 2)
+        self.content_layout.setSpacing(2)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -1451,6 +1436,8 @@ class CollapsibleSection(ValueWidget):
 
     def add(self, *widgets):
         for widget in widgets:
+            if isinstance(widget, CollapsibleSection):
+                widget._style_header(nested=True)
             if isinstance(widget, QWidget):
                 self.content_layout.addWidget(widget)
             else:
@@ -1467,6 +1454,17 @@ class CollapsibleSection(ValueWidget):
 
     def get(self):
         return self.toggle.isChecked()
+
+    def _style_header(self, *, nested):
+        background = "window" if nested else "midlight"
+        weight = 500 if nested else 700
+        self.toggle.setStyleSheet(
+            f"QToolButton {{ background: palette({background}); color: palette(window-text); "
+            f"border: 1px solid palette(mid); border-radius: 3px; font-weight: {weight}; "
+            "padding: 2px 5px; text-align: left; }"
+            "QToolButton:hover { background: palette(highlight); "
+            "color: palette(highlighted-text); }"
+        )
 
     def _apply_expanded(self, expanded):
         self.toggle.setArrowType(
@@ -2193,12 +2191,16 @@ def edit_item_order(parent, title, labels, order):
         button.clicked.connect(lambda _checked=False, offset=offset: move(offset))
         controls.addWidget(button)
     layout.addLayout(controls)
-    buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
-        return [items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(items.count())]
+        return [
+            items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(items.count())
+        ]
     return None
 
 
@@ -2340,6 +2342,12 @@ class Sidebar(QScrollArea):
         # add line on next add
         self._add_line_before_next_add = line_after
 
+    def set_section_order(self, sections):
+        for section in sections:
+            self._layout.removeWidget(section)
+        for index, section in enumerate(sections):
+            self._layout.insertWidget(index, section)
+
     def _set_start_width(self):
         self.set_width(self._start_width)
 
@@ -2352,10 +2360,25 @@ class GuiStateStore(QSettings):
     ``get_saved_state``/``restore_saved_state`` are supported.
     """
 
+    _PENDING_PROFILE = "profile/pending"
+    _PROFILE_FORMAT = "camaconda-gui-settings"
+
     def __init__(self, path, window):
         super().__init__(str(path), QSettings.Format.IniFormat)
         self.window = window
         self.do_not_save_on_next_close = False
+        pending = self.value(self._PENDING_PROFILE, "", type=str)
+        if pending:
+            try:
+                values = self._decode_profile(pending)
+            except (TypeError, ValueError) as error:
+                print(f"[Warning] Could not load GUI settings: {error}")
+                self.remove(self._PENDING_PROFILE)
+            else:
+                self.clear()
+                for key, value in values.items():
+                    self.setValue(key, value)
+            self.sync()
 
     def reset(self):
         """Forget the saved state; the next start uses the defaults."""
@@ -2366,20 +2389,96 @@ class GuiStateStore(QSettings):
     def save_state(self):
         if self.do_not_save_on_next_close:
             return
-        self.setValue("window/geometry", self.window.saveGeometry())
-        self.setValue("window/state", self.window.saveState())
+        for key, value in self._widget_state().items():
+            self.setValue(key, value)
+        self.sync()
+
+    def export_profile(self, path: Path) -> None:
+        """Write the current GUI preferences and layouts as a portable JSON profile."""
+        values = {
+            key: self.value(key) for key in self.allKeys() if key != self._PENDING_PROFILE
+        }
+        values.update(self._widget_state())
+        document = {"format": self._PROFILE_FORMAT, "version": 1, "settings": values}
+        encoded = json.dumps(
+            document, default=self._encode_profile_value, ensure_ascii=False, indent=2
+        ).encode("utf-8") + b"\n"
+        file = QSaveFile(str(path))
+        if (
+            not file.open(QIODevice.OpenModeFlag.WriteOnly)
+            or file.write(encoded) != len(encoded)
+            or not file.commit()
+        ):
+            raise OSError(f"Could not save {path.name}: {file.errorString()}")
+
+    def load_profile(self, path: Path) -> None:
+        """Validate and queue a portable GUI profile for the next start."""
+        document = path.read_text(encoding="utf-8-sig")
+        self._decode_profile(document)
+        self.setValue(self._PENDING_PROFILE, document)
+        self.sync()
+        if self.status() != QSettings.Status.NoError:
+            raise OSError("Could not queue GUI settings for the next start.")
+
+    def _widget_state(self) -> dict[str, object]:
+        values: dict[str, object] = {
+            "window/geometry": self.window.saveGeometry(),
+            "window/state": self.window.saveState(),
+        }
         for widget in self._named(QSplitter):
-            self.setValue(f"splitter/{widget.objectName()}", widget.saveState())
+            values[f"splitter/{widget.objectName()}"] = widget.saveState()
         for widget in self._named(ValueWidget):
             if widget.restore_closed_state:
-                self.setValue(f"value/{widget.objectName()}", widget.get())
+                values[f"value/{widget.objectName()}"] = widget.get()
         for widget in self._named(QWidget):
             if hasattr(widget, "get_saved_state"):
-                self.setValue(f"custom/{widget.objectName()}", widget.get_saved_state())
+                values[f"custom/{widget.objectName()}"] = widget.get_saved_state()
         sidebar = self.window.sidebar
-        self.setValue("sidebar/expanded", sidebar.is_expanded())
-        self.setValue("sidebar/width", sidebar.get_expanded_width())
-        self.sync()
+        values["sidebar/expanded"] = sidebar.is_expanded()
+        values["sidebar/width"] = sidebar.get_expanded_width()
+        return values
+
+    @staticmethod
+    def _encode_profile_value(value: object) -> dict[str, str]:
+        if isinstance(value, QByteArray):
+            return {"$qt_bytes": base64.b64encode(bytes(value)).decode("ascii")}
+        raise TypeError(f"Cannot export GUI setting of type {type(value).__name__}")
+
+    @staticmethod
+    def _decode_profile_value(value: dict[str, object]) -> dict[str, object] | QByteArray:
+        if value.keys() == {"$qt_bytes"}:
+            payload = value["$qt_bytes"]
+            if not isinstance(payload, str):
+                raise ValueError("Invalid Qt layout data.")
+            return QByteArray(base64.b64decode(payload, validate=True))
+        return value
+
+    @classmethod
+    def _decode_profile(cls, document: str) -> dict[str, object]:
+        profile = json.loads(document, object_hook=cls._decode_profile_value)
+        if (
+            not isinstance(profile, dict)
+            or profile.get("format") != cls._PROFILE_FORMAT
+            or profile.get("version") != 1
+            or not isinstance(profile.get("settings"), dict)
+        ):
+            raise ValueError("Choose a Camaconda GUI settings JSON file.")
+        values = profile["settings"]
+        if not {"window/geometry", "window/state"} <= values.keys():
+            raise ValueError("The GUI profile is missing its window layout.")
+        if cls._PENDING_PROFILE in values or any(
+            not isinstance(value, QByteArray)
+            for key, value in values.items()
+            if key in {"window/geometry", "window/state"} or key.startswith("splitter/")
+        ):
+            raise ValueError("Invalid Camaconda GUI settings.")
+        selection = values.get("camera/source_selection")
+        if selection is not None and (
+            not isinstance(selection, dict)
+            or not all(isinstance(selection.get(key), str) for key in ("active", "last_camera"))
+        ):
+            raise ValueError("Invalid saved camera selection.")
+        return values
 
     def restore_state(self):
         if (geometry := self.value("window/geometry")) is not None:
@@ -2404,7 +2503,10 @@ class GuiStateStore(QSettings):
             if hasattr(widget, "restore_saved_state"):
                 value = self.value(f"custom/{widget.objectName()}")
                 if value is not None:
-                    widget.restore_saved_state(value)
+                    try:
+                        widget.restore_saved_state(value)
+                    except (KeyError, TypeError, ValueError) as error:
+                        print(f"[Warning] Could not restore {widget.objectName()}: {error}")
         sidebar = self.window.sidebar
         if (expanded := self.value("sidebar/expanded")) is not None:
             sidebar.set_expanded_state(str(expanded).lower() in ("true", "1"))
@@ -2863,7 +2965,6 @@ class ImageWindow(SidebarWindow):
         self.title_widget = QWidget()
         self.title_widget.setLayout(self.top_line_layout)
 
-        # self.main_widget=self.content_horizontal_splitter
         self.main_widget = QWidget()
         self.main_widget_layout = QVBoxLayout(self.main_widget)
         self.main_widget_layout.setContentsMargins(0, 0, 0, 0)
@@ -2897,7 +2998,7 @@ class ImageWindow(SidebarWindow):
             self._last_image_obj_id = new_id
             self.current_image = new_image
             self._repaint_image()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - isolate image failures from the GUI timer
             self.log("--------------------")
             self.log(f"[ERROR START] {e}:")
             self.log(traceback.format_exc())
@@ -3103,16 +3204,13 @@ class _IntSpinBox(QSpinBox):
         if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self.interpretText()  # commit text → value()
             self._snap_and_to_end()  # clamp and move caret
-            # pick ONE action:
-            # self.clearFocus()            # just leave the field
-            # self.window().close()        # close window
-            # QApplication.instance().quit() # exit app
             e.accept()
             return
         super().keyPressEvent(e)
 
 
 class _TickedProgressBar(QProgressBar):
+    level_changed = Signal(float)
     def __init__(self):
         super().__init__()
         self._show_ticks = False
@@ -3121,6 +3219,70 @@ class _TickedProgressBar(QProgressBar):
         self._chunk_color = None
         self._fill = None
         self._markers = []
+        self._fill_image = None
+        self._level = None
+        self._dragging_level = False
+
+    def set_fill_image(self, image):
+        self._fill_image = image
+        self.update()
+
+    def set_draggable_level(self, fraction):
+        if fraction is None:
+            self._dragging_level = False
+        if not self._dragging_level and fraction != self._level:
+            self._level = fraction
+            self.setMouseTracking(fraction is not None)
+            if fraction is None:
+                self.unsetCursor()
+            self.update()
+
+    def _level_y(self, rect):
+        return round(rect.bottom() - self._level * max(1, rect.height() - 1))
+
+    def _move_level(self, event):
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        fraction = (rect.bottom() - event.position().y()) / max(1, rect.height() - 1)
+        self._level = min(1.0, max(0.0, fraction))
+        self.update()
+        event.accept()
+
+    def mousePressEvent(self, event):
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        if (
+            self._level is not None
+            and self.orientation() == Qt.Orientation.Vertical
+            and event.button() == Qt.MouseButton.LeftButton
+            and abs(event.position().y() - self._level_y(rect)) <= 9
+        ):
+            self._dragging_level = True
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
+            event.accept()
+        else:
+            super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._dragging_level:
+            self._move_level(event)
+        else:
+            rect = self.rect().adjusted(1, 1, -1, -1)
+            if (
+                self._level is not None
+                and abs(event.position().y() - self._level_y(rect)) <= 9
+            ):
+                self.setCursor(Qt.CursorShape.SizeVerCursor)
+            else:
+                self.unsetCursor()
+            super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._dragging_level and event.button() == Qt.MouseButton.LeftButton:
+            self._move_level(event)
+            self._dragging_level = False
+            self.unsetCursor()
+            self.level_changed.emit(self._level)
+        else:
+            super().mouseReleaseEvent(event)
 
     @property
     def fill_value(self):
@@ -3161,7 +3323,7 @@ class _TickedProgressBar(QProgressBar):
         r = self.rect().adjusted(1, 1, -1, -1)
 
         span = self.maximum() - self.minimum()
-        if self._chunk_color is not None and span > 0:
+        if span > 0 and (self._chunk_color is not None or self._fill_image is not None):
             frac = min(1.0, max(0.0, (self.fill_value - self.minimum()) / span))
             if self.orientation() == Qt.Orientation.Vertical:
                 fill_h = round(frac * r.height())
@@ -3169,17 +3331,23 @@ class _TickedProgressBar(QProgressBar):
             else:
                 chunk = r.adjusted(0, 0, -(r.width() - round(frac * r.width())), 0)
             if not chunk.isEmpty():
-                painter.fillRect(chunk, self._chunk_color)
+                if self._fill_image is None:
+                    painter.fillRect(chunk, self._chunk_color)
+                else:
+                    painter.save()
+                    painter.setClipRect(chunk)
+                    painter.drawImage(r, self._fill_image)
+                    painter.restore()
         for value, color in self._markers if span > 0 else ():
             frac = min(1.0, max(0.0, (value - self.minimum()) / span))
             painter.setPen(QPen(QColor(0, 0, 0, 200), 4))
             if self.orientation() == Qt.Orientation.Vertical:
-                y = round(r.bottom() - frac * r.height())
+                y = round(r.bottom() - frac * (r.height() - 1))
                 painter.drawLine(r.left(), y, r.right(), y)
                 painter.setPen(QPen(QColor(color), 2))
                 painter.drawLine(r.left(), y, r.right(), y)
             else:
-                x = round(r.left() + frac * r.width())
+                x = round(r.left() + frac * (r.width() - 1))
                 painter.drawLine(x, r.top(), x, r.bottom())
                 painter.setPen(QPen(QColor(color), 2))
                 painter.drawLine(x, r.top(), x, r.bottom())
@@ -3203,6 +3371,16 @@ class _TickedProgressBar(QProgressBar):
                     frac = i / (self._tick_count - 1)
                     x = int(r.left() + frac * r.width())
                     painter.drawLine(x, r.top(), x, r.bottom())
+
+        if self._level is not None:
+            y = self._level_y(r)
+            arrow_y = min(max(y, r.top() + 5), r.bottom() - 5)
+            right = r.right() - 2
+            for color, width in ((QColor("#111111"), 5), (QColor("#ffdd66"), 2)):
+                painter.setPen(QPen(color, width))
+                painter.drawLine(r.left(), y, right - 7, y)
+                painter.drawLine(right - 7, y, right, arrow_y - 5)
+                painter.drawLine(right - 7, y, right, arrow_y + 5)
 
         if self._overlay_text:
             overlay_color = self.palette().color(QPalette.ColorRole.Text)
@@ -3248,7 +3426,7 @@ class _LoopWorker(QObject):
                 # frames until restart), so report it and keep looping.
                 try:
                     output = self.looped_function()
-                except Exception:
+                except Exception:  # noqa: BLE001 - backend failures must leave the worker running
                     print(f"[Error] in {self.looped_function.__name__}:")
                     print(traceback.format_exc(), end="")
                     time.sleep(0.5)
@@ -3290,10 +3468,6 @@ _QT_THEME_EVENT_TYPES = {
     )
     if event_type is not None
 }
-
-
-# app = QApplication.instance()
-# palette = app.palette() if app is not None else canvas.palette()
 
 
 def _palette_running_button_stylesheet(widget):

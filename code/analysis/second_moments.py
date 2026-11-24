@@ -10,6 +10,7 @@ is subtracted first and the integration area is shrunk iteratively to 3 diameter
 from dataclasses import dataclass
 
 import numpy as np
+from numpy.typing import ArrayLike
 
 # A circular Gaussian encloses fraction 1 - exp(-2 r²/w²) inside radius r.
 D80_TO_GAUSSIAN_DIAMETER = np.sqrt(2.0 / np.log(5.0))
@@ -29,7 +30,7 @@ class SecondMoments:
 
 
 def second_moment_widths(
-    image, iterations=6, aperture_factor=3.0
+    image: ArrayLike, iterations: int = 6, aperture_factor: float = 3.0
 ) -> SecondMoments | None:
     """ISO 11146 widths of ``image`` (a crop around the beam). ``None`` without signal."""
     data = np.asarray(image, dtype=np.float64)
@@ -67,7 +68,7 @@ def second_moment_widths(
     return result
 
 
-def encircled_power_d80(image) -> float | None:
+def encircled_power_d80(image: ArrayLike) -> float | None:
     """Diameter in pixels enclosing 80% of the signal around its centroid.
 
     Estimate the baseline from the ROI border and use positive, finite residuals
@@ -94,7 +95,7 @@ def encircled_power_d80(image) -> float | None:
 # --- Private helpers ---
 
 
-def _background_level(data):
+def _background_level(data: np.ndarray):
     """Median of the outer 5 % frame of the image (assumed beam-free)."""
     h, w = data.shape
     border = max(1, round(0.05 * min(h, w)))
@@ -110,7 +111,7 @@ def _background_level(data):
     return float(np.median(finite)) if finite.size else 0.0
 
 
-def _from_moments(cx, cy, sxx, syy, sxy) -> SecondMoments:
+def _from_moments(cx: float | np.float64, cy: float | np.float64, sxx: float | np.float64, syy: float | np.float64, sxy: float | np.float64) -> SecondMoments:
     """ISO 11146-1 principal-axis diameters from the second moments."""
     root = np.sqrt((sxx - syy) ** 2 + 4 * sxy * sxy)
     d_major = 2 * np.sqrt(2) * np.sqrt(max(sxx + syy + root, 0))

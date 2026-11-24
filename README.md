@@ -28,12 +28,15 @@ camera selection.
 ## Cameras
 
 The dropdown lists video devices by name, detected FLIR COM ports, and the other sources
-below. It puts integrated cameras last. Other cameras are ordered by the most recent
+below. Integrated cameras are hidden by default. Show them under *Advanced → Hide
+integrated cameras*. Other cameras are ordered by the most recent
 USB arrival when Windows provides it, then by the last successful connection in the app.
 The camera type is detected from the device. Each type lives in its own folder
 `code/cameras/<type>/` with `camera.py` and a `settings.py` for its fixed settings (pixel
 values for 0/100 %, resolution, ...). Pixel size, exposure and gain are set in the GUI and
-remembered per camera type, like the background and the dead pixel list. Pixel size uses
+remembered per camera type. Power warning and supported self-correction intervals can be
+set for each connected camera in Camera. Their defaults are in each camera type’s
+settings file. Pixel size uses
 the camera's value when available and otherwise starts unset. Enter 0 to clear it.
 Exposure and gain have sliders when their ranges are known. Hold Shift while pressing an
 arrow key on a focused slider to move ten steps. For generic OpenCV cameras,
@@ -42,11 +45,12 @@ The first time a
 camera type is used, its exposure starts at the shortest value the camera allows (if the
 camera reports it), so a strong beam can't saturate the sensor right away.
 
-The Colors menu starts with Jet + Gray, then promotes recently selected colormaps.
+The Colors menu always starts with *Default*. Use the arrow keys in the open menu to
+preview colors. Other palettes move up after ten continuous minutes of use.
 
 | Camera | Needs | Notes |
 | --- | --- | --- |
-| FLIR Boson | nothing | Pick the video device or the COM port, the other is found. Camera commands (FFC, serial number) over the COM port with Camaconda's own implementation of FLIR's serial protocol, no FLIR SDK needed. Optional manual FFC, see `code/cameras/boson/README.md`. |
+| FLIR Boson | nothing | Pick the video device or the COM port, the other is found. Camera commands (FFC, serial number) over the COM port with Camaconda's own implementation of FLIR's serial protocol, no FLIR SDK needed. Optional manual FFC, see `code/cameras/flir_boson/README.md`. |
 | PointGrey / FLIR machine vision (Blackfly, Grasshopper, Chameleon, ...) | FLIR FlyCapture2, or Spinnaker SDK + PySpin | See *SDKs and drivers* below. 16 bit, auto exposure/gain/gamma off, real exposure (µs) and gain (dB). |
 | HIKMICRO pocket thermal cameras (Mini2 family, e.g. Mini2Plus V2) | nothing | Reads the raw 16-bit sensor counts from the camera's UVC stream (256 x 392 YUYV). Layout from community work on related models, not yet checked on a Mini2Plus V2. |
 | Seek Thermal CompactPRO | `pip install pyusb libusb` and the WinUSB driver (see *SDKs and drivers*) | USB protocol ported from libseek-thermal; flat field and dead pixel correction included. Untested on hardware. |
@@ -56,7 +60,7 @@ The Colors menu starts with Jet + Gray, then promotes recently selected colormap
 The "% power" scale: each camera says which raw value is 0 % and which is 100 %. For the Boson
 0 % is about the background and 100 % the maximum allowed power. *Camera exposure/gain* change
 the camera itself (if it supports it). The color range (*Image*, *100%*, or *Custom*)
-and *Digital gain* control the displayed colors and color captures. The linked Digital
+and *Visual gain* control the displayed colors and color captures. The linked Visual
 gain sliders in Camera and the bottom bar multiply brightness above the selected
 color range's lower bound. At 1× the color range is used as set. Measurements, power
 warnings, and raw captures use the original camera values.
@@ -70,7 +74,7 @@ repository (the licences don't allow passing it on), so each user downloads it o
 itself over the Boson's COM port (`pyserial`); FLIR's Boson SDK is not needed.
 
 **PointGrey / FLIR machine vision cameras** need one of FLIR's two SDKs (`BACKEND` in
-`code/cameras/pointgrey/settings.py`; "auto" takes PySpin if installed, else FlyCapture2):
+`code/cameras/flir_pointgrey/settings.py`; "auto" takes PySpin if installed, else FlyCapture2):
 
 * **FlyCapture2** (older SDK, many PointGrey cameras such as Blackfly, Flea3, Grasshopper3,
   Chameleon3): install FlyCapture2 2.x with its driver. Nothing else: Camaconda calls its C
@@ -107,48 +111,10 @@ Spinnaker and PySpin are FLIR's proprietary software under FLIR's licence: free 
 
 ### Adding a camera
 
-1. Create a folder `code/cameras/my_camera/` with `settings.py`, `camera.py` and an
-   `__init__.py` that imports the class:
-
-   ```python
-   # camera.py
-   from cameras.base import Camera, Source, register_camera
-   from cameras.my_camera import settings
-
-
-   @register_camera
-   class MyCamera(Camera):
-       type_name = "My camera"
-       device_name_hints = settings.DEVICE_NAME_HINTS  # claims matching video devices
-       zero_level = settings.ZERO_LEVEL  # raw value shown as 0 %
-       full_scale = settings.FULL_SCALE  # raw value shown as 100 %
-
-       def __init__(self, index=0):
-           self.index = index
-
-       @classmethod
-       def from_video_device(cls, index, name):  # a matching video device was picked
-           return cls(index)
-
-       @classmethod
-       def list_sources(cls):  # optional: own dropdown entries ...
-           return [Source("mycam:0", "My camera 0")]
-
-       @classmethod
-       def from_key(cls, key):  # ... and how to create the camera for them
-           return cls(int(key.split(":")[1])) if key.startswith("mycam:") else None
-
-       def open(self):  # raise ConnectionError if the camera is not there
-           ...
-
-       def read(self):  # 2-D numpy array, or None if no new frame yet
-           ...
-
-       def close(self):  # must be safe to call twice
-           ...
-   ```
-
-2. Add the folder to the import list in `code/cameras/__init__.py`.
+1. Copy [the camera template](code/cameras/template_company_series/) to
+   `code/cameras/<company>_<series>/` and adapt its `settings.py` and `camera.py`.
+   Use a manufacturer-only name for a backend shared by several product series.
+2. Follow the template's registration steps after testing the new camera.
 3. Optional: `pixel_size_um`, real exposure/gain (`exposure_unit`/`gain_unit` plus
    `set_exposure`/`set_gain`, and `minimum_exposure()` for a safe first exposure),
    `is_connected()`, `run_self_correction()` (set `supports_self_correction`),
@@ -166,47 +132,64 @@ shortcuts and mouse controls.
   The layout is remembered.
   Drag the divider above Messages to resize the output area. Messages stays on the
   latest lines when it was already at the bottom. Wheel scrolling over sidebar controls
-  scrolls the sidebar. Ctrl+H toggles it. The bottom bar includes *Take BG*, *Snapshot*, fit widths, and the latest
-  message. Camaconda uses a period as the decimal separator.
+  scrolls the sidebar. Ctrl+H toggles it. The bottom bar includes *BG*, a camera icon, fit widths, and the latest
+  message (up to 24 characters, with the full text on hover). Camaconda uses a period as the decimal separator.
 * **Plots:** right-click or double-click any plot for its settings. The *Plot settings*
   submenu in 2D plots edits the same controls as the sidebar. Use *Y axis* for exact
   limits and the small *A* button for automatic limits. Mouse wheel zoom is available
   outside Metrics. In the 3D Height Map, right-drag still zooms.
 * **Background:** block the beam, click *Take Background* (Ctrl+B, averages *Average over*
-  seconds), then tick *Subtract Background* in the sidebar or *Subtract BG* on the bottom
+  seconds), then tick *Subtract Background* in the sidebar or *Sub. BG* on the bottom
   bar. With the beam blocked, you can also tick either checkbox directly to capture a
-  missing background and enable subtraction after saving. One background is stored per
-  camera type in
-  `code/local_data/backgrounds/` as 32-bit float TIFF (keeps the sub-count precision of the
-  average).
+  missing background and enable subtraction after saving. Each camera has its own
+  `background.tiff` and `dead_pixels.json` under `code/local_data/cameras/<type>/<device>/`.
+  Background files are 32-bit float TIFFs. Camaconda identifies a camera by serial
+  number when available, then by device path or source key. Calibration files from earlier versions
+  were shared by camera type. Retake backgrounds and mark or detect pixels after upgrading.
 * **ROI:** drag/resize the red rectangle; with *Use ROI (for all)* in the ROI group, the fit, profiles and metrics only use
-  it. *Show X* and *Show Circle* enable independent markers. Drag from inside the circle
+  it. *Display → Show ROI outline* toggles the rectangle independently of analysis.
+  *Show X* and *Show Circle* enable independent markers. Drag from inside the circle
   or move the selected ROI or marker with the arrow keys. The X takes priority where the
-  markers overlap. In Display, set each marker to *Manual* or *Snap to peak* to follow
+  markers overlap. The ROI tab has its own ruler switch. The distance is measured
+  from the center of one end tick to the center of the other. In Display, set each
+  marker to *Manual* or *Snap to peak* to follow
   the brightest pixel in the active region.
 * **Averaging:** *Camera → Average frames* applies a moving average before display,
-  analysis and saving. *Avgs. (fit and plots)* adds averaging for measurements. The
-  power bar's fill and warning use the brightest pixel in the current full camera frame.
-* **Colors:** *Colors* picks the color map. The default, *Jet + Gray*, ramps from black to gray over the
-  lowest eighth of the displayed range and blends into standard Jet by one quarter.
+  analysis and saving. Fit, Metrics, Profile Mean and Profile Max each have their own
+  additional frame-average setting. Fit-derived Metrics use the fit result. ROI power,
+  peak position, D4σ and D80 in Metrics use its own frame average.
+  The power bar's fill and warning use the brightest pixel in the current full camera frame.
+* **Colors:** open the *Colors* sidebar section for the colormap, display gain,
+  range and power-bar coloring. *Default* goes from black through dark
+  gray, blue, cyan, green, yellow, orange, red and purple to white.
   *Gray 64*, *Gray 8*, and *Green Scale* use discrete levels. *White Hot* and *Black Hot*
   use standard and inverted grayscale. *Beam Rainbow*, *Thermal Rainbow*, *Ironbow*,
   *Fire*, and *Ice* are gradients inspired by camera and beam-profiler palettes.
-  *Color Range* sets the palette endpoints. *Shown range* reports the averaged image's
-  actual minimum and maximum before color clipping. *Use Current Range* copies those
+  *Color Range* sets the palette endpoints. *Current full range* and *Current ROI range*
+  report averaged minima and maxima before color clipping, at up to 5 Hz.
+  *Use current full range* copies the full-image
   values into *Custom* and selects it. *Use current ROI range* copies the active
   ROI's minimum and maximum instead.
+* **Two-photon correction:** under *Background*, enable *Two-photon correction
+  (square root)* if the unsaturated camera signal is proportional to excitation
+  squared. Camaconda removes the baseline, clips negative values and takes the
+  square root in full-scale-normalized units for the image, profiles, fit and Metrics.
+  The option starts off. The power bar uses camera signal. Raw recordings and
+  TIFF sensor channels retain sensor values.
 * **Power bar:** the number and bar show the brightest pixel (the number also above 100 %);
   cyan, white, and yellow mark the 5th, 50th, and 95th percentiles of the averaged ROI.
-  Violet marks its mean and red its peak since reset. When *Use ROI* is off, the lines
-  use the full averaged image, with sampled percentiles.
+  Violet marks its mean. Red holds the highest reading shown by the full-frame bar.
+  When *Use ROI* is off, the other lines use the full averaged image.
+  Drag the gold arrow to set the connected camera's warning threshold from 0 to 100%.
+  *Colors → Match power bar to image colors* applies the image palette and range
+  along the bar while keeping its fill on the camera signal scale.
   Double-click the bar, use its right-click menu or press Ctrl+P to reset the peak line.
 * **Fit and measurements:** the Gaussian fit gives 1/e² diameters, ellipticity, angle and
   fit error. It runs automatically for visible fit overlays, selected fit readouts or
   active Metrics plots, CSV logs that include fit results, and stability runs. Fit FPS
   alone leaves it off. Enable *Symmetric Gaussian* to fit a circular spot with a shared diameter.
   The Fit controls allow the center anywhere in the image and widths larger than the ROI
-  by default. Turn either option off to constrain the center or the X and Y diameters to
+  by default. Turn either option off to constrain the center or the horizontal and vertical diameters to
   the ROI. The minimum and maximum width fields apply to both 1/e² diameters in pixels,
   even when the ROI is off. Choose µm in *Width limit units* when the camera has a pixel
   size set. Pixel and micrometer values are saved separately. Physical limits pause
@@ -221,30 +204,45 @@ shortcuts and mouse controls.
   to see whether the ROI, camera edge, or a numeric bound is involved and where to
   change it. ISO 11146 D4σ and D80 are calculated automatically when a selected
   *Bottom bar* readout, active *Metrics* plot, or running CSV log needs them.
-  D4σ gives the minor and major second-moment widths. D80 is the
+  D4σ gives the minor and major second-moment widths. The average width is their
+  arithmetic mean. D80 is the
   diameter enclosing 80% of the background-corrected signal around its centroid, using
   the ROI border median as the baseline and positive residuals as signal. Both work
   independently of the Gaussian fit. In *Metrics*, *D80 as 1/e² diameter* scales the readout and plot by
   √(2 / ln 5) for comparison with a circular Gaussian. CSV keeps the original D80.
   D4σ and the fitted diameters already match the 1/e² convention for a Gaussian.
   Sizes appear in pixels until a pixel size is set.
-* **Panels:** *Profile Mean* and *Profile Max* (along x and y, dashed: the fitted Gaussian), *Metrics*
-  (width and power over time, up to 999 s; 📌 pins values, *Max*/*Min* track extremes
+* **Panels:** *Profile Mean* and *Profile Max* (horizontal and vertical, dashed: the fitted Gaussian), *Metrics*
+  (width and power over time, with up to an hour of history. 📌 pins values, *Max*/*Min* track extremes
   with labeled reference lines). Use the *Metrics* sidebar group to show or hide each
   metric independently. Drag plot title bars inside the *Metrics* tab to rearrange or tab
-  plots, and drag the dividers to resize them. Camaconda remembers the plot layout.
-  Fit center X/Y and peak pixel X/Y each have their own dockable plot. Positions use
+  plots, and drag the dividers to resize them. Scroll vertically if the plots exceed
+  the available space. Camaconda remembers the plot layout.
+  Horizontal and vertical fit center and peak pixel positions each have their own dockable plot. Positions use
   full-image pixels measured from the upper-left corner. The fitted minor and major
-  diameters, D4σ minor and major widths, and D80 also have individual plots and can be
-  logged to CSV. Pan and zoom stay within the configured Metrics history window.
+  diameters, D4σ minor, major and average widths, and D80 also have individual plots.
+  Profile and Metrics navigation stays within the available X data and the Y
+  data range plus 5% padding on each side. Metrics also respects its history window.
+  In *Axes & layout*, **Auto Y** autoscales each plot independently. **Auto X** fits the shared time
+  axis to the data, and **X range…** sets its minimum and maximum relative to now.
+  **Arrange** tiles the enabled plots. **Plot order…** sets their saved arrangement order.
   *Show X axis* toggles the label and numbers while keeping the tick marks. It starts
-  off. *Background history* keeps the rolling plot history in memory while the tab is
-  hidden or Camaconda is minimized.
+  off. *Record while minimized* continues collecting plot history while the tab is
+  hidden or Camaconda is minimized. It starts off. Pauses leave gaps between retained
+  samples, and older samples age out of the history window.
   The Profile fit overlays, Metrics history, and ROI color matching controls sit in their
   respective tab headers.
-* **Bottom bar:** choose individual live readings and set their maximum update rate
-  (default 2 Hz) in the *Bottom bar* sidebar group. Readings use three significant digits while decimals
-  are needed, then round to a whole number without dropping integer digits. The latest
+* **Bottom bar:** choose individual live readings, set their maximum update rate
+  (default 2 Hz), set the font size, and choose which controls appear under *Buttons*.
+  *Exp.* edits the camera exposure on supported cameras. *Screen* saves an annotated
+  PNG independently of a camera snapshot. Recording is an optional
+  shortcut. The default layout puts fit values on the left and general readings,
+  including optional X and circle marker coordinates, on the right.
+  Use **Readout order…** to change the order across the bottom bar.
+  Help and FPS readings hide first as space runs out, followed
+  by the latest message.
+  Fit error uses two significant digits. Other readings use three significant digits
+  while decimals are needed, then round to a whole number. The latest
   message sits on the right when *Messages* is enabled, with the full summary on hover.
   *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
   and saves CSV. The tab strip also includes *3D Height Map* (the ROI as a rotatable
@@ -268,32 +266,61 @@ shortcuts and mouse controls.
   use `captures/logs/`. Stability runs save data and statistics in `captures/stability/`.
   On Windows, recording, data logging, stability runs, snapshots, and background
   captures keep the computer and display awake until their work finishes.
-* **Power warning:** above `MAX_POWER_ALLOWED_PERCENT` a red banner spans the top of the window.
+* **Power warning:** a red banner appears above the connected camera’s *Power warning [%]*
+  threshold. The warning and bar use the peak of each received full frame before
+  dead-pixel replacement, averaging, background subtraction or display corrections.
+  At 100% of the camera's configured scale the app also tints the background red
+  and requests Windows taskbar attention and a desktop notification. The notification
+  re-arms below 99%. The blue line on the power bar marks the current ROI minimum.
+  Each camera backend defines the raw values assigned to 0% and 100%. Camaconda
+  requires finite, increasing endpoints. The percentage is a camera-signal scale.
   The terminal prints how long and how high the power was above the limit, with date and time.
   An amber banner in the same position indicates that a previously connected camera has
   stopped responding. It clears on reconnection or when you choose another source.
-* Widget states are remembered between runs (`code/local_data/gui_state.ini`);
-  *Advanced → Reset GUI on Next Start* forgets them. `code/local_data/` holds everything that
-  belongs to this computer and is not in git.
+* **Continuous acquisition:** Windows shows a reminder after 24 hours. Minimizing
+  pauses acquisition when *Record while minimized* is off and no capture, stability run,
+  or data log is active.
+* Right-click the bottom-bar readouts to copy them. Use *Advanced → Sidebar section
+  order* to move sidebar sections.
+* GUI preferences, window and dock layouts, ROI and marker positions, camera
+  selection, and selected CSV columns are remembered in `code/local_data/gui_state.ini`.
+  Under *Advanced*, use **Save GUI Settings…** to export a JSON profile and
+  **Load GUI Settings…** to apply a profile on the next start. Profiles replace
+  the saved GUI preferences. Camera calibration files, captured data, and active
+  acquisitions are separate. **Reset GUI on Next Start** clears saved GUI preferences.
+
+The 3D Height Map uses a decimated ROI mesh with up to 70 samples per axis, including
+the last row and column. Use **Options** or the plot menu for 3D color and fit controls.
+*Gaussian fit* draws a grid over the visible horizontal and vertical axes, clipped at
+the visible height limits. *Distinguish below surface* uses solid white above the measured
+surface and dashed purple below it.
+
+Profile Mean and Profile Max each have a redraw limit and a moving average over
+acquired profiles. Metrics history samples about ten times per second. The Metrics tab
+defaults to at most four redraws per second, and the bottom bar can show the measured
+redraw rate. Set *Max FPS* to *Unlimited* to remove a tab’s redraw cap.
+
+In *Fit → Gaussian intensity limits*, each of amplitude, offset, and peak can be fixed
+or bounded in camera counts. Leave an endpoint blank for an open bound, or enter
+equal endpoints to fix the value. Offset is the model baseline, and peak is offset plus
+amplitude. A fit near an active bound raises a bottom-bar warning.
 
 ## Code layout
 
 ```
 code/
-  main.py              start: splash screen, then the window
+  main.py              application entry point
   config.py            settings (paths, colors, power limit, update rates)
   cameras/             one folder per camera type: camera.py + settings.py (see "Adding a
-                       camera"); boson/control.py: Boson serial commands;
-                       pointgrey/: PySpin and FlyCapture2 backends; simulated/ is the debug beam
+                       camera"); flir_boson/control.py: Boson serial commands;
+                       flir_pointgrey/: PySpin and FlyCapture2 backends; simulated/ is the debug beam
   core/                state.py (GUI <-> worker data), acquisition.py (camera, fit and
                        metrics threads), saving.py (snapshots, backgrounds, recordings),
                        data_log.py (CSV log), utils.py
   analysis/            fitting.py (Gaussian fit), second_moments.py (ISO 11146 D4σ),
                        processing.py (power scale, color maps, overlays), stability.py
   gui/                 main_window.py, panels.py (stability, 3D height map), plots.py
-                       (pyqtgraph), image_view.py, qt_helpers.py (reusable widgets),
-                       splash.py (Qt), splash_tk.py (generic tkinter-only splash), icon.png
-  tools/               preview_splash_qt.cmd / preview_splash_tk.cmd show the splash screens
+                       (pyqtgraph), image_view.py, qt_helpers.py (reusable widgets), icon.png
   tests/
   local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)
 ```
@@ -309,6 +336,6 @@ The tests use the simulated beam (known ground truth), so no camera is needed.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). FLIR's Spinnaker/PySpin and DataRay's
-software are not included; they are the manufacturers' software under their licences and
-installed by each user.
+MIT, see [LICENSE](LICENSE) for Camaconda and the libseek-thermal notice.
+Users install FLIR's Spinnaker/PySpin and DataRay's software separately under the
+manufacturers' licences.

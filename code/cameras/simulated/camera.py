@@ -27,8 +27,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 import tifffile
+from core.saving import video_description
 
-from cameras import boson
+from cameras import flir_boson
 from cameras.base import Camera, register_camera
 from cameras.simulated.settings import (  # re-exported
     DRIFT_PERCENT,
@@ -42,6 +43,7 @@ from cameras.simulated.settings import (  # re-exported
     HOT_PIXEL_PERCENT,
     MAIN_BEAM_DIAMETER_PX,
     MAIN_BEAM_PERCENT,
+    MAX_POWER_ALLOWED_PERCENT,
     MOVING_DIAMETER_RANGE_PX,
     MOVING_MAX_ELLIPTICITY,
     MOVING_PATH_FRACTION,
@@ -57,7 +59,6 @@ from cameras.simulated.settings import (  # re-exported
     WEAK_BEAM_PERCENT,
     WIDTH,
 )
-from core.saving import video_description
 
 SIMULATED_KEY = "simulated"  # source key of the test video
 
@@ -118,11 +119,12 @@ class SimulatedBeamCamera(Camera):
     """Renders the scenario live, paced like a real camera."""
 
     type_name = "simulated beam"
+    max_power_allowed_percent = MAX_POWER_ALLOWED_PERCENT
     is_simulated = True
     pixel_size_um = 12.0
     gain_unit = "x"  # multiplies the beam, to try the gain control
-    zero_level = boson.ZERO_LEVEL
-    full_scale = boson.FULL_SCALE
+    zero_level = flir_boson.ZERO_LEVEL
+    full_scale = flir_boson.FULL_SCALE
 
     def __init__(self, fps=FPS, width=WIDTH, height=HEIGHT, seed=SEED, realtime=True):
         self.fps = float(fps)
@@ -178,7 +180,7 @@ class FrameRenderer:
         self.height = int(height)
         rng = np.random.default_rng(seed)
         self.beam_gain = 1.0
-        self._span = boson.FULL_SCALE - boson.ZERO_LEVEL
+        self._span = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
         y, x = np.mgrid[0 : self.height, 0 : self.width]
         cols = rng.normal(0.0, 0.6 * FIXED_NOISE_PERCENT, self.width)[None, :]
         rows = rng.normal(0.0, 0.4 * FIXED_NOISE_PERCENT, self.height)[:, None]
@@ -208,7 +210,7 @@ class FrameRenderer:
             * self._span
             * np.sin(2 * np.pi * t / SCENARIO_LENGTH_S)
         )
-        image = self._fixed + (boson.ZERO_LEVEL + drift)
+        image = self._fixed + (flir_boson.ZERO_LEVEL + drift)
         noise = self._noise_bank[frame_idx % _NOISE_BANK_SIZE]
         shift = (frame_idx * 7919) % (self.height * self.width)
         image = image + np.roll(noise.ravel(), shift).reshape(noise.shape)
@@ -254,7 +256,7 @@ def write_test_video(
     renderer = FrameRenderer(width, height)
     num_frames = max(1, round(seconds * fps))
     if path.suffix.lower() in (".tif", ".tiff"):
-        description = video_description(boson.ZERO_LEVEL, boson.FULL_SCALE, fps)
+        description = video_description(flir_boson.ZERO_LEVEL, flir_boson.FULL_SCALE, fps)
         with tifffile.TiffWriter(path) as tif:
             for i in range(num_frames):
                 tif.write(
@@ -272,10 +274,10 @@ def write_test_video(
     if not writer.isOpened():
         raise OSError(f'Could not open "{path}" for writing')
     try:
-        span = boson.FULL_SCALE - boson.ZERO_LEVEL
+        span = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
         for i in range(num_frames):
             frame = renderer.render(i / fps, i).astype(np.float32)
-            gray = np.clip((frame - boson.ZERO_LEVEL) / span * 255.0, 0, 255).astype(
+            gray = np.clip((frame - flir_boson.ZERO_LEVEL) / span * 255.0, 0, 255).astype(
                 np.uint8
             )
             writer.write(cv2.applyColorMap(gray, cv2.COLORMAP_JET))

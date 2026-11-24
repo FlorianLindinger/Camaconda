@@ -12,7 +12,7 @@ driver it currently uses. Both backends offer the same small ``SpinnakerBackend`
 import numpy as np
 
 from cameras.base import try_call
-from cameras.pointgrey import settings
+from cameras.flir_pointgrey import settings
 
 
 class SpinnakerBackend:
@@ -22,6 +22,7 @@ class SpinnakerBackend:
 
     def __init__(self):
         self.model = ""
+        self.serial_number: str | int | None = None
         self.full_scale = 255.0
         self.exposure_limits_us: tuple[float, float] | None = None
         self.gain_limits_db: tuple[float, float] | None = None
@@ -100,6 +101,7 @@ class PySpinBackend(SpinnakerBackend):
         self._cam = cam
         cam.Init()
         self.model = str(try_call(lambda: cam.DeviceModelName.GetValue(), ""))
+        self.serial_number = try_call(lambda: cam.DeviceSerialNumber.GetValue()) or None
         try_call(
             lambda: cam.AcquisitionMode.SetValue(PySpin.AcquisitionMode_Continuous)
         )
@@ -173,21 +175,21 @@ class PySpinBackend(SpinnakerBackend):
 
 def backend_class() -> type[SpinnakerBackend]:
     """The backend chosen by ``BACKEND`` in settings.py ("auto": PySpin, else FlyCapture2)."""
-    from cameras.pointgrey.flycapture import FlyCaptureBackend
+    from cameras.flir_pointgrey.flycapture import FlyCaptureBackend
 
     choice = settings.BACKEND
     classes = (PySpinBackend, FlyCaptureBackend)
     if choice not in ("auto", *(cls.name for cls in classes)):
         raise ValueError(
             f'BACKEND must be "auto", "pyspin" or "flycapture", not "{choice}" '
-            "(cameras/pointgrey/settings.py)"
+            "(cameras/flir_pointgrey/settings.py)"
         )
     for cls in classes:
         if choice in ("auto", cls.name) and cls.available():
             return cls
     if choice != "auto":
         raise ImportError(
-            f'BACKEND = "{choice}" (cameras/pointgrey/settings.py), but it is not installed.'
+            f'BACKEND = "{choice}" (cameras/flir_pointgrey/settings.py), but it is not installed.'
         )
     raise ImportError(
         "Neither PySpin nor FlyCapture2 is installed. Install FLIR's Spinnaker SDK and its "

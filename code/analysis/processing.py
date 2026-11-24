@@ -1,15 +1,22 @@
 """Image processing for display and analysis (no Qt): power scale, color map, averaging,
 orientation and the overlays drawn into images."""
 
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from html import escape
 
+import config
 import cv2
 import matplotlib.colors
 import numpy as np
+from numpy.typing import ArrayLike
 
-import config
+_RGB = tuple[int, int, int]
+_Color = str | tuple[float, float, float] | tuple[float, float, float, float]
+EllipseOverlay = tuple[
+    int, int, int, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray
+]
 
 
 class ColormapMode(IntEnum):
@@ -32,12 +39,12 @@ class PowerScale:
     def span(self) -> float:
         return max(self.full_scale - self.zero_level, 1e-12)
 
-    def to_percent(self, raw, background_subtracted=False):
+    def to_percent(self, raw: ArrayLike, background_subtracted: bool = False):
         raw = np.asarray(raw, dtype=np.float64)
         offset = 0.0 if background_subtracted else self.zero_level
         return (raw - offset) / self.span * 100.0
 
-    def to_raw(self, percent, background_subtracted=False):
+    def to_raw(self, percent: ArrayLike, background_subtracted: bool = False):
         value = np.asarray(percent, dtype=np.float64) / 100.0 * self.span
         return value if background_subtracted else value + self.zero_level
 
@@ -47,13 +54,15 @@ class RollingAverage:
 
     def __init__(self):
         self._frames = []
-        self._sum = None
+        self._sum: np.ndarray | None = None
 
     def reset(self) -> None:
         self._frames = []
         self._sum = None
 
-    def add(self, frame: np.ndarray, length: int, *, fractional=False) -> np.ndarray:
+    def add(
+        self, frame: np.ndarray, length: float | str, *, fractional: bool = False
+    ) -> np.ndarray:
         length = max(1, int(length))
         if length == 1:
             self.reset()
@@ -77,7 +86,7 @@ class RollingAverage:
         return self._sum / len(self._frames)
 
 
-def orient(image: np.ndarray, rotation_deg: int, mirror: bool) -> np.ndarray:
+def orient(image: np.ndarray, rotation_deg: float | str, mirror: bool) -> np.ndarray:
     """Rotate counter-clockwise by a multiple of 90° and optionally mirror left-right."""
     if mirror:
         image = image[:, ::-1]
@@ -87,14 +96,41 @@ def orient(image: np.ndarray, rotation_deg: int, mirror: bool) -> np.ndarray:
     return np.ascontiguousarray(image) if (mirror or k) else image
 
 
+def linearize_two_photon(image: ArrayLike, scale: PowerScale, background_subtracted: bool = False):
+    """Estimate relative excitation from a quadratic camera signal.
+
+    Parameters
+    ----------
+    image
+        Camera values, optionally after background subtraction.
+    scale
+        Camera calibration for zero and full scale.
+    background_subtracted
+        Use zero as the baseline when a background has already been subtracted.
+
+    Returns
+    -------
+    np.ndarray
+        Float32 values on the same scale, with negative signal clipped at baseline.
+    """
+    zero = 0.0 if background_subtracted else scale.zero_level
+    corrected = np.subtract(image, np.float32(zero), dtype=np.float32)
+    np.maximum(corrected, 0.0, out=corrected)
+    corrected *= np.float32(scale.span)
+    np.sqrt(corrected, out=corrected)
+    if zero:
+        corrected += np.float32(zero)
+    return corrected
+
+
 def colormap_limits(
-    image,
-    mode,
-    scale: PowerScale,
-    background_subtracted,
-    custom_percent,
+    image: ArrayLike | None,
+    mode: ColormapMode,
+    scale: PowerScale | None,
+    background_subtracted: bool,
+    custom_percent: tuple[float, float] | None,
     *,
-    image_range=None,
+    image_range: tuple[float, float] | None = None,
     digital_gain: float = 1.0,
 ):
     """Raw values that map to the ends of the color map, including display gain."""
@@ -104,7 +140,12 @@ def colormap_limits(
             image_range = float(values.min()), float(values.max())
         vmin, vmax = image_range
     else:
-        low, high = (0.0, 100.0) if mode == ColormapMode.ABSOLUTE else custom_percent
+        color_range = (0.0, 100.0) if mode == ColormapMode.ABSOLUTE else custom_percent
+        if color_range is None:
+            raise TypeError("Custom colormaps require a minimum and maximum")
+        if scale is None:
+            raise AttributeError("Absolute and custom colormaps require a power scale")
+        low, high = color_range
         vmin = float(scale.to_raw(low, background_subtracted))
         vmax = float(scale.to_raw(high, background_subtracted))
     if vmax <= vmin:
@@ -116,8 +157,22 @@ def colormap_limits(
 
 #: Dropdown order favors common general-purpose palettes. RGB gradient stops are
 #: hand-tuned from vendor palette swatches.
+DEFAULT_COLORMAP_STOPS = (
+    (0.00, "#000000"),
+    (0.035, "#232323"),
+    (0.11, "#1028a8"),
+    (0.24, "#007dff"),
+    (0.38, "#00e2de"),
+    (0.51, "#28d43f"),
+    (0.66, "#ffea00"),
+    (0.78, "#ff8800"),
+    (0.88, "#ef1717"),
+    (0.96, "#bd32dd"),
+    (1.00, "#ffffff"),
+)
+
 COLORMAPS = {
-    "Jet + Gray": cv2.COLORMAP_JET,
+    "Default": DEFAULT_COLORMAP_STOPS,
     "Gray": None,
     "Jet": cv2.COLORMAP_JET,
     "Viridis": cv2.COLORMAP_VIRIDIS,
@@ -176,8 +231,15 @@ def colormap_lut(name: str) -> np.ndarray:
         gray_ramp = np.arange(256, dtype=np.uint8).reshape(256, 1)
         palette = COLORMAPS.get(name, cv2.COLORMAP_JET)
         if isinstance(palette, tuple):
-            stops = np.array([matplotlib.colors.to_rgb(color) for color in palette])
-            anchors = np.linspace(0, 255, len(stops))
+            if name == "Default":
+                positions, colors = zip(*DEFAULT_COLORMAP_STOPS)
+                anchors = np.asarray(positions) * 255
+            else:
+                colors = tuple(
+                    stop if isinstance(stop, str) else stop[1] for stop in palette
+                )
+                anchors = np.linspace(0, 255, len(colors))
+            stops = np.array([matplotlib.colors.to_rgb(color) for color in colors])
             channels = [
                 np.interp(gray_ramp[:, 0], anchors, channel) for channel in stops.T
             ]
@@ -198,22 +260,11 @@ def colormap_lut(name: str) -> np.ndarray:
             lut = np.ascontiguousarray(
                 cv2.applyColorMap(gray_ramp, palette)[:, :, ::-1]
             )
-        if name == "Jet + Gray":
-            gray_end, jet_start = 32, 64
-            gray = np.array([96, 96, 96], dtype=np.uint8)
-            lut[:gray_end, 0] = np.rint(
-                np.linspace(np.zeros(3), gray, gray_end, endpoint=False)
-            ).astype(np.uint8)
-            lut[gray_end:jet_start, 0] = np.rint(
-                np.linspace(
-                    gray, lut[jet_start, 0], jet_start - gray_end, endpoint=False
-                )
-            ).astype(np.uint8)
         _lut_cache[name] = lut
     return lut
 
 
-def apply_colormap(image, limits, colormap="Jet") -> np.ndarray:
+def apply_colormap(image: ArrayLike, limits: tuple[float, float], colormap: str = "Jet") -> np.ndarray:
     """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax)."""
     vmin, vmax = limits
     # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
@@ -224,7 +275,7 @@ def apply_colormap(image, limits, colormap="Jet") -> np.ndarray:
     return cv2.applyColorMap(scaled.astype(np.uint8), colormap_lut(colormap))
 
 
-def parse_color_to_rgb(color_value, fallback="gray") -> tuple[int, int, int]:
+def parse_color_to_rgb(color_value: _Color, fallback: _Color = "gray") -> tuple[int, int, int]:
     """Named/hex/matplotlib color -> RGB tuple (0-255)."""
     try:
         rgb = matplotlib.colors.to_rgb(color_value)
@@ -235,7 +286,7 @@ def parse_color_to_rgb(color_value, fallback="gray") -> tuple[int, int, int]:
     return r, g, b
 
 
-def full_to_downscaled_px(position, scale):
+def full_to_downscaled_px(position: float, scale: float):
     """Pixel-center position in the full image -> position in the image shrunk by ``scale``.
 
     With area averaging, the center of full pixel 0 is not at downscaled 0: the edges line
@@ -245,13 +296,13 @@ def full_to_downscaled_px(position, scale):
     return (float(position) + 0.5) / scale - 0.5
 
 
-def downscaled_to_full_px(position, scale):
+def downscaled_to_full_px(position: float, scale: float):
     """Inverse of ``full_to_downscaled_px``."""
     return (float(position) + 0.5) * scale - 0.5
 
 
 def fit_error_color(
-    error_percent: float, thresholds=config.FIT_ERROR_THRESHOLDS
+    error_percent: float, thresholds: Iterable[float] = config.FIT_ERROR_THRESHOLDS
 ) -> str:
     return config.FIT_ERROR_COLORS[
         sum(error_percent >= threshold for threshold in thresholds)
@@ -271,7 +322,7 @@ class FitSummary:
     pixel_size_um: float | None
 
     @classmethod
-    def from_fit(cls, fit_result, pixel_size_um):
+    def from_fit(cls, fit_result: Sequence[float], pixel_size_um: float | None):
         _amp, x, y, d_x, d_y, angle_rad, _offset, rel_error = fit_result
         angle_deg = float(np.degrees(angle_rad))
         if d_y > d_x:
@@ -327,7 +378,7 @@ class FitSummary:
         err = round(self.error_percent)
         color = escape(fit_error_color(err))
 
-        def error_html(text):
+        def error_html(text: str):
             return (
                 f"<span style='color: {color}; font-weight: 700;'>{escape(text)}</span>"
             )
@@ -349,8 +400,19 @@ class FitSummary:
 
 
 def draw_fit_guides(
-    image, x, y, d_x, d_y, angle, *, minor, major, center, thickness=1, center_radius=7
-):
+    image: np.ndarray,
+    x: float,
+    y: float,
+    d_x: float,
+    d_y: float,
+    angle: float,
+    *,
+    minor: bool,
+    major: bool,
+    center: bool,
+    thickness: int = 1,
+    center_radius: int = 7,
+) -> None:
     """Draw optional principal axes outside the center circle, plus its optional rim."""
     from math import cos, sin
 
@@ -369,11 +431,12 @@ def draw_fit_guides(
         h, w = image.shape[:2]
         x1, x2 = max(0, cx - center_radius), min(w, cx + center_radius + 1)
         y1, y2 = max(0, cy - center_radius), min(h, cy + center_radius + 1)
+        restore_center = None
         if x1 < x2 and y1 < y2:
             ys, xs = np.ogrid[y1:y2, x1:x2]
             inside = (xs - cx) ** 2 + (ys - cy) ** 2 < center_radius**2
             center_patch = image[y1:y2, x1:x2]
-            original = center_patch[inside]
+            restore_center = (center_patch, inside, center_patch[inside])
         for half_width, dx, dy in lines:
             for side in (-1, 1):
                 start = (
@@ -387,14 +450,15 @@ def draw_fit_guides(
                 cv2.line(image, start, end, (0, 0, 0), thickness + 2)
                 cv2.line(image, start, end, (255, 255, 255), thickness)
         # Round line caps can cross the circle edge, especially for thicker ROI strokes.
-        if x1 < x2 and y1 < y2:
+        if restore_center is not None:
+            center_patch, inside, original = restore_center
             center_patch[inside] = original
     if center:
         cv2.circle(image, point, center_radius, (0, 0, 0), thickness + 2)
         cv2.circle(image, point, center_radius, (255, 255, 255), thickness)
 
 
-def gaussian_image(fit_result, x0, y0, width, height) -> np.ndarray:
+def gaussian_image(fit_result: Sequence[float], x0: int, y0: int, width: int, height: int) -> np.ndarray:
     """The fitted model on the pixel grid of a crop starting at (x0, y0)."""
     amp, x, y, d_x, d_y, angle_rad, offset, _err = fit_result
     yy, xx = np.mgrid[y0 : y0 + height, x0 : x0 + width].astype(np.float64)
@@ -404,13 +468,13 @@ def gaussian_image(fit_result, x0, y0, width, height) -> np.ndarray:
     return amp * np.exp(-8.0 * ((xp / d_x) ** 2 + (yp / d_y) ** 2)) + offset
 
 
-def strip_html(text) -> str:
+def strip_html(text: object) -> str:
     import re
 
     return re.sub(r"<[^>]*>", "", str(text or ""))
 
 
-def average_frames(frames):
+def average_frames(frames: Sequence[np.ndarray]):
     """Mean of ``frames``: one frame stays as it is, several give float32 (no rounding)."""
     if len(frames) == 1:
         return np.asarray(frames[0]).copy()
@@ -418,16 +482,16 @@ def average_frames(frames):
 
 
 def draw_text_box_multiline(
-    image,
-    text,
-    origin=(10, 10),
-    font=cv2.FONT_HERSHEY_SIMPLEX,
-    font_scale=0.8,
-    thickness=2,
-    text_color=(255, 255, 255),
-    bg_color=(0, 0, 0),
-    pad=4,
-    line_gap=3,
+    image: np.ndarray,
+    text: object,
+    origin: tuple[int, int] = (10, 10),
+    font: int = cv2.FONT_HERSHEY_SIMPLEX,
+    font_scale: float = 0.8,
+    thickness: int = 2,
+    text_color: _RGB = (255, 255, 255),
+    bg_color: _RGB = (0, 0, 0),
+    pad: int = 4,
+    line_gap: int = 3,
 ):
     lines = str(text).split("\n")
     if len(lines) == 0:
@@ -462,7 +526,7 @@ def draw_text_box_multiline(
         y += th + line_gap
 
 
-def blend_points_inplace(image, ys, xs, color, alpha):
+def blend_points_inplace(image: np.ndarray, ys: np.ndarray, xs: np.ndarray, color: _RGB, alpha: float):
     alpha = float(np.clip(alpha, 0.0, 1.0))
     if alpha <= 0.0:
         return
@@ -477,14 +541,14 @@ def blend_points_inplace(image, ys, xs, color, alpha):
 
 
 def blend_two_tone_fit_points_inplace(
-    image,
-    ys,
-    xs,
-    color_1,
-    color_2,
-    alpha,
-    dash_period=12,
-    dash_on=6,
+    image: np.ndarray,
+    ys: ArrayLike,
+    xs: ArrayLike,
+    color_1: _RGB,
+    color_2: _RGB,
+    alpha: float,
+    dash_period: float = 12,
+    dash_on: float = 6,
 ):
     ys = np.asarray(ys, dtype=np.int32).reshape(-1)
     xs = np.asarray(xs, dtype=np.int32).reshape(-1)
@@ -515,19 +579,19 @@ def blend_two_tone_fit_points_inplace(
 
 
 def blend_two_tone_fit_ellipse_inplace(
-    image,
-    center_x,
-    center_y,
-    axis_x,
-    axis_y,
-    angle_deg,
-    color_1,
-    color_2,
-    alpha,
-    dash_period=12,
-    dash_on=6,
-    thickness=1,
-    line_type=cv2.LINE_8,
+    image: np.ndarray,
+    center_x: float,
+    center_y: float,
+    axis_x: float,
+    axis_y: float,
+    angle_deg: float,
+    color_1: _RGB,
+    color_2: _RGB,
+    alpha: float,
+    dash_period: float = 12,
+    dash_on: float = 6,
+    thickness: float = 1,
+    line_type: int = cv2.LINE_8,
 ):
     h, w = image.shape[:2]
     if h <= 0 or w <= 0:
@@ -572,17 +636,17 @@ def blend_two_tone_fit_ellipse_inplace(
 
 
 def build_two_tone_fit_ellipse_overlay(
-    image_shape,
-    center_x,
-    center_y,
-    axis_x,
-    axis_y,
-    angle_deg,
-    dash_period=12,
-    dash_on=6,
-    thickness=1,
-    line_type=cv2.LINE_8,
-):
+    image_shape: Sequence[int],
+    center_x: float,
+    center_y: float,
+    axis_x: float,
+    axis_y: float,
+    angle_deg: float,
+    dash_period: float = 12,
+    dash_on: float = 6,
+    thickness: float = 1,
+    line_type: int = cv2.LINE_8,
+) -> EllipseOverlay | None:
     h, w = image_shape[:2]
     if h <= 0 or w <= 0:
         return None
@@ -635,7 +699,13 @@ def build_two_tone_fit_ellipse_overlay(
     return (x1, y1, x2, y2, ys, xs, ys_dash, xs_dash)
 
 
-def blend_cached_two_tone_fit_ellipse_inplace(image, overlay, color_1, color_2, alpha):
+def blend_cached_two_tone_fit_ellipse_inplace(
+    image: np.ndarray,
+    overlay: EllipseOverlay | None,
+    color_1: _RGB,
+    color_2: _RGB,
+    alpha: float,
+) -> None:
     if overlay is None:
         return
     x1, y1, x2, y2, ys, xs, ys_dash, xs_dash = overlay
@@ -646,15 +716,15 @@ def blend_cached_two_tone_fit_ellipse_inplace(image, overlay, color_1, color_2, 
 
 
 def invert_marker_inplace(
-    image,
-    center_x,
-    center_y,
-    half_size,
-    thickness=1,
-    line_type=cv2.LINE_8,
-    supersample_factor=1,
+    image: np.ndarray,
+    center_x: float,
+    center_y: float,
+    half_size: float,
+    thickness: float = 1,
+    line_type: int = cv2.LINE_8,
+    supersample_factor: int = 1,
     *,
-    circle=False,
+    circle: bool = False,
 ):
     h, w = image.shape[:2]
     if h <= 0 or w <= 0:
@@ -687,10 +757,7 @@ def invert_marker_inplace(
     image[valid] = 255 - image[valid]
 
 
-invert_x_marker_inplace = invert_marker_inplace
-
-
-def draw_grid_lines_inplace(image, line_count=0, color=(170, 170, 170), alpha=0.35):
+def draw_grid_lines_inplace(image: np.ndarray, line_count: float | str = 0, color: _RGB = (170, 170, 170), alpha: float = 0.35):
     n_lines = max(0, int(line_count))
     if n_lines <= 0:
         return
@@ -727,4 +794,4 @@ def draw_grid_lines_inplace(image, line_count=0, color=(170, 170, 170), alpha=0.
 
 # --- Private helpers ---
 
-_lut_cache: dict = {}
+_lut_cache: dict[str, np.ndarray] = {}

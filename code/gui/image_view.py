@@ -2,8 +2,10 @@
 
 from enum import IntEnum
 
+import config
 import matplotlib.colors
 import numpy as np
+from analysis.processing import parse_color_to_rgb
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -23,9 +25,6 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
 )
-
-import config
-from analysis.processing import parse_color_to_rgb
 
 THEME_REFRESH_EVENT_TYPES = {
     event_type
@@ -686,41 +685,47 @@ class ImageView(QGraphicsView):
         img_rect = self.img_item.sceneBoundingRect()
         if not um_per_px or img_rect.isEmpty():
             return
-        target_um = config.RULER_TARGET_FRACTION * img_rect.width() * um_per_px
-        length_um = _nice_length(target_um)
-        length_px = length_um / um_per_px
-        start = self.mapFromScene(
-            QPointF(
-                img_rect.left() + 0.04 * img_rect.width(),
-                img_rect.bottom() - 0.05 * img_rect.height(),
-            )
-        )
-        end = self.mapFromScene(
-            QPointF(
-                img_rect.left() + 0.04 * img_rect.width() + length_px,
-                img_rect.bottom() - 0.05 * img_rect.height(),
-            )
-        )
-        label = f"{length_um / 1000:g} mm" if length_um >= 1000 else f"{length_um:g} µm"
+        screen_rect = self.viewportTransform().mapRect(img_rect)
+        if screen_rect.isEmpty():
+            return
         painter.save()
         painter.resetTransform()
-        for color, width in ((QColor(0, 0, 0, 200), 6), (QColor("white"), 3)):
-            pen = QPen(color)
-            pen.setWidth(width)
-            pen.setCapStyle(Qt.PenCapStyle.FlatCap)
-            painter.setPen(pen)
-            painter.drawLine(start, end)
-            painter.drawLine(start.x(), start.y() - 6, start.x(), start.y() + 6)
-            painter.drawLine(end.x(), end.y() - 6, end.x(), end.y() + 6)
-        font = QFont(painter.font())
-        font.setBold(True)
-        painter.setFont(font)
-        text_pos = QPointF(start.x(), start.y() - 10)
-        painter.setPen(QColor(0, 0, 0, 220))
-        painter.drawText(text_pos + QPointF(1, 1), label)
-        painter.setPen(QColor("white"))
-        painter.drawText(text_pos, label)
+        draw_image_ruler(
+            painter, screen_rect, um_per_px * img_rect.width() / screen_rect.width()
+        )
         painter.restore()
+
+
+def draw_image_ruler(painter: QPainter, rect: QRectF, um_per_screen_px: float):
+    """Draw a scale bar whose marked tick centers delimit the labeled length."""
+    if rect.isEmpty() or not um_per_screen_px:
+        return
+    length_um = _nice_length(
+        config.RULER_TARGET_FRACTION * rect.width() * um_per_screen_px
+    )
+    start = QPointF(
+        rect.left() + 0.04 * rect.width(), rect.bottom() - max(9, 0.05 * rect.height())
+    )
+    end = start + QPointF(length_um / um_per_screen_px, 0)
+    label = f"{length_um / 1000:g} mm" if length_um >= 1000 else f"{length_um:g} µm"
+    painter.save()
+    for color, width in ((QColor(0, 0, 0, 200), 6), (QColor("white"), 3)):
+        pen = QPen(color)
+        pen.setWidth(width)
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        painter.setPen(pen)
+        painter.drawLine(start, end)
+        painter.drawLine(start - QPointF(0, 6), start + QPointF(0, 6))
+        painter.drawLine(end - QPointF(0, 6), end + QPointF(0, 6))
+    font = QFont(painter.font())
+    font.setBold(True)
+    painter.setFont(font)
+    text_pos = QPointF(start.x(), start.y() - 10)
+    painter.setPen(QColor(0, 0, 0, 220))
+    painter.drawText(text_pos + QPointF(1, 1), label)
+    painter.setPen(QColor("white"))
+    painter.drawText(text_pos, label)
+    painter.restore()
 
 
 def draw_image_grid(

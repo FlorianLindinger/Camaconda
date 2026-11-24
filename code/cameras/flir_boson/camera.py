@@ -5,16 +5,16 @@ import re
 import cv2
 import numpy as np
 import serial
+from core.utils import suppress_print
 
 from cameras.base import Camera, Source, register_camera, try_call
-from cameras.boson import settings
-from cameras.boson.control import BosonControl, BosonError
 from cameras.discovery import (
     delivers_16_bit_video,
     list_com_ports,
     list_video_devices,
 )
-from core.utils import suppress_print
+from cameras.flir_boson import settings
+from cameras.flir_boson.control import BosonControl, BosonError
 
 MAX_ALLOWED_RAW = (settings.MAX_ALLOWED_TEMP_C + 273) * 100
 ZERO_LEVEL = MAX_ALLOWED_RAW * settings.ZERO_FRACTION
@@ -32,6 +32,8 @@ class BosonCamera(Camera):
     """
 
     type_name = "FLIR Boson"
+    max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
+    run_self_correction_every_s = settings.RUN_SELF_CORRECTION_EVERY_S
     pixel_size_um = settings.PIXEL_SIZE_UM
     device_name_hints = settings.DEVICE_NAME_HINTS
     zero_level = ZERO_LEVEL

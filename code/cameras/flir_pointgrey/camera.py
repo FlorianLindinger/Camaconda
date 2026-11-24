@@ -8,8 +8,8 @@ import numpy as np
 
 from cameras.base import Camera, Source, register_camera, try_call
 from cameras.discovery import list_video_devices
-from cameras.pointgrey import settings
-from cameras.pointgrey.backends import SpinnakerBackend, backend_class
+from cameras.flir_pointgrey import settings
+from cameras.flir_pointgrey.backends import SpinnakerBackend, backend_class
 
 POINTGREY_PREFIX = "pointgrey:"
 
@@ -25,7 +25,8 @@ class PointGreyCamera(Camera):
     ``exposure_us`` / ``gain_db`` to set them.
     """
 
-    type_name = "PointGrey"
+    type_name = "FLIR / Point Grey"
+    max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     exposure_unit = "µs"
     gain_unit = "dB"
     device_name_hints = settings.DEVICE_NAME_HINTS
@@ -58,7 +59,7 @@ class PointGreyCamera(Camera):
         if video_devices >= len(names):
             return []  # every camera is already in the dropdown as a video device
         return [
-            Source(f"{POINTGREY_PREFIX}{i}", f"{name} (PointGrey)")
+            Source(f"{POINTGREY_PREFIX}{i}", f"{name} ({cls.type_name})")
             for i, name in enumerate(names)
         ]
 
@@ -94,6 +95,7 @@ class PointGreyCamera(Camera):
         self._backend = backend
         backend.open(self.device_idx, self.disable_auto, self.prefer_16_bit)
         self.full_scale = backend.full_scale
+        self.serial_number = backend.serial_number
         if self.exposure_us is not None:
             try_call(lambda: backend.set_exposure_us(float(self.exposure_us)))
         if self.gain_db is not None:
@@ -130,9 +132,9 @@ class PointGreyCamera(Camera):
     def description(self) -> str:
         backend = self._backend
         if backend is None:
-            return f"PointGrey camera (index {self.device_idx})"
+            return f"{self.type_name} camera (index {self.device_idx})"
         model = f" {backend.model}" if backend.model else ""
-        return f"PointGrey camera{model} (index {self.device_idx}, {backend.name})"
+        return f"{self.type_name} camera{model} (index {self.device_idx}, {backend.name})"
 
 
 def list_spinnaker_cameras() -> list[str]:

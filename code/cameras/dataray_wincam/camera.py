@@ -6,7 +6,8 @@ import time
 import numpy as np
 
 from cameras.base import Camera, Source, register_camera, try_call
-from cameras.dataray import settings
+from cameras.dataray_wincam import settings
+from cameras.discovery import has_present_usb_device
 
 DATARAY_KEY = "dataray"
 
@@ -14,6 +15,7 @@ DATARAY_KEY = "dataray"
 @register_camera
 class DataRayCamera(Camera):
     type_name = "DataRay WinCam"
+    max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = 0.0
     full_scale = settings.FULL_SCALE
@@ -25,7 +27,7 @@ class DataRayCamera(Camera):
     @classmethod
     def list_sources(cls) -> list[Source]:
         bits = control_bitness()
-        if not bits:
+        if not bits or not has_present_usb_device("dataray", "wincam"):
             return []
         note = "experimental" if _PYTHON_BITS in bits else f"{min(bits)}-bit control!"
         return [Source(DATARAY_KEY, f"DataRay WinCam (ActiveX, {note})")]

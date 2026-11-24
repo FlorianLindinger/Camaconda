@@ -2,8 +2,10 @@
 
 import csv
 import time
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from pathlib import Path
+from typing import Protocol, TextIO
 
 #: key -> column label (with unit). Values come from ``MetricsLoop`` samples and the status.
 LOG_METRICS = {
@@ -38,9 +40,9 @@ class DataLogger:
     closes it. Stops by itself after ``duration_s`` (0 = until stopped)."""
 
     def __init__(self):
-        self.path = None
-        self._file = None
-        self._writer = None
+        self.path: Path | None = None
+        self._file: TextIO | None = None
+        self._writer: _RowWriter | None = None
         self._keys = []
         self._interval_s = 1.0
         self._duration_s = 0.0
@@ -53,7 +55,7 @@ class DataLogger:
         return self._file is not None
 
     def start(
-        self, path: Path, keys, interval_s: float, duration_s: float = 0.0
+        self, path: Path, keys: Collection[str], interval_s: float, duration_s: float = 0.0
     ) -> Path:
         self.stop()
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +72,7 @@ class DataLogger:
         self.rows = 0
         return path
 
-    def add(self, values: dict) -> bool:
+    def add(self, values: Mapping[str, float | str | None]) -> bool:
         """Write a row if one is due. Returns False once the logger has stopped."""
         if not self.running:
             return False
@@ -106,7 +108,11 @@ class DataLogger:
 # --- Private helpers ---
 
 
-def _format(value):
+class _RowWriter(Protocol):
+    def writerow(self, row: Iterable[str], /) -> object: ...
+
+
+def _format(value: float | str | None) -> str:
     if value is None:
         return ""
     try:

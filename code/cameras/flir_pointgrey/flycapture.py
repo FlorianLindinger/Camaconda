@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from cameras.base import try_call
-from cameras.pointgrey.backends import SpinnakerBackend
+from cameras.flir_pointgrey.backends import SpinnakerBackend
 
 DLL_NAME = "FlyCapture2_C_v100.dll"
 
@@ -81,7 +81,7 @@ class FlyCaptureBackend(SpinnakerBackend):
         guid = Guid()
         _check(lib, lib.fc2GetCameraFromIndex(self._context, index, ctypes.byref(guid)))
         _check(lib, lib.fc2Connect(self._context, ctypes.byref(guid)))
-        self.model = _connected_model(lib, self._context)
+        self.model, self.serial_number = _connected_camera_info(lib, self._context)
         self._set_newest_frame_mode(timeout_ms=1000)
         self._set_pixel_format(prefer_16_bit)
         if disable_auto:
@@ -448,14 +448,16 @@ def _camera_count(lib: ctypes.CDLL, context: ctypes.c_void_p) -> int:
     return count.value
 
 
-def _connected_model(lib: ctypes.CDLL, context: ctypes.c_void_p) -> str:
+def _connected_camera_info(
+    lib: ctypes.CDLL, context: ctypes.c_void_p
+) -> tuple[str, int | None]:
     info = ctypes.create_string_buffer(_CAMERA_INFO_BYTES)
     if lib.fc2GetCameraInfo(context, info) != OK:
-        return ""
+        return "", None
     name = info.raw[_MODEL_NAME_OFFSET : _MODEL_NAME_OFFSET + MAX_STRING_LENGTH]
     serial = int.from_bytes(info.raw[:4], "little")
     model = name.split(b"\0", 1)[0].decode(errors="replace").strip()
-    return f"{model} SN {serial}" if model else ""
+    return (f"{model} SN {serial}" if model else ""), serial
 
 
 def _camera_model(lib: ctypes.CDLL, index: int) -> str:
@@ -469,7 +471,7 @@ def _camera_model(lib: ctypes.CDLL, index: int) -> str:
             return ""
         if lib.fc2Connect(probe, ctypes.byref(guid)) != OK:
             return ""
-        model = _connected_model(lib, probe)
+        model, _serial = _connected_camera_info(lib, probe)
         lib.fc2Disconnect(probe)
         return model
     finally:
