@@ -572,7 +572,7 @@ def test_tab_controls_and_profile_fit_legend(window):
     for key, panel in window.profile_panels.items():
         assert panel.isAncestorOf(window.profile_fits[key])
     assert (
-        window.use_roi_checkbox.parentWidget().parentWidget().objectName()
+        window.roi_mode_radio.parentWidget().parentWidget().objectName()
         == "section_ROI"
     )
     assert (
@@ -1574,15 +1574,16 @@ def test_plot_popup_uses_live_sidebar_controls(window, key, monkeypatch):
         )
         settings.popup(native.pos())
         assert expected in [action.text() for action in settings.actions()]
-        roi = next(
-            action
+        region = next(
+            action.menu()
             for action in settings.actions()
-            if action.text() == "Use ROI (for all)"
+            if action.text() == "Analyzed region (for all)"
         )
-        assert roi.isChecked() == window.use_roi_checkbox.get()
-        previous = window.settings.use_roi
-        roi.trigger()
-        assert window.settings.use_roi != previous
+        full = next(action for action in region.actions() if action.text() == "Full")
+        assert full.isChecked() == (not window.settings.use_roi)
+        full.trigger()
+        assert not window.settings.use_roi
+        window.roi_mode_radio.set_and_trigger(0)
         averaging = next(
             action
             for action in settings.actions()
@@ -2308,3 +2309,50 @@ def test_m2_tab_captures_points_at_entered_positions(window, tmp_path, monkeypat
     panel.open_session(session / "m2.csv")
     assert [p.z_mm for p in panel.points] == [3.5, 5.0]
     assert panel.points[0].image.endswith(".tif")
+
+
+def test_zoomed_region_mode_analyzes_the_visible_part(window):
+    from PySide6.QtCore import QRectF
+
+    view = window.image_view
+    window.resize(1400, 900)
+    window.docks["full"].raise_()
+    run_events_for(0.2)
+    view.set_roi_rect((100, 80, 200, 160))
+    window.roi_mode_radio.set_and_trigger(2)
+    assert view.zoom_enabled and window.settings.use_roi
+    assert not view.roi.isVisible()
+    assert not window.show_roi_checkbox.isEnabled()
+    shown = view.visible_image_rect()
+    roi = QRectF(100, 80, 200, 160)
+    assert shown.intersects(roi) and shown.width() < view.sceneRect().width()
+    run_events_for(config.INTERACTION_HOLD_S + 0.1)
+    window.current_image = np.zeros((512, 640, 3), np.uint8)
+    window._repaint_image()
+    _x, _y, w, h = window.settings.roi_rect
+    assert (w, h) == (int(shown.width()), int(shown.height()))
+
+    view.zoom_by(2.0)
+    assert view.visible_image_rect().width() < shown.width()
+    center = view.visible_image_rect().center()
+    view._scroll_by_scene(QPointF(20, 0))
+    assert view.visible_image_rect().center().x() == pytest.approx(center.x() + 20, abs=1)
+
+    wheel = QWheelEvent(
+        QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, -120 * 20),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    )  # fmt: skip
+    view.wheelEvent(wheel)  # zooming out stops at the whole image
+    assert view.visible_image_rect() == view.sceneRect()
+
+    assert window.docks["roi"].isHidden()
+    window.roi_mode_radio.set_and_trigger(1)
+    assert not view.zoom_enabled and not window.settings.use_roi
+    assert window.docks["roi"].isHidden()
+    window.roi_mode_radio.set_and_trigger(0)
+    assert view.roi.isVisible() and window.settings.use_roi
+    roi_dock = window.docks["roi"]
+    assert not roi_dock.isHidden()
+    assert roi_dock in window.workspace.tabifiedDockWidgets(window.docks["full"])
+

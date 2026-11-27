@@ -146,8 +146,13 @@ shortcuts and mouse controls.
   Background files are 32-bit float TIFFs. Camaconda identifies a camera by serial
   number when available, then by device path or source key. Calibration files from earlier versions
   were shared by camera type. Retake backgrounds and mark or detect pixels after upgrading.
-* **ROI:** drag/resize the red rectangle; with *Use ROI (for all)* in the ROI group, the fit, profiles and metrics only use
-  it. *Display → Show ROI outline* toggles the rectangle independently of analysis.
+* **ROI:** *Analyzed region (for all)* in the ROI group picks what the fit, profiles and
+  metrics use. *ROI*: the red rectangle (drag/resize it). *Full*: the whole image.
+  *Zoomed*: the visible part of the full image. It starts at the red rectangle; the mouse
+  wheel, Ctrl+wheel or a touchpad pinch zooms, dragging or two-finger scrolling moves, and
+  a double-click shows the whole image. The *ROI View* tab is only shown in the *ROI* mode.
+  *Display → Show ROI outline* toggles the rectangle
+  independently of analysis.
   *Show X* and *Show Circle* enable independent markers. Drag from inside the circle
   or move the selected ROI or marker with the arrow keys. The X takes priority where the
   markers overlap. The ROI tab has its own ruler switch. The distance is measured
@@ -179,7 +184,7 @@ shortcuts and mouse controls.
 * **Power bar:** the number and bar show the brightest pixel (the number also above 100 %);
   cyan, white, and yellow mark the 5th, 50th, and 95th percentiles of the averaged ROI.
   Violet marks its mean. Red holds the highest reading shown by the full-frame bar.
-  When *Use ROI* is off, the other lines use the full averaged image.
+  In the *Full* region mode, the other lines use the full averaged image.
   Drag the gold arrow to set the connected camera's warning threshold from 0 to 100%.
   *Colors → Match power bar to image colors* applies the image palette and range
   along the bar while keeping its fill on the camera signal scale.

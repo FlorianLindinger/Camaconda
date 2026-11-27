@@ -3,6 +3,7 @@
 import time
 from dataclasses import replace
 from decimal import Decimal
+from enum import IntEnum
 from math import ceil, isfinite
 from pathlib import Path
 
@@ -186,6 +187,17 @@ BOTTOM_BUTTONS = {
 }
 BOTTOM_RATE_READOUTS = {"fps", "fit_fps", "metrics_fps"}
 FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"}
+
+
+class RoiMode(IntEnum):
+    """Region the fit, profiles and measurements use (index in the radio buttons)."""
+
+    ROI = 0
+    FULL = 1
+    ZOOMED = 2  # the visible part of the zoomable full image
+
+
+ROI_MODE_LABELS = ((RoiMode.ROI, "ROI"), (RoiMode.FULL, "Full"), (RoiMode.ZOOMED, "Zoomed"))
 SHORTCUT_HELP = (
     """<b>Keyboard</b><br>
 Ctrl+S: save snapshot<br>
@@ -405,6 +417,11 @@ class MainWindow(ImageWindow):
             side_widget_position="left",  # always next to the sidebar
         )
         self.setLocale(locale)
+        state = self.gui_state
+        if state.contains("value/use_roi") and not state.contains("value/roi_mode"):
+            # GUI state from before the region modes: a "Use ROI" checkbox
+            used = str(state.value("value/use_roi")).lower() in ("true", "1")
+            state.setValue("value/roi_mode", int(RoiMode.ROI if used else RoiMode.FULL))
         self._bottom_order = complete_order(
             self.gui_state.value("bottom_bar/readout_order", ["fit_error"], type=list),
             BOTTOM_READOUTS,
@@ -668,7 +685,7 @@ class MainWindow(ImageWindow):
                 trigger_on_restored_state=False,
             )
             selector.setToolTip(
-                "Follow the brightest pixel in the active ROI, or the full image with ROI off."
+                "Follow the brightest pixel in the analyzed region (ROI, full or zoomed)."
             )
             selector.setObjectName(f"{marker}_snap")
             self.marker_snap[marker] = selector
@@ -678,12 +695,17 @@ class MainWindow(ImageWindow):
         self.ruler_checkbox.setObjectName("show_ruler")
 
         # analysis
-        self.use_roi_checkbox = Checkbox(
-            self._toggle_roi, "Use ROI (for all)", start_value=True
+        self.roi_mode_radio = RadioButtons(
+            self._set_roi_mode,
+            button_labels=[label for _mode, label in ROI_MODE_LABELS],
+            columns=len(ROI_MODE_LABELS),
+            start_value=RoiMode.ROI,
+            label="Analyzed region (for all)",
+            label_pos="top",
         )
-        self.use_roi_checkbox.setObjectName("use_roi")
+        self.roi_mode_radio.setObjectName("roi_mode")
         self.show_roi_checkbox = Checkbox(
-            lambda _value: self._toggle_roi(self.use_roi_checkbox.get()),
+            lambda _value: self._set_roi_mode(self.roi_mode_radio.get()),
             "Show ROI outline",
             start_value=True,
         )
@@ -1012,7 +1034,7 @@ class MainWindow(ImageWindow):
                 *self.marker_snap.values(),
                 self.ruler_checkbox,
             ),
-            CollapsibleSection("ROI", self.use_roi_checkbox),
+            CollapsibleSection("ROI", self.roi_mode_radio),
             CollapsibleSection(
                 "Fit",
                 self.analysis_avg_selector,
@@ -1243,7 +1265,14 @@ class MainWindow(ImageWindow):
 
     def _populate_plot_settings(self, menu, panel):
         menu.clear()
-        _add_plot_setting(menu, "Use ROI (for all)", self.use_roi_checkbox)
+        region = menu.addMenu("Analyzed region (for all)")
+        for mode, label in ROI_MODE_LABELS:
+            action = region.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(self.roi_mode_radio.get() == mode)
+            action.triggered.connect(
+                lambda _checked, mode=mode: self.roi_mode_radio.set_and_trigger(mode)
+            )
         _add_plot_setting(menu, "Show ROI outline", self.show_roi_checkbox)
         _add_plot_setting(menu, "Subtract background", self.bg_checkbox)
         if panel == "height_map":
@@ -1606,7 +1635,10 @@ class MainWindow(ImageWindow):
             self.show_x_checkbox: "Drag the X or move it with the arrow keys",
             self.show_circle_checkbox: "Drag from inside the circle or move it with the arrow keys. The X takes priority where they overlap.",
             self.ruler_checkbox: "The scale bar measures between the centers of the end ticks, using Camera → Pixel size.",
-            self.use_roi_checkbox: "Limit fit, profile and measurements to the red rectangle",
+            self.roi_mode_radio: "What the fit, profiles and measurements use. ROI: the red "
+            "rectangle. Full: the whole image. Zoomed: the visible part of the full image "
+            "(wheel or pinch: zoom, drag or two-finger scroll: move, double-click: whole "
+            "image).",
             self.roi_same_cmap_checkbox: "Color the ROI view like the full image (else its "
             "own min..max)",
             self.analysis_avg_selector: "Additional frame averaging for Gaussian fitting",
@@ -1646,7 +1678,7 @@ class MainWindow(ImageWindow):
         )
 
     def _sync_all(self):
-        self._toggle_roi(self.use_roi_checkbox.get())
+        self._set_roi_mode(self.roi_mode_radio.get())
         self._toggle_x_marker(self.show_x_checkbox.get())
         self._sync_fit_width_controls()
         self._on_metrics_history_change(self.metrics_seconds_selector.get())
@@ -1901,10 +1933,19 @@ class MainWindow(ImageWindow):
         )
         self._refresh_bottom_bar()
 
-    def _toggle_roi(self, state):
-        self.settings.use_roi = bool(state)
-        self.image_view.set_roi_visible(bool(state) and self.show_roi_checkbox.get())
-        self.roi_same_cmap_checkbox.setEnabled(bool(state))
+    def _set_roi_mode(self, mode):
+        mode = RoiMode(mode if mode is not None else RoiMode.ROI)
+        self.settings.use_roi = mode != RoiMode.FULL
+        view = self.image_view
+        if (mode == RoiMode.ZOOMED) != view.zoom_enabled:
+            view.set_zoom_enabled(mode == RoiMode.ZOOMED, view.current_roi())
+        view.set_roi_visible(mode == RoiMode.ROI and self.show_roi_checkbox.get())
+        self.show_roi_checkbox.setEnabled(mode == RoiMode.ROI)
+        self.roi_same_cmap_checkbox.setEnabled(mode != RoiMode.FULL)
+        roi_dock = getattr(self, "docks", {}).get("roi")
+        if roi_dock is not None and roi_dock.isHidden() != (mode != RoiMode.ROI):
+            # Full shows the whole image and Zoomed the region itself: no ROI view
+            roi_dock.setVisible(mode == RoiMode.ROI)
 
     def _on_normalize_d80(self, enabled):
         self.roi_metrics_plot_widget.set_d80_normalized(bool(enabled))
@@ -2163,7 +2204,7 @@ class MainWindow(ImageWindow):
             )
             text.append(
                 "Red tracks the full-frame bar peak. Other lines use averaged ROI pixels "
-                "(full image with Use ROI off)."
+                "(full image in the Full region mode)."
             )
             text.extend(
                 f"{label}: {value:.1f} %"
@@ -2537,12 +2578,13 @@ class MainWindow(ImageWindow):
             )
         )
         self._snap_markers()
-        use_roi = self.use_roi_checkbox.get()
-        roi = (
-            self.image_view.current_roi()
-            if use_roi
-            else QRectF(0.0, 0.0, float(w), float(h))
-        )
+        mode = self.roi_mode_radio.get()
+        if mode == RoiMode.ROI:
+            roi = self.image_view.current_roi()
+        elif mode == RoiMode.ZOOMED:
+            roi = self.image_view.visible_image_rect()
+        else:
+            roi = QRectF(0.0, 0.0, float(w), float(h))
         self.settings.roi_rect = (
             int(roi.x()),
             int(roi.y()),

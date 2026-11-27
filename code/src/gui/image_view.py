@@ -1,4 +1,4 @@
-"""The main image view: zoomable image with ROI rectangle, markers, grid and ruler."""
+"""The main image view: image with ROI rectangle, markers, grid, ruler and optional zoom."""
 
 from enum import IntEnum
 
@@ -471,12 +471,20 @@ class ImageView(QGraphicsView):
     """Image with ROI rectangle, markers, grid and ruler.
 
     Ctrl+click emits ``pixel_ctrl_clicked(x, y)`` (image pixel), e.g. to mark dead pixels.
+    With zoom enabled (:meth:`set_zoom_enabled`) the mouse wheel and pinch zoom, and
+    dragging or two-finger scrolling moves the image.
     """
+
+    MAX_ZOOM = 64.0  # screen pixels per image pixel
+    WHEEL_ZOOM_PER_NOTCH = 1.25
 
     pixel_ctrl_clicked = Signal(int, int)
 
     def __init__(self, pixmap: QPixmap):
         super().__init__()
+        # before any item is added: adding items already sends viewport events
+        self._zoom_enabled = False
+        self._pan_origin: QPointF | None = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # Explicitly disable smoothing/aliasing to see pixels as pixels
         self.setRenderHint(QPainter.RenderHint.Antialiasing, False)
@@ -539,7 +547,129 @@ class ImageView(QGraphicsView):
         viewport_rect = self.viewport().rect()
         if not viewport_rect.isValid() or viewport_rect.isEmpty():
             return
+        if self._zoom_enabled and self.transform().m11() > self._fit_scale():
+            return  # keep the user's zoom; it never shows less than the whole image
         self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    # --- zoom ---
+
+    @property
+    def zoom_enabled(self) -> bool:
+        return self._zoom_enabled
+
+    def set_zoom_enabled(self, enabled: bool, start_rect: QRectF | None = None):
+        """Allow zooming and moving; ``start_rect`` (image pixels) is shown first."""
+        self._zoom_enabled = enabled
+        self._pan_origin = None
+        self.viewport().unsetCursor()
+        if enabled and start_rect is not None and not start_rect.isEmpty():
+            self.fitInView(start_rect, Qt.AspectRatioMode.KeepAspectRatio)
+            self._clamp_zoom()
+        else:
+            self.reset_zoom()
+
+    def reset_zoom(self):
+        """Show the whole image."""
+        self._fit_view_pending = False
+        self._fit_view_timer.stop()
+        if self.sceneRect().isValid() and not self.viewport().rect().isEmpty():
+            self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def zoom_by(self, factor: float, anchor: QPointF | None = None):
+        """Zoom by ``factor`` around ``anchor`` (viewport position, default: center)."""
+        if not self._zoom_enabled or factor <= 0:
+            return
+        if anchor is None:
+            anchor = QPointF(self.viewport().rect().center())
+        before = self.mapToScene(anchor.toPoint())
+        scale = self.transform().m11()
+        target = min(max(scale * factor, self._fit_scale()), self.MAX_ZOOM)
+        if target == scale:
+            return
+        self.scale(target / scale, target / scale)
+        # keep the image point under the anchor in place
+        after = self.mapToScene(anchor.toPoint())
+        self._scroll_by_scene(before - after)
+
+    def visible_image_rect(self) -> QRectF:
+        """Part of the image inside the viewport, in image pixels."""
+        shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        return shown.intersected(self.img_item.sceneBoundingRect())
+
+    def wheelEvent(self, event):
+        if not self._zoom_enabled:
+            return super().wheelEvent(event)
+        delta = event.angleDelta()
+        if _is_touchpad_scroll(event):
+            pixels = event.pixelDelta()
+            if pixels.isNull():  # Windows touchpads only report angles
+                pixels = delta / 2
+            scale = self.transform().m11()
+            self._scroll_by_scene(QPointF(-pixels.x() / scale, -pixels.y() / scale))
+        elif delta.y():
+            self.zoom_by(self.WHEEL_ZOOM_PER_NOTCH ** (delta.y() / 120), event.position())
+        event.accept()
+        return None
+
+    def viewportEvent(self, event):
+        if (
+            self._zoom_enabled
+            and event.type() == QEvent.Type.NativeGesture
+            and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture
+        ):  # macOS pinch
+            self.zoom_by(1.0 + event.value(), event.position())
+            return True
+        return super().viewportEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self._zoom_enabled and event.button() == Qt.MouseButton.LeftButton:
+            item = self.itemAt(event.position().toPoint())
+            if item is None or item is self.img_item:
+                self.reset_zoom()
+                event.accept()
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._pan_origin is not None:
+            position = event.position()
+            scale = self.transform().m11()
+            shift = (self._pan_origin - position) / scale
+            self._pan_origin = position
+            self._scroll_by_scene(shift)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if self._pan_origin is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._pan_origin = None
+            self.viewport().unsetCursor()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def _fit_scale(self) -> float:
+        scene = self.sceneRect()
+        viewport = self.viewport().rect()
+        if scene.isEmpty() or viewport.isEmpty():
+            return 1.0
+        return min(viewport.width() / scene.width(), viewport.height() / scene.height())
+
+    def _clamp_zoom(self):
+        scale = self.transform().m11()
+        target = min(max(scale, self._fit_scale()), self.MAX_ZOOM)
+        if target != scale:
+            self.scale(target / scale, target / scale)
+
+    def _scroll_by_scene(self, shift: QPointF):
+        """Move the view by ``shift`` image pixels (limited to the image)."""
+        scale = self.transform().m11()
+        for bar, value in (
+            (self.horizontalScrollBar(), shift.x()),
+            (self.verticalScrollBar(), shift.y()),
+        ):
+            bar.setValue(bar.value() + round(value * scale))
 
     def setPixmap(self, pixmap: QPixmap):
         self.img_item.setPixmap(pixmap)
@@ -548,6 +678,8 @@ class ImageView(QGraphicsView):
             self.setSceneRect(img_rect)
             self.roi.img_rect = img_rect
             self._clamp_roi_to_image(img_rect)
+            if self._zoom_enabled:
+                self.reset_zoom()  # a new camera: start with the whole image
             self._queue_fit_in_view()
             for marker in self.markers:
                 marker.update_size_for_image(img_rect)
@@ -616,6 +748,13 @@ class ImageView(QGraphicsView):
             self.pixel_ctrl_clicked.emit(int(point.x()), int(point.y()))
             event.accept()
             return
+        if self._zoom_enabled and event.button() == Qt.MouseButton.LeftButton:
+            item = self.itemAt(event.position().toPoint())
+            if item is None or item is self.img_item:  # markers keep their drag
+                self._pan_origin = event.position()
+                self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
+                event.accept()
+                return
         super().mousePressEvent(event)
 
     def set_ruler(self, pixel_size_um):
@@ -685,13 +824,17 @@ class ImageView(QGraphicsView):
         img_rect = self.img_item.sceneBoundingRect()
         if not um_per_px or img_rect.isEmpty():
             return
-        screen_rect = self.viewportTransform().mapRect(img_rect)
+        image_on_screen = self.viewportTransform().mapRect(img_rect)
+        # zoomed in, the image is larger than the view: keep the bar on screen
+        screen_rect = image_on_screen.intersected(QRectF(self.viewport().rect()))
         if screen_rect.isEmpty():
             return
         painter.save()
         painter.resetTransform()
         draw_image_ruler(
-            painter, screen_rect, um_per_px * img_rect.width() / screen_rect.width()
+            painter,
+            screen_rect,
+            um_per_px * img_rect.width() / image_on_screen.width(),
         )
         painter.restore()
 
@@ -765,6 +908,25 @@ def draw_image_grid(
 
 
 # --- Private helpers ---
+
+
+def _is_touchpad_scroll(event) -> bool:
+    """Two-finger touchpad scrolling (moves the image) rather than a wheel notch.
+
+    Ctrl+wheel is always a zoom: Windows sends touchpad pinches that way.
+    """
+    if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+        return False
+    device = event.pointingDevice()
+    if device is not None and device.type() == device.DeviceType.TouchPad:
+        return True
+    delta = event.angleDelta()
+    # touchpads report pixels or fractions of a 120-unit notch, and sideways movement
+    return (
+        not event.pixelDelta().isNull()
+        or delta.x() != 0
+        or delta.y() % 120 != 0
+    )
 
 
 def _nice_length(value):
