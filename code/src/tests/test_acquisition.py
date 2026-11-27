@@ -3,11 +3,11 @@ import time
 import config
 import numpy as np
 import pytest
-from analysis.processing import ColormapMode
 from cameras import Camera
-from core import acquisition
-from core.acquisition import AcquisitionLoop, CameraHandler, FitLoop, MetricsLoop
-from core.state import AppSignals, FitJob, Settings, SharedData
+from src.analysis.processing import ColormapMode
+from src.core import acquisition
+from src.core.acquisition import AcquisitionLoop, CameraHandler, FitLoop, MetricsLoop
+from src.core.state import AppSignals, FitJob, Settings, SharedData
 
 
 class FakeCamera(Camera):
@@ -161,7 +161,7 @@ def test_background_missing_switches_subtraction_off(monkeypatch, tmp_path, qapp
 
 @pytest.mark.parametrize("two_photon, expected_preview", [(False, 63), (True, 255)])
 def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp, two_photon, expected_preview):
-    from core.saving import SnapshotFormat
+    from src.core.saving import SnapshotFormat
 
     loop, settings, _shared = make_loop(
         monkeypatch, [np.full((4, 4), 10.625, np.float32)] * 4
@@ -247,7 +247,7 @@ def test_metrics_positions_use_full_image_coordinates_with_roi():
 
 
 def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(monkeypatch):
-    from analysis.fitting import fit_2d_gaussian
+    from src.analysis.fitting import fit_2d_gaussian
 
     monkeypatch.setattr(config, "FIT_MAX_DIMENSION_PX", 50)
     y, x = np.mgrid[:107, :181]
@@ -318,7 +318,7 @@ def test_fit_width_job_distinguishes_roi_and_micrometer_caps(
 
 
 def test_roi_and_custom_constraints_reach_the_fitter(monkeypatch, qapp):
-    from analysis.fitting import fit_2d_gaussian
+    from src.analysis.fitting import fit_2d_gaussian
 
     y, x = np.mgrid[:147, :211]
     frame = 4 + 400 * np.exp(-8 * (((x - 136) / 74) ** 2 + ((y - 74) / 48) ** 2))
@@ -505,7 +505,7 @@ def test_camera_average_applies_to_snapshot_and_recorded_raw_tiff(
     monkeypatch, tmp_path, qapp
 ):
     import tifffile
-    from core.saving import RecordingFormat, SnapshotFormat
+    from src.core.saving import RecordingFormat, SnapshotFormat
 
     first = np.full((8, 8), 11, dtype=np.uint16)
     second = np.full_like(first, 14)

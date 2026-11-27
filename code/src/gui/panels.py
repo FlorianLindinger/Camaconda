@@ -1,13 +1,13 @@
-"""Analysis panels: stability measurement and 3-D height map."""
+"""Analysis panels: stability measurement, M² caustic and 3-D height map."""
 
+import time
+from dataclasses import replace
 from datetime import datetime
+from pathlib import Path
 
 import config
 import numpy as np
-from analysis import stability
-from analysis.processing import colormap_lut
-from gui.plots import MetricTimePlot
-from gui.qt_helpers import Button, Checkbox, FloatSelector
+import pyqtgraph as pg
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.colors import ListedColormap
 from matplotlib.figure import Figure
@@ -23,11 +23,19 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QSizePolicy,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
     QToolButton,
     QVBoxLayout,
     QWidget,
 )
 from scipy.ndimage import map_coordinates
+from src.analysis import m2, stability
+from src.analysis.processing import colormap_lut
+from src.analysis.second_moments import second_moment_widths
+from src.gui.plots import LivePlot, MetricTimePlot
+from src.gui.qt_helpers import Button, Checkbox, FloatSelector, IntSelector
 
 
 class StabilityPanel(QWidget):
@@ -506,6 +514,284 @@ class HeightMapPanel(QWidget):
         self.canvas.draw_idle()
 
 
+class M2Panel(QWidget):
+    """M² caustic measurement: enter the position, capture, repeat, read off M².
+
+    Each capture averages ``Frames`` new frames (background-subtracted and oriented like
+    the image), takes the ISO 11146 D4σ diameters inside the ROI and fits the caustic.
+    Points and fit are saved after every change in ``captures/m2/<session>/``.
+    """
+
+    COLUMNS = ("Position [mm]", "D4σ horizontal", "D4σ vertical", "Image")
+    CAPTURE_TIMEOUT_S = 10.0
+
+    def __init__(self, settings, shared, is_connected, save_image):
+        super().__init__()
+        self._settings = settings
+        self._shared = shared
+        self._is_connected = is_connected
+        self._save_image = save_image
+        self.points: list[m2.M2Point] = []
+        self.fits: dict[str, m2.CausticFit | None] = {"Horizontal": None, "Vertical": None}
+        self._session_dir: Path | None = None
+        self._frames: list[np.ndarray] = []
+        self._last_frame = None
+        self._capture_deadline = 0.0
+        self._capture_timer = QTimer(self, interval=10)
+        self._capture_timer.timeout.connect(self._collect_frame)
+
+        self.position_selector = FloatSelector(
+            None, start_value=0.0, min_float=-1e5, max_float=1e5, step=0.1, decimals=3,
+            label="Position [mm]",
+        )  # fmt: skip
+        self.position_selector.setObjectName("m2_position_mm")
+        self.position_selector.setToolTip("Position of the camera along the beam")
+        self.step_selector = FloatSelector(
+            None, start_value=0.0, min_float=-1e4, max_float=1e4, step=0.1, decimals=3,
+            label="Step [mm]",
+        )  # fmt: skip
+        self.step_selector.setObjectName("m2_step_mm")
+        self.step_selector.setToolTip(
+            "Added to the position after each capture (0 = keep the position)"
+        )
+        self.wavelength_selector = FloatSelector(
+            None, start_value=1030.0, min_float=1.0, max_float=1e6, step=1,
+            decimals=1, label="Wavelength [nm]",
+        )  # fmt: skip
+        self.wavelength_selector.setObjectName("m2_wavelength_nm")
+        # set after construction: the start value would refit before the table exists
+        self.wavelength_selector.trigger_function = self._refit
+        self.frames_selector = IntSelector(
+            start_value=10, min_int=1, max_int=1000, label="Frames"
+        )
+        self.frames_selector.setObjectName("m2_average_frames")
+        self.frames_selector.setToolTip("Frames averaged for each point")
+        self.save_image_checkbox = Checkbox(label="Save image", start_value=True)
+        self.save_image_checkbox.setObjectName("m2_save_image")
+        self.save_image_checkbox.setToolTip(
+            "Save a TIFF snapshot (color, raw and raw minus background) per point"
+        )
+        self.capture_button = Button(self.capture, "Capture Point")
+        self.capture_button.setToolTip(
+            "Measure the D4σ diameters at the entered position (inside the ROI if used)"
+        )
+        self.remove_button = Button(self.remove_selected, "Remove Selected")
+        self.clear_button = Button(self.clear, "New Measurement")
+        self.clear_button.setToolTip("Forget all points and start a new session folder")
+
+        self.results_label = QLabel()
+        self.results_label.setFont(QFont("Consolas", 8))
+        self.results_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        self.results_label.setToolTip(
+            "ISO 11146 hyperbola fit of the D4σ diameters: d0 = waist diameter, "
+            "z0 = waist position, zR = Rayleigh length, Θ = full divergence angle. "
+            f"ISO asks for at least {m2.ISO_MIN_POINTS} points, half within one zR of "
+            "the waist and half beyond 2 zR."
+        )
+        self.table = QTableWidget(0, len(self.COLUMNS))
+        self.table.setHorizontalHeaderLabels(self.COLUMNS)
+        self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.verticalHeader().hide()
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setToolTip("Double-click a position to correct it")
+        self.table.itemChanged.connect(self._on_item_changed)
+        self.plot = LivePlot(x_label="Position [mm]", y_label="D4σ diameter")
+        self.plot.addLegend(offset=(5, 5))
+        self._markers = {
+            axis: self.plot.plot(
+                [], [], pen=None, symbol=symbol, symbolSize=8, symbolPen=None,
+                symbolBrush=color, name=axis,
+            )
+            for axis, symbol, color in (
+                ("Horizontal", "o", "#d627cf"), ("Vertical", "t", "#17becf"),
+            )
+        }  # fmt: skip
+        self._curves = {
+            "Horizontal": self.plot.plot([], [], pen=pg.mkPen("#d627cf", width=1.5)),
+            "Vertical": self.plot.plot([], [], pen=pg.mkPen("#17becf", width=1.5)),
+        }
+
+        controls = QGridLayout()
+        for column, widget in enumerate(
+            (self.position_selector, self.step_selector, self.capture_button)
+        ):
+            controls.addWidget(widget, 0, column)
+        for column, widget in enumerate(
+            (self.wavelength_selector, self.frames_selector, self.save_image_checkbox)
+        ):
+            controls.addWidget(widget, 1, column)
+        buttons = QHBoxLayout()
+        buttons.addWidget(self.remove_button)
+        buttons.addWidget(self.clear_button)
+        buttons.addStretch()
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setObjectName("m2_splitter")
+        splitter.addWidget(self.table)
+        splitter.addWidget(self.plot)
+        splitter.setStretchFactor(1, 2)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.addLayout(controls)
+        layout.addLayout(buttons)
+        layout.addWidget(self.results_label)
+        layout.addWidget(splitter, 1)
+        self._refresh()
+
+    @property
+    def capturing(self) -> bool:
+        return self._capture_timer.isActive()
+
+    def capture(self) -> None:
+        """Start averaging frames for a point at the entered position."""
+        if self.capturing:
+            return
+        if not self._is_connected():
+            print("[Problem] Connect a camera first")
+            return
+        self._frames = []
+        self._last_frame = self._shared.display_frame.get()
+        self._capture_deadline = time.monotonic() + self.CAPTURE_TIMEOUT_S
+        self.capture_button.start_running_appearance("Capturing...")
+        self._capture_timer.start()
+
+    def remove_selected(self) -> None:
+        rows = {index.row() for index in self.table.selectionModel().selectedRows()}
+        if not rows:
+            return
+        self.points = [p for i, p in enumerate(self.points) if i not in rows]
+        self._refresh(save=True)
+
+    def clear(self) -> None:
+        """Forget all points; the next capture starts a new session folder."""
+        self.points = []
+        self._session_dir = None
+        self._refresh()
+
+    # --- capturing ---
+
+    def _collect_frame(self) -> None:
+        frame = self._shared.display_frame.get()
+        if frame is not None and frame is not self._last_frame:
+            self._last_frame = frame
+            self._frames.append(np.asarray(frame, dtype=np.float64))
+        if len(self._frames) >= self.frames_selector.get():
+            self._finish_capture()
+        elif time.monotonic() > self._capture_deadline or not self._is_connected():
+            self._capture_timer.stop()
+            self.capture_button.stop_running_appearance()
+            print("[Problem] M² capture cancelled: no camera frames")
+
+    def _finish_capture(self) -> None:
+        self._capture_timer.stop()
+        self.capture_button.stop_running_appearance()
+        frame = np.mean(self._frames, axis=0)
+        self._frames = []
+        settings = self._settings
+        crop = _roi_crop(frame, settings.roi_rect if settings.use_roi else None)
+        moments = (
+            second_moment_widths(crop)
+            if crop is not None and np.isfinite(crop).all()
+            else None
+        )
+        if moments is None or not (moments.d_x > 0 and moments.d_y > 0):
+            print("[Problem] M² point not taken: no beam found in the ROI")
+            return
+        z = self.position_selector.get()
+        if self._session_dir is None:
+            name = f"m2_{datetime.now():%Y-%m-%d_%H-%M-%S}"
+            self._session_dir = config.CAPTURES_DIR / "m2" / name
+        image = ""
+        if self.save_image_checkbox.get():
+            image = self._save_image(self._session_dir / f"z_{z:+.3f}mm").name
+        self.points.append(
+            m2.M2Point(z, moments.d_x, moments.d_y, settings.pixel_size_um, image)
+        )
+        self.points.sort(key=lambda p: p.z_mm)
+        step = self.step_selector.get()
+        if step:
+            self.position_selector.set(z + step)
+        self._refresh(save=True)
+
+    # --- results ---
+
+    def _refit(self, *_):
+        self._refresh(save=bool(self.points))
+
+    def _on_item_changed(self, item):
+        if item.column() != 0 or item.row() >= len(self.points):
+            return
+        try:
+            z = float(item.text().replace(",", "."))
+        except ValueError:
+            z = None
+        if z is None or not np.isfinite(z):
+            self._refresh()
+            return
+        self.points[item.row()] = replace(self.points[item.row()], z_mm=z)
+        self.points.sort(key=lambda p: p.z_mm)
+        self._refresh(save=True)
+
+    def _refresh(self, save=False):
+        points = self.points
+        in_um = bool(points) and all(p.pixel_size_um for p in points)
+        unit = "µm" if in_um else "px"
+        z = np.array([p.z_mm for p in points], dtype=np.float64)
+        diameters = {
+            "Horizontal": np.array(
+                [p.d_x_um if in_um else p.d_x_px for p in points], dtype=np.float64
+            ),
+            "Vertical": np.array(
+                [p.d_y_um if in_um else p.d_y_px for p in points], dtype=np.float64
+            ),
+        }
+        wavelength = self.wavelength_selector.get()
+        self.fits = {
+            axis: m2.fit_caustic(z, d, wavelength) if in_um else None
+            for axis, d in diameters.items()
+        }
+        self.table.blockSignals(True)
+        self.table.setRowCount(len(points))
+        for row, p in enumerate(points):
+            for column, text in enumerate(
+                (
+                    f"{p.z_mm:g}",
+                    f"{diameters['Horizontal'][row]:.4g} {unit}",
+                    f"{diameters['Vertical'][row]:.4g} {unit}",
+                    p.image,
+                )
+            ):
+                item = QTableWidgetItem(text)
+                if column:
+                    item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(row, column, item)
+        self.table.resizeColumnsToContents()
+        self.table.blockSignals(False)
+        self.plot.setLabel("left", f"D4σ diameter [{unit}]")
+        span = np.linspace(z.min(), z.max(), 200) if z.size else np.empty(0)
+        for axis, d in diameters.items():
+            self._markers[axis].setData(z, d)
+            fit = self.fits[axis]
+            if fit is None or not span.size:
+                self._curves[axis].setData([], [])
+            else:
+                self._curves[axis].setData(span, fit.diameter_um(span))
+        if not points:
+            self.results_label.setText("Enter the position, then capture a point.")
+        elif not in_um:
+            self.results_label.setText(
+                "Set the camera pixel size (sidebar) before capturing to get M²."
+            )
+        else:
+            self.results_label.setText(m2.results_text(self.fits, len(points)))
+        if save and self._session_dir is not None and points:
+            try:
+                m2.save_csv(self._session_dir / "m2.csv", points, self.fits, wavelength)
+            except OSError as error:
+                print(f"[Error] Could not save the M² data: {error}")
+
+
 # --- Private helpers ---
 
 
@@ -556,3 +842,13 @@ def _clip_wire_heights(segments, low, high):
     clipped += fraction[:, :, None] * delta[:, None, :]
     clipped[:, :, 2] = capped
     return clipped, visible
+
+
+def _roi_crop(frame, rect):
+    """``frame`` inside the ROI rectangle (x, y, w, h), all of it for ``None``."""
+    if rect is None:
+        return frame
+    x, y, w, h = rect
+    height, width = frame.shape[:2]
+    x1, y1, x2, y2 = max(0, x), max(0, y), min(width, x + w), min(height, y + h)
+    return frame[y1:y2, x1:x2] if x2 > x1 and y2 > y1 else None

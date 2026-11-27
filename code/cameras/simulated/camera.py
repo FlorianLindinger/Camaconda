@@ -27,7 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import tifffile
-from core.saving import video_description
+from src.core.saving import video_description
 
 from cameras import flir_boson
 from cameras.base import Camera, register_camera

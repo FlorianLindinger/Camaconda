@@ -5,9 +5,6 @@ import time
 import config
 import numpy as np
 import pytest
-from analysis.processing import ColormapMode
-from core.state import Status
-from gui.qt_helpers import ColoredProgressBar, OutputTerminal, SourceDropdown
 from PySide6.QtCore import (
     QCoreApplication,
     QEvent,
@@ -31,6 +28,9 @@ from PySide6.QtWidgets import (
     QToolButton,
     QWidget,
 )
+from src.analysis.processing import ColormapMode
+from src.core.state import Status
+from src.gui.qt_helpers import ColoredProgressBar, OutputTerminal, SourceDropdown
 
 
 def run_events_for(seconds):
@@ -41,7 +41,7 @@ def run_events_for(seconds):
 
 @pytest.fixture
 def window(qapp, tmp_path):
-    from gui.main_window import MainWindow
+    from src.gui.main_window import MainWindow
 
     win = MainWindow(state_file_path=tmp_path / "state.ini")
     win.show()
@@ -146,7 +146,7 @@ def test_power_arrow_updates_camera_warning_and_palette_keeps_raw_fill(window, m
 
     camera = Camera()
     window._camera = camera
-    monkeypatch.setattr("gui.main_window.save_camera_limits", lambda _: None)
+    monkeypatch.setattr("src.gui.main_window.save_camera_limits", lambda _: None)
     window._load_camera_limits(camera)
     progress = window.power_bar.progress
     rect = progress.rect().adjusted(1, 1, -1, -1)
@@ -227,7 +227,7 @@ def test_roi_fit_strokes_scale_with_display_size_without_baked_overlay(
 
 
 def test_gui_state_round_trip(qapp, tmp_path):
-    from gui.main_window import MainWindow
+    from src.gui.main_window import MainWindow
 
     path = tmp_path / "state.ini"
     first = MainWindow(state_file_path=path)
@@ -446,7 +446,7 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
     window, tmp_path, monkeypatch
 ):
     calls = []
-    monkeypatch.setattr("gui.main_window.set_windows_awake", calls.append)
+    monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 5
@@ -470,7 +470,7 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
 
 def test_keep_awake_for_stability_without_camera_frames(window, monkeypatch):
     calls = []
-    monkeypatch.setattr("gui.main_window.set_windows_awake", calls.append)
+    monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     panel = window.stability_panel
     monkeypatch.setattr(panel.duration_selector, "get", lambda: 0.001)
     panel._on_start_stop()
@@ -489,7 +489,7 @@ def test_keep_awake_releases_after_data_log_write_failure(
     window, tmp_path, monkeypatch
 ):
     calls = []
-    monkeypatch.setattr("gui.main_window.set_windows_awake", calls.append)
+    monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
 
     def fail(_values):
@@ -606,7 +606,7 @@ def test_tab_controls_and_profile_fit_legend(window):
 
 
 def test_size_plots_are_independent_and_use_calibrated_units(window):
-    from core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
+    from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 
     metrics = window.roi_metrics_plot_widget
     series = {
@@ -677,7 +677,7 @@ def test_camera_menu_usb_and_success_order(window, monkeypatch):
         Source("video:3", "Last successful camera", "last-successful"),
         Source("video:4", "Newer USB camera", "usb-newer", 200),
     ]
-    monkeypatch.setattr("gui.main_window.list_sources", lambda: sources.copy())
+    monkeypatch.setattr("src.gui.main_window.list_sources", lambda: sources.copy())
     window._source_entries()
     window.settings.source = window.acquisition.camera.source = "video:3"
     window._on_source_changed(Camera())
@@ -951,11 +951,11 @@ def test_metric_toggles_and_distinct_tracking_lines(window):
 
 
 def test_camera_source_restores_after_debug_is_turned_off(qapp, tmp_path, monkeypatch):
-    from gui.main_window import MainWindow
+    from src.gui.main_window import MainWindow
 
     # Preserve the prior selection even when the physical camera is unplugged.
-    monkeypatch.setattr("gui.main_window.list_sources", list)
-    monkeypatch.setattr("core.acquisition.CameraHandler.connect", lambda *_: False)
+    monkeypatch.setattr("src.gui.main_window.list_sources", list)
+    monkeypatch.setattr("src.core.acquisition.CameraHandler.connect", lambda *_: False)
     path = tmp_path / "state.ini"
     saved = QSettings(str(path), QSettings.Format.IniFormat)
     saved.setValue(
@@ -976,7 +976,7 @@ def test_camera_source_restores_after_debug_is_turned_off(qapp, tmp_path, monkey
 
 
 def test_decimal_point_used_under_german_locale(qapp, tmp_path):
-    from gui.main_window import MainWindow
+    from src.gui.main_window import MainWindow
 
     QLocale.setDefault(QLocale(QLocale.Language.German))
     window = MainWindow(state_file_path=tmp_path / "state.ini")
@@ -1138,7 +1138,7 @@ def test_background_subtraction_toggle_stays_synced(window, monkeypatch):
 
 
 def test_ini_restores_typed_controls_from_strings(qapp, tmp_path):
-    from gui.main_window import MainWindow
+    from src.gui.main_window import MainWindow
 
     path = tmp_path / "state.ini"
     path.write_text(
@@ -1162,8 +1162,8 @@ def test_ini_restores_typed_controls_from_strings(qapp, tmp_path):
 
 
 def test_gui_profile_round_trips_settings_on_next_start(qapp, tmp_path, monkeypatch):
-    from gui.main_window import MainWindow
     from PySide6.QtWidgets import QFileDialog
+    from src.gui.main_window import MainWindow
 
     profile = tmp_path / "settings.json"
     first = MainWindow(state_file_path=tmp_path / "first.ini")
@@ -1286,7 +1286,7 @@ def test_metrics_keep_navigation_inside_configured_history(window):
     leader.setYRange(5, 8, padding=0)
     assert leader.viewRange()[1] == pytest.approx((5, 8))
 
-    from core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
+    from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 
     series = {
         key: np.array([10.0, 20.0]) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)
@@ -1365,7 +1365,7 @@ def test_metrics_plot_order_tiles_enabled_docks(window, monkeypatch):
         "max",
         *(key for key in metrics._plot_order if key not in {"peak_x", "max"}),
     ]
-    monkeypatch.setattr("gui.plots.edit_item_order", lambda *_: order)
+    monkeypatch.setattr("src.gui.plots.edit_item_order", lambda *_: order)
     metrics.edit_plot_order()
     run_events_for(0.2)
     peak = metrics.plot_docks[metrics.position_plots["peak_x"]]
@@ -1379,7 +1379,7 @@ def test_metrics_plot_order_tiles_enabled_docks(window, monkeypatch):
 
 
 def test_bottom_bar_order_moves_readouts_across_groups(window, monkeypatch):
-    from analysis.processing import FitSummary
+    from src.analysis.processing import FitSummary
 
     monkeypatch.setattr(window, "width", lambda: 3000)
     window.bottom_readouts["fit_minor"].set_and_trigger(True)
@@ -1394,7 +1394,7 @@ def test_bottom_bar_order_moves_readouts_across_groups(window, monkeypatch):
         *(key for key in window._bottom_order
           if key not in {"roi_mean", "fit_error", "fit_minor", "fps", "d80"}),
     ]
-    monkeypatch.setattr("gui.main_window.edit_item_order", lambda *_: order)
+    monkeypatch.setattr("src.gui.main_window.edit_item_order", lambda *_: order)
     window._last_status = Status(
         d80_px=61, mean_percent=15, fps=22,
         fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.1), None),
@@ -1681,8 +1681,8 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window):
 
 
 def test_bottom_bar_selects_formats_and_throttles_values(window):
-    from analysis.processing import FitSummary
-    from gui.main_window import _format_bottom_value
+    from src.analysis.processing import FitSummary
+    from src.gui.main_window import _format_bottom_value
 
     assert [
         _format_bottom_value(x) for x in (0.001234, 9.999, 12.345, 99.99, 1234.56)
@@ -1720,7 +1720,7 @@ def test_bottom_bar_selects_formats_and_throttles_values(window):
 
 
 def test_peak_coordinate_plots_track_extremes_and_pin_first_value(window):
-    from core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
+    from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 
     metrics = window.roi_metrics_plot_widget
     metrics.track_min_button.setChecked(True)
@@ -1761,7 +1761,7 @@ def test_peak_coordinate_plots_track_extremes_and_pin_first_value(window):
 
 
 def test_fit_error_has_its_own_metric_plot(window):
-    from core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
+    from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 
     metrics = window.roi_metrics_plot_widget
     series = {key: np.arange(4.0) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)}
@@ -1786,7 +1786,7 @@ def test_fit_error_has_its_own_metric_plot(window):
 
 
 def test_bottom_fit_readings_include_error_and_constraint_warning(window):
-    from analysis.processing import FitSummary
+    from src.analysis.processing import FitSummary
 
     window.bottom_readouts["fit_minor"].set_and_trigger(True)
     window.bottom_readouts["fit_error"].set_and_trigger(False)
@@ -1812,7 +1812,7 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window):
 
 
 def test_bottom_bar_drops_trailing_zeros_from_pixel_widths(window):
-    from analysis.processing import FitSummary
+    from src.analysis.processing import FitSummary
 
     for key in ("fit_minor", "fit_major"):
         window.bottom_readouts[key].set_and_trigger(True)
@@ -1922,7 +1922,7 @@ def test_failed_auto_background_capture_leaves_subtraction_off(
         raise OSError("simulated write failure")
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
-    monkeypatch.setattr("core.acquisition.save_background", fail_save)
+    monkeypatch.setattr("src.core.acquisition.save_background", fail_save)
     window.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     window.bg_seconds_selector.set(0.0)
@@ -1941,7 +1941,7 @@ def test_saved_subtraction_preference_does_not_capture_on_startup(
     qapp, tmp_path, monkeypatch
 ):
     import config
-    from gui.main_window import MainWindow
+    from src.gui.main_window import MainWindow
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path / "backgrounds")
     path = tmp_path / "state.ini"
@@ -2139,7 +2139,7 @@ def test_display_roi_outline_is_independent_of_analysis(window):
 
 
 def test_sidebar_section_order_moves_actual_widgets(window, monkeypatch):
-    from gui import main_window
+    from src.gui import main_window
 
     monkeypatch.setattr(
         main_window,
@@ -2244,9 +2244,9 @@ def test_bottom_exposure_edits_the_camera_control(window, monkeypatch):
 
 
 def test_ruler_ticks_span_the_displayed_distance(qapp):
-    from gui.image_view import draw_image_ruler
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
+    from src.gui.image_view import draw_image_ruler
 
     image = QImage(250, 120, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)
@@ -2256,3 +2256,38 @@ def test_ruler_ticks_span_the_displayed_distance(qapp):
     assert image.pixelColor(10, 108) == QColor("white")
     assert image.pixelColor(60, 108) == QColor("white")
     assert image.pixelColor(35, 108) == QColor("black")
+
+
+def test_m2_tab_captures_points_at_entered_positions(window, tmp_path, monkeypatch):
+    import config
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    window.simulated_beam_checkbox.set_and_trigger(True)
+    window._set_pixel_size(2.0)
+    window.docks["m2"].raise_()
+    panel = window.m2_panel
+    panel.frames_selector.set(2)
+    panel.position_selector.set(5.0)
+    panel.step_selector.set(-1.5)
+    deadline = time.monotonic() + 15.0
+    while not window.acquisition.camera.connected and time.monotonic() < deadline:
+        run_events_for(0.1)
+    for _ in range(3):
+        panel.capture()
+        while panel.capturing and time.monotonic() < deadline:
+            run_events_for(0.05)
+        run_events_for(0.3)  # let the snapshot of this point finish
+    assert [p.z_mm for p in panel.points] == [2.0, 3.5, 5.0]
+    assert panel.position_selector.get() == pytest.approx(0.5)
+    assert all(p.d_x_um > 0 and p.d_y_um > 0 for p in panel.points)
+    assert panel.table.rowCount() == 3
+    (session,) = (tmp_path / "m2").iterdir()
+    assert (session / "m2.csv").exists() and (session / "m2_fit.csv").exists()
+    while len(list(session.glob("*.tif"))) < 3 and time.monotonic() < deadline:
+        run_events_for(0.1)
+    assert sorted(p.image for p in panel.points) == sorted(
+        path.name for path in session.glob("*.tif")
+    )
+    panel.table.selectRow(0)
+    panel.remove_selected()
+    assert [p.z_mm for p in panel.points] == [3.5, 5.0]

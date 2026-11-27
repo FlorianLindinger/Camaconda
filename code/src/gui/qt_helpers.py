@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
-from core.utils import print_is_suppressed
+from src.core.utils import print_is_suppressed
 
 # Keep Matplotlib on the same Qt binding as the rest of the app.
 os.environ["QT_API"] = "pyside6"

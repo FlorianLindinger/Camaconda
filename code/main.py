@@ -8,8 +8,8 @@ import sys
 
 
 def main() -> int:
-    from gui.main_window import MainWindow
     from PySide6.QtWidgets import QApplication
+    from src.gui.main_window import MainWindow
 
     app = QApplication(sys.argv)
     window = MainWindow()

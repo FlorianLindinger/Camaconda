@@ -1,0 +1,5 @@
+{
+    "python.pyrefly.disableTypeErrors": false,
+    "python.pyrefly.configPath": "",
+    "python.pyrefly.typeCheckingMode": "strict"
+}

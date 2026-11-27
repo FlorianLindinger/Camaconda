@@ -16,7 +16,8 @@ from pathlib import Path
 import config
 import cv2
 import numpy as np
-from analysis.processing import (
+from cameras import Camera, create_camera
+from src.analysis.processing import (
     ColormapMode,
     EllipseOverlay,
     FitSummary,
@@ -35,9 +36,8 @@ from analysis.processing import (
     orient,
     parse_color_to_rgb,
 )
-from analysis.second_moments import encircled_power_d80, second_moment_widths
-from cameras import Camera, create_camera
-from core.saving import (
+from src.analysis.second_moments import encircled_power_d80, second_moment_widths
+from src.core.saving import (
     SnapshotFormat,
     VideoRecorder,
     background_path,
@@ -49,7 +49,7 @@ from core.saving import (
     saved_path_html,
     timestamp,
 )
-from core.state import (
+from src.core.state import (
     AppSignals,
     FitJob,
     FitResult,
@@ -59,7 +59,7 @@ from core.state import (
     SharedData,
     Status,
 )
-from core.utils import LockedValue, call_by_name, clean_sys_path, error_print
+from src.core.utils import LockedValue, call_by_name, clean_sys_path, error_print
 
 NO_CAMERA_IMAGE_SHAPE = (512, 640, 3)
 _AnalysisScope = tuple[int, bool, int, bool]
@@ -1385,7 +1385,7 @@ class StabilityRun:
         }
 
 
-_FIT_FUNCTION = ("analysis.fitting", "fit_2d_gaussian")
+_FIT_FUNCTION = ("src.analysis.fitting", "fit_2d_gaussian")
 
 
 def no_camera_image() -> np.ndarray:

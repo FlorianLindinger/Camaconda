@@ -1,2 +1,16 @@
-# snapshots and recordings with relative paths land here
+# snapshots and recordings with relative paths land here:
 captures/
+# python caches:
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+
+# local data left in place by older checkouts
+/code/local_data/
+
+# exported test videos (python -m cameras.simulated.camera ...)
+/code/**/test_video.tif
+/code/**/test_video.mp4
+
+# local FLIR SDK files
+/code/cameras/flir_boson/flir_sdk/

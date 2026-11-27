@@ -16,8 +16,8 @@ import config
 import cv2
 import numpy as np
 import tifffile
-from analysis.processing import PowerScale
 from cameras.base import Camera
+from src.analysis.processing import PowerScale
 
 
 class SnapshotFormat(Enum):

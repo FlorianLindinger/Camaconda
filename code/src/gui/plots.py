@@ -9,14 +9,6 @@ from itertools import pairwise
 import config
 import numpy as np
 import pyqtgraph as pg
-from analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
-from gui.qt_helpers import (
-    Checkbox,
-    DockArea,
-    FloatSelector,
-    complete_order,
-    edit_item_order,
-)
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import (
@@ -31,6 +23,14 @@ from PySide6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
+)
+from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
+from src.gui.qt_helpers import (
+    Checkbox,
+    DockArea,
+    FloatSelector,
+    complete_order,
+    edit_item_order,
 )
 
 PLOT_HELP = (

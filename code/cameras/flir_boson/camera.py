@@ -5,7 +5,7 @@ import re
 import cv2
 import numpy as np
 import serial
-from core.utils import suppress_print
+from src.core.utils import suppress_print
 
 from cameras.base import Camera, Source, register_camera, try_call
 from cameras.discovery import (

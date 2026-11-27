@@ -15,7 +15,7 @@ from cameras.simulated import SIMULATED_KEY, SimulatedBeamCamera
 def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
     from cameras import camera_types
     from cameras.template_company_series.camera import YourCompanyYourSeriesCamera
-    from core.saving import camera_data_path
+    from src.core.saving import camera_data_path
 
     expected = {
         "FLIR Boson": "flir_boson",

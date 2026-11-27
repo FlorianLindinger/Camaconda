@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import cv2
 import numpy as np
-from core.utils import com_port_sort_key, suppress_print
+from src.core.utils import com_port_sort_key, suppress_print
 
 FLIR_USB_VENDOR_ID = 0x09CB
 _T = TypeVar("_T")

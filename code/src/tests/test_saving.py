@@ -5,8 +5,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import tifffile
-from analysis.processing import PowerScale
-from core.saving import (
+from src.analysis.processing import PowerScale
+from src.core.saving import (
     RecordingFormat,
     SnapshotFormat,
     VideoRecorder,
@@ -89,7 +89,7 @@ def test_background_save_failure_preserves_previous_file(
 ):
     import config
     from cameras import Camera
-    from core.saving import background_path, save_background
+    from src.core.saving import background_path, save_background
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     camera = Camera()
@@ -113,7 +113,7 @@ def test_camera_calibration_is_isolated_for_two_units(
 ):
     import config
     from cameras import Camera
-    from core.saving import (
+    from src.core.saving import (
         background_path,
         load_background,
         load_camera_limits,

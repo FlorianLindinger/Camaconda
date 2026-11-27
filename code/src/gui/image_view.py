@@ -5,7 +5,6 @@ from enum import IntEnum
 import config
 import matplotlib.colors
 import numpy as np
-from analysis.processing import parse_color_to_rgb
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
@@ -25,6 +24,7 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
 )
+from src.analysis.processing import parse_color_to_rgb
 
 THEME_REFRESH_EVENT_TYPES = {
     event_type

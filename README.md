@@ -119,7 +119,7 @@ Spinnaker and PySpin are FLIR's proprietary software under FLIR's licence: free 
    `set_exposure`/`set_gain`, and `minimum_exposure()` for a safe first exposure),
    `is_connected()`, `run_self_correction()` (set `supports_self_correction`),
    `description`.
-4. Add a test in `code/tests/test_cameras.py` (a fake device is enough, see the Seek test).
+4. Add a test in `code/src/tests/test_cameras.py` (a fake device is enough, see the Seek test).
 
 ## Using it
 
@@ -142,7 +142,7 @@ shortcuts and mouse controls.
   seconds), then tick *Subtract Background* in the sidebar or *Sub. BG* on the bottom
   bar. With the beam blocked, you can also tick either checkbox directly to capture a
   missing background and enable subtraction after saving. Each camera has its own
-  `background.tiff` and `dead_pixels.json` under `code/local_data/cameras/<type>/<device>/`.
+  `background.tiff` and `dead_pixels.json` under `code/src/local_data/cameras/<type>/<device>/`.
   Background files are 32-bit float TIFFs. Camaconda identifies a camera by serial
   number when available, then by device path or source key. Calibration files from earlier versions
   were shared by camera type. Retake backgrounds and mark or detect pixels after upgrading.
@@ -245,7 +245,13 @@ shortcuts and mouse controls.
   while decimals are needed, then round to a whole number. The latest
   message sits on the right when *Messages* is enabled, with the full summary on hover.
   *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
-  and saves CSV. The tab strip also includes *3D Height Map* (the ROI as a rotatable
+  and saves CSV. *M²* measures a caustic: enter the camera position, click *Capture Point*
+  (averages *Frames* frames, D4σ diameters inside the ROI), move the camera and repeat.
+  *Step* advances the position after each point; double-click a position to correct it.
+  It fits the ISO 11146 hyperbola per axis and shows M², waist diameter and position,
+  Rayleigh length and divergence (needs the pixel size and wavelength). Points, fit and
+  one TIFF per point go to `captures/m2/<session>/`.
+  The tab strip also includes *3D Height Map* (the ROI as a rotatable
   surface in the same colors) and *ROI View*. The height map has *Front* and *Back*
   views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.
   Check *Fix min* or *Fix max* to hold that height-axis limit. Edit its value for a
@@ -283,7 +289,7 @@ shortcuts and mouse controls.
 * Right-click the bottom-bar readouts to copy them. Use *Advanced → Sidebar section
   order* to move sidebar sections.
 * GUI preferences, window and dock layouts, ROI and marker positions, camera
-  selection, and selected CSV columns are remembered in `code/local_data/gui_state.ini`.
+  selection, and selected CSV columns are remembered in `code/src/local_data/gui_state.ini`.
   Under *Advanced*, use **Save GUI Settings…** to export a JSON profile and
   **Load GUI Settings…** to apply a profile on the next start. Profiles replace
   the saved GUI preferences. Camera calibration files, captured data, and active
@@ -314,15 +320,16 @@ code/
   cameras/             one folder per camera type: camera.py + settings.py (see "Adding a
                        camera"); flir_boson/control.py: Boson serial commands;
                        flir_pointgrey/: PySpin and FlyCapture2 backends; simulated/ is the debug beam
-  core/                state.py (GUI <-> worker data), acquisition.py (camera, fit and
+  src/
+    core/                state.py (GUI <-> worker data), acquisition.py (camera, fit and
                        metrics threads), saving.py (snapshots, backgrounds, recordings),
                        data_log.py (CSV log), utils.py
-  analysis/            fitting.py (Gaussian fit), second_moments.py (ISO 11146 D4σ),
+    analysis/            fitting.py (Gaussian fit), second_moments.py (ISO 11146 D4σ),
                        processing.py (power scale, color maps, overlays), stability.py
-  gui/                 main_window.py, panels.py (stability, 3D height map), plots.py
+    gui/                 main_window.py, panels.py (stability, 3D height map), plots.py
                        (pyqtgraph), image_view.py, qt_helpers.py (reusable widgets), icon.png
-  tests/
-  local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)
+    tests/
+    local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)
 ```
 
 ## Tests
@@ -336,6 +343,6 @@ The tests use the simulated beam (known ground truth), so no camera is needed.
 
 ## License
 
-MIT, see [LICENSE](LICENSE) for Camaconda and the libseek-thermal notice.
+MIT, see [LICENSE.md](LICENSE.md) for Camaconda and the libseek-thermal notice.
 Users install FLIR's Spinnaker/PySpin and DataRay's software separately under the
 manufacturers' licences.

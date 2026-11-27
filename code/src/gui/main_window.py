@@ -9,74 +9,8 @@ from pathlib import Path
 import config
 import cv2
 import numpy as np
-from analysis.processing import (
-    COLORMAPS,
-    ColormapMode,
-    PowerScale,
-    apply_colormap,
-    blend_two_tone_fit_ellipse_inplace,
-    colormap_limits,
-    colormap_lut,
-    draw_fit_guides,
-    fit_error_color,
-    gaussian_image,
-    invert_marker_inplace,
-    linearize_two_photon,
-    orient,
-    parse_color_to_rgb,
-    strip_html,
-)
-from analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from cameras import Camera, Source, list_sources
 from cameras.simulated import SIMULATED_KEY
-from core.acquisition import AcquisitionLoop, BackgroundRequest, FitLoop, MetricsLoop
-from core.data_log import LOG_METRICS, DataLogger
-from core.power import set_windows_awake
-from core.saving import (
-    RecordingFormat,
-    SnapshotFormat,
-    load_background,
-    resolve_save_path,
-    save_camera_limits,
-    save_dead_pixels,
-    saved_path_html,
-    strip_ending,
-    timestamp,
-    unique_path,
-)
-from core.state import AppSignals, Settings, SharedData, Status
-from gui.image_view import (
-    THEME_REFRESH_EVENT_TYPES,
-    ImageView,
-    draw_image_grid,
-    draw_image_ruler,
-)
-from gui.panels import HeightMapPanel, StabilityPanel
-from gui.plots import (
-    METRIC_LABELS,
-    PLOT_HELP,
-    SIZE_PLOT_LABELS,
-    LivePlot,
-    MetricsTimePlots,
-    ProfilePlot,
-)
-from gui.qt_helpers import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    ColoredProgressBar,
-    DockArea,
-    Dropdown,
-    FilePathSelector,
-    FloatSelector,
-    ImageWindow,
-    IntSelector,
-    LoopThread,
-    RadioButtons,
-    SourceDropdown,
-    complete_order,
-    edit_item_order,
-)
 from PySide6.QtCore import (
     QCoreApplication,
     QEvent,
@@ -121,6 +55,77 @@ from PySide6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
     QWidget,
+)
+from src.analysis.processing import (
+    COLORMAPS,
+    ColormapMode,
+    PowerScale,
+    apply_colormap,
+    blend_two_tone_fit_ellipse_inplace,
+    colormap_limits,
+    colormap_lut,
+    draw_fit_guides,
+    fit_error_color,
+    gaussian_image,
+    invert_marker_inplace,
+    linearize_two_photon,
+    orient,
+    parse_color_to_rgb,
+    strip_html,
+)
+from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
+from src.core.acquisition import (
+    AcquisitionLoop,
+    BackgroundRequest,
+    FitLoop,
+    MetricsLoop,
+)
+from src.core.data_log import LOG_METRICS, DataLogger
+from src.core.power import set_windows_awake
+from src.core.saving import (
+    RecordingFormat,
+    SnapshotFormat,
+    load_background,
+    resolve_save_path,
+    save_camera_limits,
+    save_dead_pixels,
+    saved_path_html,
+    strip_ending,
+    timestamp,
+    unique_path,
+)
+from src.core.state import AppSignals, Settings, SharedData, Status
+from src.gui.image_view import (
+    THEME_REFRESH_EVENT_TYPES,
+    ImageView,
+    draw_image_grid,
+    draw_image_ruler,
+)
+from src.gui.panels import HeightMapPanel, M2Panel, StabilityPanel
+from src.gui.plots import (
+    METRIC_LABELS,
+    PLOT_HELP,
+    SIZE_PLOT_LABELS,
+    LivePlot,
+    MetricsTimePlots,
+    ProfilePlot,
+)
+from src.gui.qt_helpers import (
+    Button,
+    Checkbox,
+    CollapsibleSection,
+    ColoredProgressBar,
+    DockArea,
+    Dropdown,
+    FilePathSelector,
+    FloatSelector,
+    ImageWindow,
+    IntSelector,
+    LoopThread,
+    RadioButtons,
+    SourceDropdown,
+    complete_order,
+    edit_item_order,
 )
 
 SNAPSHOT_ENDINGS = (
@@ -1184,6 +1189,12 @@ class MainWindow(ImageWindow):
         self.stability_panel.activity_changed.connect(
             lambda active: self._set_operation_active("stability", active)
         )
+        self.m2_panel = M2Panel(
+            self.settings,
+            self.shared,
+            lambda: self.acquisition.camera.connected,
+            self._save_m2_image,
+        )
         self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
         self._install_plot_settings()
 
@@ -1200,6 +1211,7 @@ class MainWindow(ImageWindow):
             ("profile_max", "Profile Max", self.profile_panels["profile_max"]),
             ("metrics", "Metrics", self.roi_metrics_plot_widget),
             ("stability", "Stability", self.stability_panel),
+            ("m2", "M²", self.m2_panel),
             ("height_map", "3D Height Map", self.height_map_panel),
         ):
             dock = self.workspace.add_panel(f"view_{key}", title, widget)
@@ -3144,6 +3156,18 @@ class MainWindow(ImageWindow):
         finally:
             if not started:
                 self._set_operation_active("snapshot", False)
+
+    def _save_m2_image(self, path_without_ending):
+        """Start a TIFF snapshot for an M² point and return its file path."""
+        path = unique_path(path_without_ending, SnapshotFormat.TIFF.ending)
+        self._set_operation_active("snapshot", True)
+        self.acquisition.request_snapshot(
+            path.with_name(path.stem),
+            SnapshotFormat.TIFF,
+            self.m2_panel.frames_selector.get(),
+            overwrite=True,  # the name is already free
+        )
+        return path
 
     def _on_take_background_click(self):
         self._start_background_capture()

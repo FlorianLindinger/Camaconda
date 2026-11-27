@@ -25,10 +25,10 @@ CODE_DIR = Path(__file__).resolve().parent
 CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 
 # This computer's GUI state and camera calibration (ignored by Git).
-LOCAL_DATA_DIR = CODE_DIR / "local_data"
+LOCAL_DATA_DIR = CODE_DIR / "src" / "local_data"
 GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
 CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
-ICON_PATH = CODE_DIR / "gui" / "icon.png"
+ICON_PATH = CODE_DIR / "src" / "gui" / "icon.png"
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════

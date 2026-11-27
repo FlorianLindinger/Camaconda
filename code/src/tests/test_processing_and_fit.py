@@ -4,8 +4,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 import pytest
-from analysis.fitting import ellipticity, fit_2d_gaussian
-from analysis.processing import (
+from cameras.simulated import FrameRenderer, scenario_beams
+from src.analysis.fitting import ellipticity, fit_2d_gaussian
+from src.analysis.processing import (
     ColormapMode,
     FitSummary,
     PowerScale,
@@ -17,8 +18,7 @@ from analysis.processing import (
     full_to_downscaled_px,
     orient,
 )
-from cameras.simulated import FrameRenderer, scenario_beams
-from core.utils import LockedValue, com_port_sort_key, suppress_print
+from src.core.utils import LockedValue, com_port_sort_key, suppress_print
 
 
 def fit_frame(frame: np.ndarray, *, initial_guess: Sequence[float] | None = None):
@@ -228,7 +228,7 @@ def test_suppress_print_only_affects_this_thread(capsys: pytest.CaptureFixture[s
 
 
 def test_gaussian_image_peaks_at_center():
-    from analysis.processing import gaussian_image
+    from src.analysis.processing import gaussian_image
 
     image = gaussian_image((10.0, 5.0, 3.0, 4.0, 4.0, 0.0, 1.0, 0.0), 0, 0, 11, 7)
     assert image.shape == (7, 11)
@@ -237,7 +237,7 @@ def test_gaussian_image_peaks_at_center():
 
 
 def test_stability_statistics():
-    from analysis.stability import statistics, statistics_text
+    from src.analysis.stability import statistics, statistics_text
 
     t = np.arange(100) * 0.1
     series = {
@@ -253,7 +253,7 @@ def test_stability_statistics():
 
 
 def test_outlier_pixels_found():
-    from gui.main_window import displayed_to_raw_pixel, find_outlier_pixels
+    from src.gui.main_window import displayed_to_raw_pixel, find_outlier_pixels
 
     image = np.random.default_rng(0).normal(1000, 5, (50, 60)).astype(np.uint16)
     image[10, 20] = 5000
@@ -262,7 +262,7 @@ def test_outlier_pixels_found():
 
 
 def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
-    from analysis.second_moments import second_moment_widths
+    from src.analysis.second_moments import second_moment_widths
 
     yy, xx = np.mgrid[0:200, 0:240].astype(np.float64)
     angle = 0.4
@@ -280,7 +280,7 @@ def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
 
 
 def test_colormap_luts():
-    from analysis.processing import COLORMAPS, colormap_lut
+    from src.analysis.processing import COLORMAPS, colormap_lut
 
     for name in COLORMAPS:
         lut = colormap_lut(name)
@@ -307,7 +307,7 @@ def test_colormap_luts():
 
 
 def test_data_logger(tmp_path: Path):
-    from core.data_log import DataLogger
+    from src.core.data_log import DataLogger
 
     logger = DataLogger()
     logger.start(tmp_path / "log.csv", ["max", "fps"], interval_s=0.01)
@@ -367,3 +367,31 @@ def test_gaussian_peak_constraint_combines_with_amplitude_and_offset_bounds():
         )
         is None
     )
+
+
+def test_fit_caustic_recovers_m2_waist_and_rayleigh_length():
+    from src.analysis.m2 import fit_caustic
+
+    d0, z0, m2, wavelength_um = 100.0, 3.0, 1.3, 1.03
+    z_r = np.pi * d0**2 / (4 * m2 * wavelength_um) / 1000  # mm
+    z = np.linspace(-20, 25, 12)
+    d = d0 * np.sqrt(1 + ((z - z0) / z_r) ** 2)
+    fit = fit_caustic(z, d, wavelength_um * 1000)
+    assert fit is not None
+    assert fit.m2 == pytest.approx(m2, rel=1e-6)
+    assert fit.waist_diameter_um == pytest.approx(d0, rel=1e-6)
+    assert fit.waist_position_mm == pytest.approx(z0, rel=1e-6)
+    assert fit.rayleigh_length_mm == pytest.approx(z_r, rel=1e-6)
+    assert fit.diameter_um([z0])[0] == pytest.approx(d0, rel=1e-6)
+
+
+def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path):
+    from src.analysis.m2 import M2Point, fit_caustic, save_csv
+
+    assert fit_caustic([0, 1], [100, 110], 1030) is None
+    assert fit_caustic([0, 0, 0, 1], [100, 101, 99, 110], 1030) is None
+    assert fit_caustic([0, 1, 2, 3], [100, 100, 100, 100], 1030) is None
+    points = [M2Point(1.0, 50.0, 60.0, 2.0, "z_+1.000mm.tif")]
+    path = save_csv(tmp_path / "m2.csv", points, {"Horizontal": None}, 1030)
+    assert "100.0,120.0" in path.read_text(encoding="utf-8")
+    assert (tmp_path / "m2_fit.csv").read_text(encoding="utf-8").startswith("axis,")

@@ -2,6 +2,36 @@
 ================= CAMACONDA ================
 ============================================
 
+add a sceond "gold arrow" in another color. i guess black
+
+i menat that the power bar should show at the the cbar gradient along the bar. or is that expensive? with a 1to1 coreespondance of coloras on bar and image
+
+in 3d gaussian gird. make hidden line more distinct form visible ones. maaybe black for hidden
+
+is fit performance and outcome as good as it gets as a comprobise of those? or shiuld i put in an effort slider for the tradooff? 
+
+make the metrics support up to 24h
+
+
+
+
+
+
+"""
+No camera source files are missing. The Boson SDK can stay out of Git. Camaconda already has the code it needs for Boson video and serial control.
+Before committing or publishing
+- The current main and staged changes contain no Boson SDK files. The local origin/dev tracking ref still contains the SDK source, DLLs, and license PDF. I didn’t verify whether that branch is still on the server. Pushing main alone would leave dev as it is.
+- The tracked [Windows shortcut](/%USERPROFILE%/Documents/Repositories/Camaconda/main.py - Verknüpfung.lnk) contains absolute paths specific to your machine. Keep it local. The untracked .vscode/settings.json contains only Pyrefly settings and is fine to share if you want team-wide strict checking. Captures, calibration, and GUI state are already ignored.
+- The Seek backend says it was ported from libseek-thermal. The repository lacks the upstream copyright and MIT permission notice. Include them with the port before distributing it. Upstream license
+What each camera needs on this PC
+Camera	What’s needed
+FLIR Boson	A Windows USB video device for the image and a COM port for FFC and serial-number commands. pyserial is installed.
+FLIR / Point Grey	The FlyCapture2 DLL loaded successfully. For a Spinnaker camera such as Blackfly S, install Spinnaker and the matching vendor PySpin wheel. PySpin is absent from the Python 3.12 environment I checked. FlyCapture SDK · PySpin setup
+DataRay WinCam	DataRay’s software and a registered 64-bit ActiveX control for this Python. I found no registered DataRay control. DataRay Python setup
+Seek Thermal CompactPRO	pyusb and libusb are both missing. The camera also needs the WinUSB driver for USB device 289D:0011. I didn’t check its driver binding. Zadig
+HIKMICRO Mini2 / generic USB cameras	Windows must expose the camera as a video device. The HIKMICRO backend expects the raw UVC stream. OpenCV is installed.
+"""
+
 go through config.py . move needed settings to camera
 go thoguh .py files in cameras folder
 
@@ -22,6 +52,8 @@ test dead pixels functionaitly
 make readme and send to kl
 
 test wincam
+
+do i want to move everything in sub folder that is not main.py and conifg and gitignore and cameras? ->src i gues
 
 does it say what needed all for camera impelentation
 
