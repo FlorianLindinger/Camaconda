@@ -2263,31 +2263,48 @@ def test_m2_tab_captures_points_at_entered_positions(window, tmp_path, monkeypat
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.simulated_beam_checkbox.set_and_trigger(True)
-    window._set_pixel_size(2.0)
     window.docks["m2"].raise_()
     panel = window.m2_panel
     panel.frames_selector.set(2)
     panel.position_selector.set(5.0)
     panel.step_selector.set(-1.5)
-    deadline = time.monotonic() + 15.0
+    deadline = time.monotonic() + 20.0
     while not window.acquisition.camera.connected and time.monotonic() < deadline:
         run_events_for(0.1)
+    run_events_for(1.0)  # the first connection can be replaced right away
+    window._set_pixel_size(None)
     for _ in range(3):
         panel.capture()
+        assert panel.capturing
         while panel.capturing and time.monotonic() < deadline:
             run_events_for(0.05)
-        run_events_for(0.3)  # let the snapshot of this point finish
     assert [p.z_mm for p in panel.points] == [2.0, 3.5, 5.0]
     assert panel.position_selector.get() == pytest.approx(0.5)
-    assert all(p.d_x_um > 0 and p.d_y_um > 0 for p in panel.points)
-    assert panel.table.rowCount() == 3
+    # the TIFF is written before the capture ends, so the stage may move right away
     (session,) = (tmp_path / "m2").iterdir()
-    assert (session / "m2.csv").exists() and (session / "m2_fit.csv").exists()
-    while len(list(session.glob("*.tif"))) < 3 and time.monotonic() < deadline:
-        run_events_for(0.1)
     assert sorted(p.image for p in panel.points) == sorted(
         path.name for path in session.glob("*.tif")
     )
+    assert all("no background subtracted" in p.notes for p in panel.points)
+    assert "Set the camera pixel size" in panel.results_label.text()
+    window._set_pixel_size(2.0)  # applies to points taken without one
+    assert all(p.pixel_size_um == 2.0 and p.d_x_um > 0 for p in panel.points)
+    assert panel.table.rowCount() == 3
+    assert (session / "m2.csv").exists() and (session / "m2_fit.csv").exists()
+
+    window.rotation_radio.set_and_trigger(1)
+    panel.capture()
+    assert not panel.capturing  # horizontal/vertical would swap
+    window.rotation_radio.set_and_trigger(0)
+
     panel.table.selectRow(0)
     panel.remove_selected()
     assert [p.z_mm for p in panel.points] == [3.5, 5.0]
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes
+    )
+    panel.clear()
+    assert not panel.points
+    panel.open_session(session / "m2.csv")
+    assert [p.z_mm for p in panel.points] == [3.5, 5.0]
+    assert panel.points[0].image.endswith(".tif")

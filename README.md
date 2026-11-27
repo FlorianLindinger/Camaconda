@@ -246,11 +246,14 @@ shortcuts and mouse controls.
   message sits on the right when *Messages* is enabled, with the full summary on hover.
   *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
   and saves CSV. *M²* measures a caustic: enter the camera position, click *Capture Point*
-  (averages *Frames* frames, D4σ diameters inside the ROI), move the camera and repeat.
-  *Step* advances the position after each point; double-click a position to correct it.
-  It fits the ISO 11146 hyperbola per axis and shows M², waist diameter and position,
-  Rayleigh length and divergence (needs the pixel size and wavelength). Points, fit and
-  one TIFF per point go to `captures/m2/<session>/`.
+  or press Enter (averages *Frames* frames, D4σ diameters inside the ROI), wait until the
+  button is free, move the camera and repeat. *Step* advances the position after each
+  point; double-click a position to correct it. Saturated points are refused; the
+  *Notes* column flags a ROI narrower than 3 beam diameters, a missing background and
+  repeated positions. It fits the ISO 11146 hyperbola per axis and shows M², waist
+  diameter and position, Rayleigh length, divergence and how many points lie within zR
+  and beyond 2 zR (needs the pixel size and wavelength). Points, fit and one TIFF of the
+  measured frames per point go to `captures/m2/<session>/`; *Open…* continues a session.
   The tab strip also includes *3D Height Map* (the ROI as a rotatable
   surface in the same colors) and *ROI View*. The height map has *Front* and *Back*
   views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.

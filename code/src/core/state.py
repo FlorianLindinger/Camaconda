@@ -202,3 +202,4 @@ class AppSignals(QObject):
     background_finished = Signal(object, bool)  # BackgroundRequest, saved successfully
     background_switched_off = Signal()
     print_html = Signal(str)  # colored message for the terminal
+    frame_capture_finished = Signal(object)  # FrameCaptureResult

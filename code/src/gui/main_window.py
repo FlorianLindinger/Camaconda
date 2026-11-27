@@ -1189,12 +1189,7 @@ class MainWindow(ImageWindow):
         self.stability_panel.activity_changed.connect(
             lambda active: self._set_operation_active("stability", active)
         )
-        self.m2_panel = M2Panel(
-            self.settings,
-            self.shared,
-            lambda: self.acquisition.camera.connected,
-            self._save_m2_image,
-        )
+        self.m2_panel = M2Panel(self.settings, self.acquisition)
         self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
         self._install_plot_settings()
 
@@ -1228,6 +1223,7 @@ class MainWindow(ImageWindow):
         groups = {
             "metrics": self.roi_metrics_plot_widget.tracked_plots,
             "stability": self.stability_panel.plots.values(),
+            "m2": (self.m2_panel.plot,),
             **{key: (plot,) for key, plot in self.profile_plots.items()},
         }
         for panel, plots in groups.items():
@@ -1252,6 +1248,12 @@ class MainWindow(ImageWindow):
         _add_plot_setting(menu, "Subtract background", self.bg_checkbox)
         if panel == "height_map":
             self._add_height_map_settings(menu)
+            return
+        if panel == "m2":
+            m2_panel = self.m2_panel
+            _add_plot_setting(menu, "Frames per point", m2_panel.frames_selector)
+            _add_plot_setting(menu, "Wavelength [nm]", m2_panel.wavelength_selector)
+            _add_plot_setting(menu, "Save image per point", m2_panel.save_image_checkbox)
             return
         _add_plot_setting(
             menu, "Fit average frames", self.analysis_avg_selector
@@ -3018,6 +3020,8 @@ class MainWindow(ImageWindow):
             self._invalidate_fit()
         if hasattr(self, "fit_width_unit"):
             self._sync_fit_width_controls()
+        if changed and hasattr(self, "m2_panel"):
+            self.m2_panel.refresh()
 
     def _on_camera_control(self, name, value):
         """Exposure/gain: the camera thread sends it to the camera."""
@@ -3156,18 +3160,6 @@ class MainWindow(ImageWindow):
         finally:
             if not started:
                 self._set_operation_active("snapshot", False)
-
-    def _save_m2_image(self, path_without_ending):
-        """Start a TIFF snapshot for an M² point and return its file path."""
-        path = unique_path(path_without_ending, SnapshotFormat.TIFF.ending)
-        self._set_operation_active("snapshot", True)
-        self.acquisition.request_snapshot(
-            path.with_name(path.stem),
-            SnapshotFormat.TIFF,
-            self.m2_panel.frames_selector.get(),
-            overwrite=True,  # the name is already free
-        )
-        return path
 
     def _on_take_background_click(self):
         self._start_background_capture()

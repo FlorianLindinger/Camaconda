@@ -592,3 +592,44 @@ def test_power_peak_uses_unaveraged_full_frame_even_with_roi(monkeypatch):
         assert loop._peak_hold is None
     finally:
         loop.shutdown()
+
+
+def test_frame_capture_saves_the_measured_frames_without_touching_snapshots(
+    monkeypatch, tmp_path, qapp
+):
+    from src.core.saving import SnapshotFormat
+
+    frames = [np.full((4, 4), value, np.uint16) for value in (12, 14, 16, 18)]
+    loop, _settings, _shared = make_loop(monkeypatch, frames)
+    results = []
+    loop.signals.frame_capture_finished.connect(results.append)
+    loop.step()  # connects, frame 12
+    loop.request_snapshot(tmp_path / "snap", SnapshotFormat.TIFF, 2, overwrite=False)
+    request = loop.request_frame_capture(2, tmp_path / "point")
+    loop.step()  # 14
+    loop.step()  # 16
+    loop._save_executor.shutdown(wait=True)
+    qapp.processEvents()
+    (result,) = results
+    assert result.request is request and not result.error
+    np.testing.assert_array_equal(result.frame, np.full((4, 4), 15.0))
+    np.testing.assert_array_equal(result.raw_peak, np.full((4, 4), 16))
+    assert result.path == tmp_path / "point.tif"
+    import tifffile
+
+    with tifffile.TiffFile(result.path) as tif:
+        np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 15.0))
+    assert (tmp_path / "snap.tif").exists()  # the snapshot was not replaced
+    loop.shutdown()
+
+
+def test_frame_capture_is_cancelled_when_the_camera_changes(monkeypatch, qapp):
+    loop, _settings, _shared = make_loop(monkeypatch, [np.zeros((4, 4), np.uint16)])
+    results = []
+    loop.signals.frame_capture_finished.connect(results.append)
+    loop.request_frame_capture(5)
+    loop.reset_display()
+    qapp.processEvents()
+    assert results[0].frame is None and "camera changed" in results[0].error
+    loop.shutdown()
+

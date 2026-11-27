@@ -231,6 +231,31 @@ class SnapshotRequest:
 
 
 @dataclass
+class FrameCapture:
+    """Averages the next ``frames`` frames for a measurement and can save them as a TIFF.
+
+    Independent of snapshots. The result arrives through
+    ``AppSignals.frame_capture_finished`` after the file is written.
+    """
+
+    frames: int
+    path_without_ending: Path | None = None  # None = don't save an image
+    raw: list[np.ndarray] = field(default_factory=list)
+    minus_bg: list[np.ndarray] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class FrameCaptureResult:
+    request: FrameCapture
+    frame: np.ndarray | None  # averaged and oriented, like the analyzed image
+    raw_peak: np.ndarray | None  # per-pixel maximum of the raw frames
+    scale: PowerScale
+    background_subtracted: bool  # for all averaged frames
+    path: Path | None = None  # saved TIFF
+    error: str = ""
+
+
+@dataclass
 class BackgroundRequest:
     camera: Camera
     until: float
@@ -267,6 +292,7 @@ class AcquisitionLoop:
         self._snapshot_request: SnapshotRequest | None = None
         self._snapshot_raw: list[np.ndarray] = []
         self._snapshot_minus_bg: list[np.ndarray] = []
+        self._frame_capture: FrameCapture | None = None
         self._saturation_notified = False
         self._power_episode: tuple[float, float] | None = None  # start time, peak %
         self._fps_counter = 0
@@ -302,6 +328,17 @@ class AcquisitionLoop:
         self._snapshot_request = SnapshotRequest(
             path_without_ending, fmt, frames, overwrite
         )
+
+    def request_frame_capture(
+        self, frames: int, path_without_ending: Path | None = None
+    ) -> FrameCapture:
+        """Average the next ``frames`` frames; with a path also save them as TIFF."""
+        request = FrameCapture(max(1, frames), path_without_ending)
+        self._frame_capture = request
+        return request
+
+    def cancel_frame_capture(self) -> None:
+        self._frame_capture = None
 
     def request_background(self, seconds: float) -> BackgroundRequest | None:
         """Start collecting a background for the current camera."""
@@ -401,6 +438,9 @@ class AcquisitionLoop:
             else oriented_raw
         )
         self._collect_snapshot_frame(
+            oriented_raw, display_frame if subtracted else None, settings
+        )
+        self._collect_capture_frame(
             oriented_raw, display_frame if subtracted else None, settings
         )
         camera_signal = display_frame
@@ -513,6 +553,15 @@ class AcquisitionLoop:
         if request is not None:
             self._background_request = None
             self.signals.background_finished.emit(request, False)
+        capture = self._frame_capture
+        if capture is not None:
+            self._frame_capture = None
+            self.signals.frame_capture_finished.emit(
+                FrameCaptureResult(
+                    capture, None, None, PowerScale(0, 1), False,
+                    error="the camera changed",
+                )
+            )  # fmt: skip
 
     # --- helpers ---
 
@@ -630,6 +679,74 @@ class AcquisitionLoop:
                 error_print(f"Error saving the snapshot: {e}")
             finally:
                 self.signals.action_finished.emit("snapshot")
+
+        self._save_executor.submit(job)
+
+    def _collect_capture_frame(
+        self, oriented_raw: np.ndarray, minus_bg: np.ndarray | None, settings: Settings
+    ) -> None:
+        request = self._frame_capture
+        if request is None:
+            return
+        request.raw.append(oriented_raw.copy())
+        if minus_bg is not None:
+            request.minus_bg.append(minus_bg)
+        if len(request.raw) < request.frames:
+            return
+        self._frame_capture = None
+        scale = self.shared.power_scale.get()
+        two_photon = settings.two_photon_correction
+        colors = (
+            settings.colormap_mode,
+            settings.colormap_custom_percent,
+            settings.digital_gain,
+            settings.colormap,
+        )
+        info = self.snapshot_info()
+        info["digital_gain"] = settings.digital_gain
+        info["two_photon_correction"] = two_photon
+
+        def job():
+            subtracted = len(request.minus_bg) == len(request.raw)
+            try:
+                raw = average_frames(request.raw)
+                minus = average_frames(request.minus_bg) if subtracted else None
+                shown = minus if minus is not None else raw
+                if two_photon:
+                    shown = linearize_two_photon(shown, scale, subtracted)
+                peak = np.maximum.reduce(request.raw)
+            except Exception as e:  # noqa: BLE001
+                result = FrameCaptureResult(
+                    request, None, None, scale, False, error=str(e)
+                )
+            else:
+                path, error = None, ""
+                if request.path_without_ending is not None:
+                    mode, custom, gain, colormap = colors
+                    try:
+                        limits = colormap_limits(
+                            shown, mode, scale, subtracted, custom, digital_gain=gain
+                        )
+                        path = save_snapshot(
+                            request.path_without_ending,
+                            SnapshotFormat.TIFF,
+                            apply_colormap(shown, limits, colormap),
+                            raw,
+                            minus,
+                            info,
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        error = f"image not saved: {e}"
+                result = FrameCaptureResult(
+                    request,
+                    np.asarray(shown, dtype=np.float64),
+                    peak,
+                    scale,
+                    subtracted,
+                    path,
+                    error,
+                )
+            self.signals.frame_capture_finished.emit(result)
 
         self._save_executor.submit(job)
 

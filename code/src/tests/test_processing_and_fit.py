@@ -386,12 +386,35 @@ def test_fit_caustic_recovers_m2_waist_and_rayleigh_length():
 
 
 def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path):
-    from src.analysis.m2 import M2Point, fit_caustic, save_csv
+    from src.analysis.m2 import M2Point, fit_caustic, load_csv, save_csv
 
     assert fit_caustic([0, 1], [100, 110], 1030) is None
     assert fit_caustic([0, 0, 0, 1], [100, 101, 99, 110], 1030) is None
     assert fit_caustic([0, 1, 2, 3], [100, 100, 100, 100], 1030) is None
-    points = [M2Point(1.0, 50.0, 60.0, 2.0, "z_+1.000mm.tif")]
+    points = [
+        M2Point(1.0, 50.0, 60.0, 2.0, "z_+1.000mm.tif", 90, True, "a; b"),
+        M2Point(2.0, 55.0, 65.0, None),
+    ]
     path = save_csv(tmp_path / "m2.csv", points, {"Horizontal": None}, 1030)
-    assert "100.0,120.0" in path.read_text(encoding="utf-8")
+    assert "1.0,100.0,120.0" in path.read_text(encoding="utf-8")
     assert (tmp_path / "m2_fit.csv").read_text(encoding="utf-8").startswith("axis,")
+    assert load_csv(path) == (points, 1030.0)
+
+
+def test_m2_results_flag_impossible_values_and_iso_coverage():
+    from src.analysis.m2 import aperture_notes, fit_caustic, results_text
+    from src.analysis.second_moments import SecondMoments
+
+    z = np.linspace(-1, 1, 10)  # all near a waist with zR = 5.9 mm
+    d = 100 * np.sqrt(1 + (z / 5.866) ** 2)
+    fit = fit_caustic(z, d, 2000)  # wrong wavelength -> M² < 1
+    assert fit is not None and fit.m2 < 1
+    assert fit.coverage(z) == (10, 0)
+    text = results_text({"Horizontal": fit}, z, len(z))
+    assert "M² < 1" in text and "half beyond 2 zR" in text
+    moments = SecondMoments(50, 50, 40, 20, 0, 40, 20)
+    assert aperture_notes(moments, (101, 101)) == [
+        "ROI/image narrower than 3 beam diameters (horizontal)"
+    ]
+    centered = SecondMoments(100, 50, 40, 20, 0, 40, 20)
+    assert aperture_notes(centered, (100, 200)) == []
