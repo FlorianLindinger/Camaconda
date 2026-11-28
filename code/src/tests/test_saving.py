@@ -43,10 +43,7 @@ def test_unique_path_does_not_overwrite(tmp_path: Path):
 
 
 def test_strip_ending():
-    assert (
-        strip_ending(Path("x/a.png"), [".tif", ".png"]).name
-        == "a"
-    )
+    assert strip_ending(Path("x/a.png"), [".tif", ".png"]).name == "a"
 
 
 def test_raw_recording_is_replayable(tmp_path: Path):

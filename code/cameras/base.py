@@ -35,7 +35,9 @@ class Source:
     device_path: str = ""
     usb_arrival: int = 0
     integrated: bool = False
-    install_packages: tuple[str, ...] = ()  # pip packages to install instead of connecting
+    install_packages: tuple[
+        str, ...
+    ] = ()  # pip packages to install instead of connecting
     setup_for: str = ""  # type_name whose vendor software is missing (shows the steps)
 
     @property

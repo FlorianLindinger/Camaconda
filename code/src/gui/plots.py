@@ -759,8 +759,12 @@ class MetricsTimePlots(QWidget):
         for plot in self._metric_plots.values():
             plot.reset_history()
             plot.setLimits(
-                xMin=-history, xMax=0, maxXRange=history,
-                yMin=None, yMax=None, maxYRange=None,
+                xMin=-history,
+                xMax=0,
+                maxXRange=history,
+                yMin=None,
+                yMax=None,
+                maxYRange=None,
             )
         self._apply_x_range()
         if leader is not None and auto:
@@ -847,7 +851,8 @@ class ProfilePlot(LivePlot):
         length = max(signal.size for signal in signals)
         if length:
             fit_signals = tuple(
-                values for curve in self.fit_curves
+                values
+                for curve in self.fit_curves
                 if (values := curve.getData()[1]) is not None
             )
             self.set_signal_limits(
@@ -899,7 +904,12 @@ class ProfilePlot(LivePlot):
         for curve in self.curves:
             curve.setData([], [])
         self.setLimits(
-            xMin=None, xMax=None, maxXRange=None, yMin=None, yMax=None, maxYRange=None,
+            xMin=None,
+            xMax=None,
+            maxXRange=None,
+            yMin=None,
+            yMax=None,
+            maxYRange=None,
         )
         self.set_fit_curves()
         self.set_pin_lines_enabled(self._pin_enabled)

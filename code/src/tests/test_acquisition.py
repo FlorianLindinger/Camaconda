@@ -49,7 +49,9 @@ def test_handler_reports_failed_connection_once(monkeypatch, capsys, qapp):
 
 
 @pytest.mark.parametrize("full_scale", [10, 9, float("nan"), float("inf")])
-def test_handler_rejects_invalid_camera_power_scale(monkeypatch, capsys, qapp, full_scale):
+def test_handler_rejects_invalid_camera_power_scale(
+    monkeypatch, capsys, qapp, full_scale
+):
     camera = FakeCamera()
     camera.full_scale = full_scale
     patch_camera(monkeypatch, camera)
@@ -211,7 +213,9 @@ def test_background_missing_switches_subtraction_off(monkeypatch, tmp_path, qapp
 
 
 @pytest.mark.parametrize("two_photon, expected_preview", [(False, 63), (True, 255)])
-def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp, two_photon, expected_preview):
+def test_snapshot_is_saved_with_info(
+    monkeypatch, tmp_path, qapp, two_photon, expected_preview
+):
     from src.core.saving import SnapshotFormat
 
     loop, settings, _shared = make_loop(
@@ -233,7 +237,10 @@ def test_snapshot_is_saved_with_info(monkeypatch, tmp_path, qapp, two_photon, ex
     with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
         assert "camera" in tif.pages[0].description
         assert '"digital_gain": 4.0' in tif.pages[0].description
-        assert f'"two_photon_correction": {str(two_photon).lower()}' in tif.pages[0].description
+        assert (
+            f'"two_photon_correction": {str(two_photon).lower()}'
+            in tif.pages[0].description
+        )
         assert np.all(tif.pages[0].asarray() == expected_preview)
         np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 10.625))
     loop.shutdown()
@@ -355,6 +362,7 @@ def test_fit_width_job_distinguishes_roi_and_micrometer_caps(
     acquisition._submit_fit_job(np.zeros((100, 100)))
     job = shared.fit_job.get()
     assert job.diameter_bounds_px == ((10, 40), (10, 55))
+
     def fit_in_bounds(_job: FitJob) -> tuple[float, ...]:
         return (1, 33, 35, 39.8, 54.9, 0, 0, 0)
 
@@ -435,7 +443,9 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(monkeypatch):
     assert shared.metrics_series.get()["d4s_average_px"][-1] == values["d4s_average_px"]
 
 
-def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(monkeypatch):
+def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
+    monkeypatch,
+):
     monkeypatch.setattr(acquisition.time, "sleep", lambda _: None)
     settings = Settings(metrics_enabled=True)
     shared = SharedData()
@@ -472,7 +482,9 @@ def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(mon
     )
 
 
-def test_two_photon_changes_analysis_but_preserves_raw_power_and_alerts(monkeypatch, qapp):
+def test_two_photon_changes_analysis_but_preserves_raw_power_and_alerts(
+    monkeypatch, qapp
+):
     monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
     frame = np.tile(np.array([9, 10, 12.5, 20], dtype=np.float32), (4, 1))
     loop, settings, shared = make_loop(monkeypatch, [frame, frame, frame - 2, frame])
@@ -734,4 +746,3 @@ def test_untested_camera_types_warn_on_connect(monkeypatch, capsys, qapp):
     assert handler.connect("COM9")
     assert "untested test camera support is untested" in capsys.readouterr().out
     handler.disconnect(quiet=True)
-

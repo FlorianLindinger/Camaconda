@@ -141,7 +141,9 @@ class PointGreyCamera(Camera):
         if backend is None:
             return f"{self.type_name} camera (index {self.device_idx})"
         model = f" {backend.model}" if backend.model else ""
-        return f"{self.type_name} camera{model} (index {self.device_idx}, {backend.name})"
+        return (
+            f"{self.type_name} camera{model} (index {self.device_idx}, {backend.name})"
+        )
 
 
 def list_spinnaker_cameras() -> list[str]:

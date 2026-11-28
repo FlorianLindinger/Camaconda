@@ -2655,13 +2655,21 @@ class GuiStateStore(QSettings):
     def export_profile(self, path: Path) -> None:
         """Write the current GUI preferences and layouts as a portable JSON profile."""
         values = {
-            key: self.value(key) for key in self.allKeys() if key != self._PENDING_PROFILE
+            key: self.value(key)
+            for key in self.allKeys()
+            if key != self._PENDING_PROFILE
         }
         values.update(self._widget_state())
         document = {"format": self._PROFILE_FORMAT, "version": 1, "settings": values}
-        encoded = json.dumps(
-            document, default=self._encode_profile_value, ensure_ascii=False, indent=2
-        ).encode("utf-8") + b"\n"
+        encoded = (
+            json.dumps(
+                document,
+                default=self._encode_profile_value,
+                ensure_ascii=False,
+                indent=2,
+            ).encode("utf-8")
+            + b"\n"
+        )
         file = QSaveFile(str(path))
         if (
             not file.open(QIODevice.OpenModeFlag.WriteOnly)
@@ -2704,7 +2712,9 @@ class GuiStateStore(QSettings):
         raise TypeError(f"Cannot export GUI setting of type {type(value).__name__}")
 
     @staticmethod
-    def _decode_profile_value(value: dict[str, object]) -> dict[str, object] | QByteArray:
+    def _decode_profile_value(
+        value: dict[str, object],
+    ) -> dict[str, object] | QByteArray:
         if value.keys() == {"$qt_bytes"}:
             payload = value["$qt_bytes"]
             if not isinstance(payload, str):
@@ -2734,7 +2744,9 @@ class GuiStateStore(QSettings):
         selection = values.get("camera/source_selection")
         if selection is not None and (
             not isinstance(selection, dict)
-            or not all(isinstance(selection.get(key), str) for key in ("active", "last_camera"))
+            or not all(
+                isinstance(selection.get(key), str) for key in ("active", "last_camera")
+            )
         ):
             raise ValueError("Invalid saved camera selection.")
         return values
@@ -2765,7 +2777,9 @@ class GuiStateStore(QSettings):
                     try:
                         widget.restore_saved_state(value)
                     except (KeyError, TypeError, ValueError) as error:
-                        print(f"[Warning] Could not restore {widget.objectName()}: {error}")
+                        print(
+                            f"[Warning] Could not restore {widget.objectName()}: {error}"
+                        )
         sidebar = self.window.sidebar
         if (expanded := self.value("sidebar/expanded")) is not None:
             sidebar.set_expanded_state(str(expanded).lower() in ("true", "1"))

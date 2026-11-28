@@ -256,7 +256,9 @@ def write_test_video(
     renderer = FrameRenderer(width, height)
     num_frames = max(1, round(seconds * fps))
     if path.suffix.lower() in (".tif", ".tiff"):
-        description = video_description(flir_boson.ZERO_LEVEL, flir_boson.FULL_SCALE, fps)
+        description = video_description(
+            flir_boson.ZERO_LEVEL, flir_boson.FULL_SCALE, fps
+        )
         with tifffile.TiffWriter(path) as tif:
             for i in range(num_frames):
                 tif.write(
@@ -277,9 +279,9 @@ def write_test_video(
         span = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
         for i in range(num_frames):
             frame = renderer.render(i / fps, i).astype(np.float32)
-            gray = np.clip((frame - flir_boson.ZERO_LEVEL) / span * 255.0, 0, 255).astype(
-                np.uint8
-            )
+            gray = np.clip(
+                (frame - flir_boson.ZERO_LEVEL) / span * 255.0, 0, 255
+            ).astype(np.uint8)
             writer.write(cv2.applyColorMap(gray, cv2.COLORMAP_JET))
     finally:
         writer.release()

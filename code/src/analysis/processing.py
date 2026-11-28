@@ -97,7 +97,9 @@ def orient(image: np.ndarray, rotation_deg: float | str, mirror: bool) -> np.nda
     return np.ascontiguousarray(image) if (mirror or k) else image
 
 
-def linearize_two_photon(image: ArrayLike, scale: PowerScale, background_subtracted: bool = False):
+def linearize_two_photon(
+    image: ArrayLike, scale: PowerScale, background_subtracted: bool = False
+):
     """Estimate relative excitation from a quadratic camera signal.
 
     Parameters
@@ -265,7 +267,9 @@ def colormap_lut(name: str) -> np.ndarray:
     return lut
 
 
-def apply_colormap(image: ArrayLike, limits: tuple[float, float], colormap: str = "Jet") -> np.ndarray:
+def apply_colormap(
+    image: ArrayLike, limits: tuple[float, float], colormap: str = "Jet"
+) -> np.ndarray:
     """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax)."""
     vmin, vmax = limits
     # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
@@ -276,7 +280,9 @@ def apply_colormap(image: ArrayLike, limits: tuple[float, float], colormap: str 
     return cv2.applyColorMap(scaled.astype(np.uint8), colormap_lut(colormap))
 
 
-def parse_color_to_rgb(color_value: _Color, fallback: _Color = "gray") -> tuple[int, int, int]:
+def parse_color_to_rgb(
+    color_value: _Color, fallback: _Color = "gray"
+) -> tuple[int, int, int]:
     """Named/hex/matplotlib color -> RGB tuple (0-255)."""
     try:
         rgb = matplotlib.colors.to_rgb(color_value)
@@ -478,7 +484,9 @@ def draw_fit_guides(
         cv2.circle(image, point, center_radius, (255, 255, 255), thickness)
 
 
-def gaussian_image(fit_result: Sequence[float], x0: int, y0: int, width: int, height: int) -> np.ndarray:
+def gaussian_image(
+    fit_result: Sequence[float], x0: int, y0: int, width: int, height: int
+) -> np.ndarray:
     """The fitted model on the pixel grid of a crop starting at (x0, y0)."""
     amp, x, y, d_x, d_y, angle_rad, offset, _err = fit_result
     yy, xx = np.mgrid[y0 : y0 + height, x0 : x0 + width].astype(np.float64)
@@ -546,7 +554,9 @@ def draw_text_box_multiline(
         y += th + line_gap
 
 
-def blend_points_inplace(image: np.ndarray, ys: np.ndarray, xs: np.ndarray, color: _RGB, alpha: float):
+def blend_points_inplace(
+    image: np.ndarray, ys: np.ndarray, xs: np.ndarray, color: _RGB, alpha: float
+):
     alpha = float(np.clip(alpha, 0.0, 1.0))
     if alpha <= 0.0:
         return
@@ -777,7 +787,12 @@ def invert_marker_inplace(
     image[valid] = 255 - image[valid]
 
 
-def draw_grid_lines_inplace(image: np.ndarray, line_count: float | str = 0, color: _RGB = (170, 170, 170), alpha: float = 0.35):
+def draw_grid_lines_inplace(
+    image: np.ndarray,
+    line_count: float | str = 0,
+    color: _RGB = (170, 170, 170),
+    alpha: float = 0.35,
+):
     n_lines = max(0, int(line_count))
     if n_lines <= 0:
         return

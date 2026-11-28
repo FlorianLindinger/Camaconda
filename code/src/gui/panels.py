@@ -472,8 +472,12 @@ class HeightMapPanel(QWidget):
             return
         if frame.shape != self._shape:
             height, width = frame.shape
-            self._columns = np.linspace(0, width - 1, min(width, self.MAX_GRID), dtype=int)
-            self._rows = np.linspace(0, height - 1, min(height, self.MAX_GRID), dtype=int)
+            self._columns = np.linspace(
+                0, width - 1, min(width, self.MAX_GRID), dtype=int
+            )
+            self._rows = np.linspace(
+                0, height - 1, min(height, self.MAX_GRID), dtype=int
+            )
             self._shape = frame.shape
         z = np.asarray(frame[np.ix_(self._rows, self._columns)], dtype=np.float64)
         self._heights = np.asarray(to_percent(z), dtype=np.float64)
@@ -605,7 +609,9 @@ class HeightMapPanel(QWidget):
     def _draw_surface(self):
         if self._items is None or self._heights is None or self._colors is None:
             return
-        x, y, z = self._to_world(self._columns, self._rows, np.nan_to_num(self._heights))
+        x, y, z = self._to_world(
+            self._columns, self._rows, np.nan_to_num(self._heights)
+        )
         colors = self._colors
         if self.shading.get():
             colors = colors.copy()
@@ -627,7 +633,10 @@ class HeightMapPanel(QWidget):
             if self.depth_colors.get()
             else np.ones(len(segments), dtype=bool)
         )
-        for item, part in ((self._items.wire, above), (self._items.hidden_wire, ~above)):
+        for item, part in (
+            (self._items.wire, above),
+            (self._items.hidden_wire, ~above),
+        ):
             points = segments[part].reshape(-1, 3)
             if not len(points):
                 item.setData(pos=np.zeros((0, 3)))
@@ -718,8 +727,7 @@ class HeightMapPanel(QWidget):
             "z": np.isclose(np.cos(elev), 0),
         }
         self.axis_visible = {
-            axis: self._dragging or not edge_on
-            for axis, edge_on in collapsed.items()
+            axis: self._dragging or not edge_on for axis, edge_on in collapsed.items()
         }
         if self._items is not None:
             self._items.show_labels(self.axis_visible)
@@ -1301,16 +1309,24 @@ def _gaussian_fit_wire(fit, origin, surface, columns, rows, to_percent, xlim, yl
         points = np.stack((horizontal, vertical, height), axis=-1)
         return np.stack((points[:, :-1], points[:, 1:]), axis=-2).reshape(-1, 2, 3)
 
-    segments = np.concatenate((
-        grid_segments(*np.meshgrid(x, y_lines)),
-        grid_segments(*np.meshgrid(x_lines, y, indexing="ij")),
-    ))
+    segments = np.concatenate(
+        (
+            grid_segments(*np.meshgrid(x, y_lines)),
+            grid_segments(*np.meshgrid(x_lines, y, indexing="ij")),
+        )
+    )
     x, y, height = segments.mean(axis=1).T
-    within_surface = (x >= columns[0]) & (x <= columns[-1]) & (y >= rows[0]) & (y <= rows[-1])
-    measured = map_coordinates(surface, (
-        np.interp(y, rows, np.arange(len(rows))),
-        np.interp(x, columns, np.arange(len(columns))),
-    ), order=1)
+    within_surface = (
+        (x >= columns[0]) & (x <= columns[-1]) & (y >= rows[0]) & (y <= rows[-1])
+    )
+    measured = map_coordinates(
+        surface,
+        (
+            np.interp(y, rows, np.arange(len(rows))),
+            np.interp(x, columns, np.arange(len(columns))),
+        ),
+        order=1,
+    )
     segments[:, :, 2] = to_percent(segments[:, :, 2])
     return segments, ~within_surface | (height >= measured)
 
@@ -1323,8 +1339,12 @@ def _clip_wire_heights(segments, low, high):
     delta = clipped[:, 1] - clipped[:, 0]
     z = clipped[:, :, 2].copy()
     capped = np.clip(z, low, high)
-    fraction = np.divide(capped - z, delta[:, 2, None], out=np.zeros_like(z),
-                         where=delta[:, 2, None] != 0)
+    fraction = np.divide(
+        capped - z,
+        delta[:, 2, None],
+        out=np.zeros_like(z),
+        where=delta[:, 2, None] != 0,
+    )
     clipped += fraction[:, :, None] * delta[:, None, :]
     clipped[:, :, 2] = capped
     return clipped, visible
@@ -1405,7 +1425,10 @@ def _opengl_works():
 def _make_gl_view(panel):
     view = _HeightMapView()
     view.setCameraPosition(
-        pos=QVector3D(0, 0, panel.BOX_HEIGHT / 3), distance=2.6, elevation=30, azimuth=-60
+        pos=QVector3D(0, 0, panel.BOX_HEIGHT / 3),
+        distance=2.6,
+        elevation=30,
+        azimuth=-60,
     )
     view.setCameraParams(fov=40)
     return view
@@ -1444,7 +1467,9 @@ if gl is not None:
             to_widget.viewport(rect.left(), rect.bottom(), rect.width(), -rect.height())
             viewport = self.getViewport()
             project = (
-                to_widget * self.projectionMatrix(viewport, viewport) * self.viewMatrix()
+                to_widget
+                * self.projectionMatrix(viewport, viewport)
+                * self.viewMatrix()
             )
             painter = QPainter(self)
             painter.setPen(self.label_color)
@@ -1490,7 +1515,13 @@ if gl is not None:
                 glOptions=_ALWAYS_ON_TOP,
             )  # fmt: skip
             for depth, item in enumerate(
-                (self.grid_lines, self.surface, self.axis_lines, self.wire, self.hidden_wire)
+                (
+                    self.grid_lines,
+                    self.surface,
+                    self.axis_lines,
+                    self.wire,
+                    self.hidden_wire,
+                )
             ):
                 item.setDepthValue(depth)  # drawn in this order
                 view.addItem(item)

@@ -638,7 +638,9 @@ class ImageView(QGraphicsView):
             scale = self.transform().m11()
             self._scroll_by_scene(QPointF(-pixels.x() / scale, -pixels.y() / scale))
         elif delta.y():
-            self.zoom_by(self.WHEEL_ZOOM_PER_NOTCH ** (delta.y() / 120), event.position())
+            self.zoom_by(
+                self.WHEEL_ZOOM_PER_NOTCH ** (delta.y() / 120), event.position()
+            )
         event.accept()
         return None
 
@@ -1164,11 +1166,7 @@ def _is_touchpad_scroll(event) -> bool:
         return True
     delta = event.angleDelta()
     # touchpads report pixels or fractions of a 120-unit notch, and sideways movement
-    return (
-        not event.pixelDelta().isNull()
-        or delta.x() != 0
-        or delta.y() % 120 != 0
-    )
+    return not event.pixelDelta().isNull() or delta.x() != 0 or delta.y() % 120 != 0
 
 
 def _length_text(um: float) -> str:

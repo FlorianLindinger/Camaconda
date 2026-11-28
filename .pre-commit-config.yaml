@@ -1,0 +1,48 @@
+# Checks that run on the staged files before each commit (see README, "Development").
+# Once per clone:  py -3.12 code/tools/install_hooks.py
+#   (= pip install pre-commit; pre-commit install -t pre-commit -t pre-push)
+# All files now:   pre-commit run --all-files
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-added-large-files # captures, videos, SDK installers
+        args: [--maxkb=1000]
+      - id: check-merge-conflict
+      - id: check-case-conflict # names differing only in case break on Windows
+      - id: check-ast # Python files that don't parse
+      - id: debug-statements # leftover breakpoint() / pdb imports
+      - id: check-json
+      - id: check-yaml
+      - id: check-toml
+      - id: detect-private-key
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.21.2
+    hooks:
+      - id: gitleaks # passwords, API keys, tokens
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+        args: [code]
+        pass_filenames: false
+      - id: ruff-format # rewrites unformatted files; stage them again and recommit
+        args: [code]
+        pass_filenames: false
+
+  - repo: local
+    hooks:
+      - id: no-local-data
+        name: no per-PC data or captures
+        entry: per-PC files (local_data, captures) must not be committed
+        language: fail
+        files: ^(code/src/local_data/|code/local_data/|captures/)
+      - id: pytest-fast
+        name: camera and analysis tests (fast)
+        entry: python -m pytest -q code/src/tests/test_cameras.py code/src/tests/test_processing_and_fit.py code/src/tests/test_saving.py
+        language: system # the Python on PATH needs the app's packages
+        pass_filenames: false
+        types: [python]
+        stages: [pre-push] # runs on git push (pre-commit install -t pre-push)

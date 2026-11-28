@@ -319,8 +319,15 @@ def _estimate_axis_diameters(image: ArrayLike) -> tuple[float, float]:
     cache=True,
 )
 def _model_and_jacobian(
-    x: _FloatArray, y: _FloatArray, A: float, x0: float, y0: float,
-    Dx: float, Dy: float, phi: float, offset: float,
+    x: _FloatArray,
+    y: _FloatArray,
+    A: float,
+    x0: float,
+    y0: float,
+    Dx: float,
+    Dy: float,
+    phi: float,
+    offset: float,
 ) -> tuple[_FloatArray, ...]:
     x_shift = x - x0
     y_shift = y - y0

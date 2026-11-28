@@ -86,7 +86,6 @@ class Settings:
     stability_quantities: frozenset[str] = frozenset()  # see stability.QUANTITIES
     two_photon_correction: bool = False
     peak_blur_px: float = 0.0  # Gaussian σ before searching the brightest pixel
-    fit_effort: int = 3  # 1 = fastest ... 5 = most accurate (see FIT_EFFORT_SCALE)
     metrics_history_s: float = 300.0  # the Metrics tab's history length
 
     @property
@@ -136,7 +135,9 @@ class Status:
         None  # displayed data min/max before colormap clipping
     )
     roi_range_percent: tuple[float, float] | None = None
-    peak_hold_percent: float | None = None  # highest full-frame power reading since reset
+    peak_hold_percent: float | None = (
+        None  # highest full-frame power reading since reset
+    )
     d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
     d80_px: float | None = None
     roi_sum_percent: float | None = None
@@ -182,7 +183,9 @@ class SharedData:
     fit_result: LockedValue[FitResult | None] = field(
         default_factory=_box
     )  # image coordinates
-    fit_limit_result: LockedValue[tuple[FitResult, tuple[str, ...]] | None] = field(default_factory=_box)
+    fit_limit_result: LockedValue[tuple[FitResult, tuple[str, ...]] | None] = field(
+        default_factory=_box
+    )
     fit_result_time: LockedValue[float] = field(
         default_factory=lambda: LockedValue(float("-inf"))
     )

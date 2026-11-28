@@ -331,7 +331,11 @@ class AcquisitionLoop:
         self._reconnect_requested = True
 
     def request_snapshot(
-        self, path_without_ending: Path, fmt: SnapshotFormat, frames: int, overwrite: bool
+        self,
+        path_without_ending: Path,
+        fmt: SnapshotFormat,
+        frames: int,
+        overwrite: bool,
     ) -> None:
         self._snapshot_raw = []
         self._snapshot_minus_bg = []
@@ -606,7 +610,9 @@ class AcquisitionLoop:
             return None
         return self._background
 
-    def _collect_background_frame(self, raw: np.ndarray, camera_average_frames: int) -> None:
+    def _collect_background_frame(
+        self, raw: np.ndarray, camera_average_frames: int
+    ) -> None:
         request = self._background_request
         if request is None:
             return
@@ -1227,8 +1233,7 @@ class FitLoop:
     def _fit(self, job: FitJob) -> FitResult | None:
         image = job.image
         h, w = image.shape[:2]
-        effort = FIT_EFFORT_SCALE.get(self.settings.fit_effort, 1.0)
-        scale = max(1.0, max(h, w) / (config.FIT_MAX_DIMENSION_PX * effort))
+        scale = max(1.0, max(h, w) / config.FIT_MAX_DIMENSION_PX)
         if scale > 1.0:
             size = (max(8, round(w / scale)), max(8, round(h / scale)))
             image = cv2.resize(
@@ -1264,7 +1269,7 @@ class FitLoop:
             )
         args = (
             image,
-            max(5, round(config.FIT_MAX_EVALUATIONS * effort)),
+            config.FIT_MAX_EVALUATIONS,
             guess,
             bounds_x,
             bounds_y,
@@ -1403,7 +1408,9 @@ class MetricsLoop:
             ):
                 for key, values in self._history.items():
                     values.append(
-                        (previous + captured_at) / 2 - self._t0 if key == "t" else np.nan
+                        (previous + captured_at) / 2 - self._t0
+                        if key == "t"
+                        else np.nan
                     )
             self._history_gap = False
             self._last_history_time = captured_at
@@ -1484,7 +1491,9 @@ class MetricsLoop:
         sample.update(sizes)
         return sample
 
-    def _beam_sizes(self, roi: np.ndarray, pixel_size_um: float | None) -> dict[str, float]:
+    def _beam_sizes(
+        self, roi: np.ndarray, pixel_size_um: float | None
+    ) -> dict[str, float]:
         settings = self.settings
         requested = settings.visible_size_readouts
         if settings.metrics_history_active:
@@ -1513,10 +1522,6 @@ class MetricsLoop:
                     sizes[key.removesuffix("_px") + "_um"] = value * pixel_size_um
         return sizes
 
-
-#: Fit effort level -> factor on FIT_MAX_DIMENSION_PX and FIT_MAX_EVALUATIONS
-#: (3 = the config values). Higher: finer image and more iterations, but slower.
-FIT_EFFORT_SCALE = {1: 0.5, 2: 0.75, 3: 1.0, 4: 1.5, 5: 2.0}
 
 METRIC_KEYS = (
     "t",

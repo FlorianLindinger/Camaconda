@@ -61,7 +61,9 @@ def resolve_save_path(text: str | Path, group: str = "") -> Path:
     return path if path.is_absolute() else config.CAPTURES_DIR / group / path
 
 
-def unique_path(path_without_ending: Path, ending: str, overwrite: bool = False) -> Path:
+def unique_path(
+    path_without_ending: Path, ending: str, overwrite: bool = False
+) -> Path:
     """``path + ending``; with ``overwrite=False`` adds _0, _1, ... if the file exists."""
     path = path_without_ending.with_name(path_without_ending.name + ending)
     if overwrite:

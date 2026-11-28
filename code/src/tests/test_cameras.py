@@ -452,7 +452,9 @@ class _PylonNode:
 
 class _FakeBaslerCamera:
     def __init__(self):
-        self.PixelFormat = _PylonNode("Mono8", symbolics=("Mono8", "Mono12", "BayerRG8"))
+        self.PixelFormat = _PylonNode(
+            "Mono8", symbolics=("Mono8", "Mono12", "BayerRG8")
+        )
         self.ExposureAuto = _PylonNode("Continuous")
         self.GainAuto = _PylonNode("Continuous")
         self.ExposureTime = _PylonNode(1000.0, 19.0, 1e6)

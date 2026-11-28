@@ -314,7 +314,7 @@ shortcuts and mouse controls.
   camera and opens its folder (background, dead pixels, limits).
 * **Display:** *Peak blur* smooths the image before the brightest pixel is searched
   (peak markers and peak metrics); *Pixel numbers on edges* labels the image edges.
-  *Fit → Fit effort* trades fit speed (1) against precision (5).
+  *Fit → Max fit rate* limits how many fits run per second (lower it to save CPU).
 * **Dead pixels:** Under *Advanced → Dead Pixels*, *Detect in Background* finds hot/dead
   pixels. Ctrl+click the image marks or
   unmarks one. Marked pixels are replaced by the median of their neighbors (per camera type).
@@ -400,9 +400,11 @@ exposure = (info["exposure"], info["exposure_unit"])
 x, y, w, h = info["roi_rect"] or (0, 0, raw.shape[1], raw.shape[0])
 roi = raw[y : y + h, x : x + w]
 # raw values -> the app's "% power" scale
-percent = (raw - info["power_zero_level"]) / (
-    info["power_full_scale"] - info["power_zero_level"]
-) * 100
+percent = (
+    (raw - info["power_zero_level"])
+    / (info["power_full_scale"] - info["power_zero_level"])
+    * 100
+)
 fit = info.get("fit")  # d_short_um, d_long_um, angle_deg, center_x_px, ... if fitted
 ```
 
@@ -452,6 +454,37 @@ python -m pytest
 ```
 
 The tests use the simulated beam (known ground truth), so no camera is needed.
+
+## Development
+
+**Checks before a commit** (`.pre-commit-config.yaml`). Once per clone, with the
+Python that runs Camaconda:
+
+```
+py -3.12 code/tools/install_hooks.py         # add --run to also check all files now
+```
+
+It installs `pre-commit` if needed (pip, or uv) and registers the commit and push hooks
+(the same as `pip install pre-commit` and `pre-commit install -t pre-commit -t pre-push`).
+
+Each commit then checks the staged files for secrets (gitleaks, private keys), files
+over 1 MB, merge-conflict leftovers, broken YAML/TOML/JSON, Python files that don't parse,
+leftover `breakpoint()`/`pdb`, file names that differ only in case, Ruff lint errors
+and formatting (it reformats the files; stage them again), and per-PC files
+(`local_data`, `captures`). Each push also runs the fast tests (cameras, analysis,
+saving) with the `python` on PATH, which needs Camaconda's packages. Run everything on
+all files with `pre-commit run --all-files`; skip one check once with e.g.
+`SKIP=pytest-fast git push`.
+
+**GitHub workflows** (`.github/`):
+
+* *tests*: Ruff lint and format check (Linux) and the full test suite (Windows, offscreen Qt) on every
+  push and pull request. A newer push cancels the older run.
+* *secrets*: gitleaks scans the whole history for passwords and keys.
+* Dependabot opens a pull request when a used GitHub Action has a new version.
+
+For `main`, protect the branch on GitHub (*Settings → Branches*: require a pull request
+and the *tests* and *secrets* checks) and work on feature branches.
 
 ## License
 

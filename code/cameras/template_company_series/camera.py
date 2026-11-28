@@ -27,4 +27,3 @@ class YourCompanyYourSeriesCamera(GenericCamera):
         super().open()
         self.zero_level = settings.ZERO_LEVEL
         self.full_scale = settings.FULL_SCALE
-

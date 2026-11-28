@@ -204,13 +204,6 @@ FILE_NAMING = {
     "replace": "Replace the file",
     "ask": "Ask for a name each time",
 }
-FIT_EFFORT_LABELS = {
-    1: "fastest",
-    2: "fast",
-    3: "balanced",
-    4: "accurate",
-    5: "most accurate",
-}
 BOTTOM_RATE_READOUTS = {"fps", "fit_fps", "metrics_fps"}
 FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"}
 
@@ -225,7 +218,11 @@ class RoiMode(IntEnum):
 
 MARKER_MODES = ("Manual", "Peak", "Unmovable")  # how the X and the circle move
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
-ROI_MODE_LABELS = ((RoiMode.ROI, "ROI"), (RoiMode.FULL, "Full"), (RoiMode.ZOOMED, "Zoomed"))
+ROI_MODE_LABELS = (
+    (RoiMode.ROI, "ROI"),
+    (RoiMode.FULL, "Full"),
+    (RoiMode.ZOOMED, "Zoomed"),
+)
 SHORTCUT_HELP = (
     """<b>Keyboard</b><br>
 Ctrl+S: save snapshot<br>
@@ -896,20 +893,6 @@ class MainWindow(ImageWindow):
         )
         # new name: the old setting (default 1) must not carry over
         self.analysis_avg_selector.setObjectName("fit_average_frames")
-        self.fit_effort_selector = FloatSelector(
-            None, start_value=3, min_float=1, max_float=5,
-            step=1, decimals=0, label="Fit effort (1 fast … 5 accurate)",
-            label_pos="top",
-        )  # fmt: skip
-        self.fit_effort_selector.add_slider(steps=4)
-        self.fit_effort_selector.set_slider_range((1, 5))
-        self.fit_effort_selector.setObjectName("fit_effort")
-        # set after construction: the start value would call it before it exists
-        self.fit_effort_selector.trigger_function = self._on_fit_effort_change
-        self.fit_effort_selector.setToolTip(
-            "Speed against precision: higher fits a finer copy of the ROI with more "
-            "iterations (slower, fewer fits per second). 3 is the default."
-        )
         self.symmetric_fit_checkbox = Checkbox(
             self._toggle_symmetric_fit, "Symmetric Gaussian"
         )
@@ -1311,7 +1294,6 @@ class MainWindow(ImageWindow):
                 "Fit",
                 self.analysis_avg_selector,
                 self.fit_rate_selector,
-                self.fit_effort_selector,
                 self.symmetric_fit_checkbox,
                 self.fit_center_outside_roi,
                 self.fit_width_larger_than_roi,
@@ -1435,7 +1417,10 @@ class MainWindow(ImageWindow):
 
     def _save_gui_profile(self):
         selected, _ = QFileDialog.getSaveFileName(
-            self, "Save GUI Settings", "camaconda-settings.json", "Camaconda settings (*.json)"
+            self,
+            "Save GUI Settings",
+            "camaconda-settings.json",
+            "Camaconda settings (*.json)",
         )
         if not selected:
             return
@@ -1623,11 +1608,11 @@ class MainWindow(ImageWindow):
             m2_panel = self.m2_panel
             _add_plot_setting(menu, "Frames per point", m2_panel.frames_selector)
             _add_plot_setting(menu, "Wavelength [nm]", m2_panel.wavelength_selector)
-            _add_plot_setting(menu, "Save image per point", m2_panel.save_image_checkbox)
+            _add_plot_setting(
+                menu, "Save image per point", m2_panel.save_image_checkbox
+            )
             return
-        _add_plot_setting(
-            menu, "Fit average frames", self.analysis_avg_selector
-        )
+        _add_plot_setting(menu, "Fit average frames", self.analysis_avg_selector)
         fit = menu.addMenu("Fit")
         for text, control in (
             ("Symmetric Gaussian", self.symmetric_fit_checkbox),
@@ -1877,7 +1862,9 @@ class MainWindow(ImageWindow):
         self.status_screenshot_button = Button(
             self._on_screenshot_click, "Screen", tooltip="Save annotated screenshot"
         )
-        self.status_screenshot_button.widget.setAccessibleName("Save annotated screenshot")
+        self.status_screenshot_button.widget.setAccessibleName(
+            "Save annotated screenshot"
+        )
         self.status_bg_checkbox = Checkbox(
             self._on_subtract_background_change, restore_closed_state=False
         )
@@ -2345,14 +2332,6 @@ class MainWindow(ImageWindow):
         self.roi_metrics_plot_widget.set_d80_normalized(bool(enabled))
         self._refresh_bottom_bar()
 
-    def _on_fit_effort_change(self, value):
-        level = round(value)
-        self.settings.fit_effort = level
-        self.fit_effort_selector.setToolTip(
-            f"Fit effort {level} ({FIT_EFFORT_LABELS[level]}). Higher fits a finer copy "
-            "of the ROI with more iterations: more precise, fewer fits per second."
-        )
-
     def _on_metrics_history_change(self, seconds):
         self.settings.metrics_history_s = float(seconds)
         if hasattr(self, "roi_metrics_plot_widget"):
@@ -2719,8 +2698,10 @@ class MainWindow(ImageWindow):
         key = None
         if self.power_bar_colormap.get() and status.colormap_limits_percent is not None:
             key = (
-                status.colormap_name, status.colormap_limits_percent,
-                status.two_photon_corrected, rows,
+                status.colormap_name,
+                status.colormap_limits_percent,
+                status.two_photon_corrected,
+                rows,
             )
         if key == self._power_palette_key:
             return
@@ -2732,7 +2713,9 @@ class MainWindow(ImageWindow):
         signal = np.linspace(100, 0, rows, dtype=np.float32)
         if corrected:
             signal = linearize_two_photon(signal, PowerScale(0, 100))
-        indices = np.clip((signal - low) * (255 / (high - low)), 0, 255).astype(np.uint8)
+        indices = np.clip((signal - low) * (255 / (high - low)), 0, 255).astype(
+            np.uint8
+        )
         rgb = colormap_lut(name)[indices, 0, :]
         progress.set_fill_image(
             QImage(rgb.tobytes(), 1, rows, 3, QImage.Format.Format_RGB888).copy()
@@ -2798,7 +2781,9 @@ class MainWindow(ImageWindow):
         )
         print(f"[Warning] {message}")
         self._show_tray_message(
-            "Camaconda camera reminder", message, QSystemTrayIcon.MessageIcon.Information
+            "Camaconda camera reminder",
+            message,
+            QSystemTrayIcon.MessageIcon.Information,
         )
 
     def _show_tray_message(self, title, message, icon_type):
@@ -3758,7 +3743,9 @@ class MainWindow(ImageWindow):
             # an "Install support" entry: keep the current camera, offer the install
             self.source_dropdown.set(self.settings.source)
             self.source_dropdown.forget_last_trigger()
-            self._install_packages(source.install_packages, _camera_install_note(source))
+            self._install_packages(
+                source.install_packages, _camera_install_note(source)
+            )
             return
         if source is not None and source.setup_for:
             self.source_dropdown.set(self.settings.source)
@@ -4052,8 +4039,10 @@ class MainWindow(ImageWindow):
         if self._disconnected_source is not None:
             self.set_banner_colors("#e8a100", "#151515")
             self.set_banner_text("CAMERA DISCONNECTED")
-        elif saturated or self.simulate_warning_checkbox.get() or (
-            value is not None and value > limit
+        elif (
+            saturated
+            or self.simulate_warning_checkbox.get()
+            or (value is not None and value > limit)
         ):
             self.set_banner_colors("#ff0000", "#ffffff")
             shown = f"{value:.1f}%" if value is not None else "(simulated)"
@@ -4228,7 +4217,9 @@ class _LogMetricsList(QListWidget):
         for index in range(self.count()):
             item = self.item(index)
             checked = item.data(Qt.ItemDataRole.UserRole) in selected
-            item.setCheckState(Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked)
+            item.setCheckState(
+                Qt.CheckState.Checked if checked else Qt.CheckState.Unchecked
+            )
 
 
 class _BottomReadoutLabel(QLabel):

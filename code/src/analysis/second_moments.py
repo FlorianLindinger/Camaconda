@@ -111,7 +111,13 @@ def _background_level(data: np.ndarray):
     return float(np.median(finite)) if finite.size else 0.0
 
 
-def _from_moments(cx: float | np.float64, cy: float | np.float64, sxx: float | np.float64, syy: float | np.float64, sxy: float | np.float64) -> SecondMoments:
+def _from_moments(
+    cx: float | np.float64,
+    cy: float | np.float64,
+    sxx: float | np.float64,
+    syy: float | np.float64,
+    sxy: float | np.float64,
+) -> SecondMoments:
     """ISO 11146-1 principal-axis diameters from the second moments."""
     root = np.sqrt((sxx - syy) ** 2 + 4 * sxy * sxy)
     d_major = 2 * np.sqrt(2) * np.sqrt(max(sxx + syy + root, 0))

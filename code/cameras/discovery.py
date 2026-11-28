@@ -179,6 +179,7 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
         from comtypes.persist import IPropertyBag
 
     if TYPE_CHECKING:
+
         class _VideoPropertyBag(Protocol):
             # The comtypes wrapper supplies an omitted in/out VARIANT.
             def Read(self, pszPropName: str, *, pErrorLog: None) -> object: ...
@@ -187,6 +188,7 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
         _iid_ = GUID("{0000000F-0000-0000-C000-000000000046}")
 
         if TYPE_CHECKING:
+
             def BindToStorage(
                 self, pbc: c_void_p | None, pmkToLeft: c_void_p | None, riid: GUID
             ) -> _VideoPropertyBag: ...
@@ -195,6 +197,7 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
         _iid_ = GUID("{00000102-0000-0000-C000-000000000046}")
 
         if TYPE_CHECKING:
+
             def Next(self, celt: int) -> tuple[IMoniker, int]: ...
 
     # Only BindToStorage is called; the methods before it keep the vtable order right.
@@ -238,7 +241,10 @@ def _directshow_video_devices() -> list[tuple[str, str]]:
         _iid_ = GUID("{29840822-5B84-11D0-BD3B-00A0C911CE86}")
 
         if TYPE_CHECKING:
-            def CreateClassEnumerator(self, clsid: GUID, flags: int) -> IEnumMoniker | None: ...
+
+            def CreateClassEnumerator(
+                self, clsid: GUID, flags: int
+            ) -> IEnumMoniker | None: ...
 
     ICreateDevEnum._methods_ = [
         COMMETHOD(

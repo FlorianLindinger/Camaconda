@@ -55,7 +55,11 @@ class DataLogger:
         return self._file is not None
 
     def start(
-        self, path: Path, keys: Collection[str], interval_s: float, duration_s: float = 0.0
+        self,
+        path: Path,
+        keys: Collection[str],
+        interval_s: float,
+        duration_s: float = 0.0,
     ) -> Path:
         self.stop()
         path.parent.mkdir(parents=True, exist_ok=True)

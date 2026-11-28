@@ -139,11 +139,15 @@ def test_power_warning_banner_and_label(window):
     assert not window.get_banner_showing_state()
 
 
-def test_power_saturation_requests_windows_attention_and_tray_message(window, monkeypatch):
+def test_power_saturation_requests_windows_attention_and_tray_message(
+    window, monkeypatch
+):
     alerts, notices = [], []
     monkeypatch.setattr(QApplication, "platformName", lambda: "windows")
     monkeypatch.setattr(QApplication, "alert", lambda *args: alerts.append(args))
-    monkeypatch.setattr(window, "_show_tray_message", lambda *args: notices.append(args))
+    monkeypatch.setattr(
+        window, "_show_tray_message", lambda *args: notices.append(args)
+    )
     window.signals.power_saturated.emit(100)
     assert alerts == [(window, 6000)]
     assert "100.0 %" in notices[0][1]
@@ -160,7 +164,9 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     window._load_camera_limits(camera)
     progress = window.power_bar.progress
     rect = progress.rect().adjusted(1, 1, -1, -1)
-    QTest.mousePress(progress, Qt.MouseButton.LeftButton, pos=QPoint(rect.center().x(), rect.top()))
+    QTest.mousePress(
+        progress, Qt.MouseButton.LeftButton, pos=QPoint(rect.center().x(), rect.top())
+    )
     QTest.mouseMove(progress, rect.center())
     QTest.mouseRelease(progress, Qt.MouseButton.LeftButton, pos=rect.center())
     assert progress.draggable_level() == pytest.approx(0.5, abs=0.01)
@@ -171,9 +177,13 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     assert not window.get_banner_showing_state()
 
     window.power_bar_colormap.set_and_trigger(True)
-    window._on_status(Status(
-        max_percent=75, colormap_name="Gray", colormap_limits_percent=(25, 75),
-    ))
+    window._on_status(
+        Status(
+            max_percent=75,
+            colormap_name="Gray",
+            colormap_limits_percent=(25, 75),
+        )
+    )
     image = progress._fill_image
     assert image.pixelColor(0, 0).getRgb()[:3] == (255, 255, 255)
     assert image.pixelColor(0, image.height() - 1).getRgb()[:3] == (0, 0, 0)
@@ -603,10 +613,21 @@ def test_csv_automatically_requests_sizes_without_enabling_readouts(
         item.setCheckState(Qt.CheckState.Checked if wanted else Qt.CheckState.Unchecked)
     window._on_log_click()
     assert window.settings.logged_sizes == {"d4s_minor", "d80"}
-    deadline = time.monotonic() + 5
-    while not window.shared.beam_sizes.get() and time.monotonic() < deadline:
-        run_events_for(0.1)
-    run_events_for(0.25)
+
+    def wait_for(condition, seconds=10):
+        deadline = time.monotonic() + seconds
+        while not condition() and time.monotonic() < deadline:
+            run_events_for(0.05)
+
+    # the log copies the latest metrics sample: wait until it has both sizes and a
+    # few rows were written after that (slow CI machines take a while)
+    wait_for(
+        lambda: (
+            {"d4s_minor_px", "d80_px"} <= set(window.shared.latest_metrics.get() or {})
+        )
+    )
+    rows = window.data_log.rows
+    wait_for(lambda: window.data_log.rows >= rows + 2)
     window._stop_log()
     assert not window.settings.logged_sizes
     assert not window.settings.bottom_size_readouts
@@ -1329,7 +1350,9 @@ def test_gui_profile_round_trips_settings_on_next_start(qapp, tmp_path, monkeypa
         first.log_metrics_list.restore_saved_state(["max", "d80_px"])
         first.gui_state.setValue("camera/HIKMICRO Mini2/gain", 3.75)
         first.gui_state.setValue("sidebar/section_order", ["Colors", "Camera"])
-        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_: (str(profile), ""))
+        monkeypatch.setattr(
+            QFileDialog, "getSaveFileName", lambda *_: (str(profile), "")
+        )
         first._save_gui_profile()
         assert profile.is_file()
     finally:
@@ -1343,8 +1366,12 @@ def test_gui_profile_round_trips_settings_on_next_start(qapp, tmp_path, monkeypa
         second.grid_lines_selector.set_and_trigger(3)
         second.log_metrics_list.restore_saved_state(["sum"])
         notices = []
-        monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_: (str(profile), ""))
-        monkeypatch.setattr(QMessageBox, "information", lambda *args: notices.append(args))
+        monkeypatch.setattr(
+            QFileDialog, "getOpenFileName", lambda *_: (str(profile), "")
+        )
+        monkeypatch.setattr(
+            QMessageBox, "information", lambda *args: notices.append(args)
+        )
         second._load_gui_profile()
         assert second.grid_lines_selector.get() == 3
         assert "next time" in notices[0][-1]
@@ -1358,7 +1385,9 @@ def test_gui_profile_round_trips_settings_on_next_start(qapp, tmp_path, monkeypa
         assert restored.grid_lines_selector.get() == 7
         assert restored.cmap_min_selector.get() == 12.5
         assert restored.log_metrics_list.get_saved_state() == ["max", "d80_px"]
-        assert restored.gui_state.value("camera/HIKMICRO Mini2/gain", type=float) == 3.75
+        assert (
+            restored.gui_state.value("camera/HIKMICRO Mini2/gain", type=float) == 3.75
+        )
         assert restored._sidebar_order[:2] == ["Colors", "Camera"]
         assert not restored.gui_state.contains("profile/pending")
     finally:
@@ -1443,7 +1472,8 @@ def test_metrics_keep_navigation_inside_configured_history(window):
     from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 
     series = {
-        key: np.array([10.0, 20.0]) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)
+        key: np.array([10.0, 20.0])
+        for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)
     }
     series["t"] = np.array([0.0, 2.0])
     metrics.update_plot(series)
@@ -1505,7 +1535,9 @@ def test_metrics_x_axes_align_with_different_y_tick_widths(window):
     assert narrow_view.width() == pytest.approx(wide_view.width())
     for plot in (narrow, wide):
         axis = plot.getAxis("left")
-        assert axis.geometry().right() == pytest.approx(plot.getViewBox().geometry().left())
+        assert axis.geometry().right() == pytest.approx(
+            plot.getViewBox().geometry().left()
+        )
     assert metrics.set_custom_x_range(-15, -3)
     assert wide.viewRange()[0] == pytest.approx(narrow.viewRange()[0])
 
@@ -1548,12 +1580,17 @@ def test_bottom_bar_order_moves_readouts_across_groups(window, monkeypatch):
         "fit_minor",
         "fps",
         "d80",
-        *(key for key in window._bottom_order
-          if key not in {"roi_mean", "fit_error", "fit_minor", "fps", "d80"}),
+        *(
+            key
+            for key in window._bottom_order
+            if key not in {"roi_mean", "fit_error", "fit_minor", "fps", "d80"}
+        ),
     ]
     monkeypatch.setattr("src.gui.main_window.edit_item_order", lambda *_: order)
     window._last_status = Status(
-        d80_px=61, mean_percent=15, fps=22,
+        d80_px=61,
+        mean_percent=15,
+        fps=22,
         fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.1), None),
     )
     window._edit_bottom_order()
@@ -1779,10 +1816,14 @@ def test_3d_plot_popup_opens_on_click_and_leaves_right_drag_available(window):
     QTest.mouseClick(canvas, Qt.MouseButton.RightButton, no_keys, pos)
     run_events_for(0.05)
     assert menu.isVisible()
-    assert {"Colors", "View", "Height limits", "Gaussian fit",
-            "Match Full Image colors", "Distinguish below surface"} <= {
-        action.text() for action in menu.actions()
-    }
+    assert {
+        "Colors",
+        "View",
+        "Height limits",
+        "Gaussian fit",
+        "Match Full Image colors",
+        "Distinguish below surface",
+    } <= {action.text() for action in menu.actions()}
     menu.close()
     QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, no_keys, pos)
     assert menu.isVisible()
@@ -2658,7 +2699,9 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window):
     assert view.visible_image_rect().width() < shown.width()
     center = view.visible_image_rect().center()
     view._scroll_by_scene(QPointF(20, 0))
-    assert view.visible_image_rect().center().x() == pytest.approx(center.x() + 20, abs=1)
+    assert view.visible_image_rect().center().x() == pytest.approx(
+        center.x() + 20, abs=1
+    )
 
     wheel = QWheelEvent(
         QPointF(10, 10), QPointF(10, 10), QPoint(), QPoint(0, -120 * 20),
@@ -2682,7 +2725,9 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window):
 def test_install_entries_ask_and_install_instead_of_connecting(window, monkeypatch):
     from cameras.base import Source
 
-    source = Source("install:pypylon", "Install support: Basler", install_packages=("pypylon",))
+    source = Source(
+        "install:pypylon", "Install support: Basler", install_packages=("pypylon",)
+    )
     window._camera_sources = {source.key: source}
     previous = window.settings.source
     started, questions = [], []
@@ -2696,7 +2741,9 @@ def test_install_entries_ask_and_install_instead_of_connecting(window, monkeypat
     window._on_source_selected(source.key)
     assert window.settings.source == previous and not started
     assert "pip install pypylon" in questions[0] and "Basler" in questions[0]
-    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(
+        QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes
+    )
     window._on_source_selected(source.key)
     assert started == [("pypylon",)] and window.settings.source == previous
 
