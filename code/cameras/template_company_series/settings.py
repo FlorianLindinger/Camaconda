@@ -5,5 +5,5 @@ DEVICE_NAME_HINTS: tuple[str, ...] = ()  # Lowercase substrings of the device na
 ZERO_LEVEL = 0.0  # Raw value to show as 0%.
 FULL_SCALE = 255.0  # Raw value to show as 100%.
 PIXEL_SIZE_UM: float | None = None
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0
 

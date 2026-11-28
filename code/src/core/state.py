@@ -40,7 +40,7 @@ class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
     subtract_background: bool = False
     camera_average_frames: int = 1  # moving average before display, analysis and saving
-    analysis_average_frames: int = 1  # additional moving average for the fit
+    analysis_average_frames: int = 2  # additional moving average for the fit
     rotation_deg: int = 0
     mirror: bool = False
     colormap: str = config.DEFAULT_COLORMAP  # name in src.analysis.processing.COLORMAPS
@@ -52,6 +52,8 @@ class Settings:
         (None, None),
         (None, None),
     )
+    fit_intensity_unit: str = "counts"  # of fit_intensity_bounds: "counts" or "%"
+    fit_rate_hz: float = config.FIT_MAX_RATE_HZ  # fit starts per second at most, 0: any
     digital_gain: float = 1.0  # display multiplier above the colormap's lower bound
     fit_enabled: bool = False
     symmetric_fit: bool = False
@@ -60,7 +62,7 @@ class Settings:
     fit_width_limits_px: tuple[float | None, float | None] = (None, None)
     fit_width_limits_um: tuple[float | None, float | None] = (None, None)
     fit_width_limit_unit: str = "px"
-    show_fit: bool = False
+    show_fit: bool = True
     show_fit_minor: bool = False
     show_fit_major: bool = False
     show_fit_center: bool = False
@@ -81,7 +83,11 @@ class Settings:
     correct_dead_pixels: bool = True
     metrics_average_frames: int = 1
     stability_enabled: bool = False
+    stability_quantities: frozenset[str] = frozenset()  # see stability.QUANTITIES
     two_photon_correction: bool = False
+    peak_blur_px: float = 0.0  # Gaussian σ before searching the brightest pixel
+    fit_effort: int = 3  # 1 = fastest ... 5 = most accurate (see FIT_EFFORT_SCALE)
+    metrics_history_s: float = 300.0  # the Metrics tab's history length
 
     @property
     def metrics_history_active(self) -> bool:

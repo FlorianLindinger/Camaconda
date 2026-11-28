@@ -1,7 +1,7 @@
 """Live plots with pyqtgraph (fast enough to redraw every frame).
 
-Every plot can be zoomed with the mouse wheel (over an axis: only that axis), dragged, set to
-exact limits via the plot menu, and reset with the small "A" button in its corner.
+Plots can be dragged, zoomed (mouse wheel, except in profiles and metrics), set to exact
+limits via the plot menu, and reset with the small "A" button in their corner.
 """
 
 from itertools import pairwise
@@ -15,7 +15,6 @@ from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QHBoxLayout,
     QLabel,
     QMenu,
     QPushButton,
@@ -29,13 +28,17 @@ from src.gui.qt_helpers import (
     Checkbox,
     DockArea,
     FloatSelector,
+    ScrollingRow,
     complete_order,
-    edit_item_order,
 )
 
 PLOT_HELP = (
     "Mouse wheel: zoom (over an axis: only that axis) | drag: move | "
     "right-click or double-click: plot menu | the 'A' button: automatic limits"
+)
+PROFILE_PLOT_HELP = (
+    "Right-click or double-click: plot menu with exact axis limits | "
+    "the 'A' button: automatic limits"
 )
 METRIC_PLOT_HELP = (
     "Drag: move | "
@@ -89,7 +92,7 @@ class LivePlot(pg.PlotWidget):
     """PlotWidget with theme colors and a menu accessible across the plot."""
 
     def __init__(self, title="", x_label="", y_label=""):
-        super().__init__()
+        super().__init__(viewBox=_ManualRangeViewBox())
         self._metrics_controls = False
         self.setToolTip(PLOT_HELP)
         item = self.plotItem
@@ -162,10 +165,17 @@ class LivePlot(pg.PlotWidget):
             padding = max(0.05 * (high - low), 1e-6)
             if low == high:
                 padding = max(padding, abs(low) * 0.05)
-            limits.update(
-                yMin=low - padding, yMax=high + padding,
-                maxYRange=high - low + 2 * padding,
-            )
+            low, high = low - padding, high + padding
+            view_box = self.getViewBox()
+            if view_box.autoRangeEnabled()[1]:
+                view_box.typed_y_range = False
+            elif not self._metrics_controls or getattr(
+                view_box, "typed_y_range", False
+            ):
+                # a manual y range stays as set: the limits only grow to include it
+                view_low, view_high = view_box.viewRange()[1]
+                low, high = min(low, view_low), max(high, view_high)
+            limits.update(yMin=low, yMax=high, maxYRange=high - low)
         elif self._metrics_controls:
             limits.update(yMin=None, yMax=None, maxYRange=None)
         self.setLimits(**limits)
@@ -377,9 +387,7 @@ class MetricsTimePlots(QWidget):
         self.background_history.setToolTip(
             "Keep collecting plot history when Metrics is hidden or Camaconda is minimized."
         )
-        header = QHBoxLayout()
-        header.addStretch()
-        header.setSpacing(8)
+        header = ScrollingRow(align_right=True)  # scrolls: the tab can get narrow
         header.addWidget(self.redraw_rate)
         header.addWidget(self.show_x_axis)
         header.addWidget(self.background_history)
@@ -400,12 +408,12 @@ class MetricsTimePlots(QWidget):
             ("Auto X", self.auto_x),
             ("X range…", self.edit_x_range),
             ("Arrange", self.arrange_plots),
-            ("Plot order…", self.edit_plot_order),
         ):
             menu.addAction(label, handler)
         header.addWidget(tools)
-        layout.addLayout(header)
-        self.plot_area = DockArea()
+        layout.addWidget(header)
+        # no tabs: a plot dropped onto another as a tab couldn't be dragged out again
+        self.plot_area = DockArea(tabs=False)
         self.plot_docks = {}
         for key, title, plot in (
             ("width", "Avg width [µm]", self.avg_plot),
@@ -504,6 +512,15 @@ class MetricsTimePlots(QWidget):
             visible = plot in self._shown_plots
             if visible == dock.isHidden():
                 dock.setVisible(visible)
+        area = self.plot_area
+        for dock in self.plot_docks.values():  # older layouts could stack them as tabs
+            for other in area.tabifiedDockWidgets(dock):
+                shown = not other.isHidden()
+                area.removeDockWidget(other)  # split next to a tab: Qt tabs it again
+                area.addDockWidget(
+                    area.dockWidgetArea(dock), other, Qt.Orientation.Vertical
+                )
+                other.setVisible(shown)
         self._sync_visible_plots()
 
     def set_metric_visible(self, key, visible):
@@ -618,22 +635,21 @@ class MetricsTimePlots(QWidget):
         layout.addWidget(buttons)
         dialog.exec()
 
-    def edit_plot_order(self):
-        order = edit_item_order(
-            self, "Metrics plot order", METRIC_LABELS, self._plot_order
-        )
-        if order is not None:
-            self._plot_order = order
-            self.arrange_plots()
-
     def arrange_plots(self):
-        docks = [
-            self.plot_docks[self._metric_plots[key]]
-            for key in self._plot_order
-            if self._metric_plots[key] in self._shown_plots
+        """Tile the shown plots in equal sizes, keeping their order on screen."""
+        key_of = {plot: key for key, plot in self._metric_plots.items()}
+        shown = [
+            (key_of[plot], dock)
+            for plot, dock in self.plot_docks.items()
+            if plot in self._shown_plots
         ]
-        if not docks:
+        if not shown:
             return
+        # reading order of the current layout (columns left to right, then down)
+        shown.sort(key=lambda item: (item[1].x() // 40, item[1].y()))
+        order = [key for key, _dock in shown]
+        self._plot_order = order + [k for k in self._plot_order if k not in order]
+        docks = [dock for _key, dock in shown]
         # Give wide time traces more room than tall plots, without a sparse last column.
         aspect = self.plot_area.width() / max(1, self.plot_area.height())
         columns = min(len(docks), max(1, round((len(docks) * aspect / 2.2) ** 0.5)))
@@ -647,13 +663,20 @@ class MetricsTimePlots(QWidget):
         for group in groups:
             for previous, current in pairwise(group):
                 area.splitDockWidget(previous, current, Qt.Orientation.Vertical)
-            area.resizeDocks(group, [1] * len(group), Qt.Orientation.Vertical)
-        area.resizeDocks(
-            [group[0] for group in groups], [1] * columns, Qt.Orientation.Horizontal
-        )
         for dock in docks:
             dock.show()
         self._sync_visible_plots()
+        # sizes in pixels, once the new layout has its geometry
+        QTimer.singleShot(0, lambda: self._equalize_plots(groups))
+
+    def _equalize_plots(self, groups):
+        area = self.plot_area
+        width = area.width() // len(groups)
+        tops = [group[0] for group in groups]
+        area.resizeDocks(tops, [width] * len(tops), Qt.Orientation.Horizontal)
+        for group in groups:
+            height = area.height() // len(group)
+            area.resizeDocks(group, [height] * len(group), Qt.Orientation.Vertical)
 
     def set_d80_normalized(self, enabled):
         if enabled != self._d80_normalized:
@@ -781,6 +804,8 @@ class ProfilePlot(LivePlot):
 
     def __init__(self):
         super().__init__(x_label="Relative pixel", y_label="Power [%]")
+        self.setToolTip(PROFILE_PLOT_HELP)
+        self.getViewBox().setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
         self.legend = self.addLegend(offset=(5, 5))
         self.curves = [
             self.plot([], [], name=name) for name in ("horizontal", "vertical")
@@ -811,6 +836,9 @@ class ProfilePlot(LivePlot):
             for line in lines:
                 line.setPen(pg.mkPen(next(colors), width=1.5, style=style))
         self.legend.update()
+
+    def wheelEvent(self, event):
+        event.accept()  # no zoom in profiles (touchpads look like wheels on some laptops)
 
     def update_plot(self, x_values, y_values):
         signals = tuple(
@@ -884,6 +912,26 @@ class ProfilePlot(LivePlot):
 
 
 # --- Private helpers ---
+
+
+class _ManualRangeViewBox(pg.ViewBox):
+    """ViewBox that keeps a y range typed into its menu (*Y axis → Manual*).
+
+    The signal-based zoom limits would otherwise squeeze it to the data range.
+    """
+
+    def __init__(self):
+        super().__init__()
+        self.typed_y_range = False  # until y auto range is switched on again
+        menu = self.menu
+        for field in (menu.ctrl[1].minText, menu.ctrl[1].maxText):
+            field.editingFinished.disconnect(menu.yRangeTextChanged)
+            field.editingFinished.connect(self._set_typed_y_range)
+
+    def _set_typed_y_range(self):
+        self.typed_y_range = True
+        self.setLimits(yMin=None, yMax=None, maxYRange=None)
+        self.menu.yRangeTextChanged()
 
 
 def _centered(values):

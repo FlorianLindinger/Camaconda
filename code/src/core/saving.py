@@ -1,5 +1,7 @@
 """Writing files: snapshots, background, annotated screenshots and video recordings."""
 
+from __future__ import annotations  # Camera only in annotations: see TYPE_CHECKING
+
 import json
 import queue
 import threading
@@ -11,13 +13,17 @@ from html import escape
 from math import isfinite
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
 
 import config
 import cv2
 import numpy as np
 import tifffile
-from cameras.base import Camera
 from src.analysis.processing import PowerScale
+
+if TYPE_CHECKING:
+    # imported lazily: the cameras package imports this module (simulated camera)
+    from cameras.base import Camera
 
 
 class SnapshotFormat(Enum):
@@ -141,6 +147,7 @@ def save_dead_pixels(camera: Camera, pixels: tuple[tuple[int, int], ...]) -> Non
 
 
 def load_camera_limits(camera: Camera) -> None:
+    camera.default_power_scale = (camera.zero_level, camera.full_scale)
     path = camera_data_path(camera) / "limits.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -148,20 +155,33 @@ def load_camera_limits(camera: Camera) -> None:
         return
     if not isinstance(data, dict):
         return
-    for name in ("max_power_allowed_percent", "run_self_correction_every_s"):
+    # the power warning level is not remembered: each connection starts at the
+    # camera's own (see settings.py), so an accidental change can't stick
+    for name in ("run_self_correction_every_s",):
         value = data.get(name)
         if isinstance(value, (int, float)) and 0 <= value and isfinite(value):
             setattr(camera, name, float(value))
+    zero, full = data.get("zero_level"), data.get("full_scale")
+    if (
+        isinstance(zero, (int, float))
+        and isinstance(full, (int, float))
+        and isfinite(zero)
+        and isfinite(full)
+        and full > zero
+    ):
+        camera.zero_level, camera.full_scale = float(zero), float(full)
 
 
 def save_camera_limits(camera: Camera) -> None:
-    _write_calibration_json(
-        camera_data_path(camera) / "limits.json",
-        {
-            "max_power_allowed_percent": camera.max_power_allowed_percent,
-            "run_self_correction_every_s": camera.run_self_correction_every_s,
-        },
-    )
+    """Correction interval and a power scale that differs from the camera's own
+    (``limits.json`` in the camera's data folder)."""
+    data: dict[str, float] = {
+        "run_self_correction_every_s": camera.run_self_correction_every_s,
+    }
+    if (camera.zero_level, camera.full_scale) != camera.default_power_scale:
+        data["zero_level"] = camera.zero_level
+        data["full_scale"] = camera.full_scale
+    _write_calibration_json(camera_data_path(camera) / "limits.json", data)
 
 
 def background_path(camera: Camera) -> Path:
@@ -191,14 +211,25 @@ def load_background(camera: Camera) -> np.ndarray | None:
     return tifffile.imread(path).astype(np.float32)
 
 
-def video_description(zero_level: float, full_scale: float, fps: float) -> str:
-    """JSON stored in the first page of a raw recording: power scale and frame rate."""
-    values = {
+def video_description(
+    zero_level: float,
+    full_scale: float,
+    fps: float,
+    info: dict[str, object] | None = None,
+) -> str:
+    """JSON stored in the first page of a raw recording.
+
+    Holds the power scale, the frame rate and, if given, ``info``: the camera and
+    analysis settings at the start (as in snapshots), under ``"settings"``.
+    """
+    values: dict[str, object] = {
         "zero_level": float(zero_level),
         "full_scale": float(full_scale),
         "fps": float(fps),
     }
-    return json.dumps({"camaconda_video": values})
+    if info:
+        values["settings"] = info
+    return json.dumps({"camaconda_video": values}, default=str)
 
 
 def timestamp() -> str:
@@ -238,6 +269,7 @@ class VideoRecorder:
         max_seconds: float = 0.0,
         every_nth: float | str = 1,
         overwrite: bool = False,
+        info: dict[str, object] | None = None,
     ) -> Path:
         self.stop()
         self.path = unique_path(path_without_ending, fmt.ending, overwrite)
@@ -252,7 +284,7 @@ class VideoRecorder:
         self._queue = queue.Queue(maxsize=config.RECORDING_QUEUE_FRAMES)
         self._thread = threading.Thread(
             target=self._write_loop,
-            args=(self.path, fmt, scale, max(1.0, fps / self._every_nth)),
+            args=(self.path, fmt, scale, max(1.0, fps / self._every_nth), info),
             name="video-recorder",
             daemon=True,
         )
@@ -288,7 +320,12 @@ class VideoRecorder:
             thread.join()
 
     def _write_loop(
-        self, path: Path, fmt: RecordingFormat, scale: PowerScale, fps: float
+        self,
+        path: Path,
+        fmt: RecordingFormat,
+        scale: PowerScale,
+        fps: float,
+        info: dict[str, object] | None = None,
     ) -> None:
         writer = None
         try:
@@ -297,7 +334,7 @@ class VideoRecorder:
                 first = True
                 while (frame := self._queue.get()) is not None:
                     description = (
-                        video_description(scale.zero_level, scale.full_scale, fps)
+                        video_description(scale.zero_level, scale.full_scale, fps, info)
                         if first
                         else None
                     )

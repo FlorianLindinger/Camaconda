@@ -564,10 +564,45 @@ def test_missing_camera_packages_get_one_install_entry_per_package_set(monkeypat
     monkeypatch.setattr("cameras.base.list_video_device_paths", list)
     installed = {"pypylon"}
     monkeypatch.setattr(base, "module_available", lambda name: name in installed)
-    installs = {s.key: s for s in list_sources() if s.install_packages}
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", set)
+    installs = {s.key: s for s in list_sources(all_installs=True) if s.install_packages}
     assert "install:pypylon" not in installs
     pylablib = installs["install:pylablib"]
     assert pylablib.install_packages == ("pylablib",)
     assert "Hamamatsu (DCAM), PCO" in pylablib.description  # merged into one entry
     assert pylablib.description.endswith("[untested]")
     assert installs["install:pyusb+libusb"].install_packages == ("pyusb", "libusb")
+
+
+def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(monkeypatch):
+    from cameras import base
+    from cameras.sdk_camera import SdkCamera
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(base, "module_available", lambda _name: False)
+    monkeypatch.setattr(SdkCamera, "sdk_installed", classmethod(lambda cls: False))
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", set)
+    assert not [s for s in list_sources() if s.install_packages or s.setup_for]
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", lambda: {0x2676, 0x1313})
+    sources = {s.key: s for s in list_sources()}
+    basler = sources["install:pypylon"]  # pip can install it
+    assert "matching USB device found" in basler.description
+    thorlabs = sources["setup:Thorlabs scientific"]  # pip can't: show the steps
+    assert thorlabs.setup_for == "Thorlabs scientific"
+    assert "ThorCam" in thorlabs.description
+    assert not any(s.install_packages == ("pylablib",) for s in sources.values())
+
+
+def test_install_command_uses_uv_when_the_environment_has_no_pip(monkeypatch):
+    from src.core import packages
+
+    real_find_spec = packages.importlib.util.find_spec
+    monkeypatch.setattr(
+        packages.importlib.util,
+        "find_spec",
+        lambda name: None if name == "pip" else real_find_spec(name),
+    )
+    monkeypatch.setattr(packages.shutil, "which", lambda name: f"/bin/{name}")
+    command = packages.install_command(("pypylon",))
+    assert command[:3] == ["/bin/uv", "pip", "install"]
+    assert command[-1] == "pypylon" and sys.executable in command

@@ -22,6 +22,9 @@ class AlliedVisionCamera(SdkCamera):
     sdk_module = "vmbpy"
     pip_requirements = (("vmbpy", "vmbpy"),)
     install_hint = "Vimba X + pip install vmbpy"
+    usb_vendor_ids = (0x1AB2,)
+    setup_url = "https://www.alliedvision.com/en/products/software/vimba-x-sdk/"
+    setup_steps = "Install Vimba X (it brings the camera driver)."
     key_prefix = ALLIED_PREFIX
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT

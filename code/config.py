@@ -71,13 +71,8 @@ CIRCLE_MARKER_DIAMETER_PX = 36
 X_MARKER_THICKNESS = 2
 
 
-# ════════════════════════════════════════════════════════════════════════════════════════
-#  Camera connection
-# ════════════════════════════════════════════════════════════════════════════════════════
-
-WAIT_AFTER_OPEN_S = 0.1  # before checking that a camera works
-WARN_AFTER_NO_FRAMES_S = 1.0
-RECONNECT_AFTER_NO_FRAMES_S = 5.0  # e.g. after the USB cable was pulled
+# Camera timing (wait after opening, warn/reconnect without frames) is set per camera
+# type: see Camera.wait_after_open_s and the other *_s attributes in cameras/base.py.
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -91,8 +86,10 @@ FIT_MAX_EVALUATIONS = 50
 
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 0.1
-METRICS_MAX_HISTORY_S = 3600  # longest selectable "History [s]"
-METRICS_HISTORY_LENGTH = round(METRICS_MAX_HISTORY_S / METRICS_COLLECT_PERIOD_S)
+METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
+# points kept per metric (~0.3 MB each); longer histories are sampled less often
+# (1 h: every 0.1 s, 24 h: every 2.4 s)
+METRICS_HISTORY_POINTS = 36_000
 METRICS_PLOT_REFRESH_S = 0.25  # refresh interval for the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
 METRICS_FIT_WARMUP_S = 0.25
@@ -105,6 +102,7 @@ IMAGE_VIEW_FIT_REFRESH_MS = 16
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
 INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
+BANNER_HOLD_S = 0.5  # a warning banner goes away only after its cause is gone this long
 MINIMIZED_SLEEP_S = 0.25
 
 # averaging of the shown frame rates

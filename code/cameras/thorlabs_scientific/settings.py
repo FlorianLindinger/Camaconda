@@ -10,4 +10,4 @@ DLL_DIR = None  # e.g. r"C:\Program Files\Thorlabs\Scientific Imaging\ThorCam"
 FRAME_TIMEOUT_MS = 1000
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0

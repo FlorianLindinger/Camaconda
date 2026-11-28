@@ -23,6 +23,18 @@ class ThorlabsScientificCamera(SdkCamera):
     type_name = "Thorlabs scientific"
     sdk_module = "thorlabs_tsi_sdk"
     install_hint = "ThorCam + thorlabs_tsi_sdk"
+    usb_vendor_ids = (0x1313,)  # also Thorlabs power meters etc.
+    setup_url = (
+        "https://www.thorlabs.com/software_pages/ViewSoftwarePage.cfm?Code=ThorCam"
+    )
+    setup_steps = (
+        "1. Install ThorCam (it brings the driver and the SDK).\n"
+        "2. In ThorCam's install folder, unzip 'Scientific Camera Interfaces' and install "
+        "the Python package from 'SDK/Python Toolkit' into Camaconda's Python:\n"
+        "   python -m pip install <path to thorlabs_tsi_camera_python_sdk_package.zip>\n"
+        "3. If the camera still isn't found, set DLL_DIR in this camera's settings.py "
+        "to the SDK folder 'SDK/Native Toolkit/dlls/Native_64_lib'."
+    )
     key_prefix = THORLABS_PREFIX
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
 

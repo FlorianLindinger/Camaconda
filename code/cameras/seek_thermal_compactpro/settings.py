@@ -18,4 +18,4 @@ PIXEL_SIZE_UM = 12.0
 FIX_DEAD_PIXELS = True  # replace the dead pixels the camera shows in its first frame
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0

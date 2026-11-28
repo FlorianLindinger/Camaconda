@@ -17,6 +17,7 @@ class BaslerCamera(SdkCamera):
     sdk_module = "pypylon"
     pip_requirements = (("pypylon", "pypylon"),)
     install_hint = "pip install pypylon"
+    usb_vendor_ids = (0x2676,)
     key_prefix = BASLER_PREFIX
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT

@@ -9,7 +9,7 @@ import time
 import traceback
 from datetime import datetime
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 from src.core.utils import print_is_suppressed
 
@@ -27,6 +27,7 @@ from PySide6.QtCore import (
     QSaveFile,
     QSettings,
     QSignalBlocker,
+    QSize,
     Qt,
     QThread,
     QTimer,
@@ -50,6 +51,7 @@ from PySide6.QtGui import (
     QValidator,
 )
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QAbstractItemView,
     QAbstractSpinBox,
     QButtonGroup,
@@ -64,6 +66,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -307,6 +310,8 @@ def _place_label(self, label="", label_pos="left", moveable=False, align=None):
                     )
                 if align == "right":
                     widget_line.addStretch()
+            if isinstance(label, QLabel):
+                label.setWordWrap(True)  # a narrow sidebar wraps it instead of cutting
             if label_pos == "left":
                 widget_line.addWidget(label)
                 widget_line.addWidget(self.widget)
@@ -324,6 +329,23 @@ def _place_label(self, label="", label_pos="left", moveable=False, align=None):
         if label_pos == "bottom":
             layout.addWidget(label)
     self.setLayout(layout)
+
+
+def _fit_spin_box_width(spin_box, texts, *, padding, minimum):
+    """Size a number field for the numbers it will hold.
+
+    Limits longer than 8 characters (e.g. ±1e9 meaning "no limit") don't count: the
+    field fits the current value and short limits, plus room for 2 more digits.
+    """
+    current = texts[-1]
+    expected = [text for text in texts[:-1] if len(text) <= 8] + [current + "00"]
+    prefix_suffix = spin_box.prefix() + spin_box.suffix()
+    special = spin_box.specialValueText()
+    metrics = spin_box.fontMetrics()
+    width = max(
+        metrics.horizontalAdvance(text + prefix_suffix) for text in [*expected, special]
+    )
+    spin_box.setFixedWidth(max(minimum, int(width + padding)))
 
 
 def _block_widget_signals(method):
@@ -541,7 +563,7 @@ class IntSelector(ValueWidget):
 
         self.trigger_function = on_change
 
-        _place_label(self, label, label_pos)
+        _place_label(self, label, label_pos, align="left")
 
         self.set_maximum(max_int)
         self.set_minimum(min_int)
@@ -563,16 +585,14 @@ class IntSelector(ValueWidget):
         self.widget.lineEdit().setValidator(
             QIntValidator(-2147483648, 2147483647, self.widget)
         )
-        self.widget.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.widget.valueChanged.connect(self._update_compact_min_width)
         self._update_compact_min_width()
 
     def _update_compact_min_width(self):
-        fm = self.widget.fontMetrics()
-        candidates = [str(self.get_minimum()), str(self.get_maximum()), str(self.get())]
-        text_w = max(fm.horizontalAdvance(s) for s in candidates)
+        texts = [str(self.get_minimum()), str(self.get_maximum()), str(self.get())]
         # room for text, line-edit paddings, and spin buttons
-        min_w = text_w + 34
-        self.widget.setMinimumWidth(max(52, int(min_w)))
+        _fit_spin_box_width(self.widget, texts, padding=48, minimum=64)
 
     def set_maximum(self, value):
         if value is None:
@@ -635,7 +655,7 @@ class FloatSelector(ValueWidget):
 
         self.trigger_function = on_change
 
-        _place_label(self, label, label_pos)
+        _place_label(self, label, label_pos, align="left")
 
         self.widget.setDecimals(int(decimals))
         self.set_maximum(max_float)
@@ -656,7 +676,8 @@ class FloatSelector(ValueWidget):
             lambda _: QTimer.singleShot(0, self.widget.lineEdit().deselect)
         )
 
-        self.widget.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.widget.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.widget.valueChanged.connect(self._update_compact_min_width)
         self._update_compact_min_width()
 
     def add_slider(self, steps=1000, *, inline=False):
@@ -725,15 +746,12 @@ class FloatSelector(ValueWidget):
         return self.widget.textFromValue(float(value))
 
     def _update_compact_min_width(self):
-        fm = self.widget.fontMetrics()
-        candidates = [
+        texts = [
             self._display_text(self.get_minimum()),
             self._display_text(self.get_maximum()),
             self._display_text(self.get()),
         ]
-        text_w = max(fm.horizontalAdvance(s) for s in candidates)
-        min_w = text_w + 38
-        self.widget.setMinimumWidth(max(62, int(min_w)))
+        _fit_spin_box_width(self.widget, texts, padding=24, minimum=48)
 
     def set_maximum(self, value):
         self.widget.setMaximum(float(value))
@@ -1311,6 +1329,11 @@ class Dropdown(ValueWidget):
 
         self.widget = QComboBox()
         self.widget.setEditable(False)
+        # as wide as the space allows, down to a few characters (long entries elide)
+        self.widget.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self.widget.setMinimumContentsLength(6)
         self.widget.addItems(values)
         self.widget.currentTextChanged.connect(self.on_select_function)
 
@@ -1708,10 +1731,17 @@ class RadioButtons(ValueWidget):
         self.widget.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
-        layout = QGridLayout(self.widget)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setHorizontalSpacing(12)
-        layout.setVerticalSpacing(4)
+        if self.rows == 1:
+            layout = FlowLayout(self.widget, spacing=10)  # wraps in a narrow sidebar
+            preferred = QSizePolicy.Policy.Preferred
+            policy = QSizePolicy(preferred, preferred)
+            policy.setHeightForWidth(True)  # Fixed would keep the height of one row
+            self.widget.setSizePolicy(policy)
+        else:
+            layout = QGridLayout(self.widget)
+            layout.setContentsMargins(0, 0, 0, 0)
+            layout.setHorizontalSpacing(12)
+            layout.setVerticalSpacing(4)
 
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
@@ -1721,9 +1751,11 @@ class RadioButtons(ValueWidget):
             button_id = flat_idx
             button = QRadioButton(button_label)
             button.toggled.connect(self._on_button_toggled)
-            row = flat_idx // self.columns
-            col = flat_idx % self.columns
-            layout.addWidget(button, row, col)
+            if isinstance(layout, QGridLayout):
+                row, column = divmod(flat_idx, self.columns)
+                layout.addWidget(button, row, column)
+            else:
+                layout.addWidget(button)
             self.group.addButton(button, button_id)
             self.buttons.append(button)
             self.buttons_by_id[button_id] = button
@@ -2208,15 +2240,18 @@ def edit_item_order(parent, title, labels, order):
 
 
 class DockArea(QMainWindow):
-    """Embedded dock layout that permits movement within the owning window."""
+    """Embedded dock layout that permits movement within the owning window.
 
-    def __init__(self):
+    ``tabs=False``: panels can only be placed beside each other, never stacked as tabs.
+    """
+
+    def __init__(self, tabs=True):
         super().__init__()
         self.setWindowFlags(Qt.WindowType.Widget)
-        self.setDockOptions(
-            QMainWindow.DockOption.AllowTabbedDocks
-            | QMainWindow.DockOption.AllowNestedDocks
-        )
+        options = QMainWindow.DockOption.AllowNestedDocks
+        if tabs:
+            options |= QMainWindow.DockOption.AllowTabbedDocks
+        self.setDockOptions(options)
         self.setTabPosition(
             Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North
         )
@@ -2233,8 +2268,171 @@ class DockArea(QMainWindow):
         return dock
 
 
+class FlowLayout(QLayout):
+    """Row of widgets that wraps onto more rows when the space gets narrow.
+
+    Parameters
+    ----------
+    spacing
+        Gap between widgets and between rows [px].
+    align_right
+        Push each row to the right edge, like a row that starts with a stretch.
+    """
+
+    def __init__(self, parent=None, spacing=8, align_right=False):
+        super().__init__(parent)
+        self._items: list = []
+        self._gap = spacing
+        self._align_right = align_right
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, index):
+        return self._items[index] if 0 <= index < len(self._items) else None
+
+    def takeAt(self, index):
+        return self._items.pop(index) if 0 <= index < len(self._items) else None
+
+    def expandingDirections(self):
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return self._arrange(QRect(0, 0, width, 0), apply=False)
+
+    def setGeometry(self, rect):
+        super().setGeometry(rect)
+        self._arrange(rect, apply=True)
+
+    def sizeHint(self):
+        hints = [item.sizeHint() for item in self._shown()]
+        margins = self.contentsMargins()
+        width = sum(h.width() for h in hints) + self._gap * max(0, len(hints) - 1)
+        height = max((h.height() for h in hints), default=0)
+        return QSize(
+            width + margins.left() + margins.right(),
+            height + margins.top() + margins.bottom(),
+        )
+
+    def minimumSize(self):
+        size = QSize()
+        for item in self._shown():
+            size = size.expandedTo(item.minimumSize())
+        margins = self.contentsMargins()
+        return size + QSize(
+            margins.left() + margins.right(), margins.top() + margins.bottom()
+        )
+
+    def _shown(self):
+        return [item for item in self._items if not item.isEmpty()]
+
+    def _arrange(self, rect, *, apply):
+        """Place the items (if ``apply``) and return the height they need."""
+        margins = self.contentsMargins()
+        area = rect.adjusted(
+            margins.left(), margins.top(), -margins.right(), -margins.bottom()
+        )
+        rows, row, used = [], [], 0
+        for item in self._shown():
+            width = item.sizeHint().width()
+            if row and used + width > area.width():
+                rows.append(row)
+                row, used = [], 0
+            row.append(item)
+            used += width + self._gap
+        if row:
+            rows.append(row)
+        y = area.y()
+        for row in rows:
+            hints = [item.sizeHint() for item in row]
+            height = max(h.height() for h in hints)
+            widths = [min(h.width(), area.width()) for h in hints]
+            free = area.width() - sum(widths) - self._gap * (len(row) - 1)
+            x = area.x() + (max(0, free) if self._align_right else 0)
+            for item, hint, width in zip(row, hints, widths):
+                if apply:
+                    top = y + (height - hint.height()) // 2
+                    item.setGeometry(QRect(x, top, width, hint.height()))
+                x += width + self._gap
+            y += height + self._gap
+        content = y - area.y() - (self._gap if rows else 0)
+        return content + margins.top() + margins.bottom()
+
+
+class ScrollingRow(QScrollArea):
+    """One compact row of controls that scrolls sideways when the space is too narrow.
+
+    Parameters
+    ----------
+    align_right
+        Push the controls to the right edge while they fit.
+    spacing
+        Gap between the controls [px].
+    """
+
+    def __init__(self, align_right=False, spacing=6):
+        super().__init__()
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.setWidgetResizable(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        content = QWidget()
+        self.row = QHBoxLayout(content)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(spacing)
+        if align_right:
+            self.row.addStretch()
+        self.setWidget(content)
+        content.installEventFilter(self)  # controls shown/hidden: fit the height again
+
+    def addWidget(self, widget):
+        self.row.addWidget(widget)
+
+    def minimumSizeHint(self):
+        return QSize(40, self._height())
+
+    def sizeHint(self):
+        return QSize(self.widget().sizeHint().width(), self._height())
+
+    def eventFilter(self, watched, event):
+        if watched is self.widget() and event.type() == QEvent.Type.LayoutRequest:
+            QTimer.singleShot(0, self._fit_height)
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit_height()
+
+    def _height(self):
+        content = self.widget()
+        height = content.sizeHint().height()
+        if content.minimumWidth() > self.width():  # the scroll bar shows
+            height += self.horizontalScrollBar().sizeHint().height()
+        return height
+
+    def _fit_height(self):
+        # scroll instead of squeezing the controls (labels would wrap and be cut)
+        content = self.widget()
+        content.setMinimumWidth(self.row.sizeHint().width())
+        height = self._height()
+        if self.height() != height:
+            self.setFixedHeight(height)
+
+
 class Sidebar(QScrollArea):
+    """Scrollable settings column with a search box above it (``search``)."""
+
     _wheel_controls = (QComboBox, QAbstractSpinBox, QSlider)
+    WHEEL_SPEED = 0.8  # of Qt's default scroll step per wheel notch
+    MAX_WIDTH = 400  # wider only spreads the settings out
 
     def __init__(
         self,
@@ -2264,6 +2462,19 @@ class Sidebar(QScrollArea):
         self._widget.setLayout(self._layout)
         self.setWidget(self._widget)
         self.setWidgetResizable(True)
+        bar = self.verticalScrollBar()
+        bar.setSingleStep(max(1, round(bar.singleStep() * self.WHEEL_SPEED)))
+
+        # search box: stays above the scrolling settings
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search settings")
+        self.search.setClearButtonEnabled(True)
+        self.search.setToolTip(
+            "Shows only the settings whose name or tooltip contains all typed words"
+        )
+        self.search.textChanged.connect(self._filter_settings)
+        self._search_hidden: list[QWidget] = []
+        self._search_expanded: dict[CollapsibleSection, bool] = {}
 
         # Toggle button
         self.toggle_button = QPushButton(button_label)
@@ -2273,7 +2484,9 @@ class Sidebar(QScrollArea):
         self.column = QWidget()
         self.column_layout = QVBoxLayout(self.column)
         self.column_layout.setContentsMargins(0, 0, 0, 0)
+        self.column_layout.addWidget(self.search)
         self.column_layout.addWidget(self, 1)
+        self.column.setMaximumWidth(self.MAX_WIDTH)
         self.column.setVisible(expanded_state)
         self._start_width = start_width
         QTimer.singleShot(0, self._set_start_width)
@@ -2353,6 +2566,49 @@ class Sidebar(QScrollArea):
 
     def _set_start_width(self):
         self.set_width(self._start_width)
+
+    def _filter_settings(self, text):
+        for widget in self._search_hidden:
+            widget.show()
+        self._search_hidden = []
+        for section, expanded in self._search_expanded.items():
+            section.set(expanded)
+        self._search_expanded = {}
+        words = text.casefold().split()
+        if not words:
+            return
+        for index in range(self._layout.count()):
+            section = self._layout.itemAt(index).widget()
+            if (
+                isinstance(section, CollapsibleSection)
+                and not section.isHidden()
+                and not self._filter_section(section, words, False)
+            ):
+                section.hide()
+                self._search_hidden.append(section)
+        self.verticalScrollBar().setValue(0)
+
+    def _filter_section(self, section, words, title_matched):
+        """Hide the non-matching settings of ``section``; True if any matched."""
+        title_matched = title_matched or _matches_words(section.toggle.text(), words)
+        found = False
+        layout = section.content_layout
+        for index in range(layout.count()):
+            child = layout.itemAt(index).widget()
+            if child is None or child.isHidden():
+                continue  # hidden by the app (e.g. the other unit): leave it
+            if isinstance(child, CollapsibleSection):
+                matched = self._filter_section(child, words, title_matched)
+            else:
+                matched = title_matched or _matches_words(_search_text(child), words)
+            if not matched:
+                child.hide()
+                self._search_hidden.append(child)
+            found = found or matched
+        if found:
+            self._search_expanded[section] = section.get()
+            section.set(True)
+        return found
 
 
 class GuiStateStore(QSettings):
@@ -2804,7 +3060,7 @@ class SidebarWindow(QMainWindow):
         layout.addWidget(widget, 1)
 
     def _execute_close(self):
-
+        self.sidebar.search.clear()  # save the sections as they are without search
         self.gui_state.save_state()
 
         self.on_close_function()
@@ -3213,7 +3469,17 @@ class _IntSpinBox(QSpinBox):
 
 
 class _TickedProgressBar(QProgressBar):
+    #: the gold "reminder" arrow was dragged to this fraction
     level_changed = Signal(float)
+    #: any arrow was dragged: (key, fraction)
+    level_moved = Signal(str, float)
+    #: arrow colors (fill, outline) by key; unknown keys use the first
+    LEVEL_COLORS: ClassVar[dict[str, tuple[str, str]]] = {
+        "reminder": ("#ffdd66", "#111111"),
+        "exposure": ("#111111", "#f2f2f2"),
+    }
+    GRAB_PX = 9  # how close (vertically) a press must be to grab an arrow
+
     def __init__(self):
         super().__init__()
         self._show_ticks = False
@@ -3223,67 +3489,93 @@ class _TickedProgressBar(QProgressBar):
         self._fill = None
         self._markers = []
         self._fill_image = None
-        self._level = None
-        self._dragging_level = False
+        self._levels: dict[str, float] = {}
+        self._dragging_level: str | None = None
+        self._hover_level: str | None = None
 
     def set_fill_image(self, image):
         self._fill_image = image
         self.update()
 
-    def set_draggable_level(self, fraction):
+    def set_draggable_level(self, fraction, key="reminder"):
+        """Show arrow ``key`` at ``fraction`` (0..1) of the bar; ``None`` hides it."""
+        if fraction is None and self._dragging_level == key:
+            self._dragging_level = None
+        if self._dragging_level == key or self._levels.get(key) == fraction:
+            return
         if fraction is None:
-            self._dragging_level = False
-        if not self._dragging_level and fraction != self._level:
-            self._level = fraction
-            self.setMouseTracking(fraction is not None)
-            if fraction is None:
-                self.unsetCursor()
-            self.update()
+            self._levels.pop(key, None)
+        else:
+            self._levels[key] = fraction
+        self.setMouseTracking(bool(self._levels))
+        if not self._levels:
+            self.unsetCursor()
+        self.update()
 
-    def _level_y(self, rect):
-        return round(rect.bottom() - self._level * max(1, rect.height() - 1))
+    def draggable_level(self, key="reminder"):
+        return self._levels.get(key)
+
+    def _level_y(self, rect, fraction):
+        return round(rect.bottom() - fraction * max(1, rect.height() - 1))
+
+    def _level_at(self, y) -> str | None:
+        """Arrow nearest to ``y`` within the grab distance."""
+        if self.orientation() != Qt.Orientation.Vertical:
+            return None
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        hits = [
+            (abs(y - self._level_y(rect, fraction)), key)
+            for key, fraction in self._levels.items()
+            if abs(y - self._level_y(rect, fraction)) <= self.GRAB_PX
+        ]
+        return min(hits)[1] if hits else None
 
     def _move_level(self, event):
         rect = self.rect().adjusted(1, 1, -1, -1)
         fraction = (rect.bottom() - event.position().y()) / max(1, rect.height() - 1)
-        self._level = min(1.0, max(0.0, fraction))
+        self._levels[self._dragging_level] = min(1.0, max(0.0, fraction))
         self.update()
         event.accept()
 
     def mousePressEvent(self, event):
-        rect = self.rect().adjusted(1, 1, -1, -1)
-        if (
-            self._level is not None
-            and self.orientation() == Qt.Orientation.Vertical
-            and event.button() == Qt.MouseButton.LeftButton
-            and abs(event.position().y() - self._level_y(rect)) <= 9
-        ):
-            self._dragging_level = True
+        key = self._level_at(event.position().y())
+        if key is not None and event.button() == Qt.MouseButton.LeftButton:
+            self._dragging_level = key
             self.setCursor(Qt.CursorShape.SizeVerCursor)
             event.accept()
         else:
             super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
-        if self._dragging_level:
+        if self._dragging_level is not None:
             self._move_level(event)
+            return
+        key = self._level_at(event.position().y())
+        if key != self._hover_level:
+            self._hover_level = key
+            self.update()  # the arrow under the mouse is drawn highlighted
+        if key is not None:
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
         else:
-            rect = self.rect().adjusted(1, 1, -1, -1)
-            if (
-                self._level is not None
-                and abs(event.position().y() - self._level_y(rect)) <= 9
-            ):
-                self.setCursor(Qt.CursorShape.SizeVerCursor)
-            else:
-                self.unsetCursor()
-            super().mouseMoveEvent(event)
+            self.unsetCursor()
+        super().mouseMoveEvent(event)
+
+    def leaveEvent(self, event):
+        if self._hover_level is not None:
+            self._hover_level = None
+            self.update()
+        super().leaveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        if self._dragging_level and event.button() == Qt.MouseButton.LeftButton:
+        key = self._dragging_level
+        if key is not None and event.button() == Qt.MouseButton.LeftButton:
             self._move_level(event)
-            self._dragging_level = False
+            self._dragging_level = None
             self.unsetCursor()
-            self.level_changed.emit(self._level)
+            fraction = self._levels[key]
+            self.level_moved.emit(key, fraction)
+            if key == "reminder":
+                self.level_changed.emit(fraction)
         else:
             super().mouseReleaseEvent(event)
 
@@ -3382,15 +3674,13 @@ class _TickedProgressBar(QProgressBar):
                     x = int(r.left() + frac * r.width())
                     painter.drawLine(x, r.top(), x, r.bottom())
 
-        if self._level is not None:
-            y = self._level_y(r)
-            arrow_y = min(max(y, r.top() + 5), r.bottom() - 5)
-            right = r.right() - 2
-            for color, width in ((QColor("#111111"), 5), (QColor("#ffdd66"), 2)):
-                painter.setPen(QPen(color, width))
-                painter.drawLine(r.left(), y, right - 7, y)
-                painter.drawLine(right - 7, y, right, arrow_y - 5)
-                painter.drawLine(right - 7, y, right, arrow_y + 5)
+        default_colors = next(iter(self.LEVEL_COLORS.values()))
+        for key, fraction in self._levels.items():
+            fill, outline = self.LEVEL_COLORS.get(key, default_colors)
+            _draw_level_handle(
+                painter, r, self._level_y(r, fraction), QColor(fill), QColor(outline),
+                highlighted=key in (self._hover_level, self._dragging_level),
+            )  # fmt: skip
 
         if self._overlay_text:
             overlay_color = self.palette().color(QPalette.ColorRole.Text)
@@ -3449,6 +3739,22 @@ _ERROR_COLOR = "#e5484d"
 _WARNING_COLOR = "#f5a524"
 
 
+def _search_text(widget):
+    """Label, button, tooltip texts and the setting name of ``widget`` (for search)."""
+    parts = [widget.toolTip(), widget.objectName().replace("_", " ")]
+    for item in (widget, *widget.findChildren(QWidget)):
+        if isinstance(item, (QLabel, QAbstractButton)):
+            parts.append(item.text())
+        if item is not widget:
+            parts.append(item.toolTip())
+    return " ".join(parts)
+
+
+def _matches_words(text, words):
+    folded = text.replace("&", "").casefold()
+    return all(word in folded for word in words)
+
+
 def _qcolor_to_css(color):
     if not isinstance(color, QColor):
         color = QColor(color)
@@ -3467,6 +3773,36 @@ def _blend_qcolors(color_a, color_b, mix):
         round(color_a.green() * inv + color_b.green() * mix),
         round(color_a.blue() * inv + color_b.blue() * mix),
     )
+
+
+def _draw_level_handle(painter, rect, y, fill, outline, *, highlighted=False):
+    """Draggable level: a line with a grip tab on the right (ridges = "drag me")."""
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    width = 3 if highlighted else 2
+    tab_w, tab_h = 9, 12 if highlighted else 10
+    right = rect.right()
+    for pen_color, pen_width in ((outline, width + 3), (fill, width)):
+        painter.setPen(QPen(pen_color, pen_width))
+        painter.drawLine(rect.left(), y, right - tab_w, y)
+    top = min(max(y - tab_h // 2, rect.top()), rect.bottom() - tab_h)
+    tab = QPolygon(
+        [
+            QPoint(right - tab_w - 5, y),  # points into the bar
+            QPoint(right - tab_w, top),
+            QPoint(right, top),
+            QPoint(right, top + tab_h),
+            QPoint(right - tab_w, top + tab_h),
+        ]
+    )
+    painter.setPen(QPen(outline, 1.5))
+    painter.setBrush(fill)
+    painter.drawPolygon(tab)
+    painter.setPen(QPen(outline, 1))
+    for offset in (-3, 0, 3):  # grip ridges
+        ridge_y = top + tab_h // 2 + offset
+        painter.drawLine(right - tab_w + 2, ridge_y, right - 2, ridge_y)
+    painter.restore()
 
 
 def _draw_labelled_marker(painter, rect, y, color, label):

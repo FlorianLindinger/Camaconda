@@ -5,6 +5,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from html import escape
+from math import isfinite
 
 import config
 import cv2
@@ -286,6 +287,19 @@ def parse_color_to_rgb(color_value: _Color, fallback: _Color = "gray") -> tuple[
     return r, g, b
 
 
+def find_peak(image: np.ndarray, blur_px: float = 0.0) -> tuple[int, int]:
+    """(x, y) of the brightest pixel, after a Gaussian blur of ``blur_px`` (σ) if > 0.
+
+    The blur keeps a single hot pixel or noise from winning over the beam's center.
+    """
+    data = np.asarray(image, dtype=np.float32)
+    if blur_px > 0 and min(data.shape[:2]) > 1:
+        data = cv2.GaussianBlur(np.nan_to_num(data), (0, 0), float(blur_px))
+    index = int(np.nanargmax(data)) if np.isfinite(data).any() else 0
+    y, x = divmod(index, data.shape[1])
+    return x, y
+
+
 def full_to_downscaled_px(position: float, scale: float):
     """Pixel-center position in the full image -> position in the image shrunk by ``scale``.
 
@@ -416,6 +430,12 @@ def draw_fit_guides(
     """Draw optional principal axes outside the center circle, plus its optional rim."""
     from math import cos, sin
 
+    # a diverging fit (huge or non-finite values) can't be drawn: OpenCV needs int32
+    limit = 4 * max(image.shape[:2])
+    values = (x, y, d_x, d_y, angle)
+    if not all(isfinite(v) for v in values) or max(abs(x), abs(y)) > limit:
+        return
+    d_x, d_y = min(d_x, 4 * limit), min(d_y, 4 * limit)
     vx, vy = cos(angle), sin(angle)
     axes = [(d_x, vx, vy), (d_y, -vy, vx)]
     if d_x > d_y:

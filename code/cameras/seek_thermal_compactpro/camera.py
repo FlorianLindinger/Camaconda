@@ -37,6 +37,7 @@ class SeekCamera(Camera):
     type_name = "Seek Thermal CompactPRO"
     tested_on_hardware = False
     pip_requirements = (("usb", "pyusb"), ("libusb", "libusb"))
+    usb_vendor_ids = (0x289D,)
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = settings.ZERO_LEVEL

@@ -53,8 +53,14 @@ def test_raw_recording_is_replayable(tmp_path: Path):
     finished: list[Path] = []
     recorder = VideoRecorder(on_finished=finished.append)
     scale = PowerScale(10.0, 20.0)
+    settings = {"exposure": 250.0, "exposure_unit": "us", "roi_rect": (1, 2, 3, 4)}
     path = recorder.start(
-        tmp_path / "rec", RecordingFormat.RAW_TIFF, scale, fps=30, every_nth=2
+        tmp_path / "rec",
+        RecordingFormat.RAW_TIFF,
+        scale,
+        fps=30,
+        every_nth=2,
+        info=settings,
     )
     for i in range(6):
         recorder.add(np.full((4, 5), i, np.uint16), RGB)
@@ -65,6 +71,8 @@ def test_raw_recording_is_replayable(tmp_path: Path):
         first_frame = tif.pages[0]
         assert isinstance(first_frame, tifffile.TiffPage)
         info = json.loads(first_frame.description)["camaconda_video"]
+        assert info["settings"] == {**settings, "roi_rect": [1, 2, 3, 4]}
+        del info["settings"]
         assert info == {"zero_level": 10.0, "full_scale": 20.0, "fps": 15.0}
         np.testing.assert_array_equal(first_frame.asarray(), np.full((4, 5), 0))
 
@@ -136,9 +144,9 @@ def test_camera_calibration_is_isolated_for_two_units(
     reconnected.source_identity = first.source_identity
     load_camera_limits(reconnected)
     load_camera_limits(second)
-    assert reconnected.max_power_allowed_percent == 83
+    assert reconnected.max_power_allowed_percent == 99  # the default: not kept
     assert reconnected.run_self_correction_every_s == 45
-    assert second.max_power_allowed_percent == 100
+    assert second.max_power_allowed_percent == 99
     np.testing.assert_array_equal(load_background(first), frame)
     assert load_dead_pixels(first) == ((1, 2),)
     assert load_background(second) is None

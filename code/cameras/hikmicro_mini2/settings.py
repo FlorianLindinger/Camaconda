@@ -20,4 +20,4 @@ FULL_SCALE = 65535.0
 PIXEL_SIZE_UM = 12.0  # check your model's data sheet
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0

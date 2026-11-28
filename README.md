@@ -34,9 +34,10 @@ USB arrival when Windows provides it, then by the last successful connection in 
 The camera type is detected from the device. Each type lives in its own folder
 `code/cameras/<type>/` with `camera.py` and a `settings.py` for its fixed settings (pixel
 values for 0/100 %, resolution, ...). Pixel size, exposure and gain are set in the GUI and
-remembered per camera type. Power warning and supported self-correction intervals can be
-set for each connected camera in Camera. Their defaults are in each camera type’s
-settings file. Pixel size uses
+remembered per camera type. Supported self-correction intervals can be set for each
+connected camera in Camera, the power warning level in *Advanced → Power warning [%]*
+(not remembered: each connection starts at the camera's own level). Their defaults are
+in each camera type’s settings file. Pixel size uses
 the camera's value when available and otherwise starts unset. Enter 0 to clear it.
 Exposure and gain have sliders when their ranges are known. Hold Shift while pressing an
 arrow key on a focused slider to move ten steps. For generic OpenCV cameras,
@@ -67,12 +68,15 @@ Types marked *untested* (in this table and as `[untested]` in the camera dropdow
 written from the vendors' documentation but never run on a real camera; connecting one
 prints a warning. Please report what works.
 
-Missing Python packages are installed from the app: the camera dropdown ends with
-*Install support: ...* entries (one per missing package, e.g. `pypylon`). Picking one asks,
-then runs `pip install` into the running Python in the background; afterwards the camera
-shows up in the dropdown. Vendor software that pip can't install (Vimba X, IDS peak,
-ThorCam, DCAM, ...) is named in the question. *Advanced → Offer camera package installs*
-hides these entries. The 3D tab offers *Install PyOpenGL* the same way (restart afterwards).
+Missing Python packages are installed from the app. When a camera of a supported make is
+plugged in over USB (recognized by its USB vendor ID) and its package is missing, the camera
+dropdown ends with an *Install support: ...* entry (e.g. `pypylon`). Picking it asks, then
+runs `pip install` (or `uv pip install` in an environment made by uv) into the running
+Python in the background; afterwards the camera shows up in the dropdown. If the camera
+needs vendor software pip can't install (ThorCam, Vimba X, IDS peak, DCAM, ...), a *Set up
+...* entry shows the steps, opens the download page and the camera's settings folder (for
+paths such as `DLL_DIR`). Network (GigE) cameras can't be recognized this way:
+*Advanced → List installs for all camera types* lists the installs for every type. The 3D tab offers *Install PyOpenGL* the same way (restart afterwards).
 
 The "% power" scale: each camera says which raw value is 0 % and which is 100 %. For the Boson
 0 % is about the background and 100 % the maximum allowed power. *Camera exposure/gain* change
@@ -149,15 +153,18 @@ shortcuts and mouse controls.
 * **Window** — The views sit beside the sidebar. Drag a tab out of its strip or drag a
   panel by its title bar to split the workspace or tab it with another panel. Drag along
   the strip to reorder tabs. The minus button returns a split panel to the main tab strip.
-  The layout is remembered.
+  Right-click a tab (or a split panel's title bar) to hide it; *Hidden tabs* in the same
+  menu shows it again. The layout is remembered.
   Drag the divider above Messages to resize the output area. Messages stays on the
   latest lines when it was already at the bottom. Wheel scrolling over sidebar controls
   scrolls the sidebar. Ctrl+H toggles it. The bottom bar includes *BG*, a camera icon, fit widths, and the latest
-  message (up to 24 characters, with the full text on hover). Camaconda uses a period as the decimal separator.
+  message (up to 24 characters, with the full text on hover) while the sidebar, which
+  shows the messages itself, is closed. Camaconda uses a period as the decimal separator.
 * **Plots:** right-click or double-click any plot for its settings. The *Plot settings*
   submenu in 2D plots edits the same controls as the sidebar. Use *Y axis* for exact
-  limits and the small *A* button for automatic limits. Mouse wheel zoom is available
-  outside Metrics. In the 3D Height Map, right-drag or the wheel zooms, middle or Ctrl+left drag moves.
+  limits and the small *A* button for automatic limits. A range typed there stays while
+  the data changes. Mouse wheel zoom is available outside Metrics and the profiles; the
+  profiles can't be zoomed or moved with the mouse or touchpad at all. In the 3D Height Map, right-drag or the wheel zooms, middle or Ctrl+left drag moves.
 * **Background:** block the beam, click *Take Background* (Ctrl+B, averages *Average over*
   seconds), then tick *Subtract Background* in the sidebar or *Sub. BG* on the bottom
   bar. With the beam blocked, you can also tick either checkbox directly to capture a
@@ -175,10 +182,13 @@ shortcuts and mouse controls.
   independently of analysis.
   *Show X* and *Show Circle* enable independent markers. Drag from inside the circle
   or move the selected ROI or marker with the arrow keys. The X takes priority where the
-  markers overlap. The ROI tab has its own ruler switch. The distance is measured
-  from the center of one end tick to the center of the other. In Display, set each
-  marker to *Manual* or *Snap to peak* to follow
-  the brightest pixel in the active region.
+  markers overlap. *Display → Show Ruler* and *Pixel numbers on edges* apply to the full
+  image and the ROI View. Rulers show µm (and the length in pixels), or image pixels
+  while the pixel size is unset. The distance is measured
+  from the center of one end tick to the center of the other. Right-click the image for
+  display options, *Measure distance*, snapshot and screenshot. Under each *Show* checkbox,
+  *Manual* lets you drag the marker, *Peak* makes it follow the brightest pixel in the
+  active region, and *Unmovable* keeps it where it is.
 * **Averaging:** *Camera → Average frames* applies a moving average before display,
   analysis and saving. Fit, Metrics, Profile Mean and Profile Max each have their own
   additional frame-average setting. Fit-derived Metrics use the fit result. ROI power,
@@ -205,10 +215,15 @@ shortcuts and mouse controls.
   cyan, white, and yellow mark the 5th, 50th, and 95th percentiles of the averaged ROI.
   Violet marks its mean. Red holds the highest reading shown by the full-frame bar.
   In the *Full* region mode, the other lines use the full averaged image.
-  Drag the gold arrow to set the connected camera's warning threshold from 0 to 100%.
-  *Colors → Match power bar to image colors* applies the image palette and range
-  along the bar while keeping its fill on the camera signal scale.
-  Double-click the bar, use its right-click menu or press Ctrl+P to reset the peak line.
+  The gold arrow is only a mark to remember a level (drag it by its grip); it changes
+  nothing. The warning threshold is *Advanced → Power warning [%]* (default 99 %).
+  The black arrow is where *Camera → Auto exposure* (on by default, for cameras with an
+  exposure control) shortens the exposure so the peak drops to the target (default
+  90 % → 70 %); a message says each time it happens.
+  *Colors → Match power bar to image colors* (on by default) applies the image palette
+  and range along the bar while keeping its fill on the camera signal scale.
+  Double-click the bar, use its right-click menu or press Ctrl+P to reset the red MAX line
+  (the highest value since the last reset).
 * **Fit and measurements:** the Gaussian fit gives 1/e² diameters, ellipticity, angle and
   fit error. It runs automatically for visible fit overlays, selected fit readouts or
   active Metrics plots, CSV logs that include fit results, and stability runs. Fit FPS
@@ -238,7 +253,7 @@ shortcuts and mouse controls.
   D4σ and the fitted diameters already match the 1/e² convention for a Gaussian.
   Sizes appear in pixels until a pixel size is set.
 * **Panels:** *Profile Mean* and *Profile Max* (horizontal and vertical, dashed: the fitted Gaussian), *Metrics*
-  (width and power over time, with up to an hour of history. 📌 pins values, *Max*/*Min* track extremes
+  (width, power and position over time, with up to 24 h of history. 📌 pins values, *Max*/*Min* track extremes
   with labeled reference lines). Use the *Metrics* sidebar group to show or hide each
   metric independently. Drag plot title bars inside the *Metrics* tab to rearrange or tab
   plots, and drag the dividers to resize them. Scroll vertically if the plots exceed
@@ -259,7 +274,9 @@ shortcuts and mouse controls.
   respective tab headers.
 * **Bottom bar:** choose individual live readings, set their maximum update rate
   (default 2 Hz), set the font size, and choose which controls appear under *Buttons*.
-  *Exp.* edits the camera exposure on supported cameras. *Screen* saves an annotated
+  *Exp.* is an exposure slider on supported cameras. *Measure* (or M) measures a
+  distance: click two points; it shows the length, Δx and Δy (µm with a pixel size).
+  *Screen* saves an annotated
   PNG independently of a camera snapshot. Recording is an optional
   shortcut. The default layout puts fit values on the left and general readings,
   including optional X and circle marker coordinates, on the right.
@@ -270,31 +287,48 @@ shortcuts and mouse controls.
   while decimals are needed, then round to a whole number. The latest
   message sits on the right when *Messages* is enabled, with the full summary on hover.
   *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
-  and saves CSV. *M²* measures a caustic: enter the camera position, click *Capture Point*
+  and saves CSV. The sidebar section *Stability* chooses what is recorded (default: max
+  power, fit center x/y and fit diameter; also mean/sum power, fit minor/major diameter
+  and ellipticity, centroid, peak pixel, D4σ and D80). Lengths are in µm with a pixel
+  size, else in pixels. *M²* measures a caustic: enter the camera position, click *Capture Point*
   or press Enter (averages *Frames* frames, D4σ diameters inside the ROI), wait until the
   button is free, move the camera and repeat. *Step* advances the position after each
-  point; double-click a position to correct it. Saturated points are refused; the
-  *Notes* column flags a ROI narrower than 3 beam diameters, a missing background and
-  repeated positions. It fits the ISO 11146 hyperbola per axis and shows M², waist
-  diameter and position, Rayleigh length, divergence and how many points lie within zR
-  and beyond 2 zR (needs the pixel size and wavelength). Points, fit and one TIFF of the
-  measured frames per point go to `captures/m2/<session>/`; *Open…* continues a session.
+  point; double-click a position to correct it. Saturated points are refused, a repeated
+  position asks first; the *Notes* column flags a ROI narrower than 3 beam diameters, a
+  missing background and repeated positions. It fits the ISO 11146 hyperbola per axis and
+  shows M² ± σ, waist diameter and position, Rayleigh length, divergence, the waist
+  difference between the axes (astigmatism), points far off the curve, and how many
+  more points ISO wants within zR and beyond 2 zR (needs the pixel size and wavelength).
+  The plot marks each waist and its ±zR range; the residual plot below shows bad points.
+  *Beam axes* measures tilted elliptical beams along their own principal axes (one
+  common angle). Points (with exposure, gain, ROI, rotation and background state), fit,
+  a PNG of the plot and one TIFF of the measured frames per point go to
+  `captures/m2/<session>/`; *Open…* continues a session.
   The tab strip also includes *3D Height Map* (the ROI as a rotatable
   surface in the same colors, drawn with OpenGL; needs PyOpenGL) and *ROI View*. The height map has *Front* and *Back*
   views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.
   Check *Fix min* or *Fix max* to hold that height-axis limit. Edit its value for a
   custom limit or uncheck it to resume automatic scaling.
+* **Camera:** *Disconnect*/*Connect* releases the camera and takes it back.
+  *Advanced → Camera power scale* changes the raw values shown as 0 % and 100 % for this
+  camera and opens its folder (background, dead pixels, limits).
+* **Display:** *Peak blur* smooths the image before the brightest pixel is searched
+  (peak markers and peak metrics); *Pixel numbers on edges* labels the image edges.
+  *Fit → Fit effort* trades fit speed (1) against precision (5).
 * **Dead pixels:** Under *Advanced → Dead Pixels*, *Detect in Background* finds hot/dead
   pixels. Ctrl+click the image marks or
   unmarks one. Marked pixels are replaced by the median of their neighbors (per camera type).
 * **Snapshot** (Ctrl+S) saves the averaged camera image. TIFF stores a color preview, raw
   pixel values (averaged if configured), and a background-subtracted page when applicable. Its metadata is embedded.
+  *If the name is taken* adds a number or the date and time, replaces the file, or asks
+  for a name (snapshots, screenshots, recordings and logs).
   PNG stores the color image and writes metadata to a separate JSON file. *Also Save
   Annotated Screenshot* saves an extra PNG of the visible main panel and power bar with
   measurement details below. Relative paths use `captures/snapshots/` and
   `captures/screenshots/`. An absolute snapshot path saves the screenshot beside it.
 * **Recording** (Ctrl+R): raw TIFF (all bits) or color MP4, with a maximum length and "keep
-  every n-th frame". Relative paths use `captures/recordings/`.
+  every n-th frame". Relative paths use `captures/recordings/`. A raw TIFF's first page
+  holds the power scale, frame rate and the camera settings at the start (as snapshots).
 * **Data log** (Ctrl+L): tick the metrics, set *Every [s]* and *For [min]* (0 = until
   stopped); writes one CSV row per sample with date/time and elapsed seconds. Relative paths
   use `captures/logs/`. Stability runs save data and statistics in `captures/stability/`.
@@ -311,11 +345,15 @@ shortcuts and mouse controls.
   The terminal prints how long and how high the power was above the limit, with date and time.
   An amber banner in the same position indicates that a previously connected camera has
   stopped responding. It clears on reconnection or when you choose another source.
+  A banner stays until its cause has been gone for 0.5 s (`BANNER_HOLD_S`), so it doesn't
+  flicker. Without frames, the image says why: no camera selected, camera not found,
+  or camera disconnected (reconnecting).
 * **Continuous acquisition:** Windows shows a reminder after 24 hours. Minimizing
   pauses acquisition when *Record while minimized* is off and no capture, stability run,
   or data log is active.
 * Right-click the bottom-bar readouts to copy them. Use *Advanced → Sidebar section
-  order* to move sidebar sections.
+  order* to move sidebar sections. The search box above the sidebar shows only the
+  settings whose name or tooltip contains all typed words.
 * GUI preferences, window and dock layouts, ROI and marker positions, camera
   selection, and selected CSV columns are remembered in `code/src/local_data/gui_state.ini`.
   Under *Advanced*, use **Save GUI Settings…** to export a JSON profile and
@@ -332,7 +370,8 @@ limits also cut the surface flat. *Distinguish below surface* draws white lines 
 measured surface and black lines below it, visible through the surface.
 
 Profile Mean and Profile Max each have a redraw limit and a moving average over
-acquired profiles. Metrics history samples about ten times per second. The Metrics tab
+acquired profiles. Metrics history samples about ten times per second (longer histories
+than one hour keep 36 000 points, e.g. one every 2.4 s for 24 h). The Metrics tab
 defaults to at most four redraws per second, and the bottom bar can show the measured
 redraw rate. Set *Max FPS* to *Unlimited* to remove a tab’s redraw cap.
 
@@ -340,6 +379,49 @@ In *Fit → Gaussian intensity limits*, each of amplitude, offset, and peak can 
 or bounded in camera counts. Leave an endpoint blank for an open bound, or enter
 equal endpoints to fix the value. Offset is the model baseline, and peak is offset plus
 amplitude. A fit near an active bound raises a bottom-bar warning.
+
+## Reading saved files in Python
+
+Snapshots and raw recordings are TIFF files with the settings stored as JSON in the
+first page's description (needs `pip install tifffile`):
+
+```python
+import json
+import tifffile
+
+with tifffile.TiffFile("captures/snapshots/snapshot.tif") as tif:
+    info = json.loads(tif.pages[0].description)["camaconda_snapshot"]
+    color = tif.pages[0].asarray()  # the image as shown (RGB)
+    raw = tif.pages[1].asarray()  # raw camera values (averaged if set)
+    minus_bg = tif.pages[2].asarray() if len(tif.pages) > 2 else None
+
+pixel_um = info["pixel_size_um"]  # None if unset
+exposure = (info["exposure"], info["exposure_unit"])
+x, y, w, h = info["roi_rect"] or (0, 0, raw.shape[1], raw.shape[0])
+roi = raw[y : y + h, x : x + w]
+# raw values -> the app's "% power" scale
+percent = (raw - info["power_zero_level"]) / (
+    info["power_full_scale"] - info["power_zero_level"]
+) * 100
+fit = info.get("fit")  # d_short_um, d_long_um, angle_deg, center_x_px, ... if fitted
+```
+
+The image in the file is already rotated and mirrored as set (`rotation_deg`, `mirror`).
+PNG snapshots keep the same JSON next to the image (`snapshot.png.json`).
+
+A raw TIFF recording has one page per frame:
+
+```python
+with tifffile.TiffFile("captures/recordings/recording.tif") as tif:
+    video = json.loads(tif.pages[0].description)["camaconda_video"]
+    frames = tif.asarray()  # shape (frames, height, width), raw values
+fps = video["fps"]  # frames per second as saved (after "keep every n-th")
+settings = video["settings"]  # same keys as a snapshot's info, at the start
+```
+
+Data logs, stability runs and M² sessions are CSV files with a header row, for example
+`pandas.read_csv("captures/logs/log.csv", parse_dates=["time"])`. M² sessions also keep
+`m2_fit.csv` (the fit per axis) and the images of each point.
 
 ## Code layout
 

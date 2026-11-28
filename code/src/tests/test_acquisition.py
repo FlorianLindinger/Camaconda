@@ -1,4 +1,5 @@
 import time
+import types
 
 import config
 import numpy as np
@@ -13,6 +14,7 @@ from src.core.state import AppSignals, FitJob, Settings, SharedData
 class FakeCamera(Camera):
     zero_level = 10.0
     full_scale = 20.0
+    wait_after_open_s = 0.0
 
     def __init__(self, frames=(), connected=True):
         self.frames = list(frames)
@@ -34,7 +36,6 @@ class FakeCamera(Camera):
 
 def patch_camera(monkeypatch, camera):
     monkeypatch.setattr(acquisition, "create_camera", lambda key: camera)
-    monkeypatch.setattr(config, "WAIT_AFTER_OPEN_S", 0)
 
 
 def test_handler_reports_failed_connection_once(monkeypatch, capsys, qapp):
@@ -59,9 +60,9 @@ def test_handler_rejects_invalid_camera_power_scale(monkeypatch, capsys, qapp, f
 
 
 def test_handler_reconnects_when_frames_stop(monkeypatch, qapp):
-    patch_camera(monkeypatch, FakeCamera())  # "connected" but never sends a frame
-    monkeypatch.setattr(config, "WARN_AFTER_NO_FRAMES_S", 0.0)
-    monkeypatch.setattr(config, "RECONNECT_AFTER_NO_FRAMES_S", 0.0)
+    camera = FakeCamera()  # "connected" but never sends a frame
+    camera.warn_after_no_frames_s = camera.reconnect_after_no_frames_s = 0.0
+    patch_camera(monkeypatch, camera)
     signals = AppSignals()
     lost = []
     signals.connection_lost.connect(lost.append)
@@ -134,6 +135,7 @@ def test_digital_gain_changes_colors_but_not_measurements(
 
 
 def test_loop_reports_power_peak(monkeypatch, capsys, qapp):
+    monkeypatch.setattr(config, "BANNER_HOLD_S", 0.0)
     values = [15, 21, 25, 22, 15]  # 50 %, 110 %, 150 %, 120 %, 50 %
     loop, _settings, _shared = make_loop(
         monkeypatch, [np.full((4, 4), v, np.uint16) for v in values]
@@ -141,8 +143,57 @@ def test_loop_reports_power_peak(monkeypatch, capsys, qapp):
     for _ in range(len(values) + 1):
         loop.step()
     out = capsys.readouterr().out
-    assert "Power above 100 %" in out
+    assert "Power above 99 %" in out
     assert "highest: 150.0 %" in out
+    loop.shutdown()
+
+
+def test_fit_intensity_limits_in_percent_become_counts(monkeypatch, qapp):
+    from src.analysis.processing import PowerScale
+
+    loop, settings, shared = make_loop(monkeypatch, [])
+    shared.power_scale.set(PowerScale(100.0, 1100.0))  # span 1000 counts
+    settings.fit_intensity_bounds = ((10.0, None), (None, 5.0), (50.0, 60.0))
+    assert loop._fit_intensity_bounds_counts() == settings.fit_intensity_bounds
+    settings.fit_intensity_unit = "%"
+    amplitude, offset, peak = loop._fit_intensity_bounds_counts()
+    assert amplitude == (100.0, None)  # a height: only the span
+    assert offset == (None, 150.0) and peak == (600.0, 700.0)  # levels: + zero level
+    shared.background_subtracted.set(True)  # the zero is already removed
+    assert loop._fit_intensity_bounds_counts()[2] == (500.0, 600.0)
+    loop.shutdown()
+
+
+def test_power_episodes_merge_short_dips_and_keep_their_limit(
+    monkeypatch, capsys, qapp
+):
+    loop, _settings, _shared = make_loop(monkeypatch, [])
+    clock = [0.0]
+    monkeypatch.setattr(
+        acquisition,
+        "time",
+        types.SimpleNamespace(
+            time=lambda: clock[0], perf_counter=time.perf_counter,
+            monotonic=time.monotonic, sleep=time.sleep,
+        ),
+    )  # fmt: skip
+
+    def frame(percent, limit, at):
+        clock[0] = at
+        loop._track_power(percent, limit)
+
+    frame(60, 56, 0.0)
+    frame(55, 56, 0.1)  # brief dip
+    frame(58, 56, 0.2)
+    frame(50, 56, 1.0)
+    frame(50, 56, 1.0 + config.BANNER_HOLD_S)
+    out = capsys.readouterr().out
+    assert out.count("Power above 56 %") == 1
+    assert "above 56 % for 1.0 s, highest: 60.0 %" in out
+    frame(70, 56, 10.0)
+    frame(70, 88, 11.0)  # the limit moved above the power: report with the old one
+    out = capsys.readouterr().out
+    assert "above 56 % for 1.0 s, highest: 70.0 %" in out and "88" not in out
     loop.shutdown()
 
 
@@ -359,6 +410,7 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(monkeypatch):
         metrics_enabled=True,
         size_plots=frozenset(("d4s_average", "d80")),
         pixel_size_um=2,
+        metrics_history_s=0,  # store every sample (they come within milliseconds)
     )
     rows, columns = np.ogrid[-42:43, -42:43]
     frame = np.exp(-(rows**2 + columns**2) / 128) + 12
@@ -599,7 +651,7 @@ def test_frame_capture_saves_the_measured_frames_without_touching_snapshots(
 ):
     from src.core.saving import SnapshotFormat
 
-    frames = [np.full((4, 4), value, np.uint16) for value in (12, 14, 16, 18)]
+    frames = [np.full((4, 4), value, np.uint16) for value in (12, 14, 16, 18, 20)]
     loop, _settings, _shared = make_loop(monkeypatch, frames)
     results = []
     loop.signals.frame_capture_finished.connect(results.append)
@@ -620,6 +672,44 @@ def test_frame_capture_saves_the_measured_frames_without_touching_snapshots(
     with tifffile.TiffFile(result.path) as tif:
         np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 15.0))
     assert (tmp_path / "snap.tif").exists()  # the snapshot was not replaced
+
+    # the other order: a snapshot started during a capture leaves the capture alone
+    loop._save_executor = type(loop._save_executor)(max_workers=1)
+    request = loop.request_frame_capture(2, tmp_path / "second")
+    loop.request_snapshot(tmp_path / "snap2", SnapshotFormat.TIFF, 1, overwrite=False)
+    loop.step()  # 18
+    loop.step()  # 20
+    loop._save_executor.shutdown(wait=True)
+    qapp.processEvents()
+    assert (tmp_path / "snap2.tif").exists() and (tmp_path / "second.tif").exists()
+    assert results[-1].request is request and not results[-1].error
+    np.testing.assert_array_equal(results[-1].frame, np.full((4, 4), 19.0))
+    loop.shutdown()
+
+
+def test_no_camera_image_says_why_there_are_no_frames(monkeypatch, qapp):
+    loop, settings, shared = make_loop(monkeypatch, [np.zeros((4, 4), np.uint16)])
+    settings.source = ""
+    loop.step()
+    assert loop._shown_message[0] == "No Camera Selected"
+    selected_image = shared.display_rgb.get()
+
+    def unplugged(_key):
+        raise ConnectionError("unplugged")
+
+    settings.source = "COM9"
+    monkeypatch.setattr(acquisition, "create_camera", unplugged)
+    loop.request_reconnect()
+    loop.step()
+    assert loop._shown_message[0] == "Camera Not Found"  # never worked yet
+    assert not np.array_equal(shared.display_rgb.get(), selected_image)
+
+    patch_camera(monkeypatch, FakeCamera([np.zeros((4, 4), np.uint16)]))
+    loop.step()  # connects
+    loop.camera.disconnect(quiet=True)  # e.g. the cable was pulled
+    monkeypatch.setattr(acquisition, "create_camera", unplugged)
+    loop.step()
+    assert loop._shown_message[0] == "Camera Disconnected"
     loop.shutdown()
 
 

@@ -91,6 +91,14 @@ def test_fit_guides_follow_rotated_axes_independently(
     assert np.all(image[dark] == 0)
 
 
+def test_fit_guides_skip_a_diverged_fit_instead_of_crashing():
+    image = np.zeros((51, 51, 3), np.uint8)
+    for x, d in ((25, 1e30), (25, float("inf")), (1e12, 20), (float("nan"), 20)):
+        draw_fit_guides(image, x, 25, d, 20, 0.3, minor=True, major=True, center=True)
+    draw_fit_guides(image, 25, 25, 1e30, 20, 0.0, minor=True, major=True, center=False)
+    assert image[25, 50].any()  # a huge (capped) axis still reaches the edge
+
+
 @pytest.mark.parametrize("center", [False, True])
 def test_fit_axes_keep_center_circle_clear(center: bool):
     image = np.full((71, 71, 3), 64, np.uint8)
@@ -237,19 +245,25 @@ def test_gaussian_image_peaks_at_center():
 
 
 def test_stability_statistics():
-    from src.analysis.stability import statistics, statistics_text
+    from src.analysis.stability import convert, statistics, statistics_text
 
     t = np.arange(100) * 0.1
-    series = {
+    samples = {
         "t": t,
         "max": 50 + 0.5 * np.sin(t),
-        "fit_x_um": 100 + np.cos(t),
-        "fit_y_um": 200 + np.sin(t),
+        "fit_x_px": 100 + np.cos(t),
+        "fit_y_px": 200 + np.sin(t),
     }
-    rows = {r["quantity"]: r for r in statistics(series)}
+    series, units = convert(samples, ("max", "fit_x", "fit_y"), 2.0)
+    assert units == {"max": "%", "fit_x": "µm", "fit_y": "µm"}
+    assert series["fit_x"][0] == pytest.approx(2 * (100 + np.cos(0)))
+    rows = {r["quantity"]: r for r in statistics(series, units)}
     assert rows["Max power"]["mean"] == pytest.approx(50, abs=0.2)
-    assert "Pointing (radial RMS)" in rows
-    assert "Max power" in statistics_text(list(rows.values()))
+    assert rows["Pointing (radial RMS)"]["unit"] == "µm"
+    assert "Max power [%]" in statistics_text(list(rows.values()))
+    # without a pixel size the lengths stay in pixels (the fit plots used to stay empty)
+    series, units = convert(samples, ("fit_x",), None)
+    assert units == {"fit_x": "px"} and np.isfinite(series["fit_x"]).all()
 
 
 def test_outlier_pixels_found():
@@ -394,7 +408,12 @@ def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path):
     points = [
         M2Point(1.0, 50.0, 60.0, 2.0, "z_+1.000mm.tif", 90, True, "a; b"),
         M2Point(2.0, 55.0, 65.0, None),
-    ]
+        M2Point(
+            3.0, 50.0, 60.0, 2.5, d_major_px=61.0, d_minor_px=49.0, angle_deg=-30.5,
+            exposure=1.5, exposure_unit="ms", gain=3.0, gain_unit="dB",
+            roi="10 20 300 200", background_subtracted=False,
+        ),
+    ]  # fmt: skip
     path = save_csv(tmp_path / "m2.csv", points, {"Horizontal": None}, 1030)
     assert "1.0,100.0,120.0" in path.read_text(encoding="utf-8")
     assert (tmp_path / "m2_fit.csv").read_text(encoding="utf-8").startswith("axis,")
@@ -411,10 +430,79 @@ def test_m2_results_flag_impossible_values_and_iso_coverage():
     assert fit is not None and fit.m2 < 1
     assert fit.coverage(z) == (10, 0)
     text = results_text({"Horizontal": fit}, z, len(z))
-    assert "M² < 1" in text and "half beyond 2 zR" in text
+    assert "M² < 1" in text and "need 5 more beyond 2 zR" in text
+    assert "within zR" not in text  # all 10 points are near the waist
     moments = SecondMoments(50, 50, 40, 20, 0, 40, 20)
     assert aperture_notes(moments, (101, 101)) == [
         "ROI/image narrower than 3 beam diameters (horizontal)"
     ]
     centered = SecondMoments(100, 50, 40, 20, 0, 40, 20)
     assert aperture_notes(centered, (100, 200)) == []
+
+
+def test_fit_caustic_error_bars_cover_the_true_values():
+    from src.analysis.m2 import fit_caustic
+
+    d0, z0, m2, wavelength_um = 100.0, 3.0, 1.3, 1.03
+    z_r = np.pi * d0**2 / (4 * m2 * wavelength_um) / 1000
+    z = np.linspace(-30, 35, 15)
+    exact = d0 * np.sqrt(1 + ((z - z0) / z_r) ** 2)
+    rng = np.random.default_rng(3)
+    fits = [
+        fit_caustic(z, exact * (1 + 0.01 * rng.standard_normal(z.size)), 1030)
+        for _ in range(200)
+    ]
+    m2s = np.array([f.m2 for f in fits])
+    sigmas = np.array([f.m2_sigma for f in fits])
+    # the reported σ matches the scatter of repeated measurements
+    assert np.median(sigmas) == pytest.approx(m2s.std(), rel=0.3)
+    assert np.mean(np.abs(m2s - m2) < 2 * sigmas) > 0.85
+    assert fits[0].waist_diameter_sigma_um > 0 and fits[0].waist_position_sigma_mm > 0
+    three = fit_caustic(z[[0, 7, 14]], exact[[0, 7, 14]], 1030)
+    assert three is not None and np.isnan(three.m2_sigma)
+
+
+def test_m2_outliers_astigmatism_and_coverage_advice():
+    from src.analysis.m2 import fit_caustic, outlier_notes, results_text
+
+    z = np.linspace(-40, 40, 11)
+    x = 100 * np.sqrt(1 + (z / 6.0) ** 2)
+    y = 120 * np.sqrt(1 + ((z - 2.0) / 9.0) ** 2)
+    x_bad = x.copy()
+    x_bad[3] *= 1.15
+    diameters = {"Horizontal": x_bad, "Vertical": y}
+    fits = {axis: fit_caustic(z, d, 1030) for axis, d in diameters.items()}
+    (note,) = outlier_notes(fits, z, diameters, 1030)
+    assert note.startswith(f"Horizontal: point at {z[3]:g} mm")
+    clean = {"Horizontal": x, "Vertical": y}
+    fits = {axis: fit_caustic(z, d, 1030) for axis, d in clean.items()}
+    assert outlier_notes(fits, z, clean, 1030) == []
+    text = results_text(fits, z, len(z))
+    assert "Astigmatism: Δz0 = -2" in text
+    advice = fits["Horizontal"].coverage_advice(z)
+    assert advice is not None and advice.startswith("need 4 more within zR")
+
+
+def test_beam_axes_follow_a_tilted_ellipse():
+    from src.analysis.m2 import (
+        M2Point,
+        axis_twist_deg,
+        beam_axis_angle,
+        diameters_along,
+    )
+
+    def point(major, minor, angle):
+        return M2Point(0.0, 0.0, 0.0, 1.0, d_major_px=major, d_minor_px=minor,
+                       angle_deg=angle)  # fmt: skip
+
+    # the major axis swaps sides through an astigmatic waist: angle +30 and -60
+    points = [point(80, 40, 30.0), point(60, 50, -60.0), point(100, 50, 29.0)]
+    angle = beam_axis_angle(points)
+    assert angle == pytest.approx(30, abs=1.5)
+    assert diameters_along(points[0], 30.0) == pytest.approx((80, 40))
+    assert diameters_along(points[1], 30.0) == pytest.approx((50, 60))  # swapped
+    assert diameters_along(points[0], 120.0) == pytest.approx((40, 80))
+    assert axis_twist_deg(points, angle) < 2
+    assert axis_twist_deg([*points, point(80, 40, 60.0)], angle) > 25
+    assert beam_axis_angle([point(50, 50, 10.0)]) is None  # round
+    assert np.isnan(diameters_along(M2Point(0.0, 1.0, 1.0, 1.0), 0.0)[0])

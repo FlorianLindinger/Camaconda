@@ -12,4 +12,4 @@ GAIN_LIMITS = None
 BACKEND = None  # None = DirectShow on Windows, else automatic; or e.g. cv2.CAP_MSMF
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0

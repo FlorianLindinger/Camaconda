@@ -1,22 +1,37 @@
 """Statistics of a stability measurement (pointing, power and width over time)."""
 
 import csv
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import TypedDict
 
 import numpy as np
 
-#: (key in the series, label, unit) of the quantities that get statistics
+LENGTH = "length"  # unit placeholder: µm with a pixel size, else px
+
+#: (key, label, unit) of the quantities a stability run can record
 QUANTITIES = (
     ("max", "Max power", "%"),
     ("mean", "Mean power", "%"),
-    ("width_um", "Fit diameter", "µm"),
-    ("fit_x_um", "Fit center x", "µm"),
-    ("fit_y_um", "Fit center y", "µm"),
-    ("centroid_x_um", "Centroid x", "µm"),
-    ("centroid_y_um", "Centroid y", "µm"),
+    ("sum", "Sum power", "%·px/1000"),
+    ("fit_x", "Fit center x", LENGTH),
+    ("fit_y", "Fit center y", LENGTH),
+    ("fit_d", "Fit diameter", LENGTH),
+    ("fit_d_short", "Fit minor diameter", LENGTH),
+    ("fit_d_long", "Fit major diameter", LENGTH),
+    ("fit_ellipticity", "Fit ellipticity", ""),
+    ("centroid_x", "Centroid x", LENGTH),
+    ("centroid_y", "Centroid y", LENGTH),
+    ("peak_x", "Peak pixel x", LENGTH),
+    ("peak_y", "Peak pixel y", LENGTH),
+    ("d4s_average", "D4σ width", LENGTH),
+    ("d80", "D80 width", LENGTH),
 )
+LABELS = {key: label for key, label, _unit in QUANTITIES}
+#: recorded unless chosen otherwise: power and pointing of the fitted beam
+DEFAULT_QUANTITIES = ("max", "fit_x", "fit_y", "fit_d")
+#: positions: plotted as the change from their mean
+RELATIVE = frozenset(("fit_x", "fit_y", "centroid_x", "centroid_y", "peak_x", "peak_y"))
 
 
 class StabilityStatistics(TypedDict):
@@ -30,11 +45,44 @@ class StabilityStatistics(TypedDict):
     samples: int
 
 
-def statistics(series: Mapping[str, np.ndarray]) -> list[StabilityStatistics]:
+def sample_key(key: str) -> str:
+    """Key of a quantity in a metrics sample (lengths are sampled in pixels)."""
+    unit = next(unit for k, _label, unit in QUANTITIES if k == key)
+    return f"{key}_px" if unit == LENGTH else key
+
+
+def convert(
+    samples: Mapping[str, np.ndarray], keys: Iterable[str], pixel_size_um: float | None
+) -> tuple[dict[str, np.ndarray], dict[str, str]]:
+    """Series of the chosen quantities in display units, and their units.
+
+    ``samples`` holds "t" and the sample keys (see ``sample_key``); lengths become µm
+    with a pixel size, else stay in px.
+    """
+    t = np.asarray(samples.get("t", ()), dtype=np.float64)
+    series: dict[str, np.ndarray] = {"t": t}
+    units: dict[str, str] = {}
+    for key, _label, unit in QUANTITIES:
+        if key not in keys:
+            continue
+        values = np.asarray(samples.get(sample_key(key), np.full(len(t), np.nan)))
+        if unit == LENGTH:
+            if pixel_size_um:
+                values, unit = values * pixel_size_um, "µm"
+            else:
+                unit = "px"
+        series[key] = values.astype(np.float64)
+        units[key] = unit
+    return series, units
+
+
+def statistics(
+    series: Mapping[str, np.ndarray], units: Mapping[str, str]
+) -> list[StabilityStatistics]:
     """Per quantity: mean, std, relative std, peak-to-peak and linear drift per minute."""
     t = series.get("t", np.asarray([]))
     rows: list[StabilityStatistics] = []
-    for key, label, unit in QUANTITIES:
+    for key, label, _unit in QUANTITIES:
         values = series.get(key)
         if values is None:
             continue
@@ -48,7 +96,7 @@ def statistics(series: Mapping[str, np.ndarray]) -> list[StabilityStatistics]:
         rows.append(
             {
                 "quantity": label,
-                "unit": unit,
+                "unit": units.get(key, ""),
                 "mean": mean,
                 "std": std,
                 "rel_std_percent": abs(std / mean) * 100 if mean else float("nan"),
@@ -62,13 +110,13 @@ def statistics(series: Mapping[str, np.ndarray]) -> list[StabilityStatistics]:
         rows.append(
             {
                 "quantity": "Pointing (radial RMS)",
-                "unit": "µm",
+                "unit": units.get("fit_x", ""),
                 "mean": float("nan"),
                 "std": pointing,
                 "rel_std_percent": float("nan"),
                 "peak_to_peak": float("nan"),
                 "drift_per_min": float("nan"),
-                "samples": int(np.isfinite(series["fit_x_um"]).sum()),
+                "samples": int(np.isfinite(series["fit_x"]).sum()),
             }
         )
     return rows
@@ -76,10 +124,11 @@ def statistics(series: Mapping[str, np.ndarray]) -> list[StabilityStatistics]:
 
 def statistics_text(rows: Sequence[StabilityStatistics]) -> str:
     """Fixed-width table for the GUI."""
-    lines = [f"{'':22} {'mean':>9} {'std':>8} {'std%':>6} {'p-p':>8} {'drift/min':>9}"]
+    lines = [f"{'':24} {'mean':>9} {'std':>8} {'std%':>6} {'p-p':>8} {'drift/min':>9}"]
     for r in rows:
+        name = r["quantity"] + (f" [{r['unit']}]" if r["unit"] else "")
         lines.append(
-            f"{r['quantity'] + ' [' + r['unit'] + ']':22} {_fmt(r['mean']):>9} "
+            f"{name:24} {_fmt(r['mean']):>9} "
             f"{_fmt(r['std']):>8} {_fmt(r['rel_std_percent']):>6} "
             f"{_fmt(r['peak_to_peak']):>8} {_fmt(r['drift_per_min']):>9}"
         )
@@ -87,14 +136,19 @@ def statistics_text(rows: Sequence[StabilityStatistics]) -> str:
 
 
 def save_csv(
-    path: Path, series: Mapping[str, np.ndarray], rows: Sequence[StabilityStatistics]
+    path: Path,
+    series: Mapping[str, np.ndarray],
+    units: Mapping[str, str],
+    rows: Sequence[StabilityStatistics],
 ) -> Path:
     """Samples and statistics as two CSV files (``path`` and ``path``_stats.csv)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     keys = [k for k in series if len(series[k])]
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(keys)
+        writer.writerow(
+            ["t [s]" if k == "t" else _column(k, units.get(k, "")) for k in keys]
+        )
         writer.writerows(zip(*(series[k] for k in keys)))
     stats_path = path.with_name(path.stem + "_stats.csv")
     if rows:
@@ -108,8 +162,12 @@ def save_csv(
 # --- Private helpers ---
 
 
+def _column(key: str, unit: str) -> str:
+    return f"{key} [{unit}]" if unit else key
+
+
 def _radial_pointing_std(series: Mapping[str, np.ndarray]) -> float | None:
-    x, y = series.get("fit_x_um"), series.get("fit_y_um")
+    x, y = series.get("fit_x"), series.get("fit_y")
     if x is None or y is None:
         return None
     valid = np.isfinite(x) & np.isfinite(y)

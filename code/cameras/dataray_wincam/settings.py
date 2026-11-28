@@ -13,4 +13,4 @@ PIXEL_SIZE_UM = None  # read from the camera when possible
 FRAME_TIMEOUT_S = 2.0
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0

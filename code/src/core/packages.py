@@ -1,13 +1,27 @@
 """Install missing Python packages (camera SDK bindings, PyOpenGL) into this Python."""
 
 import importlib
+import importlib.util
+import shutil
 import sys
 
 from PySide6.QtCore import QObject, QProcess, Signal
 
 
+def install_command(packages: tuple[str, ...]) -> list[str]:
+    """Command that installs ``packages`` into this Python.
+
+    ``python -m pip``, or ``uv pip`` for environments made by uv (they have no pip).
+    """
+    if importlib.util.find_spec("pip") is None:
+        uv = shutil.which("uv")
+        if uv:
+            return [uv, "pip", "install", "--python", sys.executable, *packages]
+    return [sys.executable, "-m", "pip", "install", *packages]
+
+
 class PackageInstaller(QObject):
-    """Runs ``python -m pip install ...`` in the background, one install at a time."""
+    """Runs the install command in the background, one install at a time."""
 
     #: packages, success, pip's output
     finished = Signal(tuple, bool, str)
@@ -26,8 +40,9 @@ class PackageInstaller(QObject):
         if self.running or not packages:
             return False
         process = QProcess(self)
-        process.setProgram(sys.executable)
-        process.setArguments(["-m", "pip", "install", *packages])
+        program, *arguments = install_command(tuple(packages))
+        process.setProgram(program)
+        process.setArguments(arguments)
         process.setProcessChannelMode(QProcess.ProcessChannelMode.MergedChannels)
         process.finished.connect(self._on_finished)
         process.errorOccurred.connect(self._on_error)
@@ -46,7 +61,8 @@ class PackageInstaller(QObject):
 
     def _on_error(self, error: QProcess.ProcessError) -> None:
         if error == QProcess.ProcessError.FailedToStart:
-            self._finish(False, f"could not start {sys.executable} -m pip")
+            command = " ".join(install_command(self._packages)[:3])
+            self._finish(False, f"could not start {command}")
 
     def _finish(self, ok: bool, output: str) -> None:
         process, self._process = self._process, None

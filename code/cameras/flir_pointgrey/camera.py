@@ -26,6 +26,13 @@ class PointGreyCamera(Camera):
     """
 
     type_name = "FLIR / Point Grey"
+    usb_vendor_ids = (0x1E10,)
+    setup_url = "https://www.teledynevisionsolutions.com/products/spinnaker-sdk/"
+    setup_steps = (
+        "Install FlyCapture2 (older cameras) or Spinnaker plus its PySpin wheel for "
+        "your Python version (newer cameras). The README section 'SDKs and drivers' "
+        "has the details."
+    )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     exposure_unit = "µs"
     gain_unit = "dB"

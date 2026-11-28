@@ -89,6 +89,7 @@ class Uc480Camera(PylablibCamera):
 
     type_name = "Thorlabs DCx / IDS uEye"
     install_hint = "pip install pylablib + ThorCam or the IDS uEye driver"
+    usb_vendor_ids = (0x1409,)  # DCx cameras are IDS uEye inside
     key_prefix = "uc480:"
     family = "uc480"
 
@@ -117,6 +118,8 @@ class HamamatsuCamera(PylablibCamera):
 
     type_name = "Hamamatsu (DCAM)"
     install_hint = "pip install pylablib + Hamamatsu DCAM-API"
+    usb_vendor_ids = (0x0661,)
+    setup_url = "https://dcam-api.com/"
     key_prefix = "dcam:"
     family = "dcam"
 

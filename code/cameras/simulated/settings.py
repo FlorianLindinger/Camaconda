@@ -29,4 +29,4 @@ HOT_PIXEL_PERCENT = 35.0
 DRIFT_PERCENT = 0.6  # slow background drift over one scenario loop
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0

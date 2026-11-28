@@ -9,22 +9,43 @@ import config
 import numpy as np
 import pyqtgraph as pg
 from matplotlib.ticker import MaxNLocator
-from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QFont, QMatrix4x4, QPainter, QPalette, QVector3D
+from PySide6.QtCore import (
+    QEvent,
+    QPoint,
+    QRectF,
+    QSizeF,
+    Qt,
+    QTimer,
+    Signal,
+    Slot,
+)
+from PySide6.QtGui import (
+    QColor,
+    QCursor,
+    QFont,
+    QMatrix4x4,
+    QOpenGLContext,
+    QPainter,
+    QPalette,
+    QSurfaceFormat,
+    QVector3D,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QFileDialog,
-    QGridLayout,
+    QFrame,
     QHBoxLayout,
     QLabel,
     QMenu,
     QMessageBox,
+    QScrollArea,
     QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QToolButton,
+    QToolTip,
     QVBoxLayout,
     QWidget,
 )
@@ -33,7 +54,13 @@ from src.analysis import m2, stability
 from src.analysis.processing import colormap_lut
 from src.analysis.second_moments import second_moment_widths
 from src.gui.plots import LivePlot, MetricTimePlot
-from src.gui.qt_helpers import Button, Checkbox, FloatSelector, IntSelector
+from src.gui.qt_helpers import (
+    Button,
+    Checkbox,
+    FloatSelector,
+    IntSelector,
+    ScrollingRow,
+)
 
 try:  # the 3D height map draws with OpenGL; the rest works without it
     import OpenGL
@@ -44,6 +71,8 @@ try:  # the 3D height map draws with OpenGL; the rest works without it
     import pyqtgraph.opengl as gl
     from OpenGL import GL
     from pyqtgraph.opengl.GLGraphicsItem import GLOptions
+    from pyqtgraph.opengl.GLViewWidget import GLViewMixin
+    from PySide6.QtOpenGL import QOpenGLWindow
 
     # translucent, but drawn over everything: lines below the surface stay visible
     _ALWAYS_ON_TOP = {**GLOptions["translucent"], GL.GL_DEPTH_TEST: False}
@@ -57,9 +86,19 @@ class StabilityPanel(QWidget):
 
     activity_changed = Signal(bool)
 
+    #: plot colors, one per quantity in stability.QUANTITIES order
+    COLORS = (
+        "#1f77b4", "#2ca02c", "#8c564b", "#d627cf", "#17becf", "#ff7f0e", "#bcbd22",
+        "#7f7f7f", "#9467bd", "#e377c2", "#1a9e77", "#d62728", "#3b6fd6", "#a05195",
+        "#665191",
+    )  # fmt: skip
+
     def __init__(self, metrics_loop):
         super().__init__()
         self.run = metrics_loop.stability
+        self._settings = metrics_loop.settings
+        self._pixel_size_um: float | None = None  # at the start of the run
+        self.quantities: tuple[str, ...] = stability.DEFAULT_QUANTITIES
         self._was_running = False
         self._refresh_timer = QTimer(self, interval=500)
         self._refresh_timer.timeout.connect(self.refresh)
@@ -73,7 +112,7 @@ class StabilityPanel(QWidget):
         )
         self.start_button = Button(self._on_start_stop, "Start Stability Run")
         self.start_button.setToolTip(
-            "Records max/mean power, fit diameter, fit center and centroid every "
+            "Records the quantities chosen in the sidebar (Stability) every "
             f"{config.METRICS_COLLECT_PERIOD_S:g} s. At the end the samples and statistics "
             "are saved as CSV in captures/stability."
         )
@@ -92,24 +131,37 @@ class StabilityPanel(QWidget):
             "center from its mean."
         )
         self.plots = {
-            "fit_x_um": MetricTimePlot(
-                "Horizontal fit center − mean [µm]", color="#d627cf"
-            ),
-            "fit_y_um": MetricTimePlot(
-                "Vertical fit center − mean [µm]", color="#17becf"
-            ),
-            "max": MetricTimePlot("Max power [%]", color="#1f77b4", show_xlabel=True),
+            key: MetricTimePlot(label, color=color, show_xlabel=True)
+            for (key, label, _unit), color in zip(stability.QUANTITIES, self.COLORS)
         }
-        controls = QGridLayout()
-        controls.addWidget(self.duration_selector, 0, 0)
-        controls.addWidget(self.start_button, 0, 1)
-        controls.addWidget(self.progress_label, 1, 0, 1, 2)
+        controls = ScrollingRow()  # scrolls: the tab can get narrow
+        controls.addWidget(self.duration_selector)
+        controls.addWidget(self.start_button)
+        controls.addWidget(self.progress_label)
+        # the plots scroll instead of setting a large minimum height for all tabs
+        plot_area = QWidget()
+        plot_layout = QVBoxLayout(plot_area)
+        plot_layout.setContentsMargins(0, 0, 0, 0)
+        for plot in self.plots.values():
+            plot_layout.addWidget(plot, 1)
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidget(plot_area)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
-        layout.addLayout(controls)
+        layout.addWidget(controls)
         layout.addWidget(self.stats_label)
-        for plot in self.plots.values():
-            layout.addWidget(plot, 1)
+        layout.addWidget(scroll, 1)
+        self.set_quantities(self.quantities)
+
+    def set_quantities(self, keys) -> None:
+        """Record, plot and summarize these quantities (keys of stability.QUANTITIES)."""
+        known = [key for key, _label, _unit in stability.QUANTITIES]
+        self.quantities = tuple(key for key in known if key in keys)
+        for key, plot in self.plots.items():
+            plot.setVisible(key in self.quantities)
+        self._update_titles()
 
     def refresh(self) -> None:
         """Refresh progress and finish the run even when no camera frames arrive."""
@@ -121,21 +173,25 @@ class StabilityPanel(QWidget):
             self.progress_label.setText(
                 f"{self.run.progress * 100:.0f} %, {remaining:.0f} s left"
             )
-        series = self.run.series()
+        series, units = stability.convert(
+            self.run.series(stability.sample_key(k) for k in self.quantities),
+            self.quantities,
+            self._pixel_size_um,
+        )
         if len(series["t"]):
-            for key, plot in self.plots.items():
+            for key in self.quantities:
                 values = series[key]
-                if key != "max" and np.isfinite(values).any():
+                if key in stability.RELATIVE and np.isfinite(values).any():
                     values = values - np.nanmean(values)
-                plot.update_plot(series["t"], values)
+                self.plots[key].update_plot(series["t"], values)
             self.stats_label.setText(
-                stability.statistics_text(stability.statistics(series))
+                stability.statistics_text(stability.statistics(series, units))
             )
         if self._was_running and not running:
             self._was_running = False
             self._refresh_timer.stop()
             try:
-                self._finish(series)
+                self._finish(series, units)
             finally:
                 self.activity_changed.emit(False)
 
@@ -148,6 +204,8 @@ class StabilityPanel(QWidget):
         if self._was_running:
             self.stop()
             return
+        self._pixel_size_um = self._settings.pixel_size_um
+        self._update_titles()
         self.run.start(self.duration_selector.get() * 60)
         self._was_running = True
         self.activity_changed.emit(True)
@@ -156,7 +214,7 @@ class StabilityPanel(QWidget):
         for plot in self.plots.values():
             plot.reset_history()
 
-    def _finish(self, series):
+    def _finish(self, series, units):
         self.start_button.widget.setText("Start Stability Run")
         self.progress_label.setText("finished")
         if not len(series["t"]):
@@ -165,9 +223,31 @@ class StabilityPanel(QWidget):
         path = stability.save_csv(
             config.CAPTURES_DIR / "stability" / name,
             series,
-            stability.statistics(series),
+            units,
+            stability.statistics(series, units),
         )
         print(f"Saved stability data {path} (+ _stats.csv)")
+        missing = [
+            stability.LABELS[key]
+            for key in self.quantities
+            if not np.isfinite(series[key]).any()
+        ]
+        if missing:
+            print(
+                f"[Warning] No values for {', '.join(missing)} "
+                "(fit quantities need the Gaussian fit to succeed)"
+            )
+
+    def _update_titles(self):
+        pixel = self._settings.pixel_size_um
+        if self._was_running:
+            pixel = self._pixel_size_um  # the run keeps the size it started with
+        for key, label, unit in stability.QUANTITIES:
+            if unit == stability.LENGTH:
+                unit = "µm" if pixel else "px"
+            change = " − mean" if key in stability.RELATIVE else ""
+            title = f"{label}{change}" + (f" [{unit}]" if unit else "")
+            self.plots[key].plotItem.setTitle(title, size="9pt")
 
 
 class HeightMapPanel(QWidget):
@@ -184,6 +264,10 @@ class HeightMapPanel(QWidget):
     MAX_GRID = 70
     BOX_HEIGHT = 0.75  # z axis length relative to the longer image side
     DEFAULT_VIEW = (30.0, -60.0)  # elevation, azimuth [°]
+    CANVAS_TIP = (
+        "Left drag: rotate | right drag or wheel: zoom | middle or Ctrl+left drag: "
+        "move | right-click or double-click: plot settings"
+    )
 
     def __init__(self, on_fit_change=None):
         super().__init__()
@@ -207,21 +291,22 @@ class HeightMapPanel(QWidget):
         self.view_angles = self.DEFAULT_VIEW
         self.axis_visible = {"x": True, "y": True, "z": True}
 
-        self._gl_view = _make_gl_view(self) if gl is not None else None
-        self.canvas: QWidget = (
-            self._gl_view
-            if self._gl_view is not None
-            else _missing_gl_widget(self.install_requested.emit)
-        )
-        self.canvas.setToolTip(
-            "Left drag: rotate | right drag or wheel: zoom | middle or Ctrl+left drag: "
-            "move | right-click or double-click: plot settings"
-        )
+        usable = gl is not None and _opengl_works()
+        self._gl_view = _make_gl_view(self) if usable else None
+        if self._gl_view is not None:
+            self.canvas: QWidget = QWidget.createWindowContainer(self._gl_view, self)
+        elif gl is None:
+            self.canvas = _missing_gl_widget(self.install_requested.emit)
+        else:  # e.g. Remote Desktop without a graphics driver, or offscreen tests
+            self.canvas = _missing_gl_widget(None)
+        self.canvas.setToolTip(self.CANVAS_TIP)
         self.canvas.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
         self.canvas.setMinimumSize(100, 100)
-        self.canvas.installEventFilter(self)
+        # mouse events go to the GL window itself, not to its container widget
+        self._input = self._gl_view if self._gl_view is not None else self.canvas
+        self._input.installEventFilter(self)
         self._items = _GLItems(self._gl_view) if self._gl_view is not None else None
         # Some drivers (e.g. laptops on battery) cap OpenGL at 30 FPS and block the GUI
         # while they wait: never queue a new surface before the last one is on screen.
@@ -339,13 +424,15 @@ class HeightMapPanel(QWidget):
         self.options_button.setMenu(menu)
 
     def eventFilter(self, watched, event):
-        if watched is self.canvas:
+        if watched is self._input:
             kind = event.type()
             if kind == QEvent.Type.MouseButtonPress:
                 self._set_dragging(True)
             elif kind == QEvent.Type.MouseButtonRelease:
                 self._set_dragging(False)
-        if watched is self.canvas and self._plot_popup is not None:
+            elif kind == QEvent.Type.Enter and self._input is not self.canvas:
+                QTimer.singleShot(700, self._show_canvas_tip)  # windows get no tooltips
+        if watched is self._input and self._plot_popup is not None:
             kind = event.type()
             if (
                 kind == QEvent.Type.MouseButtonPress
@@ -424,6 +511,24 @@ class HeightMapPanel(QWidget):
             or not self.canvas.isVisible()
             or time.monotonic() - since > 1.0  # no frame came: don't stall for good
         )
+
+    def paint_3d_into(self, image, ancestor):
+        """Draw the 3D view into ``image``, a grab of ``ancestor``.
+
+        Widget grabs leave the separate OpenGL window of the 3D view empty.
+        """
+        if (
+            self._gl_view is None
+            or not self.canvas.isVisible()
+            or not ancestor.isAncestorOf(self.canvas)
+        ):
+            return
+        target = QRectF(
+            self.canvas.mapTo(ancestor, QPoint(0, 0)), QSizeF(self.canvas.size())
+        )
+        painter = QPainter(image)
+        painter.drawImage(target, self._gl_view.grabFramebuffer())
+        painter.end()
 
     def get_saved_state(self):
         return self._fixed_height_limits.copy()
@@ -622,6 +727,11 @@ class HeightMapPanel(QWidget):
     def _on_frame_swapped(self):
         self._frame_pending_since = None
 
+    def _show_canvas_tip(self):
+        inside = self.canvas.rect().contains(self.canvas.mapFromGlobal(QCursor.pos()))
+        if inside and QApplication.mouseButtons() == Qt.MouseButton.NoButton:
+            QToolTip.showText(QCursor.pos(), self.CANVAS_TIP, self.canvas)
+
     def _set_dragging(self, dragging):
         self._dragging = dragging
         self._update_axis_visibility()
@@ -638,7 +748,11 @@ class M2Panel(QWidget):
     ``captures/m2/<session>/``.
     """
 
-    COLUMNS = ("Position [mm]", "D4σ horizontal", "D4σ vertical", "Image", "Notes")
+    COLUMNS = ("Position [mm]", "D4σ 1", "D4σ 2", "Angle [°]", "Image", "Notes")
+    NOTES_COLUMN = 5
+    COLORS = ("#d627cf", "#17becf")
+    #: the fitted curves continue this fraction of the measured range on both sides
+    CURVE_MARGIN = 0.15
     #: a point whose raw peak inside the ROI reaches this is refused (clipped widths)
     SATURATION_PERCENT = 99.0
     CAPTURE_TIMEOUT_S = 10.0  # plus twice the expected averaging time
@@ -648,7 +762,8 @@ class M2Panel(QWidget):
         self._settings = settings
         self._acquisition = acquisition
         self.points: list[m2.M2Point] = []
-        self.fits: dict[str, m2.CausticFit | None] = {"Horizontal": None, "Vertical": None}
+        self.fits: dict[str, m2.CausticFit | None] = dict.fromkeys(m2.IMAGE_AXES)
+        self.beam_angle_deg: float | None = None  # common axis angle in beam-axes mode
         self._session_dir: Path | None = None
         self._pending = None  # FrameCapture being collected
         self._pending_context: _CaptureContext | None = None
@@ -693,6 +808,12 @@ class M2Panel(QWidget):
         self.save_image_checkbox.setToolTip(
             "Save a TIFF (color, raw and raw minus background) of the averaged frames"
         )
+        self.beam_axes_checkbox = Checkbox(self._refit, "Beam axes", start_value=False)
+        self.beam_axes_checkbox.setObjectName("m2_beam_axes")
+        self.beam_axes_checkbox.setToolTip(
+            "For tilted elliptical beams: measure along the beam's own principal axes "
+            "(one common angle for all points) instead of horizontal/vertical"
+        )
         self.capture_button = Button(self.capture, "Capture Point")
         self.capture_button.setToolTip(
             "Measure the D4σ diameters at the entered position (inside the ROI if used). "
@@ -705,6 +826,7 @@ class M2Panel(QWidget):
         self.open_button.setToolTip("Continue a saved measurement (its m2.csv)")
 
         self.results_label = QLabel()
+        self.results_label.setWordWrap(True)
         self.results_label.setFont(QFont("Consolas", 8))
         self.results_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -724,43 +846,60 @@ class M2Panel(QWidget):
         self.table.setToolTip("Double-click a position to correct it")
         self.table.itemChanged.connect(self._on_item_changed)
         self.plot = LivePlot(x_label="Position [mm]", y_label="D4σ diameter")
-        self.plot.addLegend(offset=(5, 5))
-        self._markers = {
-            axis: self.plot.plot(
-                [], [], pen=None, symbol=symbol, symbolSize=8, symbolPen=None,
-                symbolBrush=color, name=axis,
-            )
-            for axis, symbol, color in (
-                ("Horizontal", "o", "#d627cf"), ("Vertical", "t", "#17becf"),
-            )
-        }  # fmt: skip
-        self._curves = {
-            "Horizontal": self.plot.plot([], [], pen=pg.mkPen("#d627cf", width=1.5)),
-            "Vertical": self.plot.plot([], [], pen=pg.mkPen("#17becf", width=1.5)),
-        }
+        self._legend = self.plot.addLegend(offset=(5, 5))
+        self.residual_plot = LivePlot(x_label="Position [mm]", y_label="Fit residual")
+        self.residual_plot.setXLink(self.plot)
+        for plot in (self.plot, self.residual_plot):  # same width: z axes line up
+            plot.getAxis("left").setWidth(56)
+        self.residual_plot.addLine(y=0, pen=pg.mkPen("#888888", width=1))
+        self._markers, self._residuals, self._curves = [], [], []
+        self._zr_regions, self._waists = [], []
+        for symbol, color in zip(("o", "t"), self.COLORS, strict=True):
+            style = {"pen": None, "symbol": symbol, "symbolSize": 8,
+                     "symbolPen": None, "symbolBrush": color}  # fmt: skip
+            self._markers.append(self.plot.plot([], [], **style))
+            self._residuals.append(self.residual_plot.plot([], [], **style))
+            self._curves.append(self.plot.plot([], [], pen=pg.mkPen(color, width=1.5)))
+            region = pg.LinearRegionItem(
+                movable=False, brush=pg.mkBrush(QColor(color).red(),
+                QColor(color).green(), QColor(color).blue(), 28),
+                pen=pg.mkPen(None),
+            )  # fmt: skip
+            region.setZValue(-10)
+            region.setToolTip("Waist ± Rayleigh length of this axis")
+            region.hide()
+            self.plot.addItem(region)
+            self._zr_regions.append(region)
+            waist = self.plot.plot(
+                [], [], pen=None, symbol="star", symbolSize=14,
+                symbolPen=pg.mkPen("k", width=0.5), symbolBrush=color,
+            )  # fmt: skip
+            self._waists.append(waist)
+        self.plots = QSplitter(Qt.Orientation.Vertical)
+        self.plots.setObjectName("m2_plot_splitter")
+        self.plots.setMinimumSize(120, 150)  # also the size of the saved m2_plot.png
+        self.plots.addWidget(self.plot)
+        self.plots.addWidget(self.residual_plot)
+        self.plots.setStretchFactor(0, 3)
+        self.plots.setStretchFactor(1, 1)
 
-        controls = QGridLayout()
-        for column, widget in enumerate(
-            (self.position_selector, self.step_selector, self.capture_button)
-        ):
-            controls.addWidget(widget, 0, column)
-        for column, widget in enumerate(
-            (self.wavelength_selector, self.frames_selector, self.save_image_checkbox)
-        ):
-            controls.addWidget(widget, 1, column)
-        buttons = QHBoxLayout()
-        for button in (self.remove_button, self.clear_button, self.open_button):
-            buttons.addWidget(button)
-        buttons.addStretch()
+        # one row that scrolls sideways when the tab gets narrow (saves height)
+        controls = ScrollingRow()
+        for widget in (
+            self.position_selector, self.step_selector, self.capture_button,
+            self.wavelength_selector, self.frames_selector, self.save_image_checkbox,
+            self.beam_axes_checkbox, self.remove_button, self.clear_button,
+            self.open_button,
+        ):  # fmt: skip
+            controls.addWidget(widget)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setObjectName("m2_splitter")
         splitter.addWidget(self.table)
-        splitter.addWidget(self.plot)
+        splitter.addWidget(self.plots)
         splitter.setStretchFactor(1, 2)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
-        layout.addLayout(controls)
-        layout.addLayout(buttons)
+        layout.addWidget(controls)
         layout.addWidget(self.results_label)
         layout.addWidget(splitter, 1)
         self._refresh()
@@ -788,6 +927,13 @@ class M2Panel(QWidget):
             )
             return
         z = self.position_selector.get()
+        same = self._point_number_at(z)
+        if same and not self._confirm(
+            "Same position",
+            f"Point {same} is already at {z:g} mm. Did you move the camera?\n\n"
+            "Capture anyway (a repeated measurement)?",
+        ):
+            return
         if self._session_dir is None:
             name = f"m2_{datetime.now():%Y-%m-%d_%H-%M-%S}"
             self._session_dir = config.CAPTURES_DIR / "m2" / name
@@ -797,11 +943,16 @@ class M2Panel(QWidget):
             else None
         )
         frames = self.frames_selector.get()
+        camera = self._acquisition.camera.camera
         self._pending_context = _CaptureContext(
             z,
             settings.roi_rect if settings.use_roi else None,
             settings.pixel_size_um,
             *orientation,
+            exposure=settings.exposure,
+            exposure_unit=getattr(camera, "exposure_unit", None) or "",
+            gain=settings.gain,
+            gain_unit=getattr(camera, "gain_unit", None) or "",
         )
         self._pending = self._acquisition.request_frame_capture(frames, path)
         fps = self._acquisition.fps or 1.0
@@ -904,8 +1055,9 @@ class M2Panel(QWidget):
         notes = m2.aperture_notes(moments, crop.shape)
         if not result.background_subtracted:
             notes.append("no background subtracted")
-        if any(p.z_mm == z for p in self.points):
-            notes.append("same position as another point")
+        same = self._point_number_at(z)
+        if same:
+            notes.append(f"same z as point {same}")
         if result.error:
             notes.append(result.error)
         point = m2.M2Point(
@@ -917,6 +1069,15 @@ class M2Panel(QWidget):
             context.rotation_deg,
             context.mirror,
             "; ".join(notes),
+            d_major_px=moments.d_major,
+            d_minor_px=moments.d_minor,
+            angle_deg=float(np.rad2deg(moments.angle_rad)),
+            exposure=context.exposure,
+            exposure_unit=context.exposure_unit,
+            gain=context.gain,
+            gain_unit=context.gain_unit,
+            roi=" ".join(map(str, context.roi)) if context.roi else "",
+            background_subtracted=bool(result.background_subtracted),
         )
         if notes:
             print(f"[Warning] M² point at {z:g} mm: {point.notes}")
@@ -940,6 +1101,13 @@ class M2Panel(QWidget):
         self._pending_context = None
         self._watchdog.stop()
         self.capture_button.stop_running_appearance()
+
+    def _point_number_at(self, z) -> int | None:
+        """Table row number (from 1) of a point at ``z``, None if there is none."""
+        return next(
+            (row for row, p in enumerate(self.points, 1) if abs(p.z_mm - z) < 1e-9),
+            None,
+        )
 
     def _confirm(self, title, text) -> bool:
         answer = QMessageBox.question(self, title, text)
@@ -975,27 +1143,55 @@ class M2Panel(QWidget):
         in_um = bool(points) and all(p.pixel_size_um for p in points)
         unit = "µm" if in_um else "px"
         z = np.array([p.z_mm for p in points], dtype=np.float64)
-        diameters = {
-            "Horizontal": np.array(
-                [p.d_x_um if in_um else p.d_x_px for p in points], dtype=np.float64
-            ),
-            "Vertical": np.array(
-                [p.d_y_um if in_um else p.d_y_px for p in points], dtype=np.float64
-            ),
-        }
+        axes, widths_px = self._axis_widths()
+        scale = np.array(
+            [p.pixel_size_um if in_um else 1.0 for p in points], dtype=np.float64
+        )
+        diameters = {axis: w * scale for axis, w in zip(axes, widths_px, strict=True)}
         wavelength = self.wavelength_selector.get()
         self.fits = {
             axis: m2.fit_caustic(z, d, wavelength) if in_um else None
             for axis, d in diameters.items()
         }
+        self._fill_table(z, diameters, axes, unit)
+        self._draw_plot(z, diameters, axes, unit)
+        self.results_label.setText(self._results(z, diameters, in_um, wavelength))
+        if save and self._session_dir is not None and points:
+            try:
+                m2.save_csv(self._session_dir / "m2.csv", points, self.fits, wavelength)
+                self.plots.grab().save(str(self._session_dir / "m2_plot.png"))
+            except OSError as error:
+                print(f"[Error] Could not save the M² data: {error}")
+
+    def _axis_widths(self) -> tuple[tuple[str, str], list[np.ndarray]]:
+        """Axis names and D4σ [px] per point along them (image or beam axes)."""
+        points = self.points
+        self.beam_angle_deg = (
+            m2.beam_axis_angle(points) if self.beam_axes_checkbox.get() else None
+        )
+        angle = self.beam_angle_deg
+        if angle is None:
+            return m2.IMAGE_AXES, [
+                np.array([p.d_x_px for p in points], dtype=np.float64),
+                np.array([p.d_y_px for p in points], dtype=np.float64),
+            ]
+        pairs = np.array([m2.diameters_along(p, angle) for p in points]).reshape(-1, 2)
+        names = (f"Axis {angle:.1f}°", f"Axis {(angle + 90 + 90) % 180 - 90:.1f}°")
+        return names, [pairs[:, 0], pairs[:, 1]]
+
+    def _fill_table(self, z, diameters, axes, unit):
         self.table.blockSignals(True)
-        self.table.setRowCount(len(points))
-        for row, p in enumerate(points):
+        self.table.setHorizontalHeaderLabels(
+            ("Position [mm]", *(f"D4σ {name}" for name in axes), *self.COLUMNS[3:])
+        )
+        self.table.setRowCount(len(self.points))
+        for row, p in enumerate(self.points):
+            angle = "" if p.angle_deg is None else f"{p.angle_deg:.1f}"
             for column, text in enumerate(
                 (
-                    f"{p.z_mm:g}",
-                    f"{diameters['Horizontal'][row]:.4g} {unit}",
-                    f"{diameters['Vertical'][row]:.4g} {unit}",
+                    f"{z[row]:g}",
+                    *(f"{diameters[axis][row]:.4g} {unit}" for axis in axes),
+                    angle,
                     p.image,
                     p.notes,
                 )
@@ -1003,31 +1199,68 @@ class M2Panel(QWidget):
                 item = QTableWidgetItem(text)
                 if column:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                if column == 4:
+                if column == self.NOTES_COLUMN:
                     item.setToolTip(text)
                 self.table.setItem(row, column, item)
         self.table.resizeColumnsToContents()
         self.table.blockSignals(False)
+
+    def _draw_plot(self, z, diameters, axes, unit):
         self.plot.setLabel("left", f"D4σ diameter [{unit}]")
-        span = np.linspace(z.min(), z.max(), 200) if z.size else np.empty(0)
-        for axis, d in diameters.items():
-            self._markers[axis].setData(z, d)
-            fit = self.fits[axis]
+        self.residual_plot.setLabel("left", f"Residual [{unit}]")
+        self._legend.clear()
+        span = np.empty(0)
+        if z.size:
+            low, high = float(z.min()), float(z.max())
+            margin = self.CURVE_MARGIN * max(high - low, 1e-3)
+            span = np.linspace(low - margin, high + margin, 300)
+        for index, axis in enumerate(axes):
+            d, fit = diameters[axis], self.fits[axis]
+            self._markers[index].setData(z, d)
+            self._legend.addItem(self._markers[index], axis)
+            region, waist = self._zr_regions[index], self._waists[index]
             if fit is None or not span.size:
-                self._curves[axis].setData([], [])
-            else:
-                self._curves[axis].setData(span, fit.diameter_um(span))
+                self._curves[index].setData([], [])
+                self._residuals[index].setData([], [])
+                waist.setData([], [])
+                region.hide()
+                continue
+            self._curves[index].setData(span, fit.diameter_um(span))
+            self._residuals[index].setData(z, d - fit.diameter_um(z))
+            z0, z_r = fit.waist_position_mm, fit.rayleigh_length_mm
+            waist.setData([z0], [fit.waist_diameter_um])
+            waist.setToolTip(
+                f"{axis} waist: d0 = {fit.waist_diameter_um:.4g} µm at z0 = {z0:.4g} mm"
+            )
+            region.setRegion((z0 - z_r, z0 + z_r))
+            region.show()
+
+    def _results(self, z, diameters, in_um, wavelength) -> str:
+        points = self.points
         if not points:
-            self.results_label.setText("Enter the position, then capture a point.")
-        elif not in_um:
-            self.results_label.setText("Set the camera pixel size (sidebar) to get M².")
+            return "Enter the position, then capture a point."
+        if not in_um:
+            return "Set the camera pixel size (sidebar) to get M²."
+        if self.beam_axes_checkbox.get() and self.beam_angle_deg is None:
+            if any(p.angle_deg is None for p in points):
+                return (
+                    "Beam axes need the principal axes of every point (points from "
+                    "older files have none). Showing horizontal/vertical.\n"
+                    + m2.results_text(self.fits, z, len(points))
+                )
+            prefix = "The beam is round: horizontal/vertical shown.\n"
+        elif self.beam_angle_deg is not None:
+            prefix = f"Beam axes at {self.beam_angle_deg:.1f}° (counter-clockwise).\n"
+            twist = m2.axis_twist_deg(points, self.beam_angle_deg)
+            if twist > m2.AXIS_TWIST_WARNING_DEG:
+                prefix += (
+                    f"The axes turn by up to {twist:.0f}° along z (general "
+                    "astigmatism?): one common angle is only approximate.\n"
+                )
         else:
-            self.results_label.setText(m2.results_text(self.fits, z, len(points)))
-        if save and self._session_dir is not None and points:
-            try:
-                m2.save_csv(self._session_dir / "m2.csv", points, self.fits, wavelength)
-            except OSError as error:
-                print(f"[Error] Could not save the M² data: {error}")
+            prefix = ""
+        notes = m2.outlier_notes(self.fits, z, diameters, wavelength)
+        return "\n".join([prefix + m2.results_text(self.fits, z, len(points)), *notes])
 
 
 # --- Private helpers ---
@@ -1042,6 +1275,10 @@ class _CaptureContext:
     pixel_size_um: float | None
     rotation_deg: int
     mirror: bool
+    exposure: float | None = None
+    exposure_unit: str = ""
+    gain: float | None = None
+    gain_unit: str = ""
 
 
 def _gaussian_fit_wire(fit, origin, surface, columns, rows, to_percent, xlim, ylim):
@@ -1140,18 +1377,29 @@ def _format_tick(value):
 
 
 def _missing_gl_widget(on_install):
+    """Placeholder for the 3D view; ``on_install=None``: OpenGL itself is missing."""
     widget = QWidget()
     widget.setObjectName("missing_opengl")
-    label = QLabel("The 3D view needs PyOpenGL (pip install PyOpenGL).")
+    label = QLabel(
+        "The 3D view needs PyOpenGL (pip install PyOpenGL)."
+        if on_install is not None
+        else "The 3D view needs OpenGL, which this display doesn't provide."
+    )
     label.setAlignment(Qt.AlignmentFlag.AlignCenter)
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-    button = Button(on_install, "Install PyOpenGL")
     layout = QVBoxLayout(widget)
     layout.addStretch()
     layout.addWidget(label)
-    layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+    if on_install is not None:
+        button = Button(on_install, "Install PyOpenGL")
+        layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
     layout.addStretch()
     return widget
+
+
+def _opengl_works():
+    """True if this display can create an OpenGL context."""
+    return QOpenGLContext().create()
 
 
 def _make_gl_view(panel):
@@ -1165,24 +1413,33 @@ def _make_gl_view(panel):
 
 if gl is not None:
 
-    class _HeightMapView(gl.GLViewWidget):
-        """GLViewWidget where a right drag zooms, as in the other plots.
+    class _HeightMapView(GLViewMixin, QOpenGLWindow):
+        """pyqtgraph 3D view in its own window, where a right drag zooms.
 
+        A QOpenGLWidget would switch the whole main window to OpenGL compositing,
+        even while the 3D tab is hidden; that made dragging the window lag the PC.
         Draws its axis labels itself with one QPainter per frame: a GLTextItem per
         label opens its own painter and cost more than the whole surface.
         """
 
         def __init__(self):
             super().__init__()
+            surface = QSurfaceFormat.defaultFormat()
+            surface.setDepthBufferSize(24)  # a QOpenGLWidget's buffer had one built in
+            surface.setStencilBufferSize(8)
+            self.setFormat(surface)
             self.labels: list[tuple[QVector3D, str]] = []
             self.label_color = QColor("white")
             self.label_font = QFont("Segoe UI", 8)
+
+        def devicePixelRatioF(self):  # GLViewMixin expects the QWidget name
+            return self.devicePixelRatio()
 
         def paintGL(self):
             super().paintGL()
             if not self.labels:
                 return
-            rect = QRectF(self.rect())
+            rect = QRectF(0, 0, self.width(), self.height())
             to_widget = QMatrix4x4()
             to_widget.viewport(rect.left(), rect.bottom(), rect.width(), -rect.height())
             viewport = self.getViewport()

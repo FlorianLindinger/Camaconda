@@ -175,20 +175,11 @@ button to open output folder
 add style to total window. maybe just dark theme
 ask AI for few vraaiotn to try
 
-is coding convention and gui convention as reasonable as possible?
 
 tabs areas doesnt seem to be able to close quite small horzontally
 
 foreward backward button for settings? kind of not?bc unintiutive
 
-ideas for changes in GUI
-
-how to add option how to name a saved file and where? prompt? toggle if prompt or number? toggle for replace or auto add numnber.
-some way to add date? but kind of in name anyway? ask AI what would be most normal or practical
-
-are inputs sanitized enough?
-
-some kind of reference number for image sides
 
 # roi image selection. cut to that button. zoom in and out where x is set. add remove grid....
 some way to zoom in on a point and zoom in on roi center

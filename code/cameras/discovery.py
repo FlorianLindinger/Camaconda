@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import cv2
@@ -115,6 +116,18 @@ def has_present_usb_device(*name_parts: str) -> bool:
     return False
 
 
+def connected_usb_vendor_ids() -> set[int]:
+    """USB vendor IDs of the connected devices (Windows and Linux; else empty)."""
+    if sys.platform == "win32":
+        return _try(_windows_usb_vendor_ids, set()) or set()
+    ids = set()
+    for path in Path("/sys/bus/usb/devices").glob("*/idVendor"):
+        vendor = _try(lambda path=path: int(path.read_text().strip(), 16))
+        if vendor is not None:
+            ids.add(vendor)
+    return ids
+
+
 def delivers_16_bit_video(device_idx: int) -> bool:
     """True if the device sends 16-bit frames when asked for Y16 (what a Boson does)."""
     with suppress_print():
@@ -131,6 +144,27 @@ def delivers_16_bit_video(device_idx: int) -> bool:
 
 
 # --- Private helpers ---
+
+
+def _windows_usb_vendor_ids() -> set[int]:
+    from ctypes import WinDLL, byref, c_ulong, create_unicode_buffer
+
+    cfg = WinDLL("cfgmgr32")
+    flags = 0x1 | 0x100  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
+    size = c_ulong()
+    if cfg.CM_Get_Device_ID_List_SizeW(byref(size), "USB", flags) != 0:
+        return set()
+    ids = create_unicode_buffer(size.value)
+    if cfg.CM_Get_Device_ID_ListW("USB", ids, size, flags) != 0:
+        return set()
+    vendors = set()
+    for instance in "".join(ids).split("\0"):  # e.g. USB\VID_2676&PID_BA02\40012345
+        hardware = instance.upper().split("\\")
+        if len(hardware) > 1 and hardware[1].startswith("VID_"):
+            vendor = _try(lambda text=hardware[1][4:8]: int(text, 16))
+            if vendor is not None:
+                vendors.add(vendor)
+    return vendors
 
 
 def _directshow_video_devices() -> list[tuple[str, str]]:

@@ -5,6 +5,7 @@ z0 = -b / 2c, d0 = sqrt(a - b² / 4c), Θ = sqrt(c), M² = π d0 Θ / 4λ, zR = 
 """
 
 import csv
+import math
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -18,6 +19,12 @@ from src.analysis.second_moments import SecondMoments
 ISO_MIN_POINTS = 10
 #: ISO 11146 integrates over 3 beam diameters around the centroid.
 APERTURE_DIAMETERS = 3.0
+#: axis names in image mode
+IMAGE_AXES = ("Horizontal", "Vertical")
+#: a point counts as elliptical (its own axis angle is meaningful) above this ratio
+ELLIPTICAL_RATIO = 1.1
+#: principal axes rotating more than this along z: general astigmatism
+AXIS_TWIST_WARNING_DEG = 10.0
 
 
 @dataclass(frozen=True)
@@ -32,6 +39,15 @@ class M2Point:
     rotation_deg: int = 0  # image orientation the diameters refer to
     mirror: bool = False
     notes: str = ""  # warnings about this point, "; "-separated
+    d_major_px: float | None = None  # D4σ along the beam's principal axes
+    d_minor_px: float | None = None
+    angle_deg: float | None = None  # major axis, counter-clockwise from horizontal
+    exposure: float | None = None
+    exposure_unit: str = ""
+    gain: float | None = None
+    gain_unit: str = ""
+    roi: str = ""  # "x y w h" of the analyzed region, empty for the full image
+    background_subtracted: bool | None = None
 
     @property
     def d_x_um(self) -> float:
@@ -52,6 +68,10 @@ class CausticFit:
     rayleigh_length_mm: float
     divergence_mrad: float  # full far-field angle
     coefficients: tuple[float, float, float]  # a [µm²], b [µm²/mm], c [µm²/mm²]
+    # 1σ from the fit covariance; NaN with only 3 positions
+    m2_sigma: float = math.nan
+    waist_diameter_sigma_um: float = math.nan
+    waist_position_sigma_mm: float = math.nan
 
     def diameter_um(self, z_mm: ArrayLike) -> np.ndarray:
         """Fitted diameter at ``z_mm``."""
@@ -64,6 +84,23 @@ class CausticFit:
         distance = np.abs(np.asarray(z_mm, dtype=np.float64) - self.waist_position_mm)
         z_r = self.rayleigh_length_mm
         return int((distance <= z_r).sum()), int((distance >= 2 * z_r).sum())
+
+    def coverage_advice(self, z_mm: ArrayLike) -> str | None:
+        """What ISO 11146 still lacks, e.g. "3 more beyond 2 zR (z ≤ ... or ≥ ...)"."""
+        near, far = self.coverage(z_mm)
+        need = ISO_MIN_POINTS // 2
+        z0, z_r = self.waist_position_mm, self.rayleigh_length_mm
+        parts = []
+        if near < need:
+            parts.append(
+                f"{need - near} more within zR ({z0 - z_r:.4g} … {z0 + z_r:.4g} mm)"
+            )
+        if far < need:
+            parts.append(
+                f"{need - far} more beyond 2 zR "
+                f"(≤ {z0 - 2 * z_r:.4g} or ≥ {z0 + 2 * z_r:.4g} mm)"
+            )
+        return "need " + " and ".join(parts) if parts else None
 
 
 def fit_caustic(
@@ -91,16 +128,35 @@ def fit_caustic(
     z, d = z[valid], d[valid]
     if np.unique(z).size < 3 or not wavelength_nm > 0:
         return None
-    c, b, a = np.polyfit(z, d * d, 2)
-    discriminant = 4 * a * c - b * b
-    if c <= 0 or discriminant <= 0:
+    design = np.column_stack((np.ones_like(z), z, z * z))
+    (a, b, c), *_ = np.linalg.lstsq(design, d * d, rcond=None)
+    s = a * c - b * b / 4  # (d0 Θ)², > 0 for a real waist
+    if c <= 0 or s <= 0:
         return None
     z0 = -b / (2 * c)  # mm
-    d0 = np.sqrt(discriminant / (4 * c))  # µm
+    d0 = np.sqrt(s / c)  # µm
     theta = np.sqrt(c)  # µm/mm = mrad
-    wavelength_um = wavelength_nm * 1e-3
     # d0 [µm] * Θ [mrad = 1e-3 rad] / λ [µm]
-    m2 = np.pi * d0 * theta * 1e-3 / (4 * wavelength_um)
+    k = np.pi * 1e-3 / (4 * wavelength_nm * 1e-3)
+    m2 = k * np.sqrt(s)  # d0 Θ = sqrt(s)
+    sigmas = [math.nan] * 3
+    if len(z) > 3:
+        residual = d * d - design @ (a, b, c)
+        inverse = np.linalg.pinv(design.T @ design)
+        # HC3 covariance: the d² errors grow with d, so one common variance (the
+        # textbook formula) overstates the far field and understates the waist
+        leverage = np.einsum("ij,jk,ik->i", design, inverse, design)
+        weights = (residual / np.maximum(1 - leverage, 0.05)) ** 2
+        cov = inverse @ (design.T * weights) @ design @ inverse
+        root = np.sqrt(s)
+        gradients = (
+            (k * c / (2 * root), -k * b / (4 * root), k * a / (2 * root)),  # M²
+            (1 / (2 * d0), -b / (4 * c * d0), b * b / (8 * c * c * d0)),  # d0
+            (0.0, -1 / (2 * c), b / (2 * c * c)),  # z0
+        )
+        sigmas = [
+            float(np.sqrt(max(g @ cov @ g, 0.0))) for g in map(np.array, gradients)
+        ]
     return CausticFit(
         m2=float(m2),
         waist_diameter_um=float(d0),
@@ -108,7 +164,82 @@ def fit_caustic(
         rayleigh_length_mm=float(d0 / theta),
         divergence_mrad=float(theta),
         coefficients=(float(a), float(b), float(c)),
+        m2_sigma=sigmas[0],
+        waist_diameter_sigma_um=sigmas[1],
+        waist_position_sigma_mm=sigmas[2],
     )
+
+
+def outlier_notes(
+    fits: dict[str, CausticFit | None],
+    z_mm: ArrayLike,
+    diameters: dict[str, np.ndarray],
+    wavelength_nm: float,
+) -> list[str]:
+    """Points far off the curve fitted to all other points (needs 5+ points)."""
+    z = np.asarray(z_mm, dtype=np.float64)
+    notes = []
+    for axis, fit in fits.items():
+        d = np.asarray(diameters[axis], dtype=np.float64)
+        if fit is None or len(z) < 5:
+            continue
+        for i in range(len(z)):
+            others = np.arange(len(z)) != i
+            rest = fit_caustic(z[others], d[others], wavelength_nm)
+            if rest is None:
+                continue
+            spread = d[others] - rest.diameter_um(z[others])
+            sigma = np.sqrt(spread @ spread / max(others.sum() - 3, 1))
+            off = d[i] - float(rest.diameter_um(z[i]))
+            if abs(off) > max(4 * sigma, 0.02 * d[i]):
+                notes.append(
+                    f"{axis}: point at {z[i]:g} mm is {off:+.3g} µm off the curve of the "
+                    "others: check it"
+                )
+    return notes
+
+
+def beam_axis_angle(points: Sequence[M2Point]) -> float | None:
+    """Common principal-axis angle [°] of the elliptical points, None if all round.
+
+    Axis angles repeat every 180°, so the mean uses doubled angles, weighted by how
+    elliptical each point is.
+    """
+    total = 0j
+    for p in points:
+        if p.d_major_px and p.d_minor_px is not None and p.angle_deg is not None:
+            weight = (p.d_major_px**2 - p.d_minor_px**2) / (
+                p.d_major_px**2 + p.d_minor_px**2
+            )
+            total += weight * np.exp(2j * np.deg2rad(p.angle_deg))
+    if abs(total) < 1e-9:
+        return None
+    return float(np.rad2deg(np.angle(total) / 2))
+
+
+def diameters_along(point: M2Point, angle_deg: float) -> tuple[float, float]:
+    """D4σ [px] along ``angle_deg`` and perpendicular to it (NaN without moments)."""
+    if point.d_major_px is None or point.d_minor_px is None or point.angle_deg is None:
+        return math.nan, math.nan
+    delta = np.deg2rad(angle_deg - point.angle_deg)
+    major, minor = point.d_major_px**2, point.d_minor_px**2
+    cos2, sin2 = np.cos(delta) ** 2, np.sin(delta) ** 2
+    return float(np.sqrt(major * cos2 + minor * sin2)), float(
+        np.sqrt(major * sin2 + minor * cos2)
+    )
+
+
+def axis_twist_deg(points: Sequence[M2Point], angle_deg: float) -> float:
+    """Largest deviation of an elliptical point's axes from ``angle_deg`` (mod 90°)."""
+    deviations = [
+        abs((p.angle_deg - angle_deg + 45) % 90 - 45)
+        for p in points
+        if p.d_major_px
+        and p.d_minor_px
+        and p.angle_deg is not None
+        and p.d_major_px > ELLIPTICAL_RATIO * p.d_minor_px
+    ]
+    return max(deviations, default=0.0)
 
 
 def aperture_notes(moments: SecondMoments, shape: tuple[int, ...]) -> list[str]:
@@ -189,6 +320,15 @@ def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
             rotation_deg=int(float(row.get("rotation_deg") or 0)),
             mirror=(row.get("mirror") or "").lower() == "true",
             notes=row.get("notes") or "",
+            d_major_px=_float_or_none(row.get("d_major_px")),
+            d_minor_px=_float_or_none(row.get("d_minor_px")),
+            angle_deg=_float_or_none(row.get("angle_deg")),
+            exposure=_float_or_none(row.get("exposure")),
+            exposure_unit=row.get("exposure_unit") or "",
+            gain=_float_or_none(row.get("gain")),
+            gain_unit=row.get("gain_unit") or "",
+            roi=row.get("roi") or "",
+            background_subtracted=_bool_or_none(row.get("background_subtracted")),
         )
         for row in rows
     ]
@@ -208,27 +348,40 @@ def results_text(
 ) -> str:
     """Fixed-width table of the fit results with ISO 11146 coverage hints."""
     header = (
-        f"{'':10} {'M²':>7} {'d0 [µm]':>9} {'z0 [mm]':>9} {'zR [mm]':>9} "
+        f"{'':12} {'M²':>13} {'d0 [µm]':>9} {'z0 [mm]':>9} {'zR [mm]':>9} "
         f"{'Θ [mrad]':>9} {'≤zR/≥2zR':>9}"
     )
     lines = [header]
     problems = []
     for axis, fit in fits.items():
         if fit is None:
-            lines.append(f"{axis:10} {'-':>7}")
+            lines.append(f"{axis:12} {'-':>13}")
             continue
         near, far = fit.coverage(z_mm)
+        m2 = f"{fit.m2:.3f}"
+        if np.isfinite(fit.m2_sigma):
+            m2 += f" ± {fit.m2_sigma:.3f}"
         lines.append(
-            f"{axis:10} {fit.m2:7.3f} {fit.waist_diameter_um:9.4g} "
+            f"{axis:12} {m2:>13} {fit.waist_diameter_um:9.4g} "
             f"{fit.waist_position_mm:9.4g} {fit.rayleigh_length_mm:9.4g} "
             f"{fit.divergence_mrad:9.4g} {f'{near}/{far}':>9}"
         )
         if fit.m2 < 1:
             problems.append(f"{axis} M² < 1 is impossible: check the data")
-        if points >= ISO_MIN_POINTS and (2 * near < points - 1 or 2 * far < points - 1):
-            problems.append(
-                f"{axis}: ISO wants about half the points within zR and half beyond 2 zR"
-            )
+        advice = fit.coverage_advice(z_mm)
+        if advice:
+            problems.append(f"{axis} (ISO 11146): {advice}")
+    first, second = fits.values() if len(fits) == 2 else (None, None)
+    if first is not None and second is not None:
+        delta = first.waist_position_mm - second.waist_position_mm
+        z_r = (first.rayleigh_length_mm + second.rayleigh_length_mm) / 2
+        sigma = math.hypot(
+            first.waist_position_sigma_mm, second.waist_position_sigma_mm
+        )
+        error = f" ± {sigma:.3g}" if np.isfinite(sigma) else ""
+        lines.append(
+            f"Astigmatism: Δz0 = {delta:.4g}{error} mm ({abs(delta) / z_r:.2g} zR)"
+        )
     if points < ISO_MIN_POINTS:
         problems.append(
             f"{points} points (ISO 11146 asks for at least {ISO_MIN_POINTS})"
@@ -239,3 +392,11 @@ def results_text(
 # --- Private helpers ---
 
 _POINT_FIELDS = tuple(f.name for f in fields(M2Point))
+
+
+def _float_or_none(text: str | None) -> float | None:
+    return float(text) if text not in (None, "") else None
+
+
+def _bool_or_none(text: str | None) -> bool | None:
+    return None if text in (None, "") else text.lower() == "true"

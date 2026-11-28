@@ -7,6 +7,7 @@ so ``D_x`` and ``D_y`` are the 1/e² diameters.
 its imports light (no Qt) so the worker process starts quickly.
 """
 
+import warnings
 from collections.abc import Sequence
 
 import numpy as np
@@ -14,6 +15,9 @@ from numba import njit
 from numpy.typing import ArrayLike, NDArray
 from scipy.ndimage import uniform_filter
 from scipy.optimize import least_squares
+
+#: errors of an ill-conditioned fit: try the fallback, then give up
+_FIT_ERRORS = (np.linalg.LinAlgError, ValueError, RuntimeError, FloatingPointError)
 
 #: Result of ``fit_2d_gaussian``: (amplitude, x, y, D_x, D_y, angle_rad, offset, rel_error)
 FIT_RESULT_FIELDS = (
@@ -214,36 +218,40 @@ def fit_2d_gaussian(
             columns = [column for column, varies in zip(columns, free) if varies]
         return np.column_stack(columns)
 
-    try:
-        res = least_squares(
-            residuals,
-            x0=p0[free],
-            bounds=(lb[free], ub[free]),
-            jac=jacobian,
-            method="trf",
-            x_scale="jac",
-            ftol=1e-6,
-            gtol=1e-6,
-            xtol=1e-6,
-            max_nfev=maxfev,
-        )
-    except (np.linalg.LinAlgError, ValueError, RuntimeError, FloatingPointError):
-        # Fallback for occasional singular/ill-conditioned Jacobians.
+    # far from the optimum SciPy's trust-region steps can overflow; the result is
+    # still checked below, so its RuntimeWarnings would only clutter the messages
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
         try:
             res = least_squares(
                 residuals,
                 x0=p0[free],
                 bounds=(lb[free], ub[free]),
-                jac="2-point",
+                jac=jacobian,
                 method="trf",
-                x_scale=1.0,
+                x_scale="jac",
                 ftol=1e-6,
                 gtol=1e-6,
                 xtol=1e-6,
                 max_nfev=maxfev,
             )
-        except (np.linalg.LinAlgError, ValueError, RuntimeError, FloatingPointError):
-            return None
+        except _FIT_ERRORS:
+            # Fallback for occasional singular/ill-conditioned Jacobians.
+            try:
+                res = least_squares(
+                    residuals,
+                    x0=p0[free],
+                    bounds=(lb[free], ub[free]),
+                    jac="2-point",
+                    method="trf",
+                    x_scale=1.0,
+                    ftol=1e-6,
+                    gtol=1e-6,
+                    xtol=1e-6,
+                    max_nfev=maxfev,
+                )
+            except _FIT_ERRORS:
+                return None
     if not res.success:
         return None
 

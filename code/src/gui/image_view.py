@@ -5,7 +5,7 @@ from enum import IntEnum
 import config
 import matplotlib.colors
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -301,11 +301,26 @@ class XMarkerItem(QGraphicsRectItem):
         self._press_pos = QPointF()
         self._press_center = QPointF()
         self._user_positioned = False
+        self.locked = False
         self.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
         self.update_size_for_image(img_rect)
 
     def is_interacting(self) -> bool:
         return self._dragging
+
+    def set_locked(self, locked: bool):
+        """Locked: mouse and arrow keys can't move it (snapping to the peak still can)."""
+        self.locked = bool(locked)
+        self._dragging = False
+        self.setAcceptedMouseButtons(
+            Qt.MouseButton.NoButton if self.locked else Qt.MouseButton.AllButtons
+        )
+        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsFocusable, not self.locked)
+        if self.locked:
+            self.unsetCursor()
+            self.clearFocus()
+        else:
+            self.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
 
     def has_user_position(self) -> bool:
         return self._user_positioned
@@ -396,7 +411,7 @@ class XMarkerItem(QGraphicsRectItem):
         self._user_positioned = bool(user_positioned)
 
     def mousePressEvent(self, ev):
-        if ev.button() != Qt.MouseButton.LeftButton:
+        if ev.button() != Qt.MouseButton.LeftButton or self.locked:
             return super().mousePressEvent(ev)
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         self._dragging = True
@@ -424,6 +439,9 @@ class XMarkerItem(QGraphicsRectItem):
         )
 
     def keyPressEvent(self, ev):
+        if self.locked:
+            super().keyPressEvent(ev)
+            return
         step = 10 if ev.modifiers() & Qt.KeyboardModifier.ShiftModifier else 1
         k = ev.key()
         if k == Qt.Key.Key_Left:
@@ -479,9 +497,16 @@ class ImageView(QGraphicsView):
     WHEEL_ZOOM_PER_NOTCH = 1.25
 
     pixel_ctrl_clicked = Signal(int, int)
+    #: a distance measurement was completed: (dx, dy) in image pixels
+    distance_measured = Signal(float, float)
+    #: measure mode turned on or off (button, M key or Esc)
+    measure_mode_changed = Signal(bool)
+    #: right click on the image (not while measuring): global position for a menu
+    context_menu_requested = Signal(QPoint)
 
     def __init__(self, pixmap: QPixmap):
         super().__init__()
+        self._skip_context_menu = False
         # before any item is added: adding items already sends viewport events
         self._zoom_enabled = False
         self._pan_origin: QPointF | None = None
@@ -533,6 +558,12 @@ class ImageView(QGraphicsView):
         self._queue_fit_in_view()
         self._grid_line_count = 7
         self._ruler_pixel_size_um = None
+        self._ruler_shown = False
+        self._pixel_size_um: float | None = None  # for distances, also without a ruler
+        self._edge_numbers = False
+        self._measure_mode = False
+        self._measure_points: list[QPointF] = []  # 0, 1 or 2 points in image pixels
+        self._measure_hover: QPointF | None = None
 
     def _queue_fit_in_view(self):
         if self._fit_view_pending:
@@ -631,6 +662,11 @@ class ImageView(QGraphicsView):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._measure_mode and len(self._measure_points) == 1:
+            self._measure_hover = self._clamped(
+                self.mapToScene(event.position().toPoint())
+            )
+            self.viewport().update()
         if self._pan_origin is not None:
             position = event.position()
             scale = self.transform().m11()
@@ -735,11 +771,24 @@ class ImageView(QGraphicsView):
         if state_tuple and len(state_tuple) >= 3:
             self._restore_marker_state(self.x_marker, state_tuple[:3])
 
+    def set_markers_locked(self, locked: bool):
+        for marker in self.markers:
+            marker.set_locked(locked)
+
     def set_grid_line_count(self, count: int):
         self._grid_line_count = max(0, int(count))
         self.viewport().update()
 
     def mousePressEvent(self, event):
+        if self._measure_mode and event.button() == Qt.MouseButton.LeftButton:
+            self._add_measure_point(self.mapToScene(event.position().toPoint()))
+            event.accept()
+            return
+        if self._measure_mode and event.button() == Qt.MouseButton.RightButton:
+            self.set_measure_mode(False)
+            self._skip_context_menu = True  # this right click only ends measuring
+            event.accept()
+            return
         if (
             event.button() == Qt.MouseButton.LeftButton
             and event.modifiers() & Qt.KeyboardModifier.ControlModifier
@@ -750,15 +799,86 @@ class ImageView(QGraphicsView):
             return
         if self._zoom_enabled and event.button() == Qt.MouseButton.LeftButton:
             item = self.itemAt(event.position().toPoint())
-            if item is None or item is self.img_item:  # markers keep their drag
+            if item is None or item is self.img_item or getattr(item, "locked", False):
                 self._pan_origin = event.position()
                 self.viewport().setCursor(Qt.CursorShape.ClosedHandCursor)
                 event.accept()
                 return
         super().mousePressEvent(event)
 
-    def set_ruler(self, pixel_size_um):
-        """Show a scale bar (``pixel_size_um`` per image pixel); ``None`` hides it."""
+    def contextMenuEvent(self, event):
+        skip, self._skip_context_menu = self._skip_context_menu, False
+        if not skip and not self._measure_mode:
+            self.context_menu_requested.emit(event.globalPos())
+        event.accept()
+
+    # --- distance measuring ---
+
+    @property
+    def measure_mode(self) -> bool:
+        return self._measure_mode
+
+    def set_measure_mode(self, enabled: bool):
+        """Click two points to measure their distance; off clears the measurement."""
+        enabled = bool(enabled)
+        if enabled == self._measure_mode:
+            return
+        self._measure_mode = enabled
+        self._measure_points = []
+        self._measure_hover = None
+        self.setMouseTracking(enabled)
+        self.viewport().setMouseTracking(enabled)
+        if enabled:
+            self.viewport().setCursor(Qt.CursorShape.CrossCursor)
+        else:
+            self.viewport().unsetCursor()
+        self.viewport().update()
+        self.measure_mode_changed.emit(enabled)
+
+    def measurement(self) -> tuple[float, float] | None:
+        """(dx, dy) in image pixels of the last two clicked points."""
+        if len(self._measure_points) != 2:
+            return None
+        start, end = self._measure_points
+        return end.x() - start.x(), end.y() - start.y()
+
+    def keyPressEvent(self, event):
+        if self._measure_mode and event.key() == Qt.Key.Key_Escape:
+            self.set_measure_mode(False)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def set_pixel_size(self, pixel_size_um: float | None):
+        """Pixel pitch for distances in µm (independent of the ruler being shown)."""
+        self._pixel_size_um = pixel_size_um or None
+        self.viewport().update()
+
+    def set_edge_numbers(self, enabled: bool):
+        """Pixel coordinates along the top and left image edges."""
+        self._edge_numbers = bool(enabled)
+        self.viewport().update()
+
+    def _clamped(self, point: QPointF) -> QPointF:
+        rect = self.img_item.sceneBoundingRect()
+        return QPointF(
+            min(max(point.x(), rect.left()), rect.right()),
+            min(max(point.y(), rect.top()), rect.bottom()),
+        )
+
+    def _add_measure_point(self, point: QPointF):
+        if len(self._measure_points) == 2:
+            self._measure_points = []
+        self._measure_points.append(self._clamped(point))
+        self._measure_hover = None
+        self.viewport().update()
+        distance = self.measurement()
+        if distance is not None:
+            self.distance_measured.emit(*distance)
+
+    def set_ruler(self, shown: bool, pixel_size_um: float | None = None):
+        """Show a scale bar in µm, or in image pixels while the pixel size is unset."""
+        self._ruler_shown = bool(shown)
         self._ruler_pixel_size_um = pixel_size_um
         self.viewport().update()
 
@@ -798,6 +918,10 @@ class ImageView(QGraphicsView):
         draw_image_grid(
             painter, self.img_item.sceneBoundingRect(), self._grid_line_count, rect
         )
+        if self._edge_numbers:
+            self._draw_edge_numbers(painter)
+        if self._measure_points:
+            self._draw_measurement(painter)
 
     def current_roi(self) -> QRectF:
         return self.roi.roi_rect_in_image()
@@ -818,12 +942,54 @@ class ImageView(QGraphicsView):
         x, y, w, h = rect_tuple
         self.roi.set_roi_geometry(x, y, w, h)
 
+    def _draw_edge_numbers(self, painter):
+        """Pixel coordinates along the top and left edges of the visible image."""
+        img_rect = self.img_item.sceneBoundingRect()
+        on_screen = self.viewportTransform().mapRect(img_rect)
+        visible = on_screen.intersected(QRectF(self.viewport().rect()))
+        if visible.isEmpty():
+            return
+        shown = self.viewportTransform().inverted()[0].mapRect(visible)
+        painter.save()
+        painter.resetTransform()
+        draw_edge_numbers(painter, visible, shown)
+        painter.restore()
+
+    def _draw_measurement(self, painter):
+        """Line between the measured points with its length, Δx and Δy."""
+        points = list(self._measure_points)
+        if len(points) == 1 and self._measure_hover is not None:
+            points.append(self._measure_hover)
+        to_screen = self.viewportTransform()
+        screen = [to_screen.map(point) for point in points]
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for color, width in ((QColor(0, 0, 0, 210), 4), (QColor("#ffe14d"), 2)):
+            painter.setPen(QPen(color, width))
+            if len(screen) == 2:
+                painter.drawLine(screen[0], screen[1])
+            for point in screen:
+                painter.drawEllipse(point, 4, 4)
+        if len(points) == 2:
+            dx, dy = points[1].x() - points[0].x(), points[1].y() - points[0].y()
+            text = distance_text(dx, dy, self._pixel_size_um)
+            font = QFont(painter.font())
+            font.setBold(True)
+            painter.setFont(font)
+            middle = (screen[0] + screen[1]) / 2 + QPointF(8, -8)
+            for color, offset in ((QColor(0, 0, 0, 220), 1), (QColor("#ffe14d"), 0)):
+                painter.setPen(color)
+                painter.drawText(middle + QPointF(offset, offset), text)
+        painter.restore()
+
     def _draw_ruler(self, painter):
         """Scale bar in the bottom left corner, drawn in screen pixels (stays sharp)."""
-        um_per_px = self._ruler_pixel_size_um
         img_rect = self.img_item.sceneBoundingRect()
-        if not um_per_px or img_rect.isEmpty():
+        if not self._ruler_shown or img_rect.isEmpty():
             return
+        size_per_px = self._ruler_pixel_size_um or 1.0
+        unit = "µm" if self._ruler_pixel_size_um else "px"
         image_on_screen = self.viewportTransform().mapRect(img_rect)
         # zoomed in, the image is larger than the view: keep the bar on screen
         screen_rect = image_on_screen.intersected(QRectF(self.viewport().rect()))
@@ -834,13 +1000,26 @@ class ImageView(QGraphicsView):
         draw_image_ruler(
             painter,
             screen_rect,
-            um_per_px * img_rect.width() / image_on_screen.width(),
+            size_per_px * img_rect.width() / image_on_screen.width(),
+            unit,
+            self._ruler_pixel_size_um,
         )
         painter.restore()
 
 
-def draw_image_ruler(painter: QPainter, rect: QRectF, um_per_screen_px: float):
-    """Draw a scale bar whose marked tick centers delimit the labeled length."""
+def draw_image_ruler(
+    painter: QPainter,
+    rect: QRectF,
+    um_per_screen_px: float,
+    unit: str = "µm",
+    pixel_size_um: float | None = None,
+):
+    """Draw a scale bar whose marked tick centers delimit the labeled length.
+
+    ``unit``: "µm" (shown as mm from 1000 µm), or e.g. "px" with image pixels per
+    screen pixel in ``um_per_screen_px``. ``pixel_size_um`` adds the length in camera
+    pixels to a µm label.
+    """
     if rect.isEmpty() or not um_per_screen_px:
         return
     length_um = _nice_length(
@@ -850,7 +1029,14 @@ def draw_image_ruler(painter: QPainter, rect: QRectF, um_per_screen_px: float):
         rect.left() + 0.04 * rect.width(), rect.bottom() - max(9, 0.05 * rect.height())
     )
     end = start + QPointF(length_um / um_per_screen_px, 0)
-    label = f"{length_um / 1000:g} mm" if length_um >= 1000 else f"{length_um:g} µm"
+    if unit != "µm":
+        label = f"{length_um:g} {unit}"
+    elif length_um >= 1000:
+        label = f"{length_um / 1000:g} mm"
+    else:
+        label = f"{length_um:g} µm"
+    if unit == "µm" and pixel_size_um:
+        label += f" = {length_um / pixel_size_um:.3g} px"
     painter.save()
     for color, width in ((QColor(0, 0, 0, 200), 6), (QColor("white"), 3)):
         pen = QPen(color)
@@ -869,6 +1055,62 @@ def draw_image_ruler(painter: QPainter, rect: QRectF, um_per_screen_px: float):
     painter.setPen(QColor("white"))
     painter.drawText(text_pos, label)
     painter.restore()
+
+
+def draw_edge_numbers(painter: QPainter, screen: QRectF, image: QRectF):
+    """Pixel numbers along the top and left edges of ``screen``.
+
+    ``image`` is the part of the image (in image pixels) that ``screen`` shows.
+    """
+    if screen.isEmpty() or image.isEmpty():
+        return
+    scale = screen.width() / image.width()
+    painter.save()
+    font = QFont(painter.font())
+    font.setPointSize(7)
+    painter.setFont(font)
+    metrics = painter.fontMetrics()
+    # about one number per 70 screen pixels, at round pixel values
+    step = max(_nice_length(70 / scale) if scale < 70 else 1.0, 1.0)
+    for axis in ("x", "y"):
+        low, high = (
+            (image.left(), image.right())
+            if axis == "x"
+            else (image.top(), image.bottom())
+        )
+        value = np.ceil(low / step) * step
+        while value <= high:
+            text = f"{value:g}"
+            if axis == "x":
+                x = screen.left() + (value - image.left()) * scale
+                point = QPointF(
+                    x - metrics.horizontalAdvance(text) / 2,
+                    screen.top() + metrics.ascent() + 1,
+                )
+                tick = (QPointF(x, screen.top()), QPointF(x, screen.top() + 3))
+            else:
+                y = screen.top() + (value - image.top()) * scale
+                point = QPointF(screen.left() + 5, y + metrics.ascent() / 2 - 1)
+                tick = (QPointF(screen.left(), y), QPointF(screen.left() + 3, y))
+            for color, offset in ((QColor(0, 0, 0, 200), 1), (QColor("white"), 0)):
+                painter.setPen(color)
+                painter.drawText(point + QPointF(offset, offset), text)
+            painter.drawLine(*tick)
+            value += step
+    painter.restore()
+
+
+def distance_text(dx: float, dy: float, pixel_size_um: float | None) -> str:
+    """ "123.4 px (Δx 100, Δy 72)", with µm values when the pixel size is known."""
+    length = float(np.hypot(dx, dy))
+    text = f"{length:.1f} px (Δx {abs(dx):.1f}, Δy {abs(dy):.1f})"
+    if pixel_size_um:
+        um = pixel_size_um
+        text = (
+            f"{_length_text(length * um)} (Δx {_length_text(abs(dx) * um)}, "
+            f"Δy {_length_text(abs(dy) * um)}) · " + text
+        )
+    return text
 
 
 def draw_image_grid(
@@ -927,6 +1169,10 @@ def _is_touchpad_scroll(event) -> bool:
         or delta.x() != 0
         or delta.y() % 120 != 0
     )
+
+
+def _length_text(um: float) -> str:
+    return f"{um / 1000:.3g} mm" if um >= 1000 else f"{um:.4g} µm"
 
 
 def _nice_length(value):

@@ -20,6 +20,6 @@ DEVICE_NAME_HINTS = ("boson", "flir video")
 MAX_PROBED_DEVICES = 6
 
 # Power warning threshold in camera-scaled percent.
-MAX_POWER_ALLOWED_PERCENT = 100.0
+MAX_POWER_ALLOWED_PERCENT = 99.0
 
 RUN_SELF_CORRECTION_EVERY_S = 120  # 0 disables software-triggered FFC

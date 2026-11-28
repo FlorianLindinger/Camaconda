@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from cameras.discovery import (
+    connected_usb_vendor_ids,
     list_video_device_paths,
     list_video_devices,
     usb_arrival_order,
@@ -20,6 +21,7 @@ from cameras.discovery import (
 VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
 UNTESTED_NOTE = "untested"  # dropdown mark of camera types not yet tried on hardware
 INSTALL_PREFIX = "install:"  # source key of an "install the Python packages" entry
+SETUP_PREFIX = "setup:"  # source key of a "how to install the vendor software" entry
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,7 @@ class Source:
     usb_arrival: int = 0
     integrated: bool = False
     install_packages: tuple[str, ...] = ()  # pip packages to install instead of connecting
+    setup_for: str = ""  # type_name whose vendor software is missing (shows the steps)
 
     @property
     def history_key(self) -> str:
@@ -70,6 +73,12 @@ class Camera:
     #: (Python module the type imports, pip package that provides it) pairs. Missing
     #: ones get an "Install ..." entry in the dropdown.
     pip_requirements: ClassVar[tuple[tuple[str, str], ...]] = ()
+    #: USB vendor IDs of this type's cameras: a connected one makes the dropdown offer
+    #: the missing packages or the setup steps.
+    usb_vendor_ids: ClassVar[tuple[int, ...]] = ()
+    #: Download page of the vendor software pip can't install, and where its files go.
+    setup_url: ClassVar[str] = ""
+    setup_steps: ClassVar[str] = ""
 
     #: Pixel pitch in µm if known (the GUI remembers a value per camera type).
     pixel_size_um: float | None = None
@@ -77,10 +86,19 @@ class Camera:
     exposure_unit: ClassVar[str | None] = None
     gain_unit: ClassVar[str | None] = None
 
+    #: Raw value shown as 0 % and as 100 % (users can override both per camera).
     zero_level: float = 0.0
     full_scale: float = 255.0
+    #: (zero_level, full_scale) as the camera reported them, before user overrides.
+    default_power_scale: tuple[float, float] | None = None
+    #: Seconds to wait after ``open()`` before checking that the camera works.
+    wait_after_open_s: ClassVar[float] = 0.1
+    #: Seconds without a frame before a warning (raise it for cameras that pause,
+    #: e.g. during a flat-field correction), and before reconnecting.
+    warn_after_no_frames_s: ClassVar[float] = 1.0
+    reconnect_after_no_frames_s: ClassVar[float] = 5.0
     supports_self_correction = False
-    max_power_allowed_percent: float = 100.0
+    max_power_allowed_percent: float = 99.0
     run_self_correction_every_s: float = 0.0
     source_identity: str = ""
     serial_number: int | str | None = None
@@ -192,8 +210,12 @@ def camera_type_for_device(name: str) -> type[Camera] | None:
     return None
 
 
-def list_sources() -> list[Source]:
-    """All dropdown entries: video devices (with detected type), then each type's own."""
+def list_sources(all_installs: bool = False) -> list[Source]:
+    """All dropdown entries: video devices (with detected type), then each type's own.
+
+    Install and setup entries follow for camera types with a connected USB camera, or
+    for every type missing a pip package if ``all_installs``.
+    """
     sources = []
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
@@ -242,7 +264,7 @@ def list_sources() -> list[Source]:
                 for source in own
             ]
         sources += own
-    return sources + _install_sources()
+    return sources + _install_sources(all_installs)
 
 
 def create_camera(key: str) -> Camera:
@@ -314,16 +336,31 @@ def try_call(function, default=None):
 _camera_types: list[type[Camera]] = []
 
 
-def _install_sources() -> list[Source]:
-    """One dropdown entry per set of missing pip packages (types sharing it are merged)."""
+def _install_sources(all_installs: bool) -> list[Source]:
+    """Install entries (one per missing pip package set) and vendor-software setup entries."""
+    connected = connected_usb_vendor_ids()
     groups: dict[tuple[str, ...], list[type[Camera]]] = {}
+    setups = []
     for cls in camera_types():
+        seen = bool(connected.intersection(cls.usb_vendor_ids))
         packages = cls.missing_packages()
-        if packages:
+        if packages and (all_installs or seen):
             groups.setdefault(packages, []).append(cls)
+        elif seen and not packages:
+            missing = cls.missing_software()
+            if missing:
+                setups.append(
+                    Source(
+                        SETUP_PREFIX + cls.type_name,
+                        f"Set up {cls.type_name} (matching USB device found, needs {missing})",
+                        setup_for=cls.type_name,
+                    )
+                )
     sources = []
     for packages, types in groups.items():
         names = ", ".join(cls.type_name for cls in types)
+        if any(connected.intersection(cls.usb_vendor_ids) for cls in types):
+            names += " (matching USB device found)"
         untested = (
             f" [{UNTESTED_NOTE}]"
             if not all(cls.tested_on_hardware for cls in types)
@@ -336,4 +373,4 @@ def _install_sources() -> list[Source]:
                 install_packages=packages,
             )
         )
-    return sources
+    return sources + setups
