@@ -1,7 +1,9 @@
 """Camera interface and registry. See README.md "Adding a camera"."""
 
+import importlib.util
+import sys
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
 from typing import ClassVar, TypeVar, overload
@@ -16,6 +18,8 @@ from cameras.discovery import (
 )
 
 VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
+UNTESTED_NOTE = "untested"  # dropdown mark of camera types not yet tried on hardware
+INSTALL_PREFIX = "install:"  # source key of an "install the Python packages" entry
 
 
 @dataclass(frozen=True)
@@ -29,6 +33,7 @@ class Source:
     device_path: str = ""
     usb_arrival: int = 0
     integrated: bool = False
+    install_packages: tuple[str, ...] = ()  # pip packages to install instead of connecting
 
     @property
     def history_key(self) -> str:
@@ -60,6 +65,11 @@ class Camera:
     is_simulated: ClassVar[bool] = False
     #: True for the type that takes every video device no other type claims (generic).
     is_fallback: ClassVar[bool] = False
+    #: False until someone checked the type on a real camera; the dropdown then says so.
+    tested_on_hardware: ClassVar[bool] = True
+    #: (Python module the type imports, pip package that provides it) pairs. Missing
+    #: ones get an "Install ..." entry in the dropdown.
+    pip_requirements: ClassVar[tuple[tuple[str, str], ...]] = ()
 
     #: Pixel pitch in µm if known (the GUI remembers a value per camera type).
     pixel_size_um: float | None = None
@@ -87,6 +97,17 @@ class Camera:
     def list_sources(cls) -> list[Source]:
         """Dropdown entries this type offers itself (besides claimed video devices)."""
         return []
+
+    @classmethod
+    def missing_packages(cls) -> tuple[str, ...]:
+        """pip packages from ``pip_requirements`` that are not installed."""
+        return tuple(
+            dict.fromkeys(
+                package
+                for module, package in cls.pip_requirements
+                if not module_available(module)
+            )
+        )
 
     @classmethod
     def missing_software(cls) -> str | None:
@@ -181,7 +202,12 @@ def list_sources() -> list[Source]:
         type_text = ""
         if cls is not None:
             missing = cls.missing_software()
-            type_text = f" ({cls.type_name}{f', needs {missing}' if missing else ''})"
+            notes = [cls.type_name]
+            if not cls.tested_on_hardware:
+                notes.append(UNTESTED_NOTE)
+            if missing:
+                notes.append(f"needs {missing}")
+            type_text = f" ({', '.join(notes)})"
         integrated = any(
             hint in name.casefold()
             for hint in (
@@ -209,8 +235,14 @@ def list_sources() -> list[Source]:
                     Source(f"{VIDEO_DEVICE_PREFIX}{index}", f"Camera {index}")
                 )
     for cls in camera_types():
-        sources += cls.list_sources()
-    return sources
+        own = cls.list_sources()
+        if not cls.tested_on_hardware:
+            own = [
+                replace(source, description=f"{source.description} [{UNTESTED_NOTE}]")
+                for source in own
+            ]
+        sources += own
+    return sources + _install_sources()
 
 
 def create_camera(key: str) -> Camera:
@@ -235,6 +267,16 @@ def create_camera(key: str) -> Camera:
             camera.source_identity = key
             return camera
     raise ValueError(f'Unknown camera source "{key}"')
+
+
+def module_available(name: str) -> bool:
+    """True if ``import name`` would find the module (without importing it)."""
+    if name in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec(name) is not None
+    except (ImportError, ValueError):
+        return False
 
 
 def to_grayscale(frame: np.ndarray) -> np.ndarray:
@@ -270,3 +312,28 @@ def try_call(function, default=None):
 # --- Private helpers ---
 
 _camera_types: list[type[Camera]] = []
+
+
+def _install_sources() -> list[Source]:
+    """One dropdown entry per set of missing pip packages (types sharing it are merged)."""
+    groups: dict[tuple[str, ...], list[type[Camera]]] = {}
+    for cls in camera_types():
+        packages = cls.missing_packages()
+        if packages:
+            groups.setdefault(packages, []).append(cls)
+    sources = []
+    for packages, types in groups.items():
+        names = ", ".join(cls.type_name for cls in types)
+        untested = (
+            f" [{UNTESTED_NOTE}]"
+            if not all(cls.tested_on_hardware for cls in types)
+            else ""
+        )
+        sources.append(
+            Source(
+                INSTALL_PREFIX + "+".join(packages),
+                f"Install support: {names} (pip install {' '.join(packages)}){untested}",
+                install_packages=packages,
+            )
+        )
+    return sources

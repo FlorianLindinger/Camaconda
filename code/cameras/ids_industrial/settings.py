@@ -1,0 +1,9 @@
+"""IDS peak settings (IDS peak SDK plus: pip install ids_peak ids_peak_ipl)."""
+
+SWITCH_OFF_AUTOMATICS = True  # auto exposure and auto gain off: comparable intensities
+PREFER_DEEPEST_MONO = True  # Mono12/Mono10 if offered, else Mono8
+FRAME_TIMEOUT_MS = 1000
+PIXEL_SIZE_UM = None  # e.g. 3.45; None = set it in the GUI
+
+# Power warning threshold in camera-scaled percent.
+MAX_POWER_ALLOWED_PERCENT = 100.0

@@ -23,6 +23,12 @@ def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
         "FLIR / Point Grey": "flir_pointgrey",
         "HIKMICRO Mini2": "hikmicro_mini2",
         "Seek Thermal CompactPRO": "seek_thermal_compactpro",
+        "Basler": "basler",
+        "Allied Vision": "allied_vision",
+        "IDS peak": "ids_industrial",
+        "Thorlabs scientific": "thorlabs_scientific",
+        "GenICam": "genicam_gentl",
+        "Hamamatsu (DCAM)": "pylablib_scientific",
     }
     registered = {camera.type_name: camera for camera in camera_types()}
     assert YourCompanyYourSeriesCamera not in registered.values()
@@ -436,3 +442,132 @@ def test_pointgrey_through_pyspin(fake_pyspin):
     assert camera.is_connected() and "Blackfly S" in camera.description
     camera.close()
     assert not camera.is_connected()
+
+
+class _PylonNode:
+    def __init__(self, value=None, minimum=None, maximum=None, symbolics=()):
+        self.Value, self.Min, self.Max = value, minimum, maximum
+        self.Symbolics = list(symbolics)
+
+
+class _FakeBaslerCamera:
+    def __init__(self):
+        self.PixelFormat = _PylonNode("Mono8", symbolics=("Mono8", "Mono12", "BayerRG8"))
+        self.ExposureAuto = _PylonNode("Continuous")
+        self.GainAuto = _PylonNode("Continuous")
+        self.ExposureTime = _PylonNode(1000.0, 19.0, 1e6)
+        self.Gain = _PylonNode(0.0, 0.0, 24.0)
+        self.DeviceModelName = _PylonNode("acA1300-200um")
+        self.frame = np.arange(12, dtype=np.uint16).reshape(3, 4)
+        self.grabbing = self.opened = False
+
+    def Open(self):
+        self.opened = True
+
+    def StartGrabbing(self, _strategy):
+        self.grabbing = True
+
+    def IsGrabbing(self):
+        return self.grabbing
+
+    def RetrieveResult(self, _timeout, _handling):
+        return types.SimpleNamespace(
+            GrabSucceeded=lambda: True, Array=self.frame, Release=lambda: None
+        )
+
+    def IsCameraDeviceRemoved(self):
+        return False
+
+    def StopGrabbing(self):
+        self.grabbing = False
+
+    def Close(self):
+        self.opened = False
+
+
+@pytest.fixture
+def fake_pylon(monkeypatch):
+    camera = _FakeBaslerCamera()
+    info = types.SimpleNamespace(
+        GetSerialNumber=lambda: "40012345", GetModelName=lambda: "acA1300-200um"
+    )
+    factory = types.SimpleNamespace(
+        EnumerateDevices=lambda: [info], CreateDevice=lambda _info: "device"
+    )
+    pylon = types.SimpleNamespace(
+        TlFactory=types.SimpleNamespace(GetInstance=lambda: factory),
+        InstantCamera=lambda _device: camera,
+        GrabStrategy_LatestImageOnly=1,
+        TimeoutHandling_Return=0,
+    )
+    module = types.ModuleType("pypylon")
+    module.pylon = pylon
+    monkeypatch.setitem(sys.modules, "pypylon", module)
+    return camera
+
+
+def test_sdk_cameras_are_listed_by_serial_and_marked_untested(fake_pylon, monkeypatch):
+    from cameras.basler import BaslerCamera
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    sources = {source.key: source for source in list_sources()}
+    assert "basler:40012345" in sources
+    assert sources["basler:40012345"].description.endswith("(Basler) [untested]")
+    camera = create_camera("basler:40012345")
+    assert isinstance(camera, BaslerCamera) and not camera.tested_on_hardware
+    assert BaslerCamera.missing_software() is None
+
+
+def test_basler_uses_the_deepest_mono_format_without_automatics(fake_pylon):
+    from cameras.basler import BaslerCamera
+
+    camera = BaslerCamera("40012345")
+    camera.open()
+    assert fake_pylon.PixelFormat.Value == "Mono12" and camera.full_scale == 4095.0
+    assert fake_pylon.ExposureAuto.Value == "Off" and fake_pylon.GainAuto.Value == "Off"
+    assert camera.exposure_limits() == (19.0, 1e6)
+    assert camera.gain_limits() == (0.0, 24.0)
+    np.testing.assert_array_equal(camera.read(), fake_pylon.frame)
+    camera.set_exposure(250.0)
+    assert fake_pylon.ExposureTime.Value == 250.0
+    assert camera.is_connected() and "acA1300-200um" in camera.description
+    camera.close()
+    assert not fake_pylon.opened and not camera.is_connected()
+    with pytest.raises(ConnectionError, match="serial 1"):
+        BaslerCamera("1").open()
+
+
+def test_sdk_cameras_without_their_sdk_explain_what_to_install(monkeypatch):
+    from cameras.allied_vision import AlliedVisionCamera
+    from cameras.sdk_camera import SdkCamera
+
+    monkeypatch.setattr(SdkCamera, "sdk_installed", classmethod(lambda cls: False))
+    assert AlliedVisionCamera.list_sources() == []
+    assert "vmbpy" in AlliedVisionCamera.missing_software()
+    with pytest.raises(ConnectionError, match="vmbpy"):
+        AlliedVisionCamera("1").open()
+
+
+def test_pylablib_families_keep_separate_calibrations():
+    from cameras.pylablib_scientific import HamamatsuCamera, PcoCamera
+    from cameras.sdk_camera import best_mono_format, mono_full_scale
+
+    assert HamamatsuCamera("0").calibration_key != PcoCamera("0").calibration_key
+    assert best_mono_format(["Mono8", "Mono10", "RGB8"]) == "Mono10"
+    assert best_mono_format(["RGB8"]) is None
+    assert mono_full_scale("Mono14") == 16383.0
+
+
+def test_missing_camera_packages_get_one_install_entry_per_package_set(monkeypatch):
+    from cameras import base
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    installed = {"pypylon"}
+    monkeypatch.setattr(base, "module_available", lambda name: name in installed)
+    installs = {s.key: s for s in list_sources() if s.install_packages}
+    assert "install:pypylon" not in installs
+    pylablib = installs["install:pylablib"]
+    assert pylablib.install_packages == ("pylablib",)
+    assert "Hamamatsu (DCAM), PCO" in pylablib.description  # merged into one entry
+    assert pylablib.description.endswith("[untested]")
+    assert installs["install:pyusb+libusb"].install_packages == ("pyusb", "libusb")

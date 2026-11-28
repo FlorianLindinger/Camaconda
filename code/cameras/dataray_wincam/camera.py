@@ -15,6 +15,7 @@ DATARAY_KEY = "dataray"
 @register_camera
 class DataRayCamera(Camera):
     type_name = "DataRay WinCam"
+    tested_on_hardware = False
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = 0.0

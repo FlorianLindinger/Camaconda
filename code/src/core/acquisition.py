@@ -128,6 +128,11 @@ class CameraHandler:
         self._warned_read_failure = False
         self._last_failed_source = None
         print(f"Connected to {camera.description}")
+        if not camera.tested_on_hardware:
+            print(
+                f"[Warning] {camera.type_name} support is untested on real hardware. "
+                "Check the image, the % scale and exposure/gain before trusting values."
+            )
         self.signals.source_changed.emit(camera)
         return True
 

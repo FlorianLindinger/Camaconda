@@ -14,7 +14,7 @@ Windows sees. A simulated beam can be switched on for testing without a camera.
 Needs Python 3.10 or newer and these packages:
 
 ```
-pip install PySide6 pyqtgraph numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
+pip install PySide6 pyqtgraph PyOpenGL numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
 # optional, Seek Thermal: pip install pyusb libusb
 ```
 
@@ -52,10 +52,27 @@ preview colors. Other palettes move up after ten continuous minutes of use.
 | --- | --- | --- |
 | FLIR Boson | nothing | Pick the video device or the COM port, the other is found. Camera commands (FFC, serial number) over the COM port with Camaconda's own implementation of FLIR's serial protocol, no FLIR SDK needed. Optional manual FFC, see `code/cameras/flir_boson/README.md`. |
 | PointGrey / FLIR machine vision (Blackfly, Grasshopper, Chameleon, ...) | FLIR FlyCapture2, or Spinnaker SDK + PySpin | See *SDKs and drivers* below. 16 bit, auto exposure/gain/gamma off, real exposure (µs) and gain (dB). |
-| HIKMICRO pocket thermal cameras (Mini2 family, e.g. Mini2Plus V2) | nothing | Reads the raw 16-bit sensor counts from the camera's UVC stream (256 x 392 YUYV). Layout from community work on related models, not yet checked on a Mini2Plus V2. |
-| Seek Thermal CompactPRO | `pip install pyusb libusb` and the WinUSB driver (see *SDKs and drivers*) | USB protocol ported from libseek-thermal; flat field and dead pixel correction included. Untested on hardware. |
-| DataRay WinCam (WinCamD, ...) | DataRay software; its ActiveX control must be 64-bit (ask DataRay) | Experimental. Only offered if the control is installed. |
+| HIKMICRO pocket thermal cameras (Mini2 family, e.g. Mini2Plus V2) | nothing | Reads the raw 16-bit sensor counts from the camera's UVC stream (256 x 392 YUYV). Layout from community work on related models. Untested on a Mini2Plus V2. |
+| Seek Thermal CompactPRO | `pip install pyusb libusb` and the WinUSB driver (see *SDKs and drivers*) | USB protocol ported from libseek-thermal; flat field and dead pixel correction included. Untested. |
+| DataRay WinCam (WinCamD, ...) | DataRay software; its ActiveX control must be 64-bit (ask DataRay) | Untested (experimental). Only offered if the control is installed. |
+| Basler (ace, dart, boost, ...) | `pip install pypylon` | Untested. Deepest mono format (e.g. Mono12), auto exposure/gain off, exposure µs, gain dB. Listed by serial number. |
+| Allied Vision (Alvium, Mako, Manta, ...) | Vimba X + `pip install vmbpy` | Untested. Same defaults as Basler. |
+| IDS (uEye+, U3/GV series with IDS peak) | IDS peak + `pip install ids_peak ids_peak_ipl` | Untested. Gain is IDS's linear factor. |
+| Thorlabs scientific (Zelux, Kiralux, Quantalux) | ThorCam + its `thorlabs_tsi_sdk` package | Untested. Bit depth and pixel size come from the camera. Set `DLL_DIR` in its settings.py if the SDK DLLs aren't found. |
+| Any GenICam camera (USB3 Vision, GigE Vision: Baumer, JAI, Teledyne, FLIR, ...) | `pip install harvesters` + the vendor's GenTL producer (.cti) | Untested. Producers on `GENICAM_GENTL64_PATH` are found; others go in `CTI_FILES`. |
+| Thorlabs DCx / IDS uEye, Hamamatsu (DCAM), PCO, Andor (SDK3) | `pip install pylablib` + the vendor driver/SDK | Untested. Exposure in ms, no gain control. `BIT_DEPTH` in settings.py sets 100 %. |
 | Any other camera Windows sees (webcams, UVC cameras, capture cards) | nothing | OpenCV. Color is converted to grayscale. Exposure/gain in OpenCV's units (DirectShow: log2 of seconds, -13 = 1/8192 s). |
+
+Types marked *untested* (in this table and as `[untested]` in the camera dropdown) were
+written from the vendors' documentation but never run on a real camera; connecting one
+prints a warning. Please report what works.
+
+Missing Python packages are installed from the app: the camera dropdown ends with
+*Install support: ...* entries (one per missing package, e.g. `pypylon`). Picking one asks,
+then runs `pip install` into the running Python in the background; afterwards the camera
+shows up in the dropdown. Vendor software that pip can't install (Vimba X, IDS peak,
+ThorCam, DCAM, ...) is named in the question. *Advanced → Offer camera package installs*
+hides these entries. The 3D tab offers *Install PyOpenGL* the same way (restart afterwards).
 
 The "% power" scale: each camera says which raw value is 0 % and which is 100 %. For the Boson
 0 % is about the background and 100 % the maximum allowed power. *Camera exposure/gain* change
@@ -115,6 +132,9 @@ Spinnaker and PySpin are FLIR's proprietary software under FLIR's licence: free 
    `code/cameras/<company>_<series>/` and adapt its `settings.py` and `camera.py`.
    Use a manufacturer-only name for a backend shared by several product series.
 2. Follow the template's registration steps after testing the new camera.
+   For a vendor SDK, subclass `SdkCamera` (`code/cameras/sdk_camera.py`, see
+   `code/cameras/basler/`); it lists cameras by serial number and explains missing software.
+   Keep `tested_on_hardware = False` until the type has run on a real camera.
 3. Optional: `pixel_size_um`, real exposure/gain (`exposure_unit`/`gain_unit` plus
    `set_exposure`/`set_gain`, and `minimum_exposure()` for a safe first exposure),
    `is_connected()`, `run_self_correction()` (set `supports_self_correction`),
@@ -137,7 +157,7 @@ shortcuts and mouse controls.
 * **Plots:** right-click or double-click any plot for its settings. The *Plot settings*
   submenu in 2D plots edits the same controls as the sidebar. Use *Y axis* for exact
   limits and the small *A* button for automatic limits. Mouse wheel zoom is available
-  outside Metrics. In the 3D Height Map, right-drag still zooms.
+  outside Metrics. In the 3D Height Map, right-drag or the wheel zooms, middle or Ctrl+left drag moves.
 * **Background:** block the beam, click *Take Background* (Ctrl+B, averages *Average over*
   seconds), then tick *Subtract Background* in the sidebar or *Sub. BG* on the bottom
   bar. With the beam blocked, you can also tick either checkbox directly to capture a
@@ -260,7 +280,7 @@ shortcuts and mouse controls.
   and beyond 2 zR (needs the pixel size and wavelength). Points, fit and one TIFF of the
   measured frames per point go to `captures/m2/<session>/`; *Open…* continues a session.
   The tab strip also includes *3D Height Map* (the ROI as a rotatable
-  surface in the same colors) and *ROI View*. The height map has *Front* and *Back*
+  surface in the same colors, drawn with OpenGL; needs PyOpenGL) and *ROI View*. The height map has *Front* and *Back*
   views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.
   Check *Fix min* or *Fix max* to hold that height-axis limit. Edit its value for a
   custom limit or uncheck it to resume automatic scaling.
@@ -304,10 +324,12 @@ shortcuts and mouse controls.
   acquisitions are separate. **Reset GUI on Next Start** clears saved GUI preferences.
 
 The 3D Height Map uses a decimated ROI mesh with up to 70 samples per axis, including
-the last row and column. Use **Options** or the plot menu for 3D color and fit controls.
-*Gaussian fit* draws a grid over the visible horizontal and vertical axes, clipped at
-the visible height limits. *Distinguish below surface* uses solid white above the measured
-surface and dashed purple below it.
+the last row and column. Use **Options** or the plot menu for 3D color and fit controls
+and *Max redraw FPS* (default 15; lower it if the window feels slow, e.g. on a laptop on
+battery, where graphics drivers often cap OpenGL at 30 FPS).
+*Gaussian fit* draws a grid over the whole ROI, clipped at the height limits; fixed
+limits also cut the surface flat. *Distinguish below surface* draws white lines above the
+measured surface and black lines below it, visible through the surface.
 
 Profile Mean and Profile Max each have a redraw limit and a moving average over
 acquired profiles. Metrics history samples about ten times per second. The Metrics tab
@@ -334,7 +356,7 @@ code/
                        data_log.py (CSV log), utils.py
     analysis/            fitting.py (Gaussian fit), second_moments.py (ISO 11146 D4σ),
                        processing.py (power scale, color maps, overlays), stability.py
-    gui/                 main_window.py, panels.py (stability, 3D height map), plots.py
+    gui/                 main_window.py, panels.py (stability, M², OpenGL 3D height map), plots.py
                        (pyqtgraph), image_view.py, qt_helpers.py (reusable widgets), icon.png
     tests/
     local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)

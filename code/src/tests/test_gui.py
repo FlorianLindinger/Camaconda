@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QLabel,
     QMessageBox,
+    QPushButton,
     QSplitter,
     QTabBar,
     QToolButton,
@@ -166,6 +167,22 @@ def test_power_arrow_updates_camera_warning_and_palette_keeps_raw_fill(window, m
     assert window.power_bar.get_fill_percent() == 75
     window.power_bar_colormap.set_and_trigger(False)
     assert progress._fill_image is None
+
+
+@pytest.mark.parametrize("peak", [60.0, 100.0])  # 100: the tag moves below the line
+def test_power_bar_peak_line_is_labelled(window, peak):
+    window._on_status(
+        Status(max_percent=40.0, median_percent=20.0, peak_hold_percent=peak)
+    )
+    progress = window.power_bar.progress
+    labelled = [marker for marker in progress._markers if len(marker) == 3]
+    assert [marker[2] for marker in labelled] == ["PEAK"]
+    assert all(
+        len(marker) == 2 for marker in progress._markers if marker not in labelled
+    )
+    assert "PEAK" in window.power_column.toolTip()
+    progress.resize(60, 400)
+    assert not progress.grab().isNull()
 
 
 @pytest.mark.parametrize("roi_width, roi_height", [(920, 600), (60, 36)])
@@ -987,9 +1004,6 @@ def test_decimal_point_used_under_german_locale(qapp, tmp_path):
         widget.lineEdit().setText("3.75")
         widget.interpretText()
         assert widget.value() == 3.75
-        for axis in (window.height_map_panel.axes.xaxis, window.height_map_panel.axes.yaxis,
-                     window.height_map_panel.axes.zaxis):
-            assert not axis.get_major_formatter().get_useLocale()
     finally:
         window.close()
 
@@ -1034,20 +1048,18 @@ def test_height_map_view_buttons_survive_surface_refresh(window):
     panel = window.height_map_panel
     frame = np.arange(16).reshape(4, 4)
     for name, expected, hidden_axis in (
-        ("Front", (0, -90), panel.axes.yaxis),
-        ("Back", (0, 90), panel.axes.yaxis),
-        ("Left", (0, 180), panel.axes.xaxis),
-        ("Right", (0, 0), panel.axes.xaxis),
-        ("Top", (90, -90), panel.axes.zaxis),
+        ("Front", (0, -90), "y"),
+        ("Back", (0, 90), "y"),
+        ("Left", (0, 180), "x"),
+        ("Right", (0, 0), "x"),
+        ("Top", (90, -90), "z"),
     ):
         panel.view_buttons[name].click()
-        assert (panel.axes.elev, panel.axes.azim) == expected
+        assert panel.view_angles == expected
         panel.update_map(frame, (0, 15), "Jet", window._to_percent)
-        assert (panel.axes.elev, panel.axes.azim) == expected
-        assert not hidden_axis.label.get_visible()
-        assert all(
-            not tick.label1.get_visible() for tick in hidden_axis.get_major_ticks()
-        )
+        assert panel.view_angles == expected
+        assert not panel.axis_visible[hidden_axis]
+        assert sum(panel.axis_visible.values()) == 2
 
 
 def test_circle_and_x_markers_can_be_shown_independently(window):
@@ -2015,44 +2027,61 @@ def test_messages_keep_latest_visible_when_shrinking(window):
     assert scrollbar.maximum() > 0 and scrollbar.value() == 0
 
 
-def test_height_map_reuses_surface_and_preserves_zoom(window):
+def test_height_map_follows_new_frames_and_keeps_the_view(window):
     panel = window.height_map_panel
     first = np.arange(16).reshape(4, 4)
     panel.update_map(first, (0, 15), "Default", lambda values: values)
-    surface = panel.axes.collections[0]
-    panel.axes.set_xlim(1, 3)
+    panel.view_buttons["Left"].click()
     panel.update_map(first + 20, (20, 35), "Default", lambda values: values)
-    assert list(panel.axes.collections) == [surface, panel._fit_wire]
-    assert panel.axes.get_xlim() == pytest.approx((1, 3))
-    assert panel.axes.yaxis_inverted()
-    assert panel.axes.get_zlim()[1] > 35
-    panel.canvas.draw()
+    assert panel.height_limits == (20, 35)
+    assert panel.view_angles == (0, 180)
+    # image rows go down: the top row lies at +y, the left column at -x
+    x, y, z = panel._to_world(np.array([0, 3]), np.array([0, 3]), np.array([20, 35]))
+    assert x[0] < x[1] and y[0] > y[1] and z[0] == 0 and z[1] == panel.BOX_HEIGHT
 
 
-def test_height_map_can_shrink_and_fit_grid_tracks_visible_axes(window):
+def test_height_map_shading_lights_slopes_facing_the_camera_light(window):
+    from src.gui.panels import _AMBIENT, _camera_light, _hillshade
+
+    panel = window.height_map_panel
+    rows, cols = np.mgrid[0:41, 0:41]
+    # a gentle bump: steep flanks would tilt past the light and darken again
+    frame = 20 * np.exp(-(((cols - 20) / 8) ** 2 + ((rows - 20) / 8) ** 2))
+    panel.restore_saved_state((0, 100))
+    panel.update_map(frame, (0, 100), "Default", lambda image: image)
+    x, y, z = panel._to_world(panel._columns, panel._rows, panel._heights)
+    light = _camera_light(*panel.view_angles)
+    assert np.linalg.norm(light) == pytest.approx(1) and light[2] > 0
+    shade = _hillshade(x, y, z, light)
+    # flanks 8 px from the peak, towards and away from the light (scene +y = image up)
+    dx, dy = 8 * light[:2] / np.linalg.norm(light[:2])
+    lit = shade[round(20 - dy), round(20 + dx)]
+    dark = shade[round(20 + dy), round(20 - dx)]
+    assert lit > shade[0, 0] > dark
+    assert shade.min() >= _AMBIENT and shade.max() <= 1.0
+    unshaded = panel._colors.copy()
+    panel.shading.set_and_trigger(False)
+    panel.shading.set_and_trigger(True)
+    assert np.array_equal(panel._colors, unshaded)  # redraws never darken twice
+
+
+def test_height_map_can_shrink_and_fit_wire_matches_the_beam(window):
     panel = window.height_map_panel
     assert panel.minimumSizeHint().width() < 330
-    frame = np.full((81, 101), 30.0)
+    rows, cols = np.mgrid[0:81, 0:101]
+    frame = 70 * np.exp(-8 * (((cols - 40) / 30) ** 2 + ((rows - 35) / 25) ** 2)) + 5
     panel.update_map(
         frame, (0, 100), "Default", lambda image: image,
-        fit=(70, 40, 35, 30, 25, 0.2, 5, 0),
-    )
-    assert panel._vertices[:, :, 0].max() == 100
-    assert panel._vertices[:, :, 1].max() == 80
-    wire = np.asarray(panel._fit_wire._segments3d)
-    assert (wire[:, :, 0].min(), wire[:, :, 0].max()) == pytest.approx(panel.axes.get_xlim3d())
-    assert (wire[:, :, 1].min(), wire[:, :, 1].max()) == pytest.approx(
-        sorted(panel.axes.get_ylim3d())
-    )
-    panel.axes.set_xlim3d(12, 74)
-    panel.axes.set_ylim3d(68, 10)
+        fit=(70, 40, 35, 30, 25, 0.0, 5, 0),
+    )  # fmt: skip
+    assert (panel._columns[-1], panel._rows[-1]) == (100, 80)
+    wire = panel._fit_segments
+    assert (wire[:, :, 0].min(), wire[:, :, 0].max()) == (0, 100)
+    assert (wire[:, :, 1].min(), wire[:, :, 1].max()) == (0, 80)
+    peak = wire.reshape(-1, 3)[wire[:, :, 2].argmax()]
+    assert peak == pytest.approx((40, 35, 75))  # on the measured peak
     panel.restore_saved_state((10, 65))
-    run_events_for(0.1)
-    wire = np.asarray(panel._fit_wire._segments3d)
-    assert 12 <= wire[:, :, 0].min() <= wire[:, :, 0].max() <= 74
-    assert 10 <= wire[:, :, 1].min() <= wire[:, :, 1].max() <= 68
-    assert wire[:, :, 2].min() == 10
-    assert wire[:, :, 2].max() == 65
+    assert panel.height_limits == (10, 65)
 
 
 def test_height_map_can_fix_either_limit_and_set_custom_range(window):
@@ -2063,34 +2092,32 @@ def test_height_map_can_fix_either_limit_and_set_custom_range(window):
         panel.update_map(values, (0, 50), "Gray", lambda data: data)
 
     show(frame)
-    initial_low, initial_high = panel.axes.get_zlim()
+    initial_low, initial_high = panel.height_limits
     lock_min, lock_max = panel.height_locks
     min_field, max_field = panel.height_fields
 
     lock_min.click()
     show(frame + 20)
-    assert panel.axes.get_zlim()[0] == initial_low
-    assert panel.axes.get_zlim()[1] > 35
+    assert panel.height_limits[0] == initial_low
+    assert panel.height_limits[1] == 35  # the new maximum
 
     lock_max.click()
     max_field.widget.setValue(29)
     min_field.widget.setValue(-7)
     show(frame + 20)
-    assert panel.axes.get_zlim() == (-7, 29)
-    panel.canvas.draw()  # the surface includes faces outside the fixed range
+    assert panel.height_limits == (-7, 29)
     max_field.widget.setValue(-10)
     assert max_field.get() == 29
-    assert panel.axes.get_zlim() == (-7, 29)
+    assert panel.height_limits == (-7, 29)
 
     lock_min.click()
     show(frame + 100)
-    low, high = panel.axes.get_zlim()
+    low, high = panel.height_limits
     assert low < high == 29
-    panel.canvas.draw()  # the entire surface is outside the fixed range
 
     lock_max.click()
     show(frame)
-    assert panel.axes.get_zlim() == (initial_low, initial_high)
+    assert panel.height_limits == (initial_low, initial_high)
 
 
 def test_disconnect_warning_uses_top_banner_and_clears_on_reconnection(window):
@@ -2186,7 +2213,7 @@ def test_3d_fit_wire_has_segments_above_and_below_measured_surface(window):
         origin=(5, 7),
     )
     assert 0 < panel._fit_above.sum() < len(panel._fit_above)
-    assert panel.axes.get_zlim()[1] >= 75
+    assert panel.height_limits[1] >= 75
     assert panel._fit_segments.shape[1:] == (2, 3)
     panel.update_map(surface, (0, 100), "Default", lambda image: image)
     assert not panel._fit_segments.size
@@ -2356,3 +2383,54 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window):
     assert not roi_dock.isHidden()
     assert roi_dock in window.workspace.tabifiedDockWidgets(window.docks["full"])
 
+
+def test_install_entries_ask_and_install_instead_of_connecting(window, monkeypatch):
+    from cameras.base import Source
+
+    source = Source("install:pypylon", "Install support: Basler", install_packages=("pypylon",))
+    window._camera_sources = {source.key: source}
+    previous = window.settings.source
+    started, questions = [], []
+    monkeypatch.setattr(window.package_installer, "install", started.append)
+
+    def answer(_parent, _title, text):
+        questions.append(text)
+        return QMessageBox.StandardButton.No
+
+    monkeypatch.setattr(QMessageBox, "question", answer)
+    window._on_source_selected(source.key)
+    assert window.settings.source == previous and not started
+    assert "pip install pypylon" in questions[0] and "Basler" in questions[0]
+    monkeypatch.setattr(QMessageBox, "question", lambda *_a: QMessageBox.StandardButton.Yes)
+    window._on_source_selected(source.key)
+    assert started == [("pypylon",)] and window.settings.source == previous
+
+
+def test_3d_view_without_opengl_offers_the_install(qapp, monkeypatch):
+    from src.gui import panels
+
+    monkeypatch.setattr(panels, "gl", None)
+    panel = panels.HeightMapPanel()
+    requests = []
+    panel.install_requested.connect(lambda: requests.append(True))
+    button = panel.canvas.findChild(QPushButton)
+    assert button.text() == "Install PyOpenGL"
+    button.click()
+    assert requests == [True]
+    panel.update_map(np.arange(16).reshape(4, 4), (0, 15), "Gray", lambda v: v)
+    assert panel.height_limits == (0, 15)
+
+
+def test_package_installer_reports_a_python_that_cannot_start(qapp, monkeypatch):
+    from src.core.packages import PackageInstaller
+
+    monkeypatch.setattr("sys.executable", "Z:/missing/python.exe")
+    installer = PackageInstaller()
+    results = []
+    installer.finished.connect(lambda *args: results.append(args))
+    assert installer.install(("nothing",))
+    deadline = time.monotonic() + 5
+    while not results and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert results and results[0][:2] == (("nothing",), False)
+    assert not installer.running

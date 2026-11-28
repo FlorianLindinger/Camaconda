@@ -99,7 +99,7 @@ METRICS_FIT_WARMUP_S = 0.25
 
 # screen updates
 PROFILE_PLOT_REFRESH_S = 0.2  # a Matplotlib redraw costs ~20-50 ms
-HEIGHT_MAP_REFRESH_S = 0.25  # live 3D surface refresh interval
+HEIGHT_MAP_REFRESH_S = 1 / 15  # default 3D redraw interval (its plot menu changes it)
 STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
 IMAGE_VIEW_FIT_REFRESH_MS = 16
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something

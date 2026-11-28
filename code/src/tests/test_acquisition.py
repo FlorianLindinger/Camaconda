@@ -633,3 +633,15 @@ def test_frame_capture_is_cancelled_when_the_camera_changes(monkeypatch, qapp):
     assert results[0].frame is None and "camera changed" in results[0].error
     loop.shutdown()
 
+
+def test_untested_camera_types_warn_on_connect(monkeypatch, capsys, qapp):
+    class UntestedCamera(FakeCamera):
+        type_name = "untested test camera"
+        tested_on_hardware = False
+
+    patch_camera(monkeypatch, UntestedCamera([np.zeros((4, 4), np.uint16)]))
+    handler = CameraHandler(AppSignals())
+    assert handler.connect("COM9")
+    assert "untested test camera support is untested" in capsys.readouterr().out
+    handler.disconnect(quiet=True)
+

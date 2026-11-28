@@ -1,4 +1,4 @@
-"""Analysis panels: stability measurement, M² caustic and 3-D height map."""
+"""Analysis panels: stability measurement, M² caustic and 3-D height map (OpenGL)."""
 
 import time
 from dataclasses import dataclass, replace
@@ -8,13 +8,9 @@ from pathlib import Path
 import config
 import numpy as np
 import pyqtgraph as pg
-from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
-from matplotlib.colors import ListedColormap
-from matplotlib.figure import Figure
-from matplotlib.ticker import ScalarFormatter
-from mpl_toolkits.mplot3d.art3d import Line3DCollection, Poly3DCollection
-from PySide6.QtCore import QEvent, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QFont, QPalette
+from matplotlib.ticker import MaxNLocator
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QColor, QFont, QMatrix4x4, QPainter, QPalette, QVector3D
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -38,6 +34,22 @@ from src.analysis.processing import colormap_lut
 from src.analysis.second_moments import second_moment_widths
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_helpers import Button, Checkbox, FloatSelector, IntSelector
+
+try:  # the 3D height map draws with OpenGL; the rest works without it
+    import OpenGL
+
+    # PyOpenGL checks every GL call for errors by default, which costs about a third
+    # of the frame time; pyqtgraph's calls are known-good.
+    OpenGL.ERROR_CHECKING = False
+    import pyqtgraph.opengl as gl
+    from OpenGL import GL
+    from pyqtgraph.opengl.GLGraphicsItem import GLOptions
+
+    # translucent, but drawn over everything: lines below the surface stay visible
+    _ALWAYS_ON_TOP = {**GLOptions["translucent"], GL.GL_DEPTH_TEST: False}
+except ImportError:
+    gl = None
+    _ALWAYS_ON_TOP = {}
 
 
 class StabilityPanel(QWidget):
@@ -161,62 +173,76 @@ class StabilityPanel(QWidget):
 class HeightMapPanel(QWidget):
     """Rotatable 3-D height map of the ROI in the same colors as the image.
 
-    Drag with the left mouse button to rotate, with the right one to zoom. Updates pause
-    while you drag. The refresh interval is limited by ``config.HEIGHT_MAP_REFRESH_S``,
-    and the surface uses at most ``MAX_GRID`` x ``MAX_GRID`` points.
+    Drawn on the graphics card with ``pyqtgraph.opengl`` (needs PyOpenGL; without it the
+    panel says so). Left drag rotates, right drag or the wheel zooms, middle drag (or
+    Ctrl+left drag) moves. Updates pause while you drag. ``rate_selector`` limits the
+    redraw rate, and the surface uses at most ``MAX_GRID`` x ``MAX_GRID`` points.
     """
 
+    install_requested = Signal()
+
     MAX_GRID = 70
+    BOX_HEIGHT = 0.75  # z axis length relative to the longer image side
+    DEFAULT_VIEW = (30.0, -60.0)  # elevation, azimuth [°]
 
     def __init__(self, on_fit_change=None):
         super().__init__()
         self.setObjectName("height_map_limits")
-        self.figure = Figure(figsize=(5, 4), dpi=100)
-        self.axes = self.figure.add_subplot(111, projection="3d")
-        self.axes.set_xlabel("Horizontal [px]")
-        self.axes.set_ylabel("Vertical [px]")
-        self.axes.set_zlabel("Power [%]")
-        for axis in (self.axes.xaxis, self.axes.yaxis, self.axes.zaxis):
-            axis.set_major_formatter(ScalarFormatter(useLocale=False))
-        self.axes.invert_yaxis()  # image rows go down
-        self._surface = Poly3DCollection([], linewidths=0, antialiased=False)
-        self.axes.add_collection(self._surface, autolim=False)
-        # Keep the wire visible so lines below the surface are still readable.
-        self.axes.computed_zorder = False
-        self._fit_wire = Line3DCollection([], linewidths=1, zorder=4)
-        self.axes.add_collection(self._fit_wire, autolim=False)
-        self._fit_segments = np.empty((0, 2, 3))
-        self._fit_above = np.empty(0, dtype=bool)
-        self._fit_context = None
-        self._fit_xy_bounds = None
-        self._fit_refresh = QTimer(self, singleShot=True)
-        self._fit_refresh.timeout.connect(self._draw_fit_wire)
-        for event in ("xlim_changed", "ylim_changed", "zlim_changed"):
-            self.axes.callbacks.connect(event, self._schedule_fit_refresh)
-        self._mesh_key = None
-        self._vertices = np.empty((0, 4, 3), dtype=np.float64)
-        self._face_colors = None
+        self._dragging = False
+        self._plot_popup = None
+        self._right_click_origin = None
+        self._shape: tuple[int, int] | None = None
+        self._columns = np.arange(2)
+        self._rows = np.arange(2)
+        self._heights: np.ndarray | None = None  # percent, rows x columns
+        self._colors: np.ndarray | None = None  # RGBA per grid point
         self._fixed_height_limits: list[float | None] = [None, None]
-        self._auto_height_limits = self.axes.get_zlim()
-        self._color_palette = config.DEFAULT_COLORMAP
-        self._colors = ListedColormap(colormap_lut(self._color_palette)[:, 0] / 255.0)
-        self.canvas = FigureCanvas(self.figure)
+        self._auto_height_limits = (0.0, 1.0)
+        self.height_limits = (0.0, 1.0)
+        self._palette_name = ""
+        self._lut = np.zeros((256, 3))
+        self._fit_segments = np.empty((0, 2, 3))  # image pixels, percent
+        self._fit_above = np.empty(0, dtype=bool)
+        self._axes_key = None
+        self.view_angles = self.DEFAULT_VIEW
+        self.axis_visible = {"x": True, "y": True, "z": True}
+
+        self._gl_view = _make_gl_view(self) if gl is not None else None
+        self.canvas: QWidget = (
+            self._gl_view
+            if self._gl_view is not None
+            else _missing_gl_widget(self.install_requested.emit)
+        )
         self.canvas.setToolTip(
-            "Left drag: rotate | right drag: zoom | right-click or double-click: plot settings"
+            "Left drag: rotate | right drag or wheel: zoom | middle or Ctrl+left drag: "
+            "move | right-click or double-click: plot settings"
         )
         self.canvas.setSizePolicy(
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
-        self._dragging = False
-        self._plot_popup = None
-        self._right_click_origin = None
+        self.canvas.setMinimumSize(100, 100)
         self.canvas.installEventFilter(self)
-        self.canvas.mpl_connect(
-            "button_press_event", lambda _e: self._set_dragging(True)
+        self._items = _GLItems(self._gl_view) if self._gl_view is not None else None
+        # Some drivers (e.g. laptops on battery) cap OpenGL at 30 FPS and block the GUI
+        # while they wait: never queue a new surface before the last one is on screen.
+        self._frame_pending_since: float | None = None
+        if self._gl_view is not None:
+            self._gl_view.frameSwapped.connect(self._on_frame_swapped)
+        self.rate_selector = FloatSelector(
+            start_value=round(1 / config.HEIGHT_MAP_REFRESH_S, 1),
+            min_float=0,
+            max_float=240,
+            decimals=1,
+            label="Max FPS",
         )
-        self.canvas.mpl_connect(
-            "button_release_event", lambda _e: self._set_dragging(False)
+        self.rate_selector.widget.setSpecialValueText("Unlimited")
+        self.rate_selector.setObjectName("height_map_redraw_fps")
+        self.rate_selector.setToolTip(
+            "Redraw limit for the live surface. Lower it if the window feels slow."
         )
+        self.rate_selector.setParent(self)
+        self.rate_selector.hide()
+
         self.view_buttons = {}
         views = QHBoxLayout()
         view_menu = QMenu(self)
@@ -249,13 +275,24 @@ class HeightMapPanel(QWidget):
         self.show_fit = Checkbox(on_fit_change, "Gaussian fit")
         self.show_fit.setObjectName("height_map_show_gaussian")
         self.depth_colors = Checkbox(
-            label="Distinguish below surface", start_value=True
+            lambda _value: self._draw_fit_wire(),
+            label="Distinguish below surface",
+            start_value=True,
         )
         self.depth_colors.setObjectName("height_map_depth_colors")
         self.depth_colors.setToolTip(
-            "Solid white above the measured surface. Dashed purple below."
+            "White above the measured surface. Black below it, drawn through the surface."
         )
-        for control in (self.match_full_colors, self.show_fit, self.depth_colors):
+        self.shading = Checkbox(
+            lambda _value: self._draw_surface(), label="Shading", start_value=True
+        )
+        self.shading.setObjectName("height_map_shading")
+        self.shading.setToolTip(
+            "Light the surface from the upper left so slopes and small bumps stand out."
+        )
+        for control in (
+            self.match_full_colors, self.show_fit, self.depth_colors, self.shading,
+        ):  # fmt: skip
             control.setParent(self)
             control.hide()
         self.options_button = QToolButton()
@@ -282,7 +319,8 @@ class HeightMapPanel(QWidget):
             )
             field.widget.setAccessibleName(f"Height {name} [%]")
             field.setToolTip(
-                "Enter a height in percent. The minimum must be below the maximum."
+                "Enter a height in percent. The minimum must be below the maximum. "
+                "Higher or lower parts of the surface are cut flat."
             )
             field.setEnabled(False)
             field.setParent(self)
@@ -293,6 +331,7 @@ class HeightMapPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(views)
         layout.addWidget(self.canvas, 1)
+        self._set_view(*self.DEFAULT_VIEW)
         self.apply_theme()
 
     def set_plot_popup(self, menu):
@@ -300,6 +339,12 @@ class HeightMapPanel(QWidget):
         self.options_button.setMenu(menu)
 
     def eventFilter(self, watched, event):
+        if watched is self.canvas:
+            kind = event.type()
+            if kind == QEvent.Type.MouseButtonPress:
+                self._set_dragging(True)
+            elif kind == QEvent.Type.MouseButtonRelease:
+                self._set_dragging(False)
         if watched is self.canvas and self._plot_popup is not None:
             kind = event.type()
             if (
@@ -336,52 +381,49 @@ class HeightMapPanel(QWidget):
         self, frame, limits, colormap, to_percent, *, fit=None, origin=(0, 0)
     ) -> None:
         """``frame``: the ROI (raw values); ``limits``: the image's color map limits."""
-        if self._dragging or frame is None or frame.size == 0:
+        if self._dragging or frame is None or min(np.shape(frame)[:2], default=0) < 2:
             return
-        if frame.shape != self._mesh_key:
+        if frame.shape != self._shape:
             height, width = frame.shape
             self._columns = np.linspace(0, width - 1, min(width, self.MAX_GRID), dtype=int)
             self._rows = np.linspace(0, height - 1, min(height, self.MAX_GRID), dtype=int)
-            x0, y0 = np.meshgrid(self._columns[:-1], self._rows[:-1])
-            x1, y1 = np.meshgrid(self._columns[1:], self._rows[1:])
-            self._vertices = np.empty((x0.size, 4, 3), dtype=np.float64)
-            self._vertices[:, :, 0] = np.stack((x0, x1, x1, x0), axis=-1).reshape(-1, 4)
-            self._vertices[:, :, 1] = np.stack((y0, y0, y1, y1), axis=-1).reshape(-1, 4)
-            self._mesh_key = frame.shape
-            self.axes.set_autoscale_on(True)
+            self._shape = frame.shape
         z = np.asarray(frame[np.ix_(self._rows, self._columns)], dtype=np.float64)
-        heights = to_percent(z)
-
-        # Per face: upper-left, upper-right, lower-right, lower-left.
-        self._vertices[:, :, 2] = np.stack(
-            (heights[:-1, :-1], heights[:-1, 1:], heights[1:, 1:], heights[1:, :-1]),
-            axis=-1,
-        ).reshape(-1, 4)
-        if colormap != self._color_palette:
-            self._colors = ListedColormap(colormap_lut(colormap)[:, 0] / 255.0)
-            self._color_palette = colormap
+        self._heights = np.asarray(to_percent(z), dtype=np.float64)
+        if colormap != self._palette_name:
+            self._lut = colormap_lut(colormap)[:, 0] / 255.0
+            self._palette_name = colormap
         low, high = limits
-        face_values = z[:-1, :-1].ravel()
-        normalized = np.clip((face_values - low) / max(high - low, 1e-12), 0, 1)
-        self._face_colors = self._colors(normalized)
+        normalized = np.clip((z - low) / max(high - low, 1e-12), 0, 1)
+        normalized = np.nan_to_num(normalized)
+        rgb = self._lut[np.round(normalized * (len(self._lut) - 1)).astype(int)]
+        self._colors = np.concatenate((rgb, np.ones((*rgb.shape[:2], 1))), axis=-1)
 
-        x_bounds = (0, int(self._columns[-1]))
-        y_bounds = (0, int(self._rows[-1]))
-        finite = heights[np.isfinite(heights)]
-        measured_bounds = (finite.min(), finite.max()) if finite.size else (0.0, 0.0)
-        self.axes.auto_scale_xyz(x_bounds, y_bounds, measured_bounds)
-        self._fit_context = (fit, origin, z, self._columns, self._rows, to_percent)
-        self._fit_xy_bounds = None
-        self._update_fit_grid()
+        width, height = int(self._columns[-1]), int(self._rows[-1])
+        self._fit_segments, self._fit_above = _gaussian_fit_wire(
+            fit, origin, z, self._columns, self._rows, to_percent,
+            (0, width), (0, height),
+        )  # fmt: skip
+        finite = self._heights[np.isfinite(self._heights)]
+        values = [finite] if finite.size else [np.zeros(1)]
         if self._fit_segments.size:
-            fit_heights = self._fit_segments[:, :, 2]
-            self.axes.auto_scale_xyz(
-                x_bounds, y_bounds,
-                (min(measured_bounds[0], fit_heights.min()),
-                 max(measured_bounds[1], fit_heights.max())),
-            )
-        self._auto_height_limits = self.axes.get_zlim()
+            values.append(self._fit_segments[:, :, 2].ravel())
+        low_height = float(min(v.min() for v in values))
+        high_height = float(max(v.max() for v in values))
+        if high_height <= low_height:
+            low_height, high_height = low_height - 1, high_height + 1
+        self._auto_height_limits = (low_height, high_height)
         self._apply_height_limits()
+
+    @property
+    def ready_for_frame(self) -> bool:
+        """False while the previous surface still waits to be shown (at most 1 s)."""
+        since = self._frame_pending_since
+        return (
+            since is None
+            or not self.canvas.isVisible()
+            or time.monotonic() - since > 1.0  # no frame came: don't stall for good
+        )
 
     def get_saved_state(self):
         return self._fixed_height_limits.copy()
@@ -399,10 +441,19 @@ class HeightMapPanel(QWidget):
             self.height_fields[index].setEnabled(fixed)
         self._apply_height_limits()
 
+    def apply_theme(self):
+        palette = QApplication.palette()
+        self._background = palette.color(QPalette.ColorRole.Base)
+        self._text = palette.color(QPalette.ColorRole.WindowText)
+        if self._gl_view is not None:
+            self._gl_view.setBackgroundColor(self._background)
+        self._axes_key = None
+        self._draw_axes()
+
+    # --- height limits ---
+
     def _toggle_height_limit(self, index, fixed):
-        self._fixed_height_limits[index] = (
-            self.axes.get_zlim()[index] if fixed else None
-        )
+        self._fixed_height_limits[index] = self.height_limits[index] if fixed else None
         self.height_fields[index].setEnabled(fixed)
         self._apply_height_limits()
 
@@ -423,97 +474,159 @@ class HeightMapPanel(QWidget):
                 low = high - span
             else:
                 high = low + span
-        if self.axes.get_zlim() != (low, high):
-            self.axes.set_zlim(low, high, auto=True)
+        self.height_limits = (float(low), float(high))
         for field, value in zip(self.height_fields, (low, high)):
             shown = round(value, 2)
             if field.get() != shown:
                 field.set(shown)
-        if self._face_colors is not None:
-            heights = self._vertices[:, :, 2]
-            valid = np.isfinite(heights).all(axis=1)
-            if fixed_low is not None:
-                valid &= (heights >= low).all(axis=1)
-            if fixed_high is not None:
-                valid &= (heights <= high).all(axis=1)
-            self._surface.set_verts(
-                self._vertices if valid.all() else self._vertices[valid]
-            )
-            self._surface.set_facecolor(
-                self._face_colors if valid.all() else self._face_colors[valid]
-            )
+        self._draw_surface()
         self._draw_fit_wire()
+        self._draw_axes()
 
-    def _schedule_fit_refresh(self, _axes):
-        if self._fit_context is not None:
-            self._fit_refresh.start()
+    # --- drawing ---
 
-    def _update_fit_grid(self):
-        bounds = (
-            tuple(sorted(self.axes.get_xlim3d())),
-            tuple(sorted(self.axes.get_ylim3d())),
+    def _to_world(self, x, y, height):
+        """Image pixels and percent -> scene units (longer side 1, image top at +y)."""
+        width, rows = self._columns[-1], self._rows[-1]
+        side = max(width, rows, 1)
+        low, high = self.height_limits
+        z = (np.clip(height, low, high) - low) / (high - low) * self.BOX_HEIGHT
+        return (
+            np.asarray(x, dtype=np.float64) / side - width / side / 2,
+            rows / side / 2 - np.asarray(y, dtype=np.float64) / side,
+            z,
         )
-        if self._fit_context is not None and bounds != self._fit_xy_bounds:
-            self._fit_xy_bounds = bounds
-            self._fit_segments, self._fit_above = _gaussian_fit_wire(
-                *self._fit_context, *bounds
-            )
+
+    def _draw_surface(self):
+        if self._items is None or self._heights is None or self._colors is None:
+            return
+        x, y, z = self._to_world(self._columns, self._rows, np.nan_to_num(self._heights))
+        colors = self._colors
+        if self.shading.get():
+            colors = colors.copy()
+            light = _camera_light(*self.view_angles)
+            colors[..., :3] *= _hillshade(x, y, z, light)[..., None]
+        self._items.surface.setData(
+            x=x, y=y, z=z.T, colors=colors.transpose(1, 0, 2).reshape(-1, 4)
+        )
+        self._items.surface.setVisible(True)
+        self._frame_pending_since = time.monotonic()
 
     def _draw_fit_wire(self):
-        self._fit_refresh.stop()
-        self._update_fit_grid()
-        low, high = sorted(self.axes.get_zlim3d())
+        if self._items is None:
+            return
+        low, high = self.height_limits
         segments, visible = _clip_wire_heights(self._fit_segments, low, high)
         above = (
             self._fit_above[visible]
             if self.depth_colors.get()
             else np.ones(len(segments), dtype=bool)
         )
-        self._fit_wire.set_segments(segments)
-        if len(segments):
-            self._fit_wire.set_color(np.where(above, "#ffffff", "#d897ff"))
-            self._fit_wire.set_linestyle(
-                ["solid" if over else "dashed" for over in above]
-            )
-        self.canvas.draw_idle()
+        for item, part in ((self._items.wire, above), (self._items.hidden_wire, ~above)):
+            points = segments[part].reshape(-1, 3)
+            if not len(points):
+                item.setData(pos=np.zeros((0, 3)))
+                continue
+            item.setData(pos=np.column_stack(self._to_world(*points.T)))
+        # without the distinction, every line stays visible through the surface
+        self._items.wire.setGLOptions(
+            "opaque" if self.depth_colors.get() else _ALWAYS_ON_TOP
+        )
+
+    def _draw_axes(self):
+        """Floor grid, axis lines, tick labels and titles (rebuilt only on changes)."""
+        if self._items is None or not hasattr(self, "_text"):
+            return
+        width, height = int(self._columns[-1]), int(self._rows[-1])
+        low, high = self.height_limits
+        key = (width, height, round(low, 6), round(high, 6), self._text.name())
+        if key == self._axes_key:
+            self._update_axis_visibility()
+            return
+        self._axes_key = key
+        x_ticks = _ticks(0, width)
+        y_ticks = _ticks(0, height)
+        z_ticks = _ticks(low, high)
+        x0, y0, _ = self._to_world(0, height, low)  # front left floor corner
+        x1, y1, _ = self._to_world(width, 0, low)  # back right
+        _, _, z1 = self._to_world(0, 0, high)
+        lines = [((x0, y0, 0), (x1, y0, 0)), ((x1, y0, 0), (x1, y1, 0)),
+                 ((x0, y1, 0), (x0, y1, z1)), ((x0, y0, 0), (x0, y1, 0)),
+                 ((x0, y1, 0), (x1, y1, 0))]  # fmt: skip
+        grid = []
+        for value in x_ticks:
+            x, _, _ = self._to_world(value, 0, low)
+            grid.append(((x, y0, 0), (x, y1, 0)))
+        for value in y_ticks:
+            _, y, _ = self._to_world(0, value, low)
+            grid.append(((x0, y, 0), (x1, y, 0)))
+        for value in z_ticks:
+            _, _, z = self._to_world(0, 0, value)
+            grid.append(((x0, y1, z), (x1, y1, z)))
+        text = self._text
+        items = self._items
+        items.axis_lines.setData(
+            pos=np.asarray(lines, dtype=np.float64).reshape(-1, 3),
+            color=text.getRgbF(),
+        )
+        faint = QColor(text)
+        faint.setAlphaF(0.2)
+        items.grid_lines.setData(
+            pos=np.asarray(grid, dtype=np.float64).reshape(-1, 3),
+            color=faint.getRgbF(),
+        )
+        margin = 0.06
+        labels = {"x": [], "y": [], "z": []}
+        for value in x_ticks:
+            x, _, _ = self._to_world(value, 0, low)
+            labels["x"].append(((x, y0 - margin, 0), _format_tick(value)))
+        for value in y_ticks:
+            _, y, _ = self._to_world(0, value, low)
+            labels["y"].append(((x1 + margin, y, 0), _format_tick(value)))
+        for value in z_ticks:
+            _, _, z = self._to_world(0, 0, value)
+            labels["z"].append(((x0 - margin, y1, z), _format_tick(value)))
+        labels["x"].append((((x0 + x1) / 2, y0 - 3 * margin, 0), "Horizontal [px]"))
+        labels["y"].append(((x1 + 3 * margin, (y0 + y1) / 2, 0), "Vertical [px]"))
+        labels["z"].append(((x0, y1, z1 + 2 * margin), "Power [%]"))
+        items.set_labels(labels, text)
+        self._update_axis_visibility()
 
     def _set_view(self, elev, azim):
-        self.axes.view_init(elev, azim)
+        self.view_angles = (float(elev), float(azim))
+        if self._gl_view is not None:
+            self._gl_view.setCameraPosition(elevation=elev, azimuth=azim)
         self._update_axis_visibility()
-        self.canvas.draw_idle()
+        if self.shading.get():
+            self._draw_surface()
 
     def _update_axis_visibility(self):
-        ax = self.axes
-        elev, azim = np.deg2rad((ax.elev, ax.azim))
+        """Hide the labels of an axis that points at the viewer (they would pile up)."""
+        if self._gl_view is not None:
+            opts = self._gl_view.opts
+            self.view_angles = (float(opts["elevation"]), float(opts["azimuth"]))
+        elev, azim = np.deg2rad(self.view_angles)
         level = np.isclose(np.sin(elev), 0)
-        collapsed = (
-            level and np.isclose(np.sin(azim), 0),
-            level and np.isclose(np.cos(azim), 0),
-            np.isclose(np.cos(elev), 0),
-        )
-        for axis, edge_on in zip((ax.xaxis, ax.yaxis, ax.zaxis), collapsed):
-            visible = self._dragging or not edge_on
-            axis.set_visible(visible)
-            axis.label.set_visible(visible)
-            axis.get_offset_text().set_visible(visible)
-            axis.set_tick_params(which="both", bottom=visible, labelbottom=visible)
+        collapsed = {
+            "x": level and np.isclose(np.sin(azim), 0),
+            "y": level and np.isclose(np.cos(azim), 0),
+            "z": np.isclose(np.cos(elev), 0),
+        }
+        self.axis_visible = {
+            axis: self._dragging or not edge_on
+            for axis, edge_on in collapsed.items()
+        }
+        if self._items is not None:
+            self._items.show_labels(self.axis_visible)
+
+    def _on_frame_swapped(self):
+        self._frame_pending_since = None
 
     def _set_dragging(self, dragging):
         self._dragging = dragging
         self._update_axis_visibility()
-        self.canvas.draw_idle()
-
-    def apply_theme(self):
-        palette = QApplication.palette()
-        background = palette.color(QPalette.ColorRole.Base).name()
-        text = palette.color(QPalette.ColorRole.WindowText).name()
-        self.figure.patch.set_facecolor(background)
-        ax = self.axes
-        ax.set_facecolor(background)
-        for axis in (ax.xaxis, ax.yaxis, ax.zaxis):
-            axis.label.set_color(text)
-            axis.set_tick_params(colors=text)
-        self.canvas.draw_idle()
+        if not dragging and self.shading.get():
+            self._draw_surface()  # the light follows the camera
 
 
 class M2Panel(QWidget):
@@ -980,6 +1093,30 @@ def _clip_wire_heights(segments, low, high):
     return clipped, visible
 
 
+_AMBIENT = 0.4  # brightness of surfaces facing away from the light
+
+
+def _camera_light(elevation, azimuth):
+    """Unit vector towards a light above and left of the camera (degrees, as GL view)."""
+    # azimuth - 90° points to the camera's left; the light sits 35° that way, 30° higher
+    elev = np.deg2rad(min(elevation + 30.0, 85.0))
+    azim = np.deg2rad(azimuth - 35.0)
+    return np.array(
+        [np.cos(elev) * np.cos(azim), np.cos(elev) * np.sin(azim), np.sin(elev)]
+    )
+
+
+def _hillshade(x, y, z, light):
+    """Brightness factor (rows, columns): 1 facing ``light``, ``_AMBIENT`` facing away."""
+    if len(x) < 2 or len(y) < 2:
+        return np.ones_like(z)
+    dz_dy, dz_dx = np.gradient(z, y, x)
+    normals = np.stack((-dz_dx, -dz_dy, np.ones_like(z)), axis=-1)
+    normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
+    diffuse = np.clip(normals @ light, 0.0, 1.0)
+    return _AMBIENT + (1.0 - _AMBIENT) * diffuse
+
+
 def _roi_crop(frame, rect):
     """``frame`` inside the ROI rectangle (x, y, w, h), all of it for ``None``."""
     if rect is None:
@@ -988,3 +1125,140 @@ def _roi_crop(frame, rect):
     height, width = frame.shape[:2]
     x1, y1, x2, y2 = max(0, x), max(0, y), min(width, x + w), min(height, y + h)
     return frame[y1:y2, x1:x2] if x2 > x1 and y2 > y1 else None
+
+
+def _ticks(low, high):
+    """About five round tick values within ``low``..``high``."""
+    values = MaxNLocator(nbins=5).tick_values(low, high)
+    span = max(high - low, 1e-12)
+    return [v for v in values if low - 1e-9 * span <= v <= high + 1e-9 * span]
+
+
+def _format_tick(value):
+    # Python formatting: independent of the Qt locale (always a decimal point)
+    return f"{value:.4g}"
+
+
+def _missing_gl_widget(on_install):
+    widget = QWidget()
+    widget.setObjectName("missing_opengl")
+    label = QLabel("The 3D view needs PyOpenGL (pip install PyOpenGL).")
+    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    button = Button(on_install, "Install PyOpenGL")
+    layout = QVBoxLayout(widget)
+    layout.addStretch()
+    layout.addWidget(label)
+    layout.addWidget(button, alignment=Qt.AlignmentFlag.AlignHCenter)
+    layout.addStretch()
+    return widget
+
+
+def _make_gl_view(panel):
+    view = _HeightMapView()
+    view.setCameraPosition(
+        pos=QVector3D(0, 0, panel.BOX_HEIGHT / 3), distance=2.6, elevation=30, azimuth=-60
+    )
+    view.setCameraParams(fov=40)
+    return view
+
+
+if gl is not None:
+
+    class _HeightMapView(gl.GLViewWidget):
+        """GLViewWidget where a right drag zooms, as in the other plots.
+
+        Draws its axis labels itself with one QPainter per frame: a GLTextItem per
+        label opens its own painter and cost more than the whole surface.
+        """
+
+        def __init__(self):
+            super().__init__()
+            self.labels: list[tuple[QVector3D, str]] = []
+            self.label_color = QColor("white")
+            self.label_font = QFont("Segoe UI", 8)
+
+        def paintGL(self):
+            super().paintGL()
+            if not self.labels:
+                return
+            rect = QRectF(self.rect())
+            to_widget = QMatrix4x4()
+            to_widget.viewport(rect.left(), rect.bottom(), rect.width(), -rect.height())
+            viewport = self.getViewport()
+            project = (
+                to_widget * self.projectionMatrix(viewport, viewport) * self.viewMatrix()
+            )
+            painter = QPainter(self)
+            painter.setPen(self.label_color)
+            painter.setFont(self.label_font)
+            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+            box = QRectF(0, 0, 200, 20)
+            for position, text in self.labels:
+                box.moveCenter(project.map(position).toPointF())
+                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+            painter.end()
+
+        def mousePressEvent(self, ev):
+            self._zoom_origin = ev.position()
+            super().mousePressEvent(ev)
+
+        def mouseMoveEvent(self, ev):
+            if ev.buttons() == Qt.MouseButton.RightButton:
+                position = ev.position()
+                dy = position.y() - self._zoom_origin.y()
+                self._zoom_origin = position
+                self.opts["distance"] *= 1.01**dy
+                self.update()
+                return
+            super().mouseMoveEvent(ev)
+
+    class _GLItems:
+        """The OpenGL items of the height map."""
+
+        def __init__(self, view):
+            self.surface = gl.GLSurfacePlotItem(
+                smooth=False, shader=None, glOptions="opaque"
+            )
+            self.surface.setVisible(False)  # an empty surface can't be drawn
+            self.grid_lines = gl.GLLinePlotItem(mode="lines", glOptions="translucent")
+            self.axis_lines = gl.GLLinePlotItem(
+                mode="lines", width=1.5, antialias=True, glOptions="translucent"
+            )
+            self.wire = gl.GLLinePlotItem(
+                mode="lines", color=(1, 1, 1, 1), width=1.5, antialias=True
+            )
+            self.hidden_wire = gl.GLLinePlotItem(
+                mode="lines", color=(0, 0, 0, 1), width=1.5, antialias=True,
+                glOptions=_ALWAYS_ON_TOP,
+            )  # fmt: skip
+            for depth, item in enumerate(
+                (self.grid_lines, self.surface, self.axis_lines, self.wire, self.hidden_wire)
+            ):
+                item.setDepthValue(depth)  # drawn in this order
+                view.addItem(item)
+            self._view = view
+            self._labels: dict[str, list[tuple[QVector3D, str]]] = {}
+            self._visible = {"x": True, "y": True, "z": True}
+
+        def set_labels(self, labels, color):
+            self._labels = {
+                axis: [(QVector3D(*map(float, pos)), text) for pos, text in entries]
+                for axis, entries in labels.items()
+            }
+            self._view.label_color = QColor(color)
+            self._push_labels()
+
+        def show_labels(self, visible):
+            if visible != self._visible:
+                self._visible = dict(visible)
+                self._push_labels()
+
+        def _push_labels(self):
+            self._view.labels = [
+                label
+                for axis, entries in self._labels.items()
+                if self._visible.get(axis, True)
+                for label in entries
+            ]
+            self._view.update()

@@ -8,6 +8,7 @@ requires-python = ">=3.10"
 dependencies = [
     "PySide6",
     "pyqtgraph",
+    "PyOpenGL",  # 3D height map
     "numpy",
     "scipy",
     "numba",

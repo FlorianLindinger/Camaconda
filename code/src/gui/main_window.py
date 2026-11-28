@@ -1,5 +1,6 @@
 """The main window: sidebar settings, live image, power bar, and analysis tabs."""
 
+import sys
 import time
 from dataclasses import replace
 from decimal import Decimal
@@ -10,7 +11,7 @@ from pathlib import Path
 import config
 import cv2
 import numpy as np
-from cameras import Camera, Source, list_sources
+from cameras import Camera, Source, camera_types, list_sources
 from cameras.simulated import SIMULATED_KEY
 from PySide6.QtCore import (
     QCoreApplication,
@@ -82,6 +83,7 @@ from src.core.acquisition import (
     MetricsLoop,
 )
 from src.core.data_log import LOG_METRICS, DataLogger
+from src.core.packages import PackageInstaller
 from src.core.power import set_windows_awake
 from src.core.saving import (
     RecordingFormat,
@@ -388,6 +390,8 @@ class MainWindow(ImageWindow):
         self.fit_loop = FitLoop(self.settings, self.shared)
         self.metrics_loop = MetricsLoop(self.settings, self.shared)
         self.data_log = DataLogger()
+        self.package_installer = PackageInstaller()
+        self.package_installer.finished.connect(self._on_packages_installed)
         self._active_operations: set[str] = set()
         self._log_needs_fit = False
         self._camera = None
@@ -980,6 +984,14 @@ class MainWindow(ImageWindow):
             label="Hide integrated cameras", start_value=True
         )
         self.hide_integrated_camera.setObjectName("hide_integrated_camera")
+        self.offer_package_installs = Checkbox(
+            label="Offer camera package installs", start_value=True
+        )
+        self.offer_package_installs.setObjectName("offer_package_installs")
+        self.offer_package_installs.setToolTip(
+            "List 'Install support: ...' entries in the camera dropdown for camera "
+            "types whose Python package is missing"
+        )
         self.simulate_warning_checkbox = Checkbox(
             lambda _v: self._update_warning_banner(), "Simulate Power Warning"
         )
@@ -1113,6 +1125,7 @@ class MainWindow(ImageWindow):
             CollapsibleSection(
                 "Advanced",
                 self.hide_integrated_camera,
+                self.offer_package_installs,
                 self.simulated_beam_checkbox,
                 self.simulate_warning_checkbox,
                 Button(self._save_gui_profile, "Save GUI Settings…"),
@@ -1213,6 +1226,11 @@ class MainWindow(ImageWindow):
         )
         self.m2_panel = M2Panel(self.settings, self.acquisition)
         self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
+        self.height_map_panel.install_requested.connect(
+            lambda: self._install_packages(
+                ("PyOpenGL",), "the 3D Height Map. Restart Camaconda afterwards."
+            )
+        )
         self._install_plot_settings()
 
         self.workspace = DockWorkspace()
@@ -1336,10 +1354,16 @@ class MainWindow(ImageWindow):
 
     def _add_height_map_settings(self, menu):
         _add_plot_setting(menu, "Average frames", self.camera_avg_selector)
+        _add_plot_setting(
+            menu,
+            "Max redraw FPS (0 = unlimited)",
+            self.height_map_panel.rate_selector,
+        )
         for control in (
             self.height_map_panel.match_full_colors,
             self.height_map_panel.show_fit,
             self.height_map_panel.depth_colors,
+            self.height_map_panel.shading,
         ):
             action = menu.addAction(control.label.text())
             action.setCheckable(True)
@@ -1697,8 +1721,11 @@ class MainWindow(ImageWindow):
         sources = list_sources()
         self._camera_sources = {source.key: source for source in sources}
         recency = {key: index for index, key in enumerate(self._recent_cameras)}
+        if not self.offer_package_installs.get():
+            sources = [source for source in sources if not source.install_packages]
         sources.sort(
             key=lambda source: (
+                bool(source.install_packages),  # installs after the real cameras
                 source.integrated,
                 -source.usb_arrival,
                 recency.get(source.history_key, len(recency)),
@@ -2187,11 +2214,15 @@ class MainWindow(ImageWindow):
             (status.median_percent, _MEDIAN_COLOR, "White · median"),
             (status.mean_percent, _MEAN_COLOR, "Violet · mean"),
             (status.high_percent, _HIGH_COLOR, "Yellow · 95th percentile"),
-            (status.peak_hold_percent, _PEAK_COLOR, "Red · peak since reset"),
+            (status.peak_hold_percent, _PEAK_COLOR, "Red “PEAK” · peak since reset"),
         )
-        self.power_bar.set_markers(
-            [(value, color) for value, color, _ in markers if value is not None]
-        )
+        bar_markers: list[tuple[float, str] | tuple[float, str, str]] = [
+            (value, color) for value, color, _ in markers[:-1] if value is not None
+        ]
+        if status.peak_hold_percent is not None:
+            # labelled, thicker line: the only marker that holds its value over time
+            bar_markers.append((status.peak_hold_percent, _PEAK_COLOR, "PEAK"))
+        self.power_bar.set_markers(bar_markers)
         text = ["Brightest pixel. Double click, right click or Ctrl+P resets the peak."]
         if self._camera is not None:
             text.append(
@@ -2203,7 +2234,8 @@ class MainWindow(ImageWindow):
                 f"Brightest pixel in the full camera frame: {status.max_percent:.1f} %"
             )
             text.append(
-                "Red tracks the full-frame bar peak. Other lines use averaged ROI pixels "
+                "The thick red PEAK line holds the highest bar value since the last "
+                "reset. The thin lines use averaged ROI pixels "
                 "(full image in the Full region mode)."
             )
             text.extend(
@@ -2630,7 +2662,9 @@ class MainWindow(ImageWindow):
                 )
         if (
             "height_map" in visible
-            and now - self._last_height_map_t >= config.HEIGHT_MAP_REFRESH_S
+            and self.height_map_panel.ready_for_frame
+            and now - self._last_height_map_t
+            >= _redraw_period(self.height_map_panel.rate_selector.get())
         ):
             self._last_height_map_t = now
             self._update_height_map()
@@ -3103,6 +3137,13 @@ class MainWindow(ImageWindow):
                 selector.set(value)
 
     def _on_source_selected(self, key):
+        source = self._camera_sources.get(key)
+        if source is not None and source.install_packages:
+            # an "Install support" entry: keep the current camera, offer the install
+            self.source_dropdown.set(self.settings.source)
+            self.source_dropdown.forget_last_trigger()
+            self._install_packages(source.install_packages, _camera_install_note(source))
+            return
         if key != SIMULATED_KEY:
             self._last_camera_source = key
         self._apply_camera_selection(key)
@@ -3112,6 +3153,34 @@ class MainWindow(ImageWindow):
                 {"active": key, "last_camera": self._last_camera_source},
             )
             self.gui_state.sync()
+
+    def _install_packages(self, packages, note):
+        """Ask, then pip-install ``packages`` into this Python in the background."""
+        if self.package_installer.running:
+            print("[Problem] Another package installation is still running")
+            return
+        command = f"{sys.executable} -m pip install {' '.join(packages)}"
+        answer = QMessageBox.question(
+            self,
+            "Install Python packages",
+            f"Install {', '.join(packages)} for {note}\n\n"
+            f"This runs (needs internet access):\n{command}",
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        if self.package_installer.install(tuple(packages)):
+            print(f"Installing {' '.join(packages)} in the background...")
+
+    def _on_packages_installed(self, packages, ok, output):
+        names = " ".join(packages)
+        if not ok:
+            tail = "\n".join(output.strip().splitlines()[-6:])
+            print(f"[Problem] Installing {names} failed:\n{tail}")
+            return
+        if "PyOpenGL" in packages:
+            print(f"Installed {names}. Restart Camaconda to use the 3D Height Map.")
+        else:
+            print(f"Installed {names}. Pick the camera in the camera dropdown.")
 
     def _on_subtract_background_change(self, state):
         self._restore_background_on_connect = False
@@ -3362,6 +3431,28 @@ def find_outlier_pixels(image, sigma) -> list[tuple[int, int]]:
     spread = 1.4826 * np.median(np.abs(diff - np.median(diff)))
     rows, cols = np.nonzero(np.abs(diff) > sigma * max(spread, 1e-12))
     return list(zip(rows.tolist(), cols.tolist()))
+
+
+def _camera_install_note(source):
+    """Which camera types the install is for and what vendor software they also need."""
+    packages = set(source.install_packages)
+    types = [
+        cls
+        for cls in camera_types()
+        if packages & {package for _module, package in cls.pip_requirements}
+    ]
+    note = ", ".join(cls.type_name for cls in types) or "cameras"
+    vendor = [
+        f"{cls.type_name}: {cls.install_hint}"
+        for cls in types
+        if getattr(cls, "install_hint", "")
+        and getattr(cls, "install_hint", "") != f"pip install {' '.join(packages)}"
+    ]
+    if vendor:
+        note += ".\n\nThe vendor software must be installed too:\n" + "\n".join(vendor)
+    else:
+        note += "."
+    return note
 
 
 def _toggle_button(text, tooltip):

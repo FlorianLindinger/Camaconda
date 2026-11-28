@@ -1,0 +1,174 @@
+"""Scientific cameras through pylablib's common camera interface. Untested on hardware.
+
+All families share ``start_acquisition`` / ``read_newest_image`` / ``set_exposure`` (in
+seconds); only finding and opening a camera differs.
+"""
+
+import numpy as np
+
+from cameras.base import register_camera, try_call
+from cameras.pylablib_scientific import settings
+from cameras.sdk_camera import SdkCamera, float_pair
+
+
+class PylablibCamera(SdkCamera):
+    """One pylablib camera family; subclasses say how to list and open cameras."""
+
+    sdk_module = "pylablib"
+    pip_requirements = (("pylablib", "pylablib"),)
+    exposure_unit = "ms"
+    gain_unit = None
+    pixel_size_um = settings.PIXEL_SIZE_UM
+    max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
+    family = ""
+
+    def __init__(self, serial: str = ""):
+        super().__init__(serial)
+        # the families share one calibration folder and number their cameras from 0
+        self.serial_number = f"{self.family}:{self.serial}"
+        self._camera = None
+        self._first_frame = None
+
+    def open(self) -> None:
+        self._require_sdk()
+        camera = self._open_camera()
+        self._camera = camera
+        info = try_call(camera.get_device_info)
+        self.model = str(getattr(info, "model", "") or "")
+        serial = getattr(info, "serial_number", None)
+        if serial:
+            self.serial_number = f"{self.family}:{serial}"
+        self._exposure_limits = try_call(
+            lambda: float_pair(camera.get_exposure_range(), 1e3)  # s -> ms
+        )
+        camera.start_acquisition()
+        camera.wait_for_frame(timeout=settings.FRAME_TIMEOUT_S * 5)
+        frame = camera.read_newest_image()
+        if frame is None:
+            raise ConnectionError(f"{self.type_name} camera sent no frame")
+        self._first_frame = np.asarray(frame)
+        bits = settings.BIT_DEPTH.get(self.family)
+        if bits:
+            self.full_scale = float(2**bits - 1)
+        elif np.issubdtype(self._first_frame.dtype, np.integer):
+            self.full_scale = float(np.iinfo(self._first_frame.dtype).max)
+
+    def read(self) -> np.ndarray | None:
+        if self._first_frame is not None:
+            frame, self._first_frame = self._first_frame, None
+            return frame
+        camera = self._camera
+        if camera is None:
+            return None
+        if not try_call(
+            lambda: camera.wait_for_frame(timeout=settings.FRAME_TIMEOUT_S) or True,
+            False,
+        ):
+            return None
+        frame = camera.read_newest_image()
+        return None if frame is None else np.array(frame, copy=True)
+
+    def set_exposure(self, value: float) -> None:
+        if self._camera is not None:
+            self._camera.set_exposure(float(value) / 1e3)
+
+    def close(self) -> None:
+        camera, self._camera = self._camera, None
+        self._first_frame = None
+        if camera is not None:
+            try_call(camera.stop_acquisition)
+            try_call(camera.close)
+
+    def _open_camera(self):
+        raise NotImplementedError
+
+
+@register_camera
+class Uc480Camera(PylablibCamera):
+    """Thorlabs DCx / IDS uEye camera (uc480 or ueye driver)."""
+
+    type_name = "Thorlabs DCx / IDS uEye"
+    install_hint = "pip install pylablib + ThorCam or the IDS uEye driver"
+    key_prefix = "uc480:"
+    family = "uc480"
+
+    @classmethod
+    def _find_cameras(cls):
+        from pylablib.devices import uc480
+
+        return [
+            (str(info.cam_id), f"{info.model} {info.serial_number}".strip())
+            for info in uc480.list_cameras(backend=settings.UC480_BACKEND)
+        ]
+
+    def _open_camera(self):
+        from pylablib.devices import uc480
+
+        camera = uc480.UC480Camera(
+            cam_id=int(self.serial), backend=settings.UC480_BACKEND
+        )
+        try_call(lambda: camera.set_color_mode(settings.UC480_COLOR_MODE))
+        return camera
+
+
+@register_camera
+class HamamatsuCamera(PylablibCamera):
+    """Hamamatsu camera through DCAM-API."""
+
+    type_name = "Hamamatsu (DCAM)"
+    install_hint = "pip install pylablib + Hamamatsu DCAM-API"
+    key_prefix = "dcam:"
+    family = "dcam"
+
+    @classmethod
+    def _find_cameras(cls):
+        from pylablib.devices import DCAM
+
+        return [(str(i), "camera") for i in range(DCAM.get_cameras_number())]
+
+    def _open_camera(self):
+        from pylablib.devices import DCAM
+
+        return DCAM.DCAMCamera(idx=int(self.serial))
+
+
+@register_camera
+class PcoCamera(PylablibCamera):
+    """PCO camera through pco.sdk."""
+
+    type_name = "PCO"
+    install_hint = "pip install pylablib + pco.sdk"
+    key_prefix = "pco:"
+    family = "pco"
+
+    @classmethod
+    def _find_cameras(cls):
+        from pylablib.devices import PCO
+
+        return [(str(i), "camera") for i in range(PCO.get_cameras_number())]
+
+    def _open_camera(self):
+        from pylablib.devices import PCO
+
+        return PCO.PCOSC2Camera(idx=int(self.serial))
+
+
+@register_camera
+class AndorCamera(PylablibCamera):
+    """Andor sCMOS camera (Zyla, Neo, ...) through Andor SDK3."""
+
+    type_name = "Andor (SDK3)"
+    install_hint = "pip install pylablib + Andor SDK3"
+    key_prefix = "andor3:"
+    family = "andor3"
+
+    @classmethod
+    def _find_cameras(cls):
+        from pylablib.devices import Andor
+
+        return [(str(i), "camera") for i in range(Andor.get_cameras_number_SDK3())]
+
+    def _open_camera(self):
+        from pylablib.devices import Andor
+
+        return Andor.AndorSDK3Camera(idx=int(self.serial))

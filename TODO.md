@@ -12,7 +12,7 @@ is fit performance and outcome as good as it gets as a comprobise of those? or s
 
 make the metrics support up to 24h
 
-
+test and validate m2
 
 
 

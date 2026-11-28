@@ -22,6 +22,8 @@ from PySide6.QtCore import (
     QEvent,
     QIODevice,
     QObject,
+    QPoint,
+    QRect,
     QSaveFile,
     QSettings,
     QSignalBlocker,
@@ -42,6 +44,7 @@ from PySide6.QtGui import (
     QPalette,
     QPen,
     QPixmap,
+    QPolygon,
     QTextCursor,
     QTextDocumentFragment,
     QValidator,
@@ -445,11 +448,11 @@ class ColoredProgressBar(QWidget):
         return float(np.clip((v - lo) / (hi - lo) * 100.0, 0.0, 100.0))
 
     def set_markers(self, markers):
-        """Marks on the bar: list of (value, color) in the bar's units."""
+        """Marks on the bar: list of (value, color[, label]) in the bar's units."""
         self.progress.set_markers(
             [
-                (int(np.clip(v, self.min_val, self.max_val) * self._SCALE), c)
-                for v, c in markers
+                (int(np.clip(v, self.min_val, self.max_val) * self._SCALE), c, *label)
+                for v, c, *label in markers
             ]
         )
 
@@ -3296,7 +3299,10 @@ class _TickedProgressBar(QProgressBar):
             self.update()
 
     def set_markers(self, markers):
-        """Horizontal marks: list of (value in bar units, color)."""
+        """Horizontal marks: list of (value in bar units, color[, label]).
+
+        A labelled mark is drawn thicker, with edge triangles and its label text.
+        """
         if markers != self._markers:
             self._markers = list(markers)
             self.update()
@@ -3338,8 +3344,12 @@ class _TickedProgressBar(QProgressBar):
                     painter.setClipRect(chunk)
                     painter.drawImage(r, self._fill_image)
                     painter.restore()
-        for value, color in self._markers if span > 0 else ():
+        for value, color, *label in self._markers if span > 0 else ():
             frac = min(1.0, max(0.0, (value - self.minimum()) / span))
+            if label and self.orientation() == Qt.Orientation.Vertical:
+                y = round(r.bottom() - frac * (r.height() - 1))
+                _draw_labelled_marker(painter, r, y, QColor(color), label[0])
+                continue
             painter.setPen(QPen(QColor(0, 0, 0, 200), 4))
             if self.orientation() == Qt.Orientation.Vertical:
                 y = round(r.bottom() - frac * (r.height() - 1))
@@ -3457,6 +3467,49 @@ def _blend_qcolors(color_a, color_b, mix):
         round(color_a.green() * inv + color_b.green() * mix),
         round(color_a.blue() * inv + color_b.blue() * mix),
     )
+
+
+def _draw_labelled_marker(painter, rect, y, color, label):
+    """Thick horizontal mark at ``y`` with inward edge triangles and a text tag."""
+    painter.save()
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    for pen_color, width in ((QColor(0, 0, 0, 220), 6), (color, 3)):
+        painter.setPen(QPen(pen_color, width))
+        painter.drawLine(rect.left(), y, rect.right(), y)
+    size = 5
+    painter.setPen(QPen(QColor(0, 0, 0, 220), 1))
+    painter.setBrush(color)
+    for edge, step in ((rect.left(), 1), (rect.right(), -1)):
+        painter.drawPolygon(
+            QPolygon(
+                [
+                    QPoint(edge, y - size),
+                    QPoint(edge + step * size, y),
+                    QPoint(edge, y + size),
+                ]
+            )
+        )
+    font = painter.font()
+    font.setBold(True)
+    # largest font (7 pt down to 5 pt) that fits the bar; else only the first letter
+    for point_size in (7, 6, 5):
+        font.setPointSize(point_size)
+        painter.setFont(font)
+        if painter.fontMetrics().horizontalAdvance(label) + 2 <= rect.width():
+            break
+    else:
+        label = label[:1]
+    metrics = painter.fontMetrics()
+    height = metrics.height()
+    # above the line, or below it when the line is near the top of the bar
+    top = y - 4 - height if y - 4 - height >= rect.top() else y + 4
+    tag = QRect(rect.left(), top, rect.width(), height)
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(0, 0, 0, 190))
+    painter.drawRoundedRect(tag, 3, 3)
+    painter.setPen(color)
+    painter.drawText(tag, Qt.AlignmentFlag.AlignCenter, label)
+    painter.restore()
 
 
 _QT_THEME_EVENT_TYPES = {

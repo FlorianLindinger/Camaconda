@@ -14,6 +14,7 @@ class HikmicroCamera(Camera):
     sensor rows. Needs DirectShow; the Windows Media Foundation backend crashes on it."""
 
     type_name = "HIKMICRO Mini2"
+    tested_on_hardware = False
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM

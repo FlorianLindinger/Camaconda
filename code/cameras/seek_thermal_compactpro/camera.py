@@ -35,6 +35,8 @@ _FRAME_FIRST = 4  # first frame after start: shows the dead pixels
 @register_camera
 class SeekCamera(Camera):
     type_name = "Seek Thermal CompactPRO"
+    tested_on_hardware = False
+    pip_requirements = (("usb", "pyusb"), ("libusb", "libusb"))
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = settings.ZERO_LEVEL
