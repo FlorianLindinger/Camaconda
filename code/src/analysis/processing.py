@@ -2,7 +2,7 @@
 orientation and the overlays drawn into images."""
 
 import logging
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
 from html import escape
@@ -485,6 +485,68 @@ def draw_fit_guides(
     if center:
         cv2.circle(image, point, center_radius, (0, 0, 0), thickness + 2)
         cv2.circle(image, point, center_radius, (255, 255, 255), thickness)
+
+
+def draw_size_overlays(
+    image: np.ndarray,
+    sizes: Mapping[str, float],
+    *,
+    d4s: bool,
+    d80: bool,
+    origin: tuple[float, float] = (0.0, 0.0),
+    scale: tuple[float, float] = (1.0, 1.0),
+    thickness: int = 1,
+) -> None:
+    """Draw the D4σ ellipse with its centroid and the D80 circle from ``sizes``.
+
+    Parameters
+    ----------
+    image
+        RGB image drawn into.
+    sizes
+        From the metrics loop: "d4s_*" and "d80_*" keys; missing ones are skipped.
+    d4s, d80
+        Which overlays to draw.
+    origin, scale
+        Frame pixel shown at the image's top left, and image pixels per frame pixel
+        (x, y); the defaults draw onto the full frame.
+    thickness
+        Line width in image pixels.
+    """
+
+    def to_image(x: float, y: float) -> tuple[int, int]:
+        return (
+            round((x - origin[0] + 0.5) * scale[0] - 0.5),
+            round((y - origin[1] + 0.5) * scale[1] - 0.5),
+        )
+
+    size_scale = min(scale)
+    limit = 4 * max(image.shape[:2])  # OpenCV needs int32 coordinates
+    if d4s and {"d4s_cx", "d4s_cy", "d4s_minor_px", "d4s_major_px"} <= sizes.keys():
+        center = to_image(sizes["d4s_cx"], sizes["d4s_cy"])
+        axes = (
+            round(sizes["d4s_major_px"] * size_scale / 2),
+            round(sizes["d4s_minor_px"] * size_scale / 2),
+        )
+        if max(*map(abs, center), *axes) < limit:
+            # d4s_angle_deg is counter-clockwise; OpenCV turns clockwise (y down)
+            angle = -sizes.get("d4s_angle_deg", 0.0)
+            arm = max(4, 3 * thickness)
+            for color, width in (
+                ((0, 0, 0), thickness + 2),
+                (config.D4S_OVERLAY_COLOR, thickness),
+            ):
+                cv2.ellipse(image, center, axes, angle, 0, 360, color, width)
+                cv2.drawMarker(image, center, color, cv2.MARKER_CROSS, 2 * arm, width)
+    if d80 and {"d80_cx", "d80_cy", "d80_px"} <= sizes.keys():
+        center = to_image(sizes["d80_cx"], sizes["d80_cy"])
+        radius = round(sizes["d80_px"] * size_scale / 2)
+        if max(*map(abs, center), radius) < limit:
+            for color, width in (
+                ((0, 0, 0), thickness + 2),
+                (config.D80_OVERLAY_COLOR, thickness),
+            ):
+                cv2.circle(image, center, radius, color, width)
 
 
 def gaussian_image(

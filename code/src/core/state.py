@@ -66,6 +66,8 @@ class Settings:
     show_fit_minor: bool = False
     show_fit_major: bool = False
     show_fit_center: bool = False
+    show_d4s_ellipse: bool = False  # with the D4σ centroid
+    show_d80_circle: bool = False
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
     metrics_enabled: bool = False
@@ -96,7 +98,18 @@ class Settings:
 
     @property
     def visible_size_readouts(self) -> frozenset[str]:
-        return frozenset() if self.window_minimized else self.bottom_size_readouts
+        """Model-free sizes on screen: bottom bar readouts and image overlays."""
+        if self.window_minimized:
+            return frozenset()
+        overlays = {
+            key
+            for key, shown in (
+                ("d4s_minor", self.show_d4s_ellipse),
+                ("d80", self.show_d80_circle),
+            )
+            if shown
+        }
+        return self.bottom_size_readouts | overlays
 
 
 @dataclass(frozen=True)

@@ -483,7 +483,6 @@ class IntSelector(ValueWidget[int, "_IntSpinBox"]):
             trigger_on_restored_state=trigger_on_restored_state,
         )
         self.widget = _IntSpinBox()
-        self.widget.valueChanged.connect(self.trigger)
 
         self.trigger_function = on_change
 
@@ -492,6 +491,9 @@ class IntSelector(ValueWidget[int, "_IntSpinBox"]):
         self.set_maximum(max_int)
         self.set_minimum(min_int)
         self.set(start_value)
+        # Connect after the limits: clamping the spin box's initial 0 to them would
+        # otherwise call on_change before the owner finished building.
+        self.widget.valueChanged.connect(self.trigger)
 
         self.widget.setSingleStep(step)
         self.widget.setWrapping(False)
@@ -579,7 +581,6 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         self._slider_range: tuple[float, float] | None = None
         self._slider_log = False
         self.widget = _FloatSpinBox(empty_at_minimum=empty_at_minimum)
-        self.widget.valueChanged.connect(self.trigger)
 
         self.trigger_function = on_change
 
@@ -589,6 +590,8 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         self.set_maximum(max_float)
         self.set_minimum(min_float)
         self.set(start_value)
+        # Connected after the limits for the same reason as in IntSelector.
+        self.widget.valueChanged.connect(self.trigger)
 
         self.widget.setSingleStep(float(step))
         self.widget.setWrapping(False)

@@ -74,6 +74,12 @@ def encircled_power_d80(image: ArrayLike) -> float | None:
     Estimate the baseline from the ROI border and use positive, finite residuals
     as weights. Each pixel contributes at its center.
     """
+    circle = encircled_power_d80_circle(image)
+    return None if circle is None else circle[2]
+
+
+def encircled_power_d80_circle(image: ArrayLike) -> tuple[float, float, float] | None:
+    """(center x, center y, diameter) in pixels of the D80 circle; see ``encircled_power_d80``."""
     data = np.asarray(image, dtype=np.float64)
     if not data.size:
         return None
@@ -89,7 +95,7 @@ def encircled_power_d80(image: ArrayLike) -> float | None:
     radius_sq = (xs - cx) ** 2 + (ys - cy) ** 2
     order = np.argsort(radius_sq)
     cutoff = np.searchsorted(np.cumsum(weights[order]), 0.8 * total)
-    return float(2.0 * np.sqrt(radius_sq[order[cutoff]]))
+    return float(cx), float(cy), float(2.0 * np.sqrt(radius_sq[order[cutoff]]))
 
 
 # --- Private helpers ---

@@ -58,6 +58,9 @@ FIT_ELLIPSE_COLORS = ("black", "white")
 FIT_ELLIPSE_THICKNESS = 2
 FIT_ELLIPSE_DASH_PERIOD = 20
 FIT_ELLIPSE_ALPHA = 0.9
+# model-free size overlays (RGB), drawn over a black outline
+D4S_OVERLAY_COLOR = (0, 220, 255)  # D4σ ellipse and centroid
+D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
 # fit error text color: (from this error in %, color)
 FIT_ERROR_THRESHOLDS = (5.0, 10.0, 15.0)  # yellow, orange, red [%]
 FIT_ERROR_COLORS = ("white", "#ffdf38", "#ff9b42", "#ff4b4b")

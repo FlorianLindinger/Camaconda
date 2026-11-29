@@ -13,6 +13,7 @@ from src.analysis.processing import (
     blend_two_tone_fit_ellipse_inplace,
     colormap_limits,
     draw_fit_guides,
+    draw_size_overlays,
     invert_marker_inplace,
     parse_color_to_rgb,
 )
@@ -106,11 +107,13 @@ class RoiView(QLabel):
             return
         settings = self.settings
         frame = self.shared.display_frame.get()
-        if same_colors and (not settings.fit_enabled or frame is None):
+        sizes_shown = settings.show_d4s_ellipse or settings.show_d80_circle
+        baked = settings.fit_enabled or sizes_shown  # overlays in the full image
+        if same_colors and (not baked or frame is None):
             # copy: the overlays below draw in place and must not touch the main image
             roi_rgb = rgb[y : y + rh, x : x + rw].copy()
         else:
-            # Reapply the full-image color mapping without copying its baked-in fit.
+            # Reapply the full-image color mapping without its baked-in overlays.
             if frame is None or frame.shape[:2] != (h, w):
                 return
             crop = frame[y : y + rh, x : x + rw]
@@ -168,6 +171,8 @@ class RoiView(QLabel):
             )
         ):
             pixmap = self._draw_fit(pixmap, fit, x, y, rw, rh)
+        if sizes_shown and not pixmap.isNull():
+            pixmap = self._draw_sizes(pixmap, x, y, rw, rh)
         if grid_lines > 0 and not pixmap.isNull():
             # Nearest-neighbor scaling can skip or duplicate a one-pixel line.
             painter = QPainter(pixmap)
@@ -244,6 +249,27 @@ class RoiView(QLabel):
             self._dragged = None
             return True
         return False
+
+    def _draw_sizes(self, pixmap: QPixmap, x: int, y: int, rw: int, rh: int):
+        """D4σ ellipse and centroid, D80 circle (as chosen) on the scaled ROI."""
+        image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB888)
+        width, height = image.width(), image.height()
+        pixels = np.ndarray(
+            (height, width, 3),
+            dtype=np.uint8,
+            buffer=image.bits(),
+            strides=(image.bytesPerLine(), 3, 1),
+        )
+        draw_size_overlays(
+            pixels,
+            self.shared.beam_sizes.get() or {},
+            d4s=self.settings.show_d4s_ellipse,
+            d80=self.settings.show_d80_circle,
+            origin=(x, y),
+            scale=(width / rw, height / rh),
+            thickness=max(1, round(min(width, height) / 240)),
+        )
+        return QPixmap.fromImage(image)
 
     def _draw_fit(
         self, pixmap: QPixmap, fit: FitResult, x: int, y: int, rw: int, rh: int

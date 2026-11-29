@@ -60,6 +60,12 @@ SIZE_PLOT_LABELS = {
     "d4s_average": "D4σ average width",
     "d80": "D80",
 }
+#: long axis angle [°], counter-clockwise from horizontal; hidden until chosen
+ANGLE_PLOT_LABELS = {
+    "fit_angle": "Fit angle",
+    "d4s_angle": "D4σ angle",
+}
+FIT_ANGLE_DIMMED_PEN = "#808080"  # the angle of a symmetric fit isn't fitted
 METRIC_LABELS = {
     "width": "Average fit width",
     "max": "Max power",
@@ -71,6 +77,7 @@ METRIC_LABELS = {
     "peak_y": "Peak pixel vertical",
     "fit_error": "Gaussian fit error",
     **SIZE_PLOT_LABELS,
+    **ANGLE_PLOT_LABELS,
 }
 
 # Darker strokes on light plots, brighter strokes on dark plots.
@@ -89,6 +96,8 @@ METRIC_LINE_COLORS = {
     "d4s_major": ("#4d751d", "#b0d975"),
     "d4s_average": ("#3c725d", "#83c9a8"),
     "d80": ("#ac4634", "#ff9a87"),
+    "fit_angle": ("#5b4fa8", "#a89cff"),
+    "d4s_angle": ("#2d6f7f", "#7fcadb"),
 }
 
 pg.setConfigOptions(antialias=False)
@@ -134,6 +143,12 @@ class LivePlot(pg.PlotWidget):
             axis.setPen(pg.mkPen(text))
             axis.setTextPen(pg.mkPen(text))
         item.titleLabel.setAttr("color", text.name())
+        if self._metric_curve is not None:
+            self._metric_curve.setPen(self._metric_pen())
+
+    def set_curve_colors(self, colors: str | tuple[str, str]) -> None:
+        """Recolor the metric curve (one color, or light and dark theme colors)."""
+        self._curve_colors = colors
         if self._metric_curve is not None:
             self._metric_curve.setPen(self._metric_pen())
 
@@ -263,7 +278,7 @@ class MetricTimePlot(LivePlot):
             finite = np.isfinite(y)
             self.curve.setData(t[finite], y[finite])
         if xlim is not None:
-            self.plot_item.setXRange(*xlim, padding=0)
+            self.getViewBox().setXRange(*xlim, padding=0)
         self._update_extremes()
 
     def get_current_value(self) -> float | None:
@@ -382,6 +397,12 @@ class MetricsTimePlots(QWidget):
             for key in SIZE_PLOT_LABELS
         }
         self._metric_plots.update(self.size_plots)
+        self.angle_plots = {
+            key: MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
+            for key in ANGLE_PLOT_LABELS
+        }
+        self._metric_plots.update(self.angle_plots)
+        self._fit_angle_dimmed = False
         self.fit_error_plot = FitErrorPlot()
         self._metric_plots["fit_error"] = self.fit_error_plot
         for plot in self._metric_plots.values():
@@ -466,6 +487,10 @@ class MetricsTimePlots(QWidget):
                 (key, label, self.size_plots[key])
                 for key, label in SIZE_PLOT_LABELS.items()
             ),
+            *(
+                (key, f"{label} [°]", self.angle_plots[key])
+                for key, label in ANGLE_PLOT_LABELS.items()
+            ),
         ):
             area = (
                 Qt.DockWidgetArea.RightDockWidgetArea
@@ -476,7 +501,8 @@ class MetricsTimePlots(QWidget):
                 f"metric_{key}", title, plot, area
             )
         self._shown_plots = set(self.plot_docks)
-        for plot in (*self.size_plots.values(), self.fit_error_plot):
+        hidden = (*self.size_plots.values(), *self.angle_plots.values())
+        for plot in (*hidden, self.fit_error_plot):
             self.plot_docks[plot].hide()
             self._shown_plots.discard(plot)
         self._empty_label = QLabel("Choose metrics in the sidebar.")
@@ -640,7 +666,7 @@ class MetricsTimePlots(QWidget):
         if low >= high:
             low, high = -history, 0.0
         for plot in self._metric_plots.values():
-            plot.plot_item.setXRange(low, high, padding=0)
+            plot.getViewBox().setXRange(low, high, padding=0)
 
     def edit_x_range(self) -> None:
         dialog = QDialog(self)
@@ -719,6 +745,20 @@ class MetricsTimePlots(QWidget):
             height = area.height() // len(group)
             area.resizeDocks(group, [height] * len(group), Qt.Orientation.Vertical)
 
+    def set_fit_angle_dimmed(self, dimmed: bool) -> None:
+        """Gray the fit angle plot: a symmetric fit keeps the angle at 0."""
+        if dimmed == self._fit_angle_dimmed:
+            return
+        self._fit_angle_dimmed = dimmed
+        plot = self.angle_plots["fit_angle"]
+        plot.set_curve_colors(
+            FIT_ANGLE_DIMMED_PEN if dimmed else METRIC_LINE_COLORS["fit_angle"]
+        )
+        title = f"{ANGLE_PLOT_LABELS['fit_angle']} [°]"
+        self.plot_docks[plot].setWindowTitle(
+            f"{title} (not fitted: symmetric fit)" if dimmed else title
+        )
+
     def set_d80_normalized(self, enabled: bool) -> None:
         if enabled != self._d80_normalized:
             self._d80_normalized = enabled
@@ -768,6 +808,9 @@ class MetricsTimePlots(QWidget):
                 if key == "d80" and self._d80_normalized:
                     scale *= D80_TO_GAUSSIAN_DIAMETER
                 plot.update_plot(times, series[f"{key}_px"][keep] * scale)
+        for key, plot in self.angle_plots.items():
+            if plot in self._shown_plots and f"{key}_deg" in series:
+                plot.update_plot(times, series[f"{key}_deg"][keep])
         if self.fit_error_plot in self._shown_plots and "fit_error_percent" in series:
             self.fit_error_plot.update_plot(times, series["fit_error_percent"][keep])
         if times.size:
@@ -862,6 +905,10 @@ class ProfilePlot(LivePlot):
             self.plot([], [], name=name) for name in ("horizontal", "vertical")
         ]
         self.fit_curves = [self.plot([], []) for _ in range(2)]
+        # 1/e² points of each fit curve; added without a name: not in the legend
+        self.fit_e2_points = [pg.ScatterPlotItem(size=7) for _ in range(2)]
+        for points in self.fit_e2_points:
+            self.addItem(points)
         self._fit_legend_visible = False
         self._pins = [pg.InfiniteLine(angle=0) for _ in range(2)]
         self._max_lines = [pg.InfiniteLine(angle=0) for _ in range(2)]
@@ -886,6 +933,10 @@ class ProfilePlot(LivePlot):
         ):
             for line in lines:
                 line.setPen(pg.mkPen(next(colors), width=1.5, style=style))
+        for points, curve in zip(self.fit_e2_points, self.fit_curves):
+            color = curve.opts["pen"].color()
+            points.setPen(pg.mkPen(color))
+            points.setBrush(pg.mkBrush(color))
         self.legend.update()
 
     def wheelEvent(self, ev: QWheelEvent) -> None:
@@ -922,9 +973,20 @@ class ProfilePlot(LivePlot):
                     self.addItem(self._max_lines[i])
 
     def set_fit_curves(
-        self, x_values: ArrayLike | None = None, y_values: ArrayLike | None = None
+        self,
+        x_values: ArrayLike | None = None,
+        y_values: ArrayLike | None = None,
+        baseline: float | None = None,
     ) -> None:
-        """Dashed profiles of the fitted Gaussian (None hides them)."""
+        """Dashed profiles of the fitted Gaussian and their 1/e² points.
+
+        Parameters
+        ----------
+        x_values, y_values
+            Fit profiles along x and y; None hides that curve.
+        baseline
+            The fit's offset, the level 1/e² is measured from; None: each curve's minimum.
+        """
         fit_visible = x_values is not None or y_values is not None
         if fit_visible != self._fit_legend_visible:
             for curve, name in zip(self.fit_curves, ("horizontal fit", "vertical fit")):
@@ -933,12 +995,16 @@ class ProfilePlot(LivePlot):
                 else:
                     self.legend.removeItem(curve)
             self._fit_legend_visible = fit_visible
-        for curve, values in zip(self.fit_curves, (x_values, y_values)):
+        for curve, points, values in zip(
+            self.fit_curves, self.fit_e2_points, (x_values, y_values)
+        ):
             if values is None:
                 curve.setData([], [])
+                points.setData([], [])
             else:
                 values = np.asarray(values, dtype=np.float64)
                 curve.setData(_centered(values), values)
+                points.setData(*_e2_points(values, baseline))
 
     def set_pin_lines_enabled(self, enabled: bool) -> None:
         self._pin_enabled = bool(enabled)
@@ -1006,6 +1072,38 @@ class _ManualRangeViewBox(pg.ViewBox):
 
 def _centered(values: np.ndarray) -> np.ndarray:
     return np.arange(values.size) - values.size // 2
+
+
+def _e2_points(
+    values: np.ndarray, baseline: float | None
+) -> tuple[list[float], list[float]]:
+    """Where ``values`` falls to 1/e² of its peak above ``baseline``, on either side.
+
+    Linear interpolation between samples; a side that stays above the level is left
+    out (the curve is cut off by the profile region there).
+    """
+    finite = np.isfinite(values)
+    if not finite.any():
+        return [], []
+    low = float(np.min(values[finite])) if baseline is None else float(baseline)
+    peak_index = int(np.nanargmax(values))
+    height = values[peak_index] - low
+    if not height > 0:
+        return [], []
+    level = low + height * np.exp(-2.0)
+    x = _centered(values)
+    xs: list[float] = []
+    for step in (-1, 1):
+        i = peak_index
+        while 0 <= i + step < values.size and values[i + step] > level:
+            i += step
+        j = i + step
+        if not 0 <= j < values.size or not np.isfinite(values[j]):
+            continue
+        # values[i] > level >= values[j]
+        t = (values[i] - level) / (values[i] - values[j])
+        xs.append(float(x[i] + t * (x[j] - x[i])))
+    return xs, [float(level)] * len(xs)
 
 
 def _toggle(text: str, tooltip: str) -> QPushButton:

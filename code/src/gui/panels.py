@@ -1,6 +1,7 @@
 """Analysis panels: stability measurement, M² caustic and 3-D height map (OpenGL)."""
 
 import logging
+import math
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
@@ -538,6 +539,11 @@ class HeightMapPanel(QWidget):
             low_height, high_height = low_height - 1, high_height + 1
         self._auto_height_limits = (low_height, high_height)
         self._apply_height_limits()
+
+    @property
+    def dragging(self) -> bool:
+        """A mouse button is held on the 3D view (rotating, zooming or moving)."""
+        return self._dragging
 
     @property
     def ready_for_frame(self) -> bool:
@@ -1527,11 +1533,22 @@ if gl is not None:
         label opens its own painter and cost more than the whole surface.
         """
 
+        #: shortest time between redraws [s]: every mouse move asks for one, and
+        #: drawing them all left the GUI thread no time for anything else
+        MIN_FRAME_S = 1 / 60
+        _last_paint = 0.0
+
         def __init__(self):
             super().__init__()
+            self._deferred_update = QTimer(self, singleShot=True)
+            self._deferred_update.timeout.connect(self.update)
             surface = QSurfaceFormat.defaultFormat()
             surface.setDepthBufferSize(24)  # a QOpenGLWidget's buffer had one built in
             surface.setStencilBufferSize(8)
+            # No vsync: once the driver's queue of pending frames fills (a few
+            # seconds into a drag), swapBuffers waits for the screen and blocks the
+            # GUI thread, so the whole window lags. ``event`` limits the rate.
+            surface.setSwapInterval(0)
             self.setFormat(surface)
             self.labels: list[tuple[QVector3D, str]] = []
             self.label_color = QColor("white")
@@ -1540,7 +1557,17 @@ if gl is not None:
         def devicePixelRatioF(self):  # GLViewMixin expects the QWidget name
             return self.devicePixelRatio()
 
+        def event(self, ev: QEvent) -> bool:
+            if ev.type() == QEvent.Type.UpdateRequest:
+                wait = self.MIN_FRAME_S - (time.perf_counter() - self._last_paint)
+                if wait > 0:  # too soon: draw once, a little later
+                    if not self._deferred_update.isActive():
+                        self._deferred_update.start(max(1, math.ceil(wait * 1000)))
+                    return True
+            return super().event(ev)
+
         def paintGL(self):
+            self._last_paint = time.perf_counter()
             super().paintGL()
             if not self.labels:
                 return

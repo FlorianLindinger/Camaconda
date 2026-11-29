@@ -308,6 +308,31 @@ def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
     )
 
 
+def test_size_overlays_draw_d4s_ellipse_centroid_and_d80_circle():
+    from src import config
+    from src.analysis.processing import draw_size_overlays
+
+    sizes = {
+        "d4s_cx": 50.0, "d4s_cy": 40.0, "d4s_minor_px": 20.0,
+        "d4s_major_px": 60.0, "d4s_angle_deg": 0.0,
+        "d80_cx": 50.0, "d80_cy": 40.0, "d80_px": 40.0,
+    }  # fmt: skip
+    image = np.zeros((80, 100, 3), np.uint8)
+    draw_size_overlays(image, sizes, d4s=True, d80=False)
+    d4s = tuple(config.D4S_OVERLAY_COLOR)
+    assert tuple(image[40, 80]) == d4s  # end of the horizontal major axis
+    assert tuple(image[30, 50]) == d4s  # end of the minor axis
+    assert tuple(image[40, 50]) == d4s  # centroid cross
+    assert not image[40, 70].any()  # inside, off the cross
+    draw_size_overlays(image, sizes, d4s=False, d80=True)
+    assert tuple(image[20, 50]) == tuple(config.D80_OVERLAY_COLOR)
+    blank = np.zeros_like(image)
+    draw_size_overlays(blank, {}, d4s=True, d80=True)  # nothing measured yet
+    assert not blank.any()
+    draw_size_overlays(blank, sizes, d4s=True, d80=False, origin=(30, 20), scale=(2, 2))
+    assert tuple(blank[40, 40]) == d4s  # centroid at (50 - 30, 40 - 20) x 2
+
+
 def test_colormap_luts():
     from src.analysis.processing import COLORMAPS, colormap_lut
 

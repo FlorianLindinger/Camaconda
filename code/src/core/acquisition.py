@@ -33,6 +33,7 @@ from src.analysis.processing import (
     colormap_limits,
     downscaled_to_full_px,
     draw_fit_guides,
+    draw_size_overlays,
     draw_text_box_multiline,
     find_peak,
     full_to_downscaled_px,
@@ -40,7 +41,7 @@ from src.analysis.processing import (
     orient,
     parse_color_to_rgb,
 )
-from src.analysis.second_moments import encircled_power_d80, second_moment_widths
+from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
 from src.core.log import PROBLEM
 from src.core.saving import (
     SnapshotFormat,
@@ -535,6 +536,13 @@ class AcquisitionLoop:
         colormap = settings.colormap
         rgb = apply_colormap(display_frame, limits, colormap)
         self.recorder.add(oriented_raw, rgb)
+        if settings.show_d4s_ellipse or settings.show_d80_circle:
+            draw_size_overlays(
+                rgb,
+                self.shared.beam_sizes.get() or {},
+                d4s=settings.show_d4s_ellipse,
+                d80=settings.show_d80_circle,
+            )
         self._draw_fit_overlay(rgb)
         if camera.is_simulated:
             draw_text_box_multiline(rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6)
@@ -1426,7 +1434,13 @@ class MetricsLoop:
         n = config.METRICS_HISTORY_POINTS
         self._history = {
             key: deque(maxlen=n)
-            for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS, "fit_error_percent")
+            for key in (
+                *METRIC_KEYS,
+                *POSITION_KEYS,
+                *SIZE_KEYS,
+                *ANGLE_KEYS,
+                "fit_error_percent",
+            )
         }
         self._t0: float | None = None
         self._enable_time = float("-inf")
@@ -1579,14 +1593,18 @@ class MetricsLoop:
                 sample["fit_ellipticity"] = summary.ellipticity
                 sample["fit_angle_deg"] = summary.angle_deg
                 sample["fit_error_percent"] = summary.error_percent
-        sizes = self._beam_sizes(roi, um)
+        sizes = self._beam_sizes(roi, um, (x1, y1))
         self.shared.beam_sizes.set(sizes)
         sample.update(sizes)
         return sample
 
     def _beam_sizes(
-        self, roi: np.ndarray, pixel_size_um: float | None
+        self,
+        roi: np.ndarray,
+        pixel_size_um: float | None,
+        origin: tuple[int, int] = (0, 0),
     ) -> dict[str, float]:
+        """Requested model-free sizes; "*_cx"/"*_cy": centers in frame pixels."""
         settings = self.settings
         requested = settings.visible_size_readouts
         if settings.metrics_history_active:
@@ -1597,10 +1615,14 @@ class MetricsLoop:
             requested |= settings.stability_quantities
         sizes = {}
         if "d80" in requested:
-            diameter = encircled_power_d80(roi)
-            if diameter is not None:
-                sizes["d80_px"] = diameter
-        if requested.intersection(("d4s_minor", "d4s_major", "d4s_average")):
+            circle = encircled_power_d80_circle(roi)
+            if circle is not None:
+                sizes["d80_cx"] = circle[0] + origin[0]
+                sizes["d80_cy"] = circle[1] + origin[1]
+                sizes["d80_px"] = circle[2]
+        if requested.intersection(
+            ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle")
+        ):
             moments = second_moment_widths(roi) if np.isfinite(roi).all() else None
             if moments is not None:
                 sizes.update(
@@ -1608,6 +1630,8 @@ class MetricsLoop:
                     d4s_major_px=moments.d_major,
                     d4s_average_px=(moments.d_minor + moments.d_major) / 2,
                     d4s_angle_deg=float(np.degrees(moments.angle_rad) % 180),
+                    d4s_cx=moments.center_x + origin[0],
+                    d4s_cy=moments.center_y + origin[1],
                 )
         if pixel_size_um is not None:
             for key, value in tuple(sizes.items()):
@@ -1638,6 +1662,8 @@ SIZE_KEYS = (
     "d4s_average_px",
     "d80_px",
 )
+#: long axis angles [°], counter-clockwise from horizontal, 0-180
+ANGLE_KEYS = ("fit_angle_deg", "d4s_angle_deg")
 
 
 def history_period_s(history_s: float) -> float:

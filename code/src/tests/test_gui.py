@@ -52,6 +52,8 @@ from src.core.state import Status
 from src.gui.qt_helpers import (
     Checkbox,
     ColoredProgressBar,
+    FloatSelector,
+    IntSelector,
     OutputTerminal,
     SourceDropdown,
 )
@@ -762,7 +764,7 @@ def test_tab_controls_and_profile_fit_legend(window: "MainWindow"):
         present(
             present(window.roi_mode_radio.parentWidget()).parentWidget()
         ).objectName()
-        == "section_ROI"
+        == "section_Display"
     )
     assert (
         window.docks["roi"].titleBarWidget().isAncestorOf(window.roi_same_cmap_checkbox)
@@ -790,11 +792,19 @@ def test_tab_controls_and_profile_fit_legend(window: "MainWindow"):
         "horizontal fit",
         "vertical fit",
     ]
+    # Gaussian with 1/e² radius 4 px around center 0, on an offset of 10
+    x = np.arange(-10, 11)
+    profile.set_fit_curves(10 + 50 * np.exp(-2 * (x / 4) ** 2), None, baseline=10)
+    xs, ys = profile.fit_e2_points[0].getData()
+    assert np.allclose(np.abs(xs), 4, atol=0.1)
+    assert np.allclose(ys, 10 + 50 * np.exp(-2))
+    assert len(profile.legend.items) == 4  # no legend entry for the points
     profile.reset_history()
     assert [label.text for _, label in profile.legend.items] == [
         "horizontal",
         "vertical",
     ]
+    assert not len(profile.fit_e2_points[0].getData()[0])
 
 
 def test_size_plots_are_independent_and_use_calibrated_units(window: "MainWindow"):
@@ -818,6 +828,21 @@ def test_size_plots_are_independent_and_use_calibrated_units(window: "MainWindow
         assert metrics.plot_docks[plot].windowTitle().endswith("[µm]")
         window.metric_checkboxes[key].set_and_trigger(False)
         assert metrics.plot_docks[plot].isHidden()
+
+    series["fit_angle_deg"] = np.array([10.0, 20.0])
+    series["d4s_angle_deg"] = np.array([30.0, 40.0])
+    for key, plot in metrics.angle_plots.items():
+        assert metrics.plot_docks[plot].isHidden()
+        window.metric_checkboxes[key].set_and_trigger(True)
+    assert "d4s_angle" in window.settings.size_plots  # computes the moments
+    metrics.update_plot(series)
+    assert metrics.angle_plots["fit_angle"].get_current_value() == 20
+    assert metrics.angle_plots["d4s_angle"].get_current_value() == 40
+    fit_dock = metrics.plot_docks[metrics.angle_plots["fit_angle"]]
+    metrics.set_fit_angle_dimmed(True)
+    assert "symmetric fit" in fit_dock.windowTitle()
+    metrics.set_fit_angle_dimmed(False)
+    assert fit_dock.windowTitle() == "Fit angle [°]"
 
 
 def test_new_camera_type_starts_at_minimum_exposure(
@@ -1213,6 +1238,19 @@ def test_decimal_point_used_under_german_locale(qapp: QApplication, tmp_path: Pa
         window.close()
 
 
+def test_number_selectors_do_not_trigger_while_constructed(qapp: QApplication):
+    # Limits that clamp the spin box's initial 0 used to call on_change before the
+    # owner (e.g. MainWindow.profile_panels) existed.
+    calls: list[float] = []
+    IntSelector(calls.append, start_value=1, min_int=1, max_int=10)
+    FloatSelector(calls.append, start_value=2.0, min_float=1.0, max_float=10.0)
+    assert calls == []
+
+    selector = IntSelector(calls.append, start_value=1, min_int=1, max_int=10)
+    selector.widget.setValue(3)
+    assert calls == [3]
+
+
 def test_status_snapshot_button_uses_snapshot_settings(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
@@ -1323,6 +1361,24 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     sidebar.search.clear()
     assert not camera.isHidden() and not colors.get()
     assert not window.source_dropdown.isHidden()
+    assert "Background" not in sections and "ROI" not in sections
+    for control in (window.take_bg_button, window.two_photon_checkbox):
+        assert camera.isAncestorOf(control)
+    assert sections["Display"].isAncestorOf(window.roi_mode_radio)
+    for control in (window.dead_correct_checkbox, window.zero_level_selector):
+        assert camera.isAncestorOf(control)
+    assert list(sections) == [
+        "Camera", "Colors", "Display", "Fit", "Metrics", "Save", "Stability",
+        "Bottom bar", "Advanced",
+    ]  # fmt: skip
+    for control in (window.snapshot_button, window.record_button, window.log_button):
+        assert sections["Save"].isAncestorOf(control)
+    subsections = [
+        child
+        for section in sections.values()
+        for child in section.findChildren(type(camera))
+    ]
+    assert subsections and all(child.get() for child in subsections)
     assert not window.digital_gain_selector.isHidden()
     assert window.cmap_use_current_button.isHidden()
     assert sidebar.verticalScrollBar().singleStep() == 16  # 20 % slower than Qt's 20
@@ -1683,11 +1739,11 @@ def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow")
     window.metrics_seconds_selector.set_and_trigger(20)
     leader = metrics._time_leader
     assert leader is not None
-    leader.plot_item.setXRange(-30, -24, padding=0)
+    leader.getViewBox().setXRange(-30, -24, padding=0)
     assert leader.viewRange()[0] == pytest.approx((-20, -14))
-    leader.plot_item.setXRange(2, 8, padding=0)
+    leader.getViewBox().setXRange(2, 8, padding=0)
     assert leader.viewRange()[0] == pytest.approx((-6, 0))
-    leader.plot_item.setYRange(5, 8, padding=0)
+    leader.getViewBox().setYRange(5, 8, padding=0)
     assert leader.viewRange()[1] == pytest.approx((5, 8))
 
     from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
@@ -1699,8 +1755,8 @@ def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow")
     series["t"] = np.array([0.0, 2.0])
     metrics.update_plot(series)
     for plot in (metrics.avg_plot, metrics.max_plot):
-        plot.plot_item.setXRange(-100, 100, padding=0)
-        plot.plot_item.setYRange(-100, 100, padding=0)
+        plot.getViewBox().setXRange(-100, 100, padding=0)
+        plot.getViewBox().setYRange(-100, 100, padding=0)
         assert plot.viewRange()[0] == pytest.approx((-2, 0))
         assert plot.viewRange()[1] == pytest.approx((9.5, 20.5))
 
@@ -1708,8 +1764,8 @@ def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow")
 def test_profile_navigation_stays_inside_data_and_y_padding(window: "MainWindow"):
     profile = window.profile_panels["profile"].plot
     profile.update_plot([2, 3, 7, 4], [4, 6])
-    profile.plot_item.setXRange(-100, 100, padding=0)
-    profile.plot_item.setYRange(-100, 100, padding=0)
+    profile.getViewBox().setXRange(-100, 100, padding=0)
+    profile.getViewBox().setYRange(-100, 100, padding=0)
     assert profile.viewRange()[0] == pytest.approx((-2, 1))
     assert profile.viewRange()[1] == pytest.approx((1.75, 7.25))
 
@@ -1730,7 +1786,7 @@ def test_metrics_axis_controls_apply_to_all_plots(window: "MainWindow"):
     assert metrics.set_custom_x_range(-18, -3)
     for plot in metrics.tracked_plots:
         assert plot.viewRange()[0] == pytest.approx((-18, -3))
-        plot.plot_item.setYRange(10, 20, padding=0)
+        plot.getViewBox().setYRange(10, 20, padding=0)
     metrics.auto_y()
     assert all(
         plot.getViewBox().autoRangeEnabled()[1] for plot in metrics.tracked_plots
@@ -1876,6 +1932,7 @@ def test_metrics_background_history_continues_while_hidden_and_minimized(
     paused_at = present(window.shared.metrics_series.get())["t"][-1]
     window.docks["metrics"].raise_()
     deadline = time.monotonic() + 5
+    resumed = None
     while time.monotonic() < deadline:
         run_events_for(0.1)
         resumed = window.shared.metrics_series.get()
@@ -1923,7 +1980,7 @@ def test_metrics_double_click_opens_native_menu_on_plot_and_axes(window: "MainWi
     for plot in (metrics.max_plot, metrics.position_plots["peak_x"]):
         view = plot.getViewBox()
         menu = view.getMenu(None)
-        plot.plot_item.setYRange(5, 8, padding=0)
+        plot.getViewBox().setYRange(5, 8, padding=0)
         for item in (view, plot.getAxis("left"), plot.getAxis("bottom")):
             point = plot.mapFromScene(item.sceneBoundingRect().center())
             QTest.mouseDClick(plot.viewport(), Qt.MouseButton.LeftButton, pos=point)
@@ -1940,8 +1997,8 @@ def test_metrics_wheel_does_not_zoom_plot_or_axes(window: "MainWindow"):
     window.roi_metrics_plot_widget.show_x_axis.set_and_trigger(True)
     run_events_for(0.1)
     plot = window.roi_metrics_plot_widget.max_plot
-    plot.plot_item.setXRange(-18, -8, padding=0)
-    plot.plot_item.setYRange(5, 8, padding=0)
+    plot.getViewBox().setXRange(-18, -8, padding=0)
+    plot.getViewBox().setYRange(5, 8, padding=0)
     for item in (plot.getViewBox(), plot.getAxis("left"), plot.getAxis("bottom")):
         point = plot.mapFromScene(item.sceneBoundingRect().center())
         for delta in (QPoint(0, 120), QPoint(120, 0)):
@@ -2120,7 +2177,12 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window: "MainWi
 
 
 def test_bottom_readouts_are_built_without_a_window():
-    from src.gui.bottom_bar import readout_segments, readout_values
+    from src.gui.bottom_bar import (
+        DIMMED_COLOR,
+        Readout,
+        readout_segments,
+        readout_values,
+    )
 
     status = Status(fps=30, max_percent=101.0, clipped_pixels=(3, 300), d80_px=10.0)
     values = readout_values(
@@ -2148,6 +2210,27 @@ def test_bottom_readouts_are_built_without_a_window():
         "Clipped pixels (full image, at or above 100 %): 3 px (1 %)",
         "D80: 20.0 µm",
     ]
+
+    angles: dict[str, Readout] = {
+        "fit_angle": ("Fit angle", 0.0, "°"),
+        "d4s_angle": ("D4σ angle", 30.0, "°"),
+    }
+    segments = readout_segments(
+        angles, list(angles), set(angles), dimmed={"fit_angle": "not fitted"}
+    )
+    assert [color for _, color, _ in segments.fit] == [DIMMED_COLOR]
+    assert segments.details[0] == "Fit angle: 0 ° (not fitted)"
+    status = Status(d4s_px=(4.0, 8.0, 30.0))
+    values = readout_values(
+        status,
+        fit_enabled=False,
+        pixel_size_um=None,
+        normalize_d80=False,
+        marker_positions={},
+        metrics_fps=None,
+        show_metrics_fps=False,
+    )
+    assert values["d4s_angle"] == ("D4σ angle", 30.0, "°")
 
 
 def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
@@ -2479,7 +2562,7 @@ def test_profile_plots_ignore_wheel_and_touchpad_zoom(window: "MainWindow"):
     run_events_for(0.1)
     plot = window.profile_panels["profile"].plot
     plot.update_plot(np.arange(50.0), np.arange(50.0))
-    plot.plot_item.setXRange(0, 50, padding=0)
+    plot.getViewBox().setXRange(0, 50, padding=0)
     viewport = plot.viewport()
     center = QPointF(viewport.rect().center())
 
@@ -2516,7 +2599,8 @@ def test_profile_keeps_a_manual_y_range_when_the_signal_changes(window: "MainWin
         assert view_box.viewRange()[1] == pytest.approx([0, 200])
     view_box.enableAutoRange(axis="y")
     plot.update_plot(np.linspace(0, 50, 40), np.linspace(0, 50, 40))
-    plot.plot_item.setYRange(10, 30, padding=0)  # e.g. a right drag or Y axis → Manual
+    # e.g. a right drag or Y axis → Manual
+    plot.getViewBox().setYRange(10, 30, padding=0)
     for peak in (50, 20, 45):
         plot.update_plot(np.linspace(0, peak, 40), np.linspace(0, peak, 40))
         assert view_box.viewRange()[1] == pytest.approx([10, 30])
@@ -2981,6 +3065,28 @@ def test_m2_tab_captures_points_at_entered_positions(
     panel.open_session(session / "m2.csv")
     assert [p.z_mm for p in panel.points] == [3.5, 5.0]
     assert panel.points[0].image.endswith(".tif")
+
+
+def test_bottom_zoom_buttons_zoom_roi_or_view_and_hide_in_full(window: "MainWindow"):
+    view = window.image_view
+    window.resize(1400, 900)
+    window.docks["full"].raise_()
+    run_events_for(0.2)
+    window.roi_mode_radio.set_and_trigger(0)  # ROI
+    assert "zoom" in window._update_bottom_controls()
+    view.set_roi_rect((100, 80, 200, 160))
+    window._zoom_region(2.0)
+    assert view.get_roi_rect() == (150, 120, 100, 80)  # same center
+    window._zoom_region(0.01)  # never past the image
+    assert view.get_roi_rect() == (0, 0, 640, 512)
+    window.roi_mode_radio.set_and_trigger(2)  # Zoomed
+    run_events_for(0.1)
+    shown = view.visible_image_rect().width()
+    window._zoom_region(2.0)
+    assert view.visible_image_rect().width() < shown
+    window.roi_mode_radio.set_and_trigger(1)  # Full
+    assert "zoom" not in window._update_bottom_controls()
+    assert window.status_zoom_controls.isHidden()
 
 
 def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):

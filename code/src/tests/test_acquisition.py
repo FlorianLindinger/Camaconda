@@ -486,6 +486,17 @@ def test_metrics_positions_use_full_image_coordinates_with_roi():
     assert "fit_x_px" not in sample and "fit_y_px" not in sample
     assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
 
+    # the image overlays request D4σ and D80, with centers in frame pixels
+    settings.show_d4s_ellipse = settings.show_d80_circle = True
+    assert settings.visible_size_readouts == {"d4s_minor", "d80"}
+    frame[:] = 0
+    frame[5, 4] = 100  # the only signal in the ROI
+    sample = present(loop._sample(frame))
+    assert (sample["d4s_cx"], sample["d4s_cy"]) == (4, 5)
+    assert (sample["d80_cx"], sample["d80_cy"]) == (4, 5)
+    settings.window_minimized = True
+    assert not settings.visible_size_readouts
+
 
 def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(
     monkeypatch: pytest.MonkeyPatch,

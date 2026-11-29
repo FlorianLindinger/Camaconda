@@ -5,7 +5,7 @@ colors the enabled ones, and `BottomReadoutLabel` draws them. The main window ow
 widgets and decides what fits.
 """
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from math import isfinite
@@ -30,6 +30,7 @@ BOTTOM_READOUTS = {
     "d4s_minor": "D4σ minor width",
     "d4s_major": "D4σ major width",
     "d4s_average": "D4σ average width",
+    "d4s_angle": "D4σ angle",
     "d80": "D80",
     "frame_max": "Full image max power",
     "clipped": "Clipped pixels (full image, at or above 100 %)",
@@ -49,7 +50,7 @@ DEFAULT_BOTTOM_READOUTS = {
     "fit_fps",
     "metrics_fps",
 }
-MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d80")
+MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
 FIT_BOTTOM_VALUES = {
     "fit_minor",
     "fit_major",
@@ -69,9 +70,11 @@ BOTTOM_BUTTONS = {
     "visual_gain": "Visual gain",
     "record": "Start/stop recording",
     "measure": "Measure distance",
+    "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
 }
 BOTTOM_RATE_READOUTS = {"fps", "fit_fps", "metrics_fps"}
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
+DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round fit
 
 #: (short label, value or ready text, unit)
 Readout = tuple[str, float | str | None, str]
@@ -138,10 +141,11 @@ def readout_values(
     unit = "µm" if pixel_size_um is not None else "px"
     size_values: dict[str, Readout] = {}
     if status.d4s_px is not None:
-        minor, major, _ = status.d4s_px
+        minor, major, angle = status.d4s_px
         size_values["d4s_minor"] = ("D4σ min", minor * scale, unit)
         size_values["d4s_major"] = ("D4σ maj", major * scale, unit)
         size_values["d4s_average"] = ("D4σ avg", (minor + major) / 2 * scale, unit)
+        size_values["d4s_angle"] = ("D4σ angle", angle, "°")
     if status.d80_px is not None:
         diameter = status.d80_px * (D80_TO_GAUSSIAN_DIAMETER if normalize_d80 else 1.0)
         size_values["d80"] = (
@@ -181,6 +185,7 @@ def readout_segments(
     force_fit_error: bool = False,
     limit_reasons: Iterable[str] = (),
     fit_error_thresholds: Iterable[float] = config.FIT_ERROR_THRESHOLDS,
+    dimmed: Mapping[str, str] | None = None,
 ) -> ReadoutSegments:
     """Text, color and group of each enabled readout, in ``order``.
 
@@ -198,7 +203,11 @@ def readout_segments(
         Why the fit is near a limit; adds a warning and colors the fit readouts.
     fit_error_thresholds
         Where the fit error color changes.
+    dimmed
+        Keys shown in gray -> why, added to the hover text (e.g. the fit angle of
+        a symmetric fit).
     """
+    dimmed = dimmed or {}
     limit_reasons = tuple(limit_reasons)
     thresholds = tuple(fit_error_thresholds)
     result = ReadoutSegments()
@@ -230,13 +239,16 @@ def readout_segments(
         reading = " ".join(filter(None, (displayed or "--", unit)))
         # the hover text is about the beam: no frame rates
         if key not in BOTTOM_RATE_READOUTS:
-            result.details.append(f"{BOTTOM_READOUTS[key]}: {reading}")
+            note = f" ({dimmed[key]})" if key in dimmed else ""
+            result.details.append(f"{BOTTOM_READOUTS[key]}: {reading}{note}")
         text = f"{short}: {reading}"
         is_fit = key in FIT_BOTTOM_VALUES or key == "fit_error"
         color = limit_color if key in FIT_BOTTOM_VALUES else None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)
         segment: Segment = (text, color, bool(color))
+        if key in dimmed:
+            segment = (text, DIMMED_COLOR, False)
         # Keep leading fit readouts left-aligned while honoring custom order.
         if is_fit and not result.general:
             result.fit.append(segment)

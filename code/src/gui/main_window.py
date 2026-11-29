@@ -120,6 +120,7 @@ from src.gui.image_view import (
 )
 from src.gui.panels import HeightMapPanel, M2Panel, StabilityPanel
 from src.gui.plots import (
+    ANGLE_PLOT_LABELS,
     METRIC_LABELS,
     PLOT_HELP,
     SIZE_PLOT_LABELS,
@@ -155,7 +156,7 @@ SNAPSHOT_ENDINGS = (
     + [".csv"]
 )
 DEFAULT_LOG_METRICS = ("frame_max_percent", "max", "width_um", "fit_x_um", "fit_y_um")
-FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"}
+FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long", "fit_angle"}
 
 
 class RoiMode(IntEnum):
@@ -350,17 +351,13 @@ class MainWindow(ImageWindow):
         self._build_advanced_controls()
         sections = [
             self._camera_section(),
-            self._background_section(),
             self._colors_section(),
             self._display_section(),
-            self._roi_section(),
             self._fit_section(),
             self._metrics_section(),
+            self._save_section(),
             self._stability_section(),
             self._bottom_bar_section(),
-            self._snapshot_section(),
-            self._recording_section(),
-            self._data_log_section(),
             self._advanced_section(),
         ]
         self._sidebar_sections = {
@@ -600,6 +597,21 @@ class MainWindow(ImageWindow):
         self.edge_numbers_checkbox.setToolTip(
             "Pixel coordinates along the top and left edges of the image"
         )
+        self.d4s_ellipse_checkbox = Checkbox(
+            lambda v: setattr(s, "show_d4s_ellipse", v),
+            "Show D4σ ellipse and centroid",
+        )
+        self.d4s_ellipse_checkbox.setObjectName("show_d4s_ellipse")
+        self.d4s_ellipse_checkbox.setToolTip(
+            "Second-moment (ISO 11146) beam ellipse, cyan, with a cross at the centroid"
+        )
+        self.d80_circle_checkbox = Checkbox(
+            lambda v: setattr(s, "show_d80_circle", v), "Show D80 circle"
+        )
+        self.d80_circle_checkbox.setObjectName("show_d80_circle")
+        self.d80_circle_checkbox.setToolTip(
+            "Circle around the centroid holding 80 % of the power, magenta"
+        )
         self.peak_blur_selector = FloatSelector(
             lambda v: setattr(s, "peak_blur_px", float(v)), start_value=0.0,
             min_float=0.0, max_float=50.0, step=0.5, decimals=1, label="Peak blur [px]",
@@ -781,7 +793,8 @@ class MainWindow(ImageWindow):
             checkbox = Checkbox(
                 lambda visible, key=key: self._set_metric_visible(key, bool(visible)),
                 label,
-                start_value=key not in SIZE_PLOT_LABELS and key != "fit_error",
+                start_value=key not in {*SIZE_PLOT_LABELS, *ANGLE_PLOT_LABELS}
+                and key != "fit_error",
             )
             checkbox.setObjectName(f"metric_visible_{key}")
             self.metric_checkboxes[key] = checkbox
@@ -996,23 +1009,35 @@ class MainWindow(ImageWindow):
             self.rotation_radio,
             self.mirror_checkbox,
             self.camera_avg_selector,
+            self.two_photon_checkbox,
             CollapsibleSection(
                 "Auto exposure",
                 self.auto_exposure_checkbox,
                 self.auto_exposure_level,
                 self.auto_exposure_target,
-                expanded=False,
             ),
-        )
-
-    def _background_section(self) -> CollapsibleSection:
-        return CollapsibleSection(
-            "Background",
-            self.take_bg_button,
-            self.bg_seconds_selector,
-            self.bg_checkbox,
-            self.two_photon_checkbox,
-            expanded=False,
+            CollapsibleSection(
+                "Background",
+                self.take_bg_button,
+                self.bg_seconds_selector,
+                self.bg_checkbox,
+            ),
+            CollapsibleSection(
+                "Camera power scale",
+                self.zero_level_selector,
+                self.full_scale_selector,
+                self.power_scale_default_button,
+                self.open_camera_folder_button,
+            ),
+            CollapsibleSection(
+                "Dead Pixels",
+                self.dead_correct_checkbox,
+                self.dead_sigma_selector,
+                self.detect_dead_button,
+                self.clear_dead_button,
+                self.undo_dead_button,
+                self.dead_count_label,
+            ),
         )
 
     def _colors_section(self) -> CollapsibleSection:
@@ -1034,20 +1059,20 @@ class MainWindow(ImageWindow):
     def _display_section(self) -> CollapsibleSection:
         return CollapsibleSection(
             "Display",
+            self.roi_mode_radio,
             self.grid_lines_selector,
             self.show_roi_checkbox,
             self.show_x_checkbox,
             self.marker_snap["x"],
             self.show_circle_checkbox,
             self.marker_snap["circle"],
+            self.d4s_ellipse_checkbox,
+            self.d80_circle_checkbox,
             self.peak_blur_selector,
             self.ruler_checkbox,
             self.edge_numbers_checkbox,
             expanded=False,
         )
-
-    def _roi_section(self) -> CollapsibleSection:
-        return CollapsibleSection("ROI", self.roi_mode_radio)
 
     def _fit_section(self) -> CollapsibleSection:
         return CollapsibleSection(
@@ -1070,13 +1095,11 @@ class MainWindow(ImageWindow):
                     for field in fields
                 ),
                 self.fit_intensity_message,
-                expanded=False,
             ),
             CollapsibleSection(
                 "Fit error colors",
                 *self.fit_error_fields,
                 self.fit_error_threshold_message,
-                expanded=False,
             ),
             self.show_fit_checkbox,
             *self.fit_guides,
@@ -1106,11 +1129,18 @@ class MainWindow(ImageWindow):
             self.bottom_rate,
             self.bottom_messages,
             self.bottom_font_size,
-            CollapsibleSection(
-                "Buttons", *self.bottom_button_options.values(), expanded=False
-            ),
+            CollapsibleSection("Buttons", *self.bottom_button_options.values()),
             Button(self._edit_bottom_order, "Readout order…"),
             *self.bottom_readouts.values(),
+            expanded=False,
+        )
+
+    def _save_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Save",
+            self._snapshot_section(),
+            self._recording_section(),
+            self._data_log_section(),
             expanded=False,
         )
 
@@ -1123,7 +1153,6 @@ class MainWindow(ImageWindow):
             self.snapshot_path_selector,
             self.file_naming_dropdown,
             self.screenshot_checkbox,
-            expanded=False,
         )
 
     def _recording_section(self) -> CollapsibleSection:
@@ -1134,7 +1163,6 @@ class MainWindow(ImageWindow):
             self.record_seconds_selector,
             self.record_every_selector,
             self.record_path_selector,
-            expanded=False,
         )
 
     def _data_log_section(self) -> CollapsibleSection:
@@ -1145,7 +1173,6 @@ class MainWindow(ImageWindow):
             self.log_interval_selector,
             self.log_duration_selector,
             self.log_path_selector,
-            expanded=False,
         )
 
     def _advanced_section(self) -> CollapsibleSection:
@@ -1161,24 +1188,6 @@ class MainWindow(ImageWindow):
             Button(self._load_gui_profile, "Load GUI Settings…"),
             self.reset_gui_button,
             Button(self._edit_sidebar_order, "Sidebar section order…"),
-            CollapsibleSection(
-                "Camera power scale",
-                self.zero_level_selector,
-                self.full_scale_selector,
-                self.power_scale_default_button,
-                self.open_camera_folder_button,
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Dead Pixels",
-                self.dead_correct_checkbox,
-                self.dead_sigma_selector,
-                self.detect_dead_button,
-                self.clear_dead_button,
-                self.undo_dead_button,
-                self.dead_count_label,
-                expanded=False,
-            ),
             expanded=False,
         )
 
@@ -1620,6 +1629,19 @@ class MainWindow(ImageWindow):
             inline=True
         )
         self.status_digital_gain_selector.setFixedWidth(280)
+        self.status_zoom_controls = QWidget()
+        zoom_layout = QHBoxLayout(self.status_zoom_controls)
+        zoom_layout.setContentsMargins(0, 0, 0, 0)
+        zoom_layout.setSpacing(2)
+        for text, factor, name in (("+", 1.25, "Zoom in"), ("−", 1 / 1.25, "Zoom out")):
+            button = Button(
+                partial(self._zoom_region, factor),
+                text,
+                tooltip=f"{name}: the ROI in ROI mode, the view in Zoomed mode",
+            )
+            button.widget.setAccessibleName(name)
+            button.widget.setFixedWidth(27)
+            zoom_layout.addWidget(button)
         self.status_controls = {
             "help": self.status_help_button,
             "background": self.status_bg_button,
@@ -1630,6 +1652,7 @@ class MainWindow(ImageWindow):
             "visual_gain": self.status_digital_gain_selector,
             "record": self.status_record_button,
             "measure": self.status_measure_button,
+            "zoom": self.status_zoom_controls,
         }
         for control in self.status_controls.values():
             status_bar.addWidget(control)
@@ -1651,6 +1674,8 @@ class MainWindow(ImageWindow):
             enabled = self.bottom_button_options[key].get()
             if key == "exposure":
                 enabled = enabled and self.exposure_selector.isEnabled()
+            elif key == "zoom":  # nothing to zoom while the whole image is shown
+                enabled = enabled and self.roi_mode_radio.get() != RoiMode.FULL
             if enabled:
                 selected.add(key)
             if isinstance(control, Button):
@@ -1916,6 +1941,8 @@ class MainWindow(ImageWindow):
         if self.settings.symmetric_fit != bool(state):
             self.settings.symmetric_fit = bool(state)
             self._invalidate_fit()
+            if self._ui_built:
+                self._refresh_bottom_bar()
 
     def _change_fit_constraint(self, name: str, value: object) -> None:
         if getattr(self.settings, name) != value:
@@ -2047,6 +2074,31 @@ class MainWindow(ImageWindow):
             if roi_dock.isHidden() != (mode != RoiMode.ROI):
                 # Full shows the whole image and Zoomed the region itself: no ROI view
                 roi_dock.setVisible(mode == RoiMode.ROI)
+        if self._ui_built:
+            self._refresh_bottom_bar()  # the zoom buttons depend on the mode
+
+    def _zoom_region(self, factor: float) -> None:
+        """Zoom in (``factor`` > 1) or out: the ROI in ROI mode, the view in Zoomed."""
+        view = self.image_view
+        mode = RoiMode(self.roi_mode_radio.get())
+        if mode == RoiMode.ZOOMED:
+            view.zoom_by(factor)
+        elif mode == RoiMode.ROI:
+            bounds = view.img_item.sceneBoundingRect()
+            roi = view.current_roi()
+            center = roi.center()
+            width = min(max(2.0, round(roi.width() / factor)), bounds.width())
+            height = min(max(2.0, round(roi.height() / factor)), bounds.height())
+            x = min(
+                max(bounds.left(), round(center.x() - width / 2)),
+                bounds.right() - width,
+            )
+            y = min(
+                max(bounds.top(), round(center.y() - height / 2)),
+                bounds.bottom() - height,
+            )
+            view.set_roi_rect((x, y, width, height))
+            view.viewport().update()
 
     def _on_stability_activity(self, active: bool) -> None:
         if not active:  # a finished run takes the quantities chosen meanwhile
@@ -2097,7 +2149,7 @@ class MainWindow(ImageWindow):
         if key in FIT_METRIC_PLOTS or key == "fit_error":
             self._sync_required_fit_error_plot()
             self._sync_fit_demand()
-        if key in SIZE_PLOT_LABELS:
+        if key in SIZE_PLOT_LABELS or key == "d4s_angle":
             selected = self.settings.size_plots
             self.settings.size_plots = selected | {key} if visible else selected - {key}
 
@@ -2606,6 +2658,11 @@ class MainWindow(ImageWindow):
             force_fit_error=force_fit_error,
             limit_reasons=limit_reasons,
             fit_error_thresholds=self._fit_error_thresholds,
+            dimmed=(
+                {"fit_angle": "not fitted: symmetric fit"}
+                if self.settings.symmetric_fit
+                else None
+            ),
         )
         details = segments.details
         fit_segments = segments.fit
@@ -2770,6 +2827,9 @@ class MainWindow(ImageWindow):
                 if self._last_metrics_plot_draw_t:
                     self._metrics_fps = 1 / (now - self._last_metrics_plot_draw_t)
                 self._last_metrics_plot_draw_t = now
+                self.roi_metrics_plot_widget.set_fit_angle_dimmed(
+                    self.settings.symmetric_fit
+                )
                 self.roi_metrics_plot_widget.update_plot(
                     series,
                     seconds_back=self.metrics_seconds_selector.get(),
@@ -2882,13 +2942,16 @@ class MainWindow(ImageWindow):
         updated = profiles & values.keys()
         for key in updated:
             panel = self.profile_panels[key]
-            shown_fit = None
+            shown_fit = offset = None
             if fit is not None and panel.show_fit.get():
                 if model is None:
                     model = gaussian_image(fit, x1, y1, x2 - x1, y2 - y1)
                 shown_fit = model
+                offset = float(fit[6])
             horizontal, vertical = values[key]
-            panel.show_profiles(horizontal, vertical, shown_fit, self._to_percent)
+            panel.show_profiles(
+                horizontal, vertical, shown_fit, self._to_percent, offset
+            )
         return updated
 
     def _store_dead_pixels(
@@ -3490,6 +3553,8 @@ class MainWindow(ImageWindow):
             self.image_view.roi.is_interacting()
             or any(marker.is_interacting() for marker in self.image_view.markers)
             or (time.perf_counter() < self._layout_interaction_deadline)
+            # keep the GUI thread free for the 3D view while it is dragged
+            or self.height_map_panel.dragging
         )
 
     def _to_percent(self, raw: ArrayLike) -> np.ndarray:

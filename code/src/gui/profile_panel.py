@@ -76,6 +76,7 @@ class ProfilePanel(QWidget):
         vertical: ArrayLike,
         model: np.ndarray | None,
         to_percent: Callable[[ArrayLike], np.ndarray],
+        fit_offset: float | None = None,
     ) -> None:
         """Draw the profiles and, from ``model``, the fit curves.
 
@@ -87,13 +88,22 @@ class ProfilePanel(QWidget):
             Fitted Gaussian over the profile region; None hides the fit curves.
         to_percent
             Converts camera units to the plotted percent of full scale.
+        fit_offset
+            The fit's offset in camera units, the base of the 1/e² points;
+            None: the lowest point of each fit curve.
         """
         if model is None:
             self.plot.set_fit_curves()
         else:
+            baseline = (
+                None
+                if fit_offset is None
+                else float(np.asarray(to_percent(fit_offset)))
+            )
             self.plot.set_fit_curves(
                 to_percent(self._reduce(model, axis=0)),
                 to_percent(self._reduce(model, axis=1)),
+                baseline,
             )
         self.plot.update_plot(to_percent(horizontal), to_percent(vertical))
 
