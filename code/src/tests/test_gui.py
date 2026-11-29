@@ -124,7 +124,7 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     window.docks["profile"].raise_()
     run_events_for(0.1)
     assert window.settings.fit_enabled
-    window.profile_fits["profile"].set_and_trigger(False)
+    window.profile_panels["profile"].show_fit.set_and_trigger(False)
     assert not window.settings.fit_enabled
 
     window.roi_metrics_plot_widget.background_history.set_and_trigger(True)
@@ -756,8 +756,8 @@ def test_csv_automatically_requests_sizes_without_enabling_readouts(
 def test_tab_controls_and_profile_fit_legend(window: "MainWindow"):
     assert window.docks["profile"].windowTitle() == "Profile Mean"
     assert window.docks["profile_max"].windowTitle() == "Profile Max"
-    for key, panel in window.profile_panels.items():
-        assert panel.isAncestorOf(window.profile_fits[key])
+    for panel in window.profile_panels.values():
+        assert panel.isAncestorOf(panel.show_fit)
     assert (
         present(
             present(window.roi_mode_radio.parentWidget()).parentWidget()
@@ -771,15 +771,18 @@ def test_tab_controls_and_profile_fit_legend(window: "MainWindow"):
 
     frame = np.array([[1, 2], [5, 8]], dtype=np.float32)
     window.settings.roi_rect = (0, 0, 2, 2)
-    window.settings.profile_averages = dict.fromkeys(window.profile_plots, 1)
+    window.settings.profile_averages = dict.fromkeys(window.profile_panels, 1)
     window.acquisition._collect_profiles(frame, None)
-    window._update_profile_plots(window.profile_plots.keys())
-    assert list(window.profile_plots["profile"].curves[0].getData()[1]) == [300, 500]
-    assert list(window.profile_plots["profile_max"].curves[0].getData()[1]) == [
+    window._update_profile_plots(window.profile_panels.keys())
+    assert list(window.profile_panels["profile"].plot.curves[0].getData()[1]) == [
+        300,
+        500,
+    ]
+    assert list(window.profile_panels["profile_max"].plot.curves[0].getData()[1]) == [
         500,
         800,
     ]
-    profile = window.profile_plots["profile"]
+    profile = window.profile_panels["profile"].plot
     profile.set_fit_curves([2, 3], [4, 5])
     assert [label.text for _, label in profile.legend.items] == [
         "horizontal",
@@ -1403,9 +1406,10 @@ def test_dragging_a_tab_out_shows_the_tab_shown_before_it(window: "MainWindow"):
 def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     window: "MainWindow",
 ):
-    recent = window._recent_section
+    recent = window.recent_settings.section
     assert window.sidebar.widget() is not None
-    assert recent.isAncestorOf(window._recent_empty) and window._recent_copies == []
+    assert recent.isAncestorOf(window.recent_settings.empty_label)
+    assert window.recent_settings.copies == []
     layout = present(present(window.sidebar.widget()).layout())
     assert _widget_at(layout, 0) is recent  # above the sections, also after reordering
     used = [
@@ -1421,10 +1425,10 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
         run_events_for(0.05)
     names = [s.objectName() for s in used]
     expected = list(dict.fromkeys(reversed(names)))[:5]
-    assert window._recent_names == expected
+    assert window.recent_settings.names == expected
     assert window.gui_state.value("sidebar/recent_settings") == expected
-    copies = [copy for copy, _sync in window._recent_copies]
-    assert len(copies) == 5 and not window._recent_empty.isVisible()
+    copies = window.recent_settings.copies
+    assert len(copies) == 5 and not window.recent_settings.empty_label.isVisible()
     ruler_copy = copies[0]
     assert isinstance(ruler_copy, Checkbox)
     assert ruler_copy.get() == window.ruler_checkbox.get()
@@ -1433,7 +1437,7 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     window.ruler_checkbox.set_and_trigger(not window.ruler_checkbox.get())
     run_events_for(0.4)  # ... and the copy follows changes made elsewhere
     assert ruler_copy.get() == window.ruler_checkbox.get()
-    assert window._recent_names == expected  # using a copy doesn't reorder
+    assert window.recent_settings.names == expected  # using a copy doesn't reorder
 
 
 def test_circle_and_x_markers_can_be_shown_independently(window: "MainWindow"):
@@ -1541,8 +1545,8 @@ def test_ini_restores_typed_controls_from_strings(qapp: QApplication, tmp_path: 
         assert window.settings.analysis_average_frames == 5
         assert window.settings.camera_average_frames == 4
         assert window.settings.metrics_average_frames == 1
-        assert not window.profile_fits["profile"].get()
-        assert window.profile_fits["profile_max"].get()
+        assert not window.profile_panels["profile"].show_fit.get()
+        assert window.profile_panels["profile_max"].show_fit.get()
         assert not window.metric_checkboxes["mean"].get()
         assert (
             "Could not restore"
@@ -1702,10 +1706,10 @@ def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow")
 
 
 def test_profile_navigation_stays_inside_data_and_y_padding(window: "MainWindow"):
-    profile = window.profile_plots["profile"]
+    profile = window.profile_panels["profile"].plot
     profile.update_plot([2, 3, 7, 4], [4, 6])
-    profile.setXRange(-100, 100, padding=0)
-    profile.setYRange(-100, 100, padding=0)
+    profile.plot_item.setXRange(-100, 100, padding=0)
+    profile.plot_item.setYRange(-100, 100, padding=0)
     assert profile.viewRange()[0] == pytest.approx((-2, 1))
     assert profile.viewRange()[1] == pytest.approx((1.75, 7.25))
 
@@ -1966,8 +1970,8 @@ def test_plot_popup_uses_live_sidebar_controls(
     monkeypatch.setattr(QInputDialog, "getInt", returns((23, True)))
     window.docks[key].raise_()
     run_events_for(0.1)
-    if key in window.profile_plots:
-        plot = window.profile_plots[key]
+    if key in window.profile_panels:
+        plot = window.profile_panels[key].plot
         expected = "Show fit in profile"
     elif key == "metrics":
         plot = window.roi_metrics_plot_widget.max_plot
@@ -2473,9 +2477,9 @@ def test_sidebar_wheel_scrolls_without_changing_controls(window: "MainWindow"):
 def test_profile_plots_ignore_wheel_and_touchpad_zoom(window: "MainWindow"):
     window.docks["profile"].raise_()
     run_events_for(0.1)
-    plot = window.profile_plots["profile"]
+    plot = window.profile_panels["profile"].plot
     plot.update_plot(np.arange(50.0), np.arange(50.0))
-    plot.setXRange(0, 50, padding=0)
+    plot.plot_item.setXRange(0, 50, padding=0)
     viewport = plot.viewport()
     center = QPointF(viewport.rect().center())
 
@@ -2500,7 +2504,7 @@ def test_profile_plots_ignore_wheel_and_touchpad_zoom(window: "MainWindow"):
 
 
 def test_profile_keeps_a_manual_y_range_when_the_signal_changes(window: "MainWindow"):
-    plot = window.profile_plots["profile"]
+    plot = window.profile_panels["profile"].plot
     view_box = plot.getViewBox()
     plot.update_plot(np.linspace(0, 50, 40), np.linspace(0, 50, 40))
     y_fields = view_box.menu.ctrl[1]
@@ -2512,7 +2516,7 @@ def test_profile_keeps_a_manual_y_range_when_the_signal_changes(window: "MainWin
         assert view_box.viewRange()[1] == pytest.approx([0, 200])
     view_box.enableAutoRange(axis="y")
     plot.update_plot(np.linspace(0, 50, 40), np.linspace(0, 50, 40))
-    plot.setYRange(10, 30, padding=0)  # e.g. a right drag or Y axis → Manual
+    plot.plot_item.setYRange(10, 30, padding=0)  # e.g. a right drag or Y axis → Manual
     for peak in (50, 20, 45):
         plot.update_plot(np.linspace(0, peak, 40), np.linspace(0, peak, 40))
         assert view_box.viewRange()[1] == pytest.approx([10, 30])
@@ -2700,7 +2704,7 @@ def test_sidebar_section_order_moves_actual_widgets(
     window._edit_sidebar_order()
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
-    assert _widget_at(layout, 0) is window._recent_section  # always first
+    assert _widget_at(layout, 0) is window.recent_settings.section  # always first
     assert _widget_at(layout, 1).objectName() == "section_Fit"
     assert _widget_at(layout, 2).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
@@ -2887,7 +2891,7 @@ def test_file_naming_options(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     from PySide6.QtWidgets import QFileDialog
-    from src.gui.main_window import FILE_NAMING
+    from src.gui.file_naming import FILE_NAMING
 
     base = tmp_path / "shot"
     dropdown = window.file_naming_dropdown
@@ -2999,6 +3003,7 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
     window._layout_interaction_deadline = 0.0
     window.current_image = np.zeros((512, 640, 3), np.uint8)
     window._repaint_image()
+    shown = view.visible_image_rect()  # after the layout settled
     _x, _y, w, h = present(window.settings.roi_rect)
     assert (w, h) == (int(shown.width()), int(shown.height()))
 

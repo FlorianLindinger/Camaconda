@@ -3,14 +3,12 @@
 import logging
 import sys
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import replace
-from datetime import datetime
 from enum import IntEnum
 from functools import partial
 from math import ceil, isfinite
 from pathlib import Path
-from typing import TypeVar
 
 import numpy as np
 from cameras import Camera, Source, camera_types, list_sources
@@ -21,7 +19,6 @@ from PySide6.QtCore import (
     QLocale,
     QObject,
     QPoint,
-    QPointF,
     QRectF,
     Qt,
     QTimer,
@@ -32,14 +29,10 @@ from PySide6.QtGui import (
     QAction,
     QCloseEvent,
     QColor,
-    QContextMenuEvent,
     QDesktopServices,
-    QFont,
-    QFontMetrics,
     QIcon,
     QImage,
     QKeySequence,
-    QMouseEvent,
     QMoveEvent,
     QPainter,
     QPalette,
@@ -60,13 +53,11 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QMessageBox,
-    QPushButton,
     QSizePolicy,
     QSplitter,
     QStyle,
     QSystemTrayIcon,
     QToolButton,
-    QVBoxLayout,
     QWidget,
 )
 from src import config
@@ -79,16 +70,8 @@ from src.analysis.dead_pixels import (
 from src.analysis.processing import (
     COLORMAPS,
     ColormapMode,
-    PowerScale,
-    apply_colormap,
-    blend_two_tone_fit_ellipse_inplace,
     colormap_limits,
-    colormap_lut,
-    draw_fit_guides,
     gaussian_image,
-    invert_marker_inplace,
-    linearize_two_photon,
-    parse_color_to_rgb,
     strip_html,
 )
 from src.core.acquisition import (
@@ -111,10 +94,9 @@ from src.core.saving import (
     save_dead_pixels,
     saved_path_html,
     strip_ending,
-    timestamp,
     unique_path,
 )
-from src.core.state import AppSignals, FitResult, Settings, SharedData, Status
+from src.core.state import AppSignals, Settings, SharedData, Status
 from src.gui.bottom_bar import (
     BOTTOM_BUTTONS,
     BOTTOM_READOUTS,
@@ -124,19 +106,17 @@ from src.gui.bottom_bar import (
     READOUT_SEPARATOR,
     BottomReadoutLabel,
     Readout,
-    clipped_text,
     readout_segments,
     readout_values,
 )
+from src.gui.camera_preferences import CameraPreferences
 from src.gui.docks import DockWorkspace
+from src.gui.file_naming import FILE_NAMING, output_target
 from src.gui.image_view import (
     THEME_REFRESH_EVENT_TYPES,
     ImageView,
     XMarkerItem,
     distance_text,
-    draw_edge_numbers,
-    draw_image_grid,
-    draw_image_ruler,
 )
 from src.gui.panels import HeightMapPanel, M2Panel, StabilityPanel
 from src.gui.plots import (
@@ -145,13 +125,13 @@ from src.gui.plots import (
     SIZE_PLOT_LABELS,
     LivePlot,
     MetricsTimePlots,
-    ProfilePlot,
 )
+from src.gui.power_column import PowerColumn
+from src.gui.profile_panel import ProfilePanel
 from src.gui.qt_helpers import (
     Button,
     Checkbox,
     CollapsibleSection,
-    ColoredProgressBar,
     Dropdown,
     FilePathSelector,
     FloatSelector,
@@ -159,12 +139,13 @@ from src.gui.qt_helpers import (
     IntSelector,
     LoopThread,
     RadioButtons,
-    ScrollingRow,
     SourceDropdown,
-    ValueWidget,
     complete_order,
     edit_item_order,
 )
+from src.gui.recent_settings import RecentSettings
+from src.gui.roi_view import RoiView
+from src.gui.screenshot import annotate, screenshot_lines
 
 log = logging.getLogger(__name__)
 
@@ -174,13 +155,6 @@ SNAPSHOT_ENDINGS = (
     + [".csv"]
 )
 DEFAULT_LOG_METRICS = ("frame_max_percent", "max", "width_um", "fit_x_um", "fit_y_um")
-#: how saved files are named when the name is taken (Snapshot section)
-FILE_NAMING = {
-    "number": "Add a number (_0, _1, …)",
-    "time": "Add date and time",
-    "replace": "Replace the file",
-    "ask": "Ask for a name each time",
-}
 FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"}
 
 
@@ -221,24 +195,6 @@ Drag a tab out of its strip or drag a panel by its title bar to rearrange the la
 Drag along the strip to reorder tabs. The minus button on a split panel returns it to the tab strip.
 In Metrics, drag plot title bars to rearrange plots and dividers to resize them."""
 )
-
-
-class PowerColumn(QWidget):
-    """Power bar with its value. Double click or right click: reset the peak line."""
-
-    def __init__(self, on_reset_peak: Callable[[], object]) -> None:
-        super().__init__()
-        self._on_reset_peak = on_reset_peak
-
-    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
-        self._on_reset_peak()
-        event.accept()
-
-    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        menu = QMenu(self)
-        reset = menu.addAction("Reset peak line (Ctrl+P)")
-        if menu.exec(event.globalPos()) is reset:
-            self._on_reset_peak()
 
 
 class MainWindow(ImageWindow):
@@ -298,15 +254,13 @@ class MainWindow(ImageWindow):
         )
         self.setLocale(locale)
         self._bottom_order = complete_order(
-            _str_list(self.gui_state.value("bottom_bar/readout_order", ["fit_error"])),
+            self.gui_state.string_list("bottom_bar/readout_order", ["fit_error"]),
             BOTTOM_READOUTS,
         )
-        self._recent_cameras = _str_list(
-            self.gui_state.value("camera/recent_successes", [])
-        )
+        self._recent_cameras = self.gui_state.string_list("camera/recent_successes", [])
         self._recent_colormaps = [
             name
-            for name in _str_list(self.gui_state.value("display/recent_colormaps", []))
+            for name in self.gui_state.string_list("display/recent_colormaps", [])
             if name in COLORMAPS
         ]
         self._colormap_history_timer = QTimer(self, singleShot=True)
@@ -342,7 +296,6 @@ class MainWindow(ImageWindow):
         self._banner_clear_since: float | None = None  # warning cause gone since
         self._banner_timer = QTimer(self, singleShot=True)
         self._banner_timer.timeout.connect(self._update_warning_banner)
-        self._power_palette_key: tuple[object, ...] | None = None
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
         self._build_sidebar()
         self._build_docks()
@@ -377,45 +330,11 @@ class MainWindow(ImageWindow):
 
     # --- Building ---
 
-    def _build_power_column(self):
-        self.power_bar = ColoredProgressBar(min_val=0.0, max_val=100.0, label=False)
-        self.power_bar.progress.setOrientation(Qt.Orientation.Vertical)
-        self.power_bar.progress.set_tick_overlay(True, tick_count=11)
-        self.power_bar.progress.level_changed.connect(self._on_power_level_dragged)
-        self.power_bar.setSizePolicy(
-            QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding
-        )
-        # the value shows the real number, also above 100 %; the bar stops at the top
-        self.power_label = QLabel("--")
-        font = QFont(self.power_label.font())
-        font.setBold(True)
-        font.setPointSize(15)
-        self.power_label.setFont(font)
-        self.power_label.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
-        )
-        unit = QLabel("[%]")  # the number above has no unit: it stays large
-        # left-aligned where the bar starts; the column is only as wide as it needs
-        bar_margin = self.power_bar.contentsMargins().left()
-        bar_layout = self.power_bar.layout()
-        if bar_layout is not None:
-            bar_margin += bar_layout.contentsMargins().left()
-        for label in (self.power_label, unit):
-            label.setAlignment(
-                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
-            )
-            label.setIndent(bar_margin)
-        value_width = bar_margin + self.power_label.fontMetrics().horizontalAdvance(
-            "100.0"
-        )
+    def _build_power_column(self) -> PowerColumn:
         column = PowerColumn(self._reset_peak_hold)
-        column.setFixedWidth(max(self.power_bar.sizeHint().width(), value_width + 2))
-        layout = QVBoxLayout(column)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(2)
-        layout.addWidget(self.power_label)
-        layout.addWidget(unit)
-        layout.addWidget(self.power_bar, 1)
+        self.power_bar = column.bar
+        self.power_label = column.value_label
+        column.bar.progress.level_changed.connect(self._on_power_level_dragged)
         return column
 
     def _build_sidebar(self) -> None:
@@ -447,10 +366,11 @@ class MainWindow(ImageWindow):
         self._sidebar_sections = {
             section.toggle.text(): section for section in sections
         }
-        self._build_recent_section()
-        self.sidebar.add(self._recent_section, *sections)
+        self.camera_preferences = CameraPreferences(self.gui_state)
+        self.recent_settings = RecentSettings(self.gui_state, config.RECENT_SETTINGS)
+        self.sidebar.add(self.recent_settings.section, *sections)
         self._apply_sidebar_order(
-            _str_list(self.gui_state.value("sidebar/section_order", []))
+            self.gui_state.string_list("sidebar/section_order", [])
         )
 
     def _build_camera_controls(self) -> None:
@@ -1300,86 +1220,10 @@ class MainWindow(ImageWindow):
         self._sidebar_order = complete_order(saved, self._sidebar_sections)
         self.sidebar.set_section_order(
             [
-                self._recent_section,  # always on top
+                self.recent_settings.section,  # always on top
                 *(self._sidebar_sections[key] for key in self._sidebar_order),
             ]
         )
-
-    # --- recently used settings ---
-
-    def _build_recent_section(self) -> None:
-        """Copies of the last settings changed in the sidebar, at its top."""
-        self._recent_section = CollapsibleSection(
-            "Recently used",
-            tooltip=f"The last {config.RECENT_SETTINGS} settings you changed. Changing a "
-            "copy here changes the setting itself.",
-        )
-        self._recent_empty = QLabel("Settings you change appear here.")
-        self._recent_empty.setWordWrap(True)
-        self._recent_section.add(self._recent_empty)
-        self._recent_names = _str_list(
-            self.gui_state.value("sidebar/recent_settings", [])
-        )[: config.RECENT_SETTINGS]
-        # (copy, function that brings it up to date with its original)
-        self._recent_copies: list[tuple[QWidget, Callable[[], None]]] = []
-        self._recent_sync_timer = QTimer(self)
-        self._recent_sync_timer.setInterval(300)
-        self._recent_sync_timer.timeout.connect(self._sync_recent_copies)
-        self._recent_sync_timer.start()
-
-    def _watch_sidebar_settings(self) -> None:
-        """Notice which sidebar settings the user changes (clicks and keys)."""
-        content = self.sidebar.widget()
-        assert content is not None  # the sidebar's settings column
-        self._sidebar_settings: dict[str, _Copyable] = {
-            widget.objectName(): widget
-            for widget in content.findChildren(QWidget)
-            if isinstance(widget, _COPYABLE) and widget.objectName()
-        }
-        for widget in content.findChildren(QWidget):
-            if not self._recent_section.isAncestorOf(widget):
-                widget.installEventFilter(self)
-        self._rebuild_recent_copies()
-
-    def _note_used_setting(self, widget: QWidget) -> None:
-        setting: QWidget | None = widget
-        while setting is not None and not (
-            isinstance(setting, _COPYABLE) and setting.objectName()
-        ):
-            setting = setting.parentWidget()
-        if setting is None or self._recent_section.isAncestorOf(setting):
-            return
-        name = setting.objectName()
-        if self._recent_names[:1] == [name]:
-            return
-        self._recent_names = [name, *(n for n in self._recent_names if n != name)]
-        del self._recent_names[config.RECENT_SETTINGS :]
-        if not self.gui_state.do_not_save_on_next_close:
-            self.gui_state.setValue("sidebar/recent_settings", self._recent_names)
-        QTimer.singleShot(0, self._rebuild_recent_copies)  # after the change itself
-
-    def _rebuild_recent_copies(self) -> None:
-        for copy, _sync in self._recent_copies:
-            self._recent_section.content_layout.removeWidget(copy)
-            copy.deleteLater()
-        self._recent_copies = []
-        for name in self._recent_names:
-            original = self._sidebar_settings.get(name)
-            if original is None:
-                continue  # e.g. a setting of an older version
-            copy, sync = _copy_setting(original)
-            copy.setToolTip(original.toolTip())
-            self._recent_section.add(copy)
-            self._recent_copies.append((copy, sync))
-        self._recent_empty.setVisible(not self._recent_copies)
-        self._sync_recent_copies()
-
-    def _sync_recent_copies(self) -> None:
-        """Copies follow changes made elsewhere (other copies, menus, the camera)."""
-        if not self._recent_section.isVisible():
-            return
-        for _copy, sync in self._recent_copies:
-            sync()
 
     def _edit_sidebar_order(self):
         labels = {name: name for name in self._sidebar_sections}
@@ -1392,27 +1236,15 @@ class MainWindow(ImageWindow):
                 self.gui_state.setValue("sidebar/section_order", self._sidebar_order)
 
     def _build_docks(self):
-        self.roi_view_image = QLabel()
-        self.roi_view_image.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.roi_view_image.setStyleSheet("border: 1px solid gray;")
-        self.roi_view_image.setSizePolicy(
-            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored
+        self.roi_view_image = RoiView(
+            self.settings, self.shared, self.image_view, self._movable_markers
         )
-        self.roi_view_image.setMinimumSize(100, 100)
-        self.roi_view_image.setMouseTracking(True)  # cursor over a movable marker
-        self.roi_view_image.installEventFilter(self)  # drag the X and circle there
-        # (x, y, w, h) of the image shown in the ROI View
-        self._roi_view_region: tuple[int, int, int, int] | None = None
-        self._roi_drag_marker: XMarkerItem | None = None
 
         self._visible_docks = set()
-        self.profile_plots = {}
-        self.profile_fits = {}
-        self.profile_panels = {}
-        self.profile_average_fields = {}
-        self.profile_rate_fields = {}
-        for key in ("profile", "profile_max"):
-            self._build_profile_panel(key)
+        self.profile_panels = {
+            key: ProfilePanel(key, self._sync_fit_demand, self._sync_profile_averages)
+            for key in ("profile", "profile_max")
+        }
 
         self.roi_metrics_plot_widget = MetricsTimePlots(
             self.metrics_seconds_selector, self._on_metrics_background_change
@@ -1466,7 +1298,7 @@ class MainWindow(ImageWindow):
             "metrics": self.roi_metrics_plot_widget.tracked_plots,
             "stability": self.stability_panel.plots.values(),
             "m2": (self.m2_panel.plot,),
-            **{key: (plot,) for key, plot in self.profile_plots.items()},
+            **{key: (panel.plot,) for key, panel in self.profile_panels.items()},
         }
         for panel, plots in groups.items():
             for plot in plots:
@@ -1548,13 +1380,12 @@ class MainWindow(ImageWindow):
         widths = self.fit_width_um_fields if unit == "µm" else self.fit_width_fields
         for text, control in zip(("Min width", "Max width"), widths):
             _add_plot_setting(fit, f"{text} [{unit}] (0 = no limit)", control)
-        if panel in self.profile_fits:
-            _add_plot_setting(menu, "Show fit in profile", self.profile_fits[panel])
+        if panel in self.profile_panels:
+            profile = self.profile_panels[panel]
+            _add_plot_setting(menu, "Show fit in profile", profile.show_fit)
+            _add_plot_setting(menu, "Average profile frames", profile.average_frames)
             _add_plot_setting(
-                menu, "Average profile frames", self.profile_average_fields[panel]
-            )
-            _add_plot_setting(
-                menu, "Max redraw FPS (0 = unlimited)", self.profile_rate_fields[panel]
+                menu, "Max redraw FPS (0 = unlimited)", profile.redraw_rate
             )
         elif panel == "stability":
             _add_plot_setting(
@@ -1639,51 +1470,6 @@ class MainWindow(ImageWindow):
     def _select_plot_colormap(self, name: str, _checked: bool = False) -> None:
         self.colormap_dropdown.set_and_trigger(name)
 
-    def _build_profile_panel(self, key: str):
-        plot = ProfilePlot()
-        panel = QWidget()
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(2, 2, 2, 2)
-        header = ScrollingRow(align_right=True)  # scrolls: the tab can get narrow
-        show_fit = Checkbox(self._sync_fit_demand, label="Show Fit", start_value=True)
-        name = "profile_show_fit" if key == "profile" else "profile_max_show_fit"
-        show_fit.setObjectName(name)
-        pin = _toggle_button("📌", "Pin the current profile peaks")
-        pin.toggled.connect(plot.set_pin_lines_enabled)
-        track = _toggle_button(
-            "Max", "Show the highest profile peaks since switching on"
-        )
-        track.toggled.connect(plot.set_max_tracking_enabled)
-        rate = FloatSelector(
-            start_value=1 / config.PROFILE_PLOT_REFRESH_S,
-            min_float=0,
-            max_float=240,
-            decimals=1,
-            label="Max FPS",
-        )
-        rate.widget.setSpecialValueText("Unlimited")
-        rate.setObjectName(f"{key}_redraw_fps")
-        average = IntSelector(
-            self._sync_profile_averages,
-            start_value=1,
-            min_int=1,
-            max_int=1000,
-            label="Average frames",
-        )
-        average.setObjectName(f"{key}_average_frames")
-        average.setToolTip(
-            "Average the horizontal and vertical profiles over acquired frames."
-        )
-        self.profile_rate_fields[key] = rate
-        self.profile_average_fields[key] = average
-        for control in (rate, average, show_fit, track, pin):
-            header.addWidget(control)
-        layout.addWidget(header)
-        layout.addWidget(plot, 1)
-        self.profile_plots[key] = plot
-        self.profile_fits[key] = show_fit
-        self.profile_panels[key] = panel
-
     def _choose_option(
         self, options: RadioButtons, index: int, _checked: bool = False
     ) -> None:
@@ -1732,14 +1518,14 @@ class MainWindow(ImageWindow):
             self._last_metrics_plot_draw_t = 0.0
             self._metrics_fps = None
             self._on_metrics_visibility()
-        if key in self.profile_plots:
+        if key in self.profile_panels:
             self._sync_profile_averages()
         QTimer.singleShot(0, self._sync_fit_demand)
 
     def _sync_profile_averages(self, *_):
         self.settings.profile_averages = {
-            key: field.get()
-            for key, field in self.profile_average_fields.items()
+            key: panel.average_frames.get()
+            for key, panel in self.profile_panels.items()
             if key in self._visible_docks and not self.settings.window_minimized
         }
 
@@ -2043,13 +1829,6 @@ class MainWindow(ImageWindow):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if not self._ui_built:  # the watched widgets may not exist yet
             return super().eventFilter(watched, event)
-        if event.type() in (
-            QEvent.Type.MouseButtonRelease,
-            QEvent.Type.KeyRelease,
-        ) and isinstance(watched, QWidget):
-            self._note_used_setting(watched)
-        if watched is self.roi_view_image and isinstance(event, QMouseEvent):
-            return self._roi_view_mouse(event)
         if watched is self.sidebar.column and event.type() in (
             QEvent.Type.Show,
             QEvent.Type.Hide,
@@ -2089,7 +1868,9 @@ class MainWindow(ImageWindow):
     def _finish_build(self) -> None:
         """Bring the widgets up to date with what was set while they were built."""
         self._ui_built = True
-        self._watch_sidebar_settings()
+        content = self.sidebar.widget()
+        assert content is not None  # the sidebar's settings column
+        self.recent_settings.watch(content)
         self.stability_panel.set_quantities(self.settings.stability_quantities)
         self.roi_metrics_plot_widget.set_history_window(self.settings.metrics_history_s)
         self._toggle_ruler(self.ruler_checkbox.get())
@@ -2108,8 +1889,8 @@ class MainWindow(ImageWindow):
             or settings.show_fit_center
         )
         profile_overlay = any(
-            key in visible and checkbox.get()
-            for key, checkbox in self.profile_fits.items()
+            key in visible and panel.show_fit.get()
+            for key, panel in self.profile_panels.items()
         )
         fit_plot = settings.metrics_history_active and any(
             self.metric_checkboxes[key].get()
@@ -2433,8 +2214,7 @@ class MainWindow(ImageWindow):
     def _on_status(self, status: Status):
         self._last_status = status
         if status.max_percent is not None:
-            self.power_bar.set(status.max_percent)
-            self.power_label.setText(f"{status.max_percent:.1f}")
+            self.power_column.show_value(status.max_percent)
         self._update_power_markers(status)
         self._update_power_palette()
         self._update_warning_banner()
@@ -2476,8 +2256,8 @@ class MainWindow(ImageWindow):
             self._invalidate_fit()
             self.metrics_loop.request_reset()
             self.roi_metrics_plot_widget.reset_history()
-            for plot in self.profile_plots.values():
-                plot.reset_history()
+            for panel in self.profile_panels.values():
+                panel.plot.reset_history()
 
     def _on_power_level_dragged(self, fraction: float) -> None:
         self._reminder_level = fraction
@@ -2629,108 +2409,28 @@ class MainWindow(ImageWindow):
         self, base: Path, ending: str, title: str = "Save"
     ) -> tuple[Path, bool] | None:
         """(base path, overwrite) for a new file by the naming setting; None = cancelled."""
-        choice = self.file_naming_dropdown.get()
-        if choice == FILE_NAMING["replace"]:
-            return base, True
-        if choice == FILE_NAMING["time"]:
-            stamped = f"{base.name}_{datetime.now():%Y-%m-%d_%H-%M-%S}"
-            return base.with_name(stamped), False
-        if choice == FILE_NAMING["ask"]:
-            base.parent.mkdir(parents=True, exist_ok=True)
-            selected, _ = QFileDialog.getSaveFileName(
-                self, title, str(base.with_name(base.name + ending)), f"*{ending}"
-            )
-            if not selected:
-                return None
-            path = Path(selected)
-            if path.suffix.lower() == ending.lower():
-                path = path.with_suffix("")
-            return path, True  # the dialog already asked before replacing
-        return base, False
+        return output_target(self, self.file_naming_dropdown.get(), base, ending, title)
 
-    def _update_power_palette(self):
-        status = self._last_status
-        progress = self.power_bar.progress
-        rows = max(2, progress.height() - 2)
-        key = None
-        if self.power_bar_colormap.get() and status.colormap_limits_percent is not None:
-            key = (
-                status.colormap_name,
-                status.colormap_limits_percent,
-                status.two_photon_corrected,
-                rows,
-            )
-        if key == self._power_palette_key:
-            return
-        self._power_palette_key = key
-        if key is None:
-            progress.set_fill_image(None)
-            return
-        name, (low, high), corrected, rows = key
-        signal = np.linspace(100, 0, rows, dtype=np.float32)
-        if corrected:
-            signal = linearize_two_photon(signal, PowerScale(0, 100))
-        indices = np.clip((signal - low) * (255 / (high - low)), 0, 255).astype(
-            np.uint8
-        )
-        rgb = colormap_lut(name)[indices, 0, :]
-        progress.set_fill_image(
-            QImage(rgb.tobytes(), 1, rows, 3, QImage.Format.Format_RGB888).copy()
+    def _update_power_palette(self) -> None:
+        self.power_column.show_fill_colors(
+            self._last_status, self.power_bar_colormap.get()
         )
 
     def _update_power_markers(self, status: Status) -> None:
-        roi_range = status.roi_power_range_percent or status.roi_range_percent
-        markers = (
-            (
-                roi_range[0] if roi_range is not None else None,
-                _MIN_COLOR,
-                "Blue · minimum",
-            ),
-            (status.low_percent, _LOW_COLOR, "Cyan · 5th percentile"),
-            (status.median_percent, _MEDIAN_COLOR, "White · median"),
-            (status.mean_percent, _MEAN_COLOR, "Violet · mean"),
-            (status.high_percent, _HIGH_COLOR, "Yellow · 95th percentile"),
-            (status.peak_hold_percent, _PEAK_COLOR, "Red “MAX” · highest since reset"),
-        )
-        bar_markers: list[tuple[float, str] | tuple[float, str, str]] = [
-            (value, color) for value, color, _ in markers[:-1] if value is not None
-        ]
-        if status.peak_hold_percent is not None:
-            # labelled, thicker line: the only marker that holds its value over time
-            bar_markers.append((status.peak_hold_percent, _PEAK_COLOR, "MAX"))
-        self.power_bar.set_markers(bar_markers)
-        text = ["Brightest pixel. Double click, right click or Ctrl+P resets the peak."]
+        notes = []
         if self._reminder_level is not None:
-            text.append(
+            notes.append(
                 f"The gold arrow only marks a level to remember "
                 f"({100 * self._reminder_level:.1f} %); drag it by its grip. "
                 "The warning level is Advanced → Power warning [%]."
             )
         if self._camera is not None and self._auto_exposure_available():
-            text.append(
+            notes.append(
                 f"Drag the black arrow to set where the exposure is lowered "
                 f"automatically ({self.auto_exposure_level.get():g} %, down to "
                 f"{self.auto_exposure_target.get():g} %)."
             )
-        if status.max_percent is not None:
-            text[0] = (
-                f"Brightest pixel in the full camera frame: {status.max_percent:.1f} %"
-            )
-            clipped = clipped_text(status)
-            if clipped is not None:
-                text.insert(1, f"Clipped pixels (at or above 100 %): {clipped}")
-            text.append(
-                "The thick red MAX line holds the highest bar value since the last "
-                "reset. The thin lines use averaged ROI pixels "
-                "(full image in the Full region mode)."
-            )
-            text.extend(
-                f"{label}: {value:.1f} %"
-                for value, _, label in markers
-                if value is not None
-            )
-            text.append("Double click, right click or Ctrl+P resets the peak.")
-        self.power_column.setToolTip("\n".join(text))
+        self.power_column.show_statistics(status, notes)
 
     @Slot(str)
     def _notify_camera_run(self, camera_name: str) -> None:
@@ -2815,16 +2515,15 @@ class MainWindow(ImageWindow):
             f"ROI View ({config.SIMULATED_TEXT})" if simulated else "ROI View",
         )
         self._last_status = Status()
-        self.power_bar.set(0.0)
-        self.power_label.setText("--")
+        self.power_column.show_value(None)
         self._last_range_update = float("-inf")
         self.cmap_range_label.setText("Current full range: —")
         self.cmap_roi_range_label.setText("Current ROI range: —")
         self._update_power_markers(self._last_status)
         self._update_power_palette()
         self._update_warning_banner(immediate=True)
-        for plot in self.profile_plots.values():
-            plot.reset_history()
+        for panel in self.profile_panels.values():
+            panel.plot.reset_history()
         self.roi_metrics_plot_widget.reset_history()
         self.metrics_loop.request_reset()
         self._load_camera_settings(camera)
@@ -3053,9 +2752,9 @@ class MainWindow(ImageWindow):
             self._update_roi_view(rgb)
         profiles = {
             key
-            for key in visible & self.profile_plots.keys()
+            for key in visible & self.profile_panels.keys()
             if now - self._last_profile_plot_t.get(key, 0.0)
-            >= _redraw_period(self.profile_rate_fields[key].get())
+            >= _redraw_period(self.profile_panels[key].redraw_rate.get())
         }
         if profiles:
             for key in self._update_profile_plots(profiles):
@@ -3126,45 +2825,12 @@ class MainWindow(ImageWindow):
         """PNG of the visible panels with the title text and settings written below."""
         shot = self.main_widget.grab().toImage()
         self.height_map_panel.paint_3d_into(shot, self.main_widget)
-        status = self._last_status
-        pixel = self.settings.pixel_size_um
-        pixel_text = "unset" if pixel is None else f"{pixel:g} µm"
-        lines = [
-            (
-                f"{config.APP_NAME}   {timestamp()}   "
-                f"{self._camera.description if self._camera else 'no camera'}"
-            ),
-            strip_html(status.fit_texts[0]) or "Fit: off",
-            (
-                f"Max shown: {status.image_range_percent[1]:.1f} %"
-                if status.image_range_percent is not None
-                else ""
-            ),
-            (
-                f"FPS: {status.fps}   Background subtracted: "
-                f"{self.settings.subtract_background}   Avgs. camera/fit: "
-                f"{self.settings.camera_average_frames}/"
-                f"{self.settings.analysis_average_frames}   Pixel size: {pixel_text}"
-            ),
-        ]
-        lines = [line for line in lines if line]
-        font = QFont(self.font())
-        font.setPointSize(11)
-        metrics = QFontMetrics(font)
-        footer_h = metrics.lineSpacing() * len(lines) + 16
-        image = QImage(
-            shot.width(), shot.height() + footer_h, QImage.Format.Format_RGB32
+        lines = screenshot_lines(
+            self._last_status,
+            self.settings,
+            self._camera.description if self._camera else "no camera",
         )
-        image.fill(QColor("#101418"))
-        painter = QPainter(image)
-        painter.drawImage(0, 0, shot)
-        painter.setFont(font)
-        painter.setPen(QColor("white"))
-        y = shot.height() + 8 + metrics.ascent()
-        for line in lines:
-            painter.drawText(10, y, line)
-            y += metrics.lineSpacing()
-        painter.end()
+        image = annotate(shot, lines, self.font())
         target = self._output_target(
             base_path.with_name(base_path.name + "_screen"), ".png", "Screenshot file"
         )
@@ -3177,211 +2843,23 @@ class MainWindow(ImageWindow):
         log.info(f"Saved screenshot {path.name}")
 
     def _update_roi_view(self, rgb: np.ndarray) -> None:
-        if self.settings.roi_rect is None:
-            return
-        h, w = rgb.shape[:2]
-        x, y, rw, rh = self.settings.roi_rect
-        x, y = max(0, x), max(0, y)
-        rw, rh = min(w - x, rw), min(h - y, rh)
-        if rw <= 0 or rh <= 0:
-            return
-        same_colors = self.roi_same_cmap_checkbox.get()
-        settings = self.settings
-        frame = self.shared.display_frame.get()
-        if same_colors and (not settings.fit_enabled or frame is None):
-            # copy: the overlays below draw in place and must not touch the main image
-            roi_rgb = rgb[y : y + rh, x : x + rw].copy()
-        else:
-            # Reapply the full-image color mapping without copying its baked-in fit.
-            if frame is None or frame.shape[:2] != (h, w):
-                return
-            crop = frame[y : y + rh, x : x + rw]
-            roi_rgb = apply_colormap(
-                crop,
-                colormap_limits(
-                    frame if same_colors else crop,
-                    settings.colormap_mode if same_colors else ColormapMode.RELATIVE,
-                    self.shared.power_scale.get(),
-                    bool(self.shared.background_subtracted.get())
-                    if same_colors
-                    else False,
-                    settings.colormap_custom_percent if same_colors else None,
-                    digital_gain=settings.digital_gain,
-                ),
-                self.settings.colormap,
-            )
-        factor = (
-            _ROI_VIEW_SUPERSAMPLE_FACTOR
-            if min(rw, rh) < _ROI_VIEW_SUPERSAMPLE_BELOW_PX
-            else 1
-        )
-        if factor > 1:
-            roi_rgb = np.repeat(np.repeat(roi_rgb, factor, axis=0), factor, axis=1)
-
-        for marker in self.image_view.markers:
-            if not marker.isVisible():
-                continue
-            center = marker.center_in_image()
-            if x <= center.x() < x + rw and y <= center.y() < y + rh:
-                # The scene uses pixel edges, OpenCV pixel centers: shift by 0.5.
-                invert_marker_inplace(
-                    roi_rgb,
-                    center.x() - x - 0.5,
-                    center.y() - y - 0.5,
-                    max(3.0, marker.half_size_in_image()),
-                    supersample_factor=factor,
-                    circle=marker is self.image_view.circle_marker,
-                )
-        roi_rgb = np.ascontiguousarray(roi_rgb)
-        rh2, rw2 = roi_rgb.shape[:2]
-        pixmap = QPixmap.fromImage(
-            QImage(roi_rgb.data, rw2, rh2, 3 * rw2, QImage.Format.Format_RGB888).copy()
-        )
-        pixmap = pixmap.scaled(
-            self.roi_view_image.contentsRect().size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.FastTransformation,
-        )
-        fit = self.shared.fit_result.get() if settings.fit_enabled else None
-        if (
-            fit is not None
-            and not pixmap.isNull()
-            and (
-                settings.show_fit
-                or settings.show_fit_minor
-                or settings.show_fit_major
-                or settings.show_fit_center
-            )
-        ):
-            pixmap = self._draw_roi_fit(pixmap, fit, x, y, rw, rh)
-        if self._grid_lines > 0 and not pixmap.isNull():
-            # Nearest-neighbor scaling can skip or duplicate a one-pixel line.
-            painter = QPainter(pixmap)
-            draw_image_grid(painter, QRectF(pixmap.rect()), self._grid_lines)
-            painter.end()
-        if self.edge_numbers_checkbox.get() and not pixmap.isNull():
-            with QPainter(pixmap) as painter:
-                draw_edge_numbers(painter, QRectF(pixmap.rect()), QRectF(x, y, rw, rh))
-        if self.ruler_checkbox.get() and not pixmap.isNull():  # Display → Show Ruler
-            pixel = settings.pixel_size_um
-            with QPainter(pixmap) as painter:
-                draw_image_ruler(
-                    painter,
-                    QRectF(pixmap.rect()),
-                    (pixel or 1.0) * rw / pixmap.width(),
-                    "µm" if pixel else "px",  # image pixels until the size is set
-                    pixel,
-                )
-        self.roi_view_image.setPixmap(pixmap)
-        self._roi_view_region = (x, y, rw, rh)
-
-    def _roi_view_point(self, position: QPointF) -> QPointF | None:
-        """Image coordinates (pixel edges, as the scene) of a ROI View position."""
-        pixmap = self.roi_view_image.pixmap()
-        if self._roi_view_region is None or pixmap.isNull():
-            return None
-        x, y, rw, _rh = self._roi_view_region
-        box = self.roi_view_image.contentsRect()
-        left = box.left() + (box.width() - pixmap.width()) / 2
-        top = box.top() + (box.height() - pixmap.height()) / 2
-        scale = rw / max(pixmap.width(), 1)
-        return QPointF(
-            x + (position.x() - left) * scale, y + (position.y() - top) * scale
+        self.roi_view_image.update_view(
+            rgb,
+            same_colors=self.roi_same_cmap_checkbox.get(),
+            grid_lines=self._grid_lines,
+            edge_numbers=self.edge_numbers_checkbox.get(),
+            ruler=self.ruler_checkbox.get(),
         )
 
-    def _roi_view_marker_at(self, point: QPointF) -> XMarkerItem | None:
-        """The movable (Manual) marker under ``point``; the X has priority."""
-        pixmap = self.roi_view_image.pixmap()
-        if self._roi_view_region is None:
-            return None
-        reach = 8 * self._roi_view_region[2] / max(pixmap.width(), 1)  # 8 screen px
-        for selector, marker in zip(self.marker_snap.values(), self.image_view.markers):
-            if not marker.isVisible() or selector.get() != "Manual":
-                continue
-            offset = point - marker.center_in_image()
-            distance = (offset.x() ** 2 + offset.y() ** 2) ** 0.5
-            if distance <= max(reach, marker.half_size_in_image()):
-                return marker
-        return None
-
-    def _roi_view_mouse(self, event: QMouseEvent) -> bool:
-        point = self._roi_view_point(event.position())
-        kind = event.type()
-        if point is None:
-            return False
-        left_press = (
-            kind == QEvent.Type.MouseButtonPress
-            and event.button() == Qt.MouseButton.LeftButton
-        )
-        if left_press:
-            self._roi_drag_marker = self._roi_view_marker_at(point)
-            return self._roi_drag_marker is not None
-        if kind == QEvent.Type.MouseMove:
-            if self._roi_drag_marker is not None:
-                marker = self._roi_drag_marker
-                marker.set_center(point.x(), point.y(), user_positioned=True)
-                return True
-            over = self._roi_view_marker_at(point) is not None
-            self.roi_view_image.setCursor(
-                Qt.CursorShape.SizeAllCursor if over else Qt.CursorShape.ArrowCursor
+    def _movable_markers(self) -> list[XMarkerItem]:
+        """Markers set to "Manual" (the others follow the peak or are locked)."""
+        return [
+            marker
+            for selector, marker in zip(
+                self.marker_snap.values(), self.image_view.markers
             )
-        if kind == QEvent.Type.MouseButtonRelease and self._roi_drag_marker is not None:
-            self._roi_drag_marker = None
-            return True
-        return False
-
-    def _draw_roi_fit(
-        self, pixmap: QPixmap, fit: FitResult, x: int, y: int, rw: int, rh: int
-    ):
-        settings = self.settings
-        image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB888)
-        width, height = image.width(), image.height()
-        pixels = np.ndarray(
-            (height, width, 3),
-            dtype=np.uint8,
-            buffer=image.bits(),
-            strides=(image.bytesPerLine(), 3, 1),
-        )
-        shorter_side = min(width, height)
-        thickness = max(1, round(shorter_side / 240))
-        scale = min(width / rw, height / rh)
-        _, fx, fy, dx, dy, angle, *_ = fit
-        cx = (fx - x + 0.5) * width / rw - 0.5
-        cy = (fy - y + 0.5) * height / rh - 0.5
-        if settings.show_fit:
-            blend_two_tone_fit_ellipse_inplace(
-                pixels,
-                cx,
-                cy,
-                dx * scale / 2,
-                dy * scale / 2,
-                np.degrees(angle),
-                parse_color_to_rgb(config.FIT_ELLIPSE_COLORS[0]),
-                parse_color_to_rgb(config.FIT_ELLIPSE_COLORS[1]),
-                config.FIT_ELLIPSE_ALPHA,
-                dash_period=config.FIT_ELLIPSE_DASH_PERIOD * thickness,
-                dash_on=config.FIT_ELLIPSE_DASH_PERIOD * thickness / 2,
-                thickness=thickness,
-            )
-        if (
-            settings.show_fit_minor
-            or settings.show_fit_major
-            or settings.show_fit_center
-        ):
-            draw_fit_guides(
-                pixels,
-                cx,
-                cy,
-                dx * scale,
-                dy * scale,
-                angle,
-                minor=settings.show_fit_minor,
-                major=settings.show_fit_major,
-                center=settings.show_fit_center,
-                thickness=thickness,
-                center_radius=max(5, round(shorter_side * 0.02)),
-            )
-        return QPixmap.fromImage(image)
+            if selector.get() == "Manual"
+        ]
 
     def _snap_markers(self):
         point = self._last_status.peak_xy_px
@@ -3403,19 +2881,14 @@ class MainWindow(ImageWindow):
         model = None
         updated = profiles & values.keys()
         for key in updated:
-            plot = self.profile_plots[key]
-            reduce = np.max if key == "profile_max" else np.mean
-            if fit is not None and self.profile_fits[key].get():
+            panel = self.profile_panels[key]
+            shown_fit = None
+            if fit is not None and panel.show_fit.get():
                 if model is None:
                     model = gaussian_image(fit, x1, y1, x2 - x1, y2 - y1)
-                plot.set_fit_curves(
-                    self._to_percent(reduce(model, axis=0)),
-                    self._to_percent(reduce(model, axis=1)),
-                )
-            else:
-                plot.set_fit_curves()
+                shown_fit = model
             horizontal, vertical = values[key]
-            plot.update_plot(self._to_percent(horizontal), self._to_percent(vertical))
+            panel.show_profiles(horizontal, vertical, shown_fit, self._to_percent)
         return updated
 
     def _store_dead_pixels(
@@ -3514,11 +2987,6 @@ class MainWindow(ImageWindow):
     def _clear_dead_pixels(self):
         self._store_dead_pixels(())
 
-    def _camera_key(self, name: str) -> str:
-        camera = self._camera
-        camera_type = camera.type_name if camera else "none"
-        return f"camera/{camera_type}/{name}"
-
     def _load_camera_limits(self, camera: Camera | None) -> None:
         self.max_power_selector.setEnabled(camera is not None)
         self._load_power_scale(camera)
@@ -3556,10 +3024,10 @@ class MainWindow(ImageWindow):
         self.pixel_size_selector.setEnabled(camera is not None)
         pixel = None
         if camera is not None:
-            pixel = self.gui_state.value(
-                self._camera_key("pixel_size_um"), camera.pixel_size_um
+            pixel = self.camera_preferences.get(
+                camera, "pixel_size_um", camera.pixel_size_um
             )
-        self.pixel_size_selector.set(float(str(pixel)) if pixel is not None else 0.0)
+        self.pixel_size_selector.set(pixel if pixel is not None else 0.0)
         self._set_pixel_size(self.pixel_size_selector.get() or None)
         self._toggle_ruler(self.ruler_checkbox.get())
         if camera is None:
@@ -3599,12 +3067,12 @@ class MainWindow(ImageWindow):
                 bottom.setEnabled(unit is not None)
                 bottom.set_slider_range(limits if unit else None, logarithmic=log)
                 bottom.setToolTip(f"Camera exposure [{unit}]" if unit else "")
-            stored = self.gui_state.value(self._camera_key(name))
-            setattr(self.settings, name, float(stored) if stored is not None else None)
+            stored = self.camera_preferences.get(camera, name)
+            setattr(self.settings, name, stored)
             if stored is not None:
-                selector.set(float(stored))
+                selector.set(stored)
                 if name == "exposure":
-                    self.status_exposure_selector.set(float(stored))
+                    self.status_exposure_selector.set(stored)
             elif name == "exposure" and unit is not None:
                 self._start_with_minimum_exposure(camera)
         self._update_dead_pixel_label()
@@ -3625,7 +3093,7 @@ class MainWindow(ImageWindow):
         self._set_pixel_size(float(value) or None)
         self.metrics_loop.request_reset()
         if self._camera is not None:
-            self.gui_state.setValue(self._camera_key("pixel_size_um"), float(value))
+            self.camera_preferences.set(self._camera, "pixel_size_um", value)
         if self._ui_built:
             self._toggle_ruler(self.ruler_checkbox.get())
 
@@ -3646,7 +3114,7 @@ class MainWindow(ImageWindow):
         if name == "exposure" and self.status_exposure_selector.get() != value:
             self.status_exposure_selector.set(value)
         if self._camera is not None:
-            self.gui_state.setValue(self._camera_key(name), float(value))
+            self.camera_preferences.set(self._camera, name, value)
 
     def _make_digital_gain_selector(self, *, inline: bool = False) -> FloatSelector:
         selector = FloatSelector(
@@ -4052,117 +3520,7 @@ def _camera_install_note(source: Source) -> str:
     return note
 
 
-def _toggle_button(text: str, tooltip: str):
-    button = QPushButton(text)
-    button.setCheckable(True)
-    button.setToolTip(tooltip)
-    button.setFixedWidth(44)
-    return button
-
-
 # --- Private helpers ---
-
-_Copyable = Checkbox | FloatSelector | IntSelector | Dropdown | RadioButtons
-_COPYABLE = (Checkbox, FloatSelector, IntSelector, Dropdown, RadioButtons)
-_V = TypeVar("_V")
-_W = TypeVar("_W", bound=QWidget)
-
-
-def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
-    """A second control for ``original`` and a function that keeps it up to date.
-
-    Changing the copy changes ``original`` (with its usual effects).
-    """
-    name = original.objectName().replace("_", " ").capitalize()
-    label = original.label.text() if original.label else name
-    if isinstance(original, Checkbox):
-        check = Checkbox(original.set_and_trigger, label, restore_closed_state=False)
-        return check, partial(_follow, check, original)
-    if isinstance(original, Dropdown):
-        dropdown = Dropdown(
-            _dropdown_entries(original),
-            original.set_and_trigger,
-            label,
-            restore_closed_state=False,
-        )
-
-        def sync_dropdown() -> None:
-            entries = _dropdown_entries(original)
-            if _dropdown_entries(dropdown) != entries:
-                dropdown.set_values(entries)
-            _follow(dropdown, original)
-
-        return dropdown, sync_dropdown
-    if isinstance(original, RadioButtons):
-        radio = RadioButtons(
-            original.set_and_trigger,
-            original.button_labels,
-            original.rows,
-            original.columns,
-            original.get(),
-            label,
-            restore_closed_state=False,
-        )
-        return radio, partial(_follow, radio, original)
-    if isinstance(original, IntSelector):
-        integer = IntSelector(
-            original.set_and_trigger,
-            original.get(),
-            original.get_minimum(),
-            original.get_maximum(),
-            original.widget.singleStep(),
-            label,
-            restore_closed_state=False,
-        )
-        integer.widget.setSpecialValueText(original.widget.specialValueText())
-        integer.widget.setSuffix(original.widget.suffix())
-
-        def sync_integer() -> None:
-            integer.set_minimum(original.get_minimum())
-            integer.set_maximum(original.get_maximum())
-            _follow(integer, original)
-
-        return integer, sync_integer
-    number = FloatSelector(
-        original.set_and_trigger,
-        original.get(),
-        original.get_minimum(),
-        original.get_maximum(),
-        original.widget.singleStep(),
-        original.widget.decimals(),
-        label,
-        restore_closed_state=False,
-    )
-    number.widget.setSpecialValueText(original.widget.specialValueText())
-    number.widget.setSuffix(original.widget.suffix())
-
-    def sync_number() -> None:
-        if number.get_minimum() != original.get_minimum():
-            number.set_minimum(original.get_minimum())
-        if number.get_maximum() != original.get_maximum():
-            number.set_maximum(original.get_maximum())
-        _follow(number, original)
-
-    return number, sync_number
-
-
-def _follow(copy: ValueWidget[_V, _W], original: ValueWidget[_V, _W]) -> None:
-    copy.setEnabled(original.isEnabled())
-    value = original.get()
-    if copy.get() != value:
-        copy.set(value)
-
-
-def _dropdown_entries(dropdown: Dropdown) -> list[str]:
-    combo = dropdown.widget
-    return [combo.itemText(index) for index in range(combo.count())]
-
-
-def _str_list(value: object) -> list[str]:
-    """A saved list setting as strings ([] if it isn't a list)."""
-    if isinstance(value, str):  # QSettings stores a one-item list as plain text
-        return [value]
-    return [str(item) for item in value] if isinstance(value, list) else []
 
 
 def _fraction_or_none(percent: object) -> float | None:
@@ -4221,17 +3579,6 @@ def _snapshot_icon(color: QColor) -> QIcon:
         painter.drawEllipse(QRectF(5.5, 7, 5, 5))
         painter.drawLine(5, 3, 10, 3)
     return QIcon(pixmap)
-
-
-# ROIs smaller than this [px] show their pixels repeated (sharper lines in the ROI View)
-_ROI_VIEW_SUPERSAMPLE_BELOW_PX = 150
-_ROI_VIEW_SUPERSAMPLE_FACTOR = 3
-_MEDIAN_COLOR = "#ffffff"
-_MIN_COLOR = "#4f8fff"
-_LOW_COLOR = "#7cf2c8"
-_MEAN_COLOR = "#9454ed"
-_HIGH_COLOR = "#ffda44"
-_PEAK_COLOR = "#ff3b30"
 
 
 class _LogMetricsList(QListWidget):

@@ -1833,6 +1833,13 @@ class GuiStateStore(QSettings):
         self.clear()
         log.info("The GUI starts with default settings next time.")
 
+    def string_list(self, key: str, default: Sequence[str] = ()) -> list[str]:
+        """A saved list of strings; ``default`` if it is missing or not a list."""
+        value = self.value(key, list(default))
+        if isinstance(value, str):  # QSettings stores a one-item list as plain text
+            return [value]
+        return [str(item) for item in value] if isinstance(value, list) else [*default]
+
     def save_state(self) -> None:
         if self.do_not_save_on_next_close:
             return
