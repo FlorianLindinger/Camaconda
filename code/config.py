@@ -36,7 +36,6 @@ ICON_PATH = CODE_DIR / "src" / "gui" / "icon.png"
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
-POWER_BAR_WIDTH_PX = 74
 COLORMAP_HISTORY_DELAY_MS = 10 * 60 * 1000
 
 GRID_COLOR = "gray"

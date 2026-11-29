@@ -7,6 +7,8 @@ a default exposure for the first connection;
 a "pauses for flat-field correction" flag (the timing values cover that now);
 Boson high/low gain mode.
 
+move out useles settings form config.py
+
 ?a status icon for warnings instead of messages in the bottom bar (that's still open in TODO.md).
 
 test with template pyapp

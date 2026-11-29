@@ -9,6 +9,7 @@ from enum import IntEnum
 from functools import partial
 from math import ceil, isfinite
 from pathlib import Path
+from typing import TypeVar
 
 import config
 import numpy as np
@@ -158,6 +159,7 @@ from src.gui.qt_helpers import (
     RadioButtons,
     ScrollingRow,
     SourceDropdown,
+    ValueWidget,
     complete_order,
     edit_item_order,
 )
@@ -326,7 +328,7 @@ class MainWindow(ImageWindow):
         column_layout = self.power_column.layout()
         assert isinstance(column_layout, QBoxLayout)  # made by _build_power_column
         column_layout.insertWidget(
-            0, self.sidebar.toggle_button, alignment=Qt.AlignmentFlag.AlignHCenter
+            0, self.sidebar.toggle_button, alignment=Qt.AlignmentFlag.AlignLeft
         )
         self._last_metrics_plot_draw_t = 0.0
         self._metrics_fps: float | None = None
@@ -380,7 +382,6 @@ class MainWindow(ImageWindow):
         )
         # the value shows the real number, also above 100 %; the bar stops at the top
         self.power_label = QLabel("--")
-        self.power_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         font = QFont(self.power_label.font())
         font.setBold(True)
         font.setPointSize(15)
@@ -389,9 +390,21 @@ class MainWindow(ImageWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
         unit = QLabel("[%]")  # the number above has no unit: it stays large
-        unit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        # left-aligned where the bar starts; the column is only as wide as it needs
+        bar_margin = self.power_bar.contentsMargins().left()
+        bar_layout = self.power_bar.layout()
+        if bar_layout is not None:
+            bar_margin += bar_layout.contentsMargins().left()
+        for label in (self.power_label, unit):
+            label.setAlignment(
+                Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+            )
+            label.setIndent(bar_margin)
+        value_width = bar_margin + self.power_label.fontMetrics().horizontalAdvance(
+            "100.0"
+        )
         column = PowerColumn(self._reset_peak_hold)
-        column.setFixedWidth(config.POWER_BAR_WIDTH_PX)
+        column.setFixedWidth(max(self.power_bar.sizeHint().width(), value_width + 2))
         layout = QVBoxLayout(column)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
@@ -400,9 +413,43 @@ class MainWindow(ImageWindow):
         layout.addWidget(self.power_bar, 1)
         return column
 
-    def _build_sidebar(self):
+    def _build_sidebar(self) -> None:
+        """Make the sidebar controls, then its sections in the saved order."""
+        self._build_camera_controls()
+        self._build_background_controls()
+        self._build_display_controls()
+        self._build_analysis_controls()
+        self._build_dead_pixel_controls()
+        self._build_snapshot_controls()
+        self._build_recording_controls()
+        self._build_data_log_controls()
+        self._build_advanced_controls()
+        sections = [
+            self._camera_section(),
+            self._background_section(),
+            self._colors_section(),
+            self._display_section(),
+            self._roi_section(),
+            self._fit_section(),
+            self._metrics_section(),
+            self._stability_section(),
+            self._bottom_bar_section(),
+            self._snapshot_section(),
+            self._recording_section(),
+            self._data_log_section(),
+            self._advanced_section(),
+        ]
+        self._sidebar_sections = {
+            section.toggle.text(): section for section in sections
+        }
+        self._build_recent_section()
+        self.sidebar.add(self._recent_section, *sections)
+        self._apply_sidebar_order(
+            _str_list(self.gui_state.value("sidebar/section_order", []))
+        )
+
+    def _build_camera_controls(self) -> None:
         s = self.settings
-        # camera
         self.source_dropdown = SourceDropdown(
             self._source_entries,
             on_change=self._on_source_selected,
@@ -517,7 +564,7 @@ class MainWindow(ImageWindow):
         self._auto_exposure_hold_until = 0.0
         self._warned_minimum_exposure = False
 
-        # background
+    def _build_background_controls(self) -> None:
         self.take_bg_button = Button(self._on_take_background_click, "Take Background")
         self.bg_seconds_selector = FloatSelector(
             None, start_value=2.0, min_float=0.0, max_float=600.0, step=0.5, decimals=1,
@@ -531,7 +578,8 @@ class MainWindow(ImageWindow):
         )
         self.bg_checkbox.setObjectName("subtract_background")
 
-        # display
+    def _build_display_controls(self) -> None:
+        s = self.settings
         self.colormap_dropdown = Dropdown(
             self._colormap_entries(),
             on_select_function=self._on_colormap_change,
@@ -638,7 +686,8 @@ class MainWindow(ImageWindow):
             "0 = the brightest single pixel."
         )
 
-        # analysis
+    def _build_analysis_controls(self) -> None:
+        s = self.settings
         self.roi_mode_radio = RadioButtons(
             self._set_roi_mode,
             button_labels=[label for _mode, label in ROI_MODE_LABELS],
@@ -858,7 +907,8 @@ class MainWindow(ImageWindow):
             checkbox.setObjectName(f"bottom_bar_{key}")
             self.bottom_readouts[key] = checkbox
 
-        # dead pixels
+    def _build_dead_pixel_controls(self) -> None:
+        s = self.settings
         self.dead_correct_checkbox = Checkbox(
             lambda v: setattr(s, "correct_dead_pixels", bool(v)),
             "Correct Dead Pixels",
@@ -881,7 +931,7 @@ class MainWindow(ImageWindow):
         self.dead_count_label = QLabel("Ctrl+click the image to mark a pixel")
         self.dead_count_label.setWordWrap(True)
 
-        # snapshot
+    def _build_snapshot_controls(self) -> None:
         self.snapshot_button = Button(self._on_snapshot_click, "Save Snapshot (Ctrl+S)")
         self.snapshot_avg_selector = IntSelector(
             None, label="Avgs. for Snapshot", start_value=1, min_int=1, max_int=999
@@ -908,7 +958,7 @@ class MainWindow(ImageWindow):
         self.screenshot_checkbox = Checkbox(label="Also Save Annotated Screenshot")
         self.screenshot_checkbox.setObjectName("save_screenshot")
 
-        # recording
+    def _build_recording_controls(self) -> None:
         self.record_button = Button(self._on_record_click, "Start Recording (Ctrl+R)")
         self.record_format_dropdown = Dropdown(
             [fmt.label for fmt in RecordingFormat], on_select_function=lambda _v: None
@@ -930,7 +980,7 @@ class MainWindow(ImageWindow):
         )
         self.record_path_selector.setObjectName("recording_path")
 
-        # data log
+    def _build_data_log_controls(self) -> None:
         self.log_button = Button(self._on_log_click, "Start Data Log (Ctrl+L)")
         self.log_metrics_list = _LogMetricsList()
         self.log_metrics_list.setObjectName("log_metrics")
@@ -959,7 +1009,7 @@ class MainWindow(ImageWindow):
         )
         self.log_path_selector.setObjectName("log_path")
 
-        # advanced
+    def _build_advanced_controls(self) -> None:
         self.hide_integrated_camera = Checkbox(
             label="Hide integrated cameras", start_value=True
         )
@@ -1009,186 +1059,202 @@ class MainWindow(ImageWindow):
             "This camera's background, dead pixels and limits files"
         )
 
-        sections = [
+    def _camera_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Camera",
+            self.source_dropdown,
+            self.connect_button,
+            self.pixel_size_selector,
+            self.exposure_selector,
+            self.gain_selector,
+            self.correction_interval_selector,
+            self.rotation_radio,
+            self.mirror_checkbox,
+            self.camera_avg_selector,
             CollapsibleSection(
-                "Camera",
-                self.source_dropdown,
-                self.connect_button,
-                self.pixel_size_selector,
-                self.exposure_selector,
-                self.gain_selector,
-                self.correction_interval_selector,
-                self.rotation_radio,
-                self.mirror_checkbox,
-                self.camera_avg_selector,
-                CollapsibleSection(
-                    "Auto exposure",
-                    self.auto_exposure_checkbox,
-                    self.auto_exposure_level,
-                    self.auto_exposure_target,
-                    expanded=False,
+                "Auto exposure",
+                self.auto_exposure_checkbox,
+                self.auto_exposure_level,
+                self.auto_exposure_target,
+                expanded=False,
+            ),
+        )
+
+    def _background_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Background",
+            self.take_bg_button,
+            self.bg_seconds_selector,
+            self.bg_checkbox,
+            self.two_photon_checkbox,
+            expanded=False,
+        )
+
+    def _colors_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Colors",
+            self.digital_gain_selector,
+            self.colormap_dropdown,
+            self.cmap_radio,
+            self.cmap_min_selector,
+            self.cmap_max_selector,
+            self.cmap_range_label,
+            self.cmap_roi_range_label,
+            self.cmap_use_current_button,
+            self.cmap_use_roi_range_button,
+            self.power_bar_colormap,
+            expanded=False,
+        )
+
+    def _display_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Display",
+            self.grid_lines_selector,
+            self.show_roi_checkbox,
+            self.show_x_checkbox,
+            self.marker_snap["x"],
+            self.show_circle_checkbox,
+            self.marker_snap["circle"],
+            self.peak_blur_selector,
+            self.ruler_checkbox,
+            self.edge_numbers_checkbox,
+            expanded=False,
+        )
+
+    def _roi_section(self) -> CollapsibleSection:
+        return CollapsibleSection("ROI", self.roi_mode_radio)
+
+    def _fit_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Fit",
+            self.analysis_avg_selector,
+            self.fit_rate_selector,
+            self.symmetric_fit_checkbox,
+            self.fit_center_outside_roi,
+            self.fit_width_larger_than_roi,
+            self.fit_width_unit,
+            *self.fit_width_fields,
+            *self.fit_width_um_fields,
+            self.fit_width_message,
+            CollapsibleSection(
+                "Gaussian intensity limits",
+                self.fit_intensity_unit,
+                *(
+                    field
+                    for fields in self.fit_intensity_fields.values()
+                    for field in fields
                 ),
-            ),
-            CollapsibleSection(
-                "Background",
-                self.take_bg_button,
-                self.bg_seconds_selector,
-                self.bg_checkbox,
-                self.two_photon_checkbox,
+                self.fit_intensity_message,
                 expanded=False,
             ),
             CollapsibleSection(
-                "Colors",
-                self.digital_gain_selector,
-                self.colormap_dropdown,
-                self.cmap_radio,
-                self.cmap_min_selector,
-                self.cmap_max_selector,
-                self.cmap_range_label,
-                self.cmap_roi_range_label,
-                self.cmap_use_current_button,
-                self.cmap_use_roi_range_button,
-                self.power_bar_colormap,
+                "Fit error colors",
+                *self.fit_error_fields,
+                self.fit_error_threshold_message,
+                expanded=False,
+            ),
+            self.show_fit_checkbox,
+            *self.fit_guides,
+            expanded=False,
+        )
+
+    def _metrics_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Metrics",
+            self.metrics_avg_selector,
+            *self.metric_checkboxes.values(),
+            self.normalize_d80,
+            expanded=False,
+        )
+
+    def _stability_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Stability",
+            *self.stability_checkboxes.values(),
+            expanded=False,
+            tooltip="What a stability run records, plots and summarizes",
+        )
+
+    def _bottom_bar_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Bottom bar",
+            self.bottom_rate,
+            self.bottom_messages,
+            self.bottom_font_size,
+            CollapsibleSection(
+                "Buttons", *self.bottom_button_options.values(), expanded=False
+            ),
+            Button(self._edit_bottom_order, "Readout order…"),
+            *self.bottom_readouts.values(),
+            expanded=False,
+        )
+
+    def _snapshot_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Snapshot",
+            self.snapshot_button,
+            self.snapshot_avg_selector,
+            self.snapshot_format_dropdown,
+            self.snapshot_path_selector,
+            self.file_naming_dropdown,
+            self.screenshot_checkbox,
+            expanded=False,
+        )
+
+    def _recording_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Recording",
+            self.record_button,
+            self.record_format_dropdown,
+            self.record_seconds_selector,
+            self.record_every_selector,
+            self.record_path_selector,
+            expanded=False,
+        )
+
+    def _data_log_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Data Log",
+            self.log_button,
+            self.log_metrics_list,
+            self.log_interval_selector,
+            self.log_duration_selector,
+            self.log_path_selector,
+            expanded=False,
+        )
+
+    def _advanced_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Advanced",
+            self.max_power_selector,
+            self.max_power_note,
+            self.hide_integrated_camera,
+            self.offer_package_installs,
+            self.simulated_beam_checkbox,
+            self.simulate_warning_checkbox,
+            Button(self._save_gui_profile, "Save GUI Settings…"),
+            Button(self._load_gui_profile, "Load GUI Settings…"),
+            self.reset_gui_button,
+            Button(self._edit_sidebar_order, "Sidebar section order…"),
+            CollapsibleSection(
+                "Camera power scale",
+                self.zero_level_selector,
+                self.full_scale_selector,
+                self.power_scale_default_button,
+                self.open_camera_folder_button,
                 expanded=False,
             ),
             CollapsibleSection(
-                "Display",
-                self.grid_lines_selector,
-                self.show_roi_checkbox,
-                self.show_x_checkbox,
-                self.marker_snap["x"],
-                self.show_circle_checkbox,
-                self.marker_snap["circle"],
-                self.peak_blur_selector,
-                self.ruler_checkbox,
-                self.edge_numbers_checkbox,
+                "Dead Pixels",
+                self.dead_correct_checkbox,
+                self.dead_sigma_selector,
+                self.detect_dead_button,
+                self.clear_dead_button,
+                self.undo_dead_button,
+                self.dead_count_label,
                 expanded=False,
             ),
-            CollapsibleSection("ROI", self.roi_mode_radio),
-            CollapsibleSection(
-                "Fit",
-                self.analysis_avg_selector,
-                self.fit_rate_selector,
-                self.symmetric_fit_checkbox,
-                self.fit_center_outside_roi,
-                self.fit_width_larger_than_roi,
-                self.fit_width_unit,
-                *self.fit_width_fields,
-                *self.fit_width_um_fields,
-                self.fit_width_message,
-                CollapsibleSection(
-                    "Gaussian intensity limits",
-                    self.fit_intensity_unit,
-                    *(
-                        field
-                        for fields in self.fit_intensity_fields.values()
-                        for field in fields
-                    ),
-                    self.fit_intensity_message,
-                    expanded=False,
-                ),
-                CollapsibleSection(
-                    "Fit error colors",
-                    *self.fit_error_fields,
-                    self.fit_error_threshold_message,
-                    expanded=False,
-                ),
-                self.show_fit_checkbox,
-                *self.fit_guides,
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Metrics",
-                self.metrics_avg_selector,
-                *self.metric_checkboxes.values(),
-                self.normalize_d80,
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Stability",
-                *self.stability_checkboxes.values(),
-                expanded=False,
-                tooltip="What a stability run records, plots and summarizes",
-            ),
-            CollapsibleSection(
-                "Bottom bar",
-                self.bottom_rate,
-                self.bottom_messages,
-                self.bottom_font_size,
-                CollapsibleSection(
-                    "Buttons", *self.bottom_button_options.values(), expanded=False
-                ),
-                Button(self._edit_bottom_order, "Readout order…"),
-                *self.bottom_readouts.values(),
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Snapshot",
-                self.snapshot_button,
-                self.snapshot_avg_selector,
-                self.snapshot_format_dropdown,
-                self.snapshot_path_selector,
-                self.file_naming_dropdown,
-                self.screenshot_checkbox,
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Recording",
-                self.record_button,
-                self.record_format_dropdown,
-                self.record_seconds_selector,
-                self.record_every_selector,
-                self.record_path_selector,
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Data Log",
-                self.log_button,
-                self.log_metrics_list,
-                self.log_interval_selector,
-                self.log_duration_selector,
-                self.log_path_selector,
-                expanded=False,
-            ),
-            CollapsibleSection(
-                "Advanced",
-                self.max_power_selector,
-                self.max_power_note,
-                self.hide_integrated_camera,
-                self.offer_package_installs,
-                self.simulated_beam_checkbox,
-                self.simulate_warning_checkbox,
-                Button(self._save_gui_profile, "Save GUI Settings…"),
-                Button(self._load_gui_profile, "Load GUI Settings…"),
-                self.reset_gui_button,
-                Button(self._edit_sidebar_order, "Sidebar section order…"),
-                CollapsibleSection(
-                    "Camera power scale",
-                    self.zero_level_selector,
-                    self.full_scale_selector,
-                    self.power_scale_default_button,
-                    self.open_camera_folder_button,
-                    expanded=False,
-                ),
-                CollapsibleSection(
-                    "Dead Pixels",
-                    self.dead_correct_checkbox,
-                    self.dead_sigma_selector,
-                    self.detect_dead_button,
-                    self.clear_dead_button,
-                    self.undo_dead_button,
-                    self.dead_count_label,
-                    expanded=False,
-                ),
-                expanded=False,
-            ),
-        ]
-        self._sidebar_sections = {
-            section.toggle.text(): section for section in sections
-        }
-        self.sidebar.add(*sections)
-        self._apply_sidebar_order(
-            _str_list(self.gui_state.value("sidebar/section_order", []))
+            expanded=False,
         )
 
     def _save_gui_profile(self):
@@ -1228,8 +1294,87 @@ class MainWindow(ImageWindow):
     def _apply_sidebar_order(self, saved: Iterable[str]) -> None:
         self._sidebar_order = complete_order(saved, self._sidebar_sections)
         self.sidebar.set_section_order(
-            [self._sidebar_sections[key] for key in self._sidebar_order]
+            [
+                self._recent_section,  # always on top
+                *(self._sidebar_sections[key] for key in self._sidebar_order),
+            ]
         )
+
+    # --- recently used settings ---
+
+    def _build_recent_section(self) -> None:
+        """Copies of the last settings changed in the sidebar, at its top."""
+        self._recent_section = CollapsibleSection(
+            "Recently used",
+            tooltip=f"The last {_RECENT_SETTINGS} settings you changed. Changing a "
+            "copy here changes the setting itself.",
+        )
+        self._recent_empty = QLabel("Settings you change appear here.")
+        self._recent_empty.setWordWrap(True)
+        self._recent_section.add(self._recent_empty)
+        self._recent_names = _str_list(
+            self.gui_state.value("sidebar/recent_settings", [])
+        )[:_RECENT_SETTINGS]
+        # (copy, function that brings it up to date with its original)
+        self._recent_copies: list[tuple[QWidget, Callable[[], None]]] = []
+        self._recent_sync_timer = QTimer(self)
+        self._recent_sync_timer.setInterval(300)
+        self._recent_sync_timer.timeout.connect(self._sync_recent_copies)
+        self._recent_sync_timer.start()
+
+    def _watch_sidebar_settings(self) -> None:
+        """Notice which sidebar settings the user changes (clicks and keys)."""
+        content = self.sidebar.widget()
+        assert content is not None  # the sidebar's settings column
+        self._sidebar_settings: dict[str, _Copyable] = {
+            widget.objectName(): widget
+            for widget in content.findChildren(QWidget)
+            if isinstance(widget, _COPYABLE) and widget.objectName()
+        }
+        for widget in content.findChildren(QWidget):
+            if not self._recent_section.isAncestorOf(widget):
+                widget.installEventFilter(self)
+        self._rebuild_recent_copies()
+
+    def _note_used_setting(self, widget: QWidget) -> None:
+        setting: QWidget | None = widget
+        while setting is not None and not (
+            isinstance(setting, _COPYABLE) and setting.objectName()
+        ):
+            setting = setting.parentWidget()
+        if setting is None or self._recent_section.isAncestorOf(setting):
+            return
+        name = setting.objectName()
+        if self._recent_names[:1] == [name]:
+            return
+        self._recent_names = [name, *(n for n in self._recent_names if n != name)]
+        del self._recent_names[_RECENT_SETTINGS:]
+        if not self.gui_state.do_not_save_on_next_close:
+            self.gui_state.setValue("sidebar/recent_settings", self._recent_names)
+        QTimer.singleShot(0, self._rebuild_recent_copies)  # after the change itself
+
+    def _rebuild_recent_copies(self) -> None:
+        for copy, _sync in self._recent_copies:
+            self._recent_section.content_layout.removeWidget(copy)
+            copy.deleteLater()
+        self._recent_copies = []
+        for name in self._recent_names:
+            original = self._sidebar_settings.get(name)
+            if original is None:
+                continue  # e.g. a setting of an older version
+            copy, sync = _copy_setting(original)
+            copy.setToolTip(original.toolTip())
+            self._recent_section.add(copy)
+            self._recent_copies.append((copy, sync))
+        self._recent_empty.setVisible(not self._recent_copies)
+        self._sync_recent_copies()
+
+    def _sync_recent_copies(self) -> None:
+        """Copies follow changes made elsewhere (other copies, menus, the camera)."""
+        if not self._recent_section.isVisible():
+            return
+        for _copy, sync in self._recent_copies:
+            sync()
 
     def _edit_sidebar_order(self):
         labels = {name: name for name in self._sidebar_sections}
@@ -1893,6 +2038,11 @@ class MainWindow(ImageWindow):
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if not self._ui_built:  # the watched widgets may not exist yet
             return super().eventFilter(watched, event)
+        if event.type() in (
+            QEvent.Type.MouseButtonRelease,
+            QEvent.Type.KeyRelease,
+        ) and isinstance(watched, QWidget):
+            self._note_used_setting(watched)
         if watched is self.roi_view_image and isinstance(event, QMouseEvent):
             return self._roi_view_mouse(event)
         if watched is self.sidebar.column and event.type() in (
@@ -1934,6 +2084,7 @@ class MainWindow(ImageWindow):
     def _finish_build(self) -> None:
         """Bring the widgets up to date with what was set while they were built."""
         self._ui_built = True
+        self._watch_sidebar_settings()
         self.stability_panel.set_quantities(self.settings.stability_quantities)
         self.roi_metrics_plot_widget.set_history_window(self.settings.metrics_history_s)
         self._toggle_ruler(self.ruler_checkbox.get())
@@ -3905,6 +4056,102 @@ def _toggle_button(text: str, tooltip: str):
 
 
 # --- Private helpers ---
+
+_RECENT_SETTINGS = 5  # copies in the sidebar's "Recently used" section
+_Copyable = Checkbox | FloatSelector | IntSelector | Dropdown | RadioButtons
+_COPYABLE = (Checkbox, FloatSelector, IntSelector, Dropdown, RadioButtons)
+_V = TypeVar("_V")
+_W = TypeVar("_W", bound=QWidget)
+
+
+def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
+    """A second control for ``original`` and a function that keeps it up to date.
+
+    Changing the copy changes ``original`` (with its usual effects).
+    """
+    name = original.objectName().replace("_", " ").capitalize()
+    label = original.label.text() if original.label else name
+    if isinstance(original, Checkbox):
+        check = Checkbox(original.set_and_trigger, label, restore_closed_state=False)
+        return check, partial(_follow, check, original)
+    if isinstance(original, Dropdown):
+        dropdown = Dropdown(
+            _dropdown_entries(original),
+            original.set_and_trigger,
+            label,
+            restore_closed_state=False,
+        )
+
+        def sync_dropdown() -> None:
+            entries = _dropdown_entries(original)
+            if _dropdown_entries(dropdown) != entries:
+                dropdown.set_values(entries)
+            _follow(dropdown, original)
+
+        return dropdown, sync_dropdown
+    if isinstance(original, RadioButtons):
+        radio = RadioButtons(
+            original.set_and_trigger,
+            original.button_labels,
+            original.rows,
+            original.columns,
+            original.get(),
+            label,
+            restore_closed_state=False,
+        )
+        return radio, partial(_follow, radio, original)
+    if isinstance(original, IntSelector):
+        integer = IntSelector(
+            original.set_and_trigger,
+            original.get(),
+            original.get_minimum(),
+            original.get_maximum(),
+            original.widget.singleStep(),
+            label,
+            restore_closed_state=False,
+        )
+        integer.widget.setSpecialValueText(original.widget.specialValueText())
+        integer.widget.setSuffix(original.widget.suffix())
+
+        def sync_integer() -> None:
+            integer.set_minimum(original.get_minimum())
+            integer.set_maximum(original.get_maximum())
+            _follow(integer, original)
+
+        return integer, sync_integer
+    number = FloatSelector(
+        original.set_and_trigger,
+        original.get(),
+        original.get_minimum(),
+        original.get_maximum(),
+        original.widget.singleStep(),
+        original.widget.decimals(),
+        label,
+        restore_closed_state=False,
+    )
+    number.widget.setSpecialValueText(original.widget.specialValueText())
+    number.widget.setSuffix(original.widget.suffix())
+
+    def sync_number() -> None:
+        if number.get_minimum() != original.get_minimum():
+            number.set_minimum(original.get_minimum())
+        if number.get_maximum() != original.get_maximum():
+            number.set_maximum(original.get_maximum())
+        _follow(number, original)
+
+    return number, sync_number
+
+
+def _follow(copy: ValueWidget[_V, _W], original: ValueWidget[_V, _W]) -> None:
+    copy.setEnabled(original.isEnabled())
+    value = original.get()
+    if copy.get() != value:
+        copy.set(value)
+
+
+def _dropdown_entries(dropdown: Dropdown) -> list[str]:
+    combo = dropdown.widget
+    return [combo.itemText(index) for index in range(combo.count())]
 
 
 def _str_list(value: object) -> list[str]:

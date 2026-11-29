@@ -1,5 +1,7 @@
 """The dock area beside the sidebar: tabbed panels that can be hidden, shown and dragged."""
 
+from functools import partial
+
 from PySide6.QtCore import (
     QByteArray,
     QCoreApplication,
@@ -40,6 +42,27 @@ class DockWorkspace(DockArea):
         #: hidden by the app (e.g. ROI View outside ROI mode): not offered to show
         self.mode_hidden: set[QDockWidget] = set()
         self._tab_menu: QMenu | None = None
+        # tabs shown before a press, newest last: a dragged-out tab leaves the one that
+        # was shown before it, not Qt's right-hand neighbor
+        self._tab_history: list[QDockWidget] = []
+        self._watched_bars: set[QTabBar] = set()
+        self._shown_before_press: tuple[QDockWidget | None, list[QDockWidget]] = (
+            None,
+            [],
+        )
+        # (dragged tab, tab to show once it is dropped)
+        self._raise_after_drag: tuple[QDockWidget, QDockWidget] | None = None
+        self.hidden_tabs_button = QToolButton(self)
+        self.hidden_tabs_button.setObjectName("hidden_tabs_button")
+        self.hidden_tabs_button.setAutoRaise(True)
+        self.hidden_tabs_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self.hidden_tabs_button.setToolTip("Show hidden tabs again")
+        self._hidden_tabs_menu = QMenu(self.hidden_tabs_button)
+        self._hidden_tabs_menu.aboutToShow.connect(self._fill_hidden_tabs_menu)
+        self.hidden_tabs_button.setMenu(self._hidden_tabs_menu)
+        self.hidden_tabs_button.hide()
         self._layout_timer.timeout.connect(self._refresh_tab_controls)
         self._layout_timer.start()
 
@@ -78,11 +101,7 @@ class DockWorkspace(DockArea):
             )
             hide.setEnabled(len(shown) > 1)  # keep at least one panel
         hidden = menu.addMenu("Hidden tabs")
-        for panel in self.hidden_docks():
-            hidden.addAction(
-                f"Show {panel.windowTitle()}",
-                lambda panel=panel: self.return_to_tabs(panel),
-            )
+        self._add_show_actions(hidden)
         hidden.setEnabled(bool(self.hidden_docks()))
         if self.hidden_docks():
             menu.addAction("Show all tabs", self._show_all_docks)
@@ -111,6 +130,12 @@ class DockWorkspace(DockArea):
             QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly
         ):
             tab_bar.installEventFilter(self)
+            if tab_bar not in self._watched_bars:
+                self._watched_bars.add(tab_bar)
+                tab_bar.currentChanged.connect(partial(self._note_shown_tab, tab_bar))
+        if self._raise_after_drag is not None:
+            self._show_tab_left_behind()
+        self._update_hidden_tabs_button()
         home = self._main_tab_group()
         for dock, button in self._return_buttons.items():
             button.setVisible(dock not in home)
@@ -126,9 +151,60 @@ class DockWorkspace(DockArea):
                 bar.setMaximumHeight(maximum)
 
     def event(self, event: QEvent) -> bool:
-        if event.type() == QEvent.Type.LayoutRequest:
+        if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
             self._layout_timer.start()
         return super().event(event)
+
+    def _update_hidden_tabs_button(self) -> None:
+        """ "Hidden tabs (N)" in the top right corner while any tab is hidden."""
+        button = self.hidden_tabs_button
+        count = len(self.hidden_docks())
+        button.setVisible(count > 0)
+        if not count:
+            return
+        button.setText(f"Hidden tabs ({count})")
+        button.adjustSize()
+        button.move(max(0, self.width() - button.width() - 4), 2)
+        button.raise_()
+
+    def _fill_hidden_tabs_menu(self) -> None:
+        menu = self._hidden_tabs_menu
+        menu.clear()
+        self._add_show_actions(menu)
+        if len(self.hidden_docks()) > 1:
+            menu.addSeparator()
+            menu.addAction("Show all tabs", self._show_all_docks)
+
+    def _add_show_actions(self, menu: QMenu) -> None:
+        for panel in self.hidden_docks():
+            menu.addAction(
+                f"Show {panel.windowTitle()}", partial(self.return_to_tabs, panel)
+            )
+
+    def _dock_titled(self, title: str) -> QDockWidget | None:
+        return next((d for d in self._return_buttons if d.windowTitle() == title), None)
+
+    def _note_shown_tab(self, tab_bar: QTabBar, index: int) -> None:
+        dock = self._dock_titled(tab_bar.tabText(index)) if index >= 0 else None
+        if dock is None:
+            return
+        if dock in self._tab_history:
+            self._tab_history.remove(dock)
+        self._tab_history.append(dock)
+        del self._tab_history[:-30]
+
+    def _show_tab_left_behind(self) -> None:
+        """After a tab was dragged out, show the tab that was shown before it."""
+        assert self._raise_after_drag is not None
+        dragged, before = self._raise_after_drag
+        if dragged in self.tabifiedDockWidgets(before):
+            # not out yet, or dropped back into the same tabs (then it stays in front)
+            if QApplication.mouseButtons() == Qt.MouseButton.NoButton:
+                self._raise_after_drag = None
+            return
+        self._raise_after_drag = None
+        if not before.isHidden() and self.tabifiedDockWidgets(before):
+            before.raise_()
 
     def eventFilter(self, tab_bar: QObject, event: QEvent) -> bool:
         if isinstance(tab_bar, QTabBar):
@@ -159,6 +235,9 @@ class DockWorkspace(DockArea):
                     None,
                 )
                 self._tab_press = (tab_bar, dock) if dock is not None else None
+                # before Qt makes the pressed tab current
+                shown = self._dock_titled(tab_bar.tabText(tab_bar.currentIndex()))
+                self._shown_before_press = (shown, list(self._tab_history))
             elif kind == QEvent.Type.MouseButtonRelease:
                 self._tab_press = None
             elif (
@@ -187,6 +266,13 @@ class DockWorkspace(DockArea):
     def _start_dock_drag(
         self, bar: QTabBar, dock: QDockWidget, move: QMouseEvent
     ) -> None:
+        group = set(self.tabifiedDockWidgets(dock))
+        shown, history = self._shown_before_press
+        candidates = [shown, *reversed(history)] if shown is not dock else []
+        candidates += [d for d in reversed(history) if d is not dock]
+        before = next((d for d in candidates if d is not None and d in group), None)
+        if before is not None:
+            self._raise_after_drag = (dock, before)
         release = QMouseEvent(
             QEvent.Type.MouseButtonRelease,
             move.position(),

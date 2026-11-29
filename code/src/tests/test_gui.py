@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QDockWidget,
     QLabel,
     QLayout,
+    QMainWindow,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -48,7 +49,12 @@ from PySide6.QtWidgets import (
 )
 from src.analysis.processing import ColormapMode
 from src.core.state import Status
-from src.gui.qt_helpers import ColoredProgressBar, OutputTerminal, SourceDropdown
+from src.gui.qt_helpers import (
+    Checkbox,
+    ColoredProgressBar,
+    OutputTerminal,
+    SourceDropdown,
+)
 from src.tests.helpers import present, records, returns
 
 if TYPE_CHECKING:
@@ -138,6 +144,7 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
+    sidebar_before = window.sidebar.column.mapTo(window, QPoint())
     window._on_status(Status(max_percent=100.0))
     assert window.get_banner_showing_state()
     assert present(window.centralWidget()).autoFillBackground()
@@ -148,8 +155,10 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
         window.top_banner.geometry().bottom()
         <= window.workspace.mapTo(present(window.centralWidget()), QPoint()).y()
     )
-    assert window.top_banner.width() == window.sidebar_main_splitter.width()
-    assert window.top_banner.geometry().bottom() < window.sidebar_main_splitter.y()
+    # above the image only: the sidebar stays where it was and stays clickable
+    assert window.sidebar.column.mapTo(window, QPoint()) == sidebar_before
+    banner_left = window.top_banner.mapTo(window, QPoint()).x()
+    assert banner_left >= sidebar_before.x() + window.sidebar.column.width()
     assert window.power_label.text() == "120.0"  # real value, bar stops at 100 %
     assert window.power_bar.get_fill_percent() == 100.0
     window._on_status(Status(max_percent=50.0))
@@ -1330,10 +1339,15 @@ def test_tab_right_click_hides_tabs_and_lists_them_to_show_again(window: "MainWi
         assert isinstance(hidden, QMenu)
         return menu, actions, {a.text(): a for a in hidden.actions()}
 
+    button = workspace.hidden_tabs_button
+    assert not button.isVisible()  # nothing hidden yet
     menu, actions, _hidden = menu_for(profile)
     actions["Hide Profile Mean"].trigger()
     menu.close()
     assert profile.isHidden()
+    run_events_for(0.1)
+    assert button.isVisible() and button.text() == "Hidden tabs (1)"
+    assert button.geometry().right() <= workspace.width()
     window.roi_mode_radio.set_and_trigger(1)  # the ROI View hides with the mode ...
     menu, actions, hidden = menu_for(None)
     assert set(hidden) == {"Show Profile Mean"}  # ... and is not a hidden tab
@@ -1342,7 +1356,61 @@ def test_tab_right_click_hides_tabs_and_lists_them_to_show_again(window: "MainWi
     assert not profile.isHidden() and profile in workspace.tabifiedDockWidgets(
         window.docks["full"]
     )
+    run_events_for(0.1)
+    assert not button.isVisible()
     assert window.sidebar.column.maximumWidth() == window.sidebar.MAX_WIDTH
+
+
+def test_dragging_a_tab_out_shows_the_tab_shown_before_it(window: "MainWindow"):
+    workspace = window.workspace
+    full, profile = window.docks["full"], window.docks["profile"]
+    assert profile in workspace.tabifiedDockWidgets(full)
+    full.raise_()
+    run_events_for(0.1)
+    # pressing the Profile tab (as a drag starts) remembers the Full Image tab shown
+    workspace._shown_before_press = (full, [])
+    workspace._start_dock_drag(present(_tab_bar_of(workspace, full)), profile, _move())
+    workspace.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, profile)  # dropped
+    run_events_for(0.2)
+    assert profile not in workspace.tabifiedDockWidgets(full)
+    bar = present(_tab_bar_of(workspace, full))
+    assert bar.tabText(bar.currentIndex()) == full.windowTitle()
+
+
+def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
+    window: "MainWindow",
+):
+    recent = window._recent_section
+    assert window.sidebar.widget() is not None
+    assert recent.isAncestorOf(window._recent_empty) and window._recent_copies == []
+    layout = present(present(window.sidebar.widget()).layout())
+    assert _widget_at(layout, 0) is recent  # above the sections, also after reordering
+    used = [
+        window.ruler_checkbox,
+        window.grid_lines_selector,
+        window.edge_numbers_checkbox,
+        window.mirror_checkbox,
+        window.peak_blur_selector,
+        window.ruler_checkbox,  # used again: moves to the top, no duplicate
+    ]
+    for setting in used:
+        QTest.mouseClick(setting.widget, Qt.MouseButton.LeftButton)
+        run_events_for(0.05)
+    names = [s.objectName() for s in used]
+    expected = list(dict.fromkeys(reversed(names)))[:5]
+    assert window._recent_names == expected
+    assert window.gui_state.value("sidebar/recent_settings") == expected
+    copies = [copy for copy, _sync in window._recent_copies]
+    assert len(copies) == 5 and not window._recent_empty.isVisible()
+    ruler_copy = copies[0]
+    assert isinstance(ruler_copy, Checkbox)
+    assert ruler_copy.get() == window.ruler_checkbox.get()
+    ruler_copy.widget.click()  # changing the copy changes the setting
+    assert window.ruler_checkbox.get() == ruler_copy.get()
+    window.ruler_checkbox.set_and_trigger(not window.ruler_checkbox.get())
+    run_events_for(0.4)  # ... and the copy follows changes made elsewhere
+    assert ruler_copy.get() == window.ruler_checkbox.get()
+    assert window._recent_names == expected  # using a copy doesn't reorder
 
 
 def test_circle_and_x_markers_can_be_shown_independently(window: "MainWindow"):
@@ -2609,8 +2677,9 @@ def test_sidebar_section_order_moves_actual_widgets(
     window._edit_sidebar_order()
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
-    assert _widget_at(layout, 0).objectName() == "section_Fit"
-    assert _widget_at(layout, 1).objectName() == "section_Camera"
+    assert _widget_at(layout, 0) is window._recent_section  # always first
+    assert _widget_at(layout, 1).objectName() == "section_Fit"
+    assert _widget_at(layout, 2).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
     assert isinstance(saved_order, list)
     assert saved_order[:2] == [
@@ -3170,6 +3239,25 @@ def test_m2_panel_fits_tilted_beams_along_their_own_axes(
 
 
 # --- Private helpers ---
+
+
+def _tab_bar_of(workspace: QMainWindow, dock: QDockWidget) -> QTabBar | None:
+    """The tab bar that holds ``dock``'s tab."""
+    for bar in workspace.findChildren(QTabBar):
+        if dock.windowTitle() in (bar.tabText(i) for i in range(bar.count())):
+            return bar
+    return None
+
+
+def _move() -> QMouseEvent:
+    return QMouseEvent(
+        QEvent.Type.MouseMove,
+        QPointF(5, 5),
+        QPointF(5, 5),
+        Qt.MouseButton.NoButton,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+    )
 
 
 def _rgb(color: QColor) -> tuple[int, int, int]:

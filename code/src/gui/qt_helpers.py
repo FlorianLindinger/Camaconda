@@ -2058,6 +2058,8 @@ class SidebarWindow(QMainWindow):
         self.main_area_layout = QVBoxLayout(main_area)
         self.main_area_layout.setSpacing(0)
         self.main_area_layout.setContentsMargins(0, 0, 0, 0)
+        # the banner sits above the main area only: showing it never moves the sidebar
+        self.main_area_layout.addWidget(self.top_banner)
         self.main_area_layout.addWidget(self._main_widget, 1)
 
         # sidebar | everything else
@@ -2072,7 +2074,6 @@ class SidebarWindow(QMainWindow):
         frame = QWidget()
         frame_layout = QVBoxLayout(frame)
         frame_layout.setSpacing(0)
-        frame_layout.addWidget(self.top_banner)
         frame_layout.addLayout(self.title_bar_layout)
         frame_layout.addWidget(self.sidebar_main_splitter, 1)
         self.setCentralWidget(frame)
