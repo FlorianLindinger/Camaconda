@@ -16,10 +16,10 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING
 
-import config
 import cv2
 import numpy as np
 import tifffile
+from src import config
 from src.analysis.processing import PowerScale
 
 log = logging.getLogger(__name__)

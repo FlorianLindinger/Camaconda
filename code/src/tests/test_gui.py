@@ -6,7 +6,6 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-import config
 import numpy as np
 import pyqtgraph as pg
 import pytest
@@ -47,6 +46,7 @@ from PySide6.QtWidgets import (
     QToolButton,
     QWidget,
 )
+from src import config
 from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.qt_helpers import (
@@ -478,7 +478,7 @@ def test_terminal_colors_errors(qapp: QApplication):
 def test_dead_pixel_ctrl_click_maps_to_raw(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     window.simulated_beam_checkbox.set_and_trigger(True)
@@ -492,7 +492,7 @@ def test_dead_pixel_ctrl_click_maps_to_raw(
 def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
     from src.core.saving import save_background_image
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
@@ -538,7 +538,7 @@ def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
 def test_tabs_messages_and_status_bar(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     assert window.image_view.isVisible()
@@ -679,7 +679,7 @@ def test_keep_awake_releases_after_data_log_write_failure(
 def test_data_log_writes_csv(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.show_fit_checkbox.set_and_trigger(False)  # only the log needs the fit
@@ -970,7 +970,7 @@ def test_pixel_size_is_unset_until_configured_or_remembered(window: "MainWindow"
 def test_snapshot_and_screenshot_paths(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.snapshot_path_selector.set("test/beam.tif")
@@ -1213,7 +1213,7 @@ def test_decimal_point_used_under_german_locale(qapp: QApplication, tmp_path: Pa
 def test_status_snapshot_button_uses_snapshot_settings(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):
-    import config
+    from src import config
 
     requests = []
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
@@ -1381,7 +1381,7 @@ def test_tab_right_click_hides_tabs_and_lists_them_to_show_again(window: "MainWi
     )
     run_events_for(0.1)
     assert not button.isVisible()
-    assert window.sidebar.column.maximumWidth() == window.sidebar.MAX_WIDTH
+    assert window.sidebar.column.maximumWidth() == config.SIDEBAR_MAX_WIDTH_PX
 
 
 def test_dragging_a_tab_out_shows_the_tab_shown_before_it(window: "MainWindow"):
@@ -2364,7 +2364,7 @@ def test_subtraction_captures_missing_background_once(
     monkeypatch: pytest.MonkeyPatch,
     checkbox: str,
 ):
-    import config
+    from src import config
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     window.simulated_beam_checkbox.set_and_trigger(True)
@@ -2395,7 +2395,7 @@ def test_subtraction_captures_missing_background_once(
 def test_failed_auto_background_capture_leaves_subtraction_off(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
 
     def fail_save(*_args):
         raise OSError("simulated write failure")
@@ -2419,7 +2419,7 @@ def test_failed_auto_background_capture_leaves_subtraction_off(
 def test_saved_subtraction_preference_does_not_capture_on_startup(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
     from src.gui.main_window import MainWindow
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path / "backgrounds")
@@ -2928,7 +2928,7 @@ def test_ruler_ticks_span_the_displayed_distance(qapp: QApplication):
 def test_m2_tab_captures_points_at_entered_positions(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
+    from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.simulated_beam_checkbox.set_and_trigger(True)

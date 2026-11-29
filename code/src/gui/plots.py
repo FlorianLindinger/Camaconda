@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from functools import partial
 from itertools import pairwise
 
-import config
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import ArrayLike
@@ -29,6 +28,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.gui.qt_helpers import (
     Checkbox,

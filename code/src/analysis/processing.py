@@ -8,11 +8,11 @@ from enum import IntEnum
 from html import escape
 from math import isfinite
 
-import config
 import cv2
 import matplotlib.colors
 import numpy as np
 from numpy.typing import ArrayLike
+from src import config
 
 log = logging.getLogger(__name__)
 

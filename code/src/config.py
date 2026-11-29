@@ -14,21 +14,24 @@ APP_NAME = "Camaconda"
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 CAMERA_RUN_REMINDER_S = 24 * 60 * 60
+# wait before sending a camera-rejected exposure or gain again
+CAMERA_CONTROL_RETRY_S = 1.0
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
 #  Files
 # ════════════════════════════════════════════════════════════════════════════════════════
 
-CODE_DIR = Path(__file__).resolve().parent
+SRC_DIR = Path(__file__).resolve().parent
+CODE_DIR = SRC_DIR.parent
 
 CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 
 # This computer's GUI state and camera calibration (ignored by Git).
-LOCAL_DATA_DIR = CODE_DIR / "src" / "local_data"
+LOCAL_DATA_DIR = SRC_DIR / "local_data"
 GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
 CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
-ICON_PATH = CODE_DIR / "src" / "gui" / "icon.png"
+ICON_PATH = SRC_DIR / "gui" / "icon.png"
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -36,6 +39,11 @@ ICON_PATH = CODE_DIR / "src" / "gui" / "icon.png"
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
+
+# sidebar
+SIDEBAR_MAX_WIDTH_PX = 400  # wider only spreads the settings out
+RECENT_SETTINGS = 5  # copies of the last changed settings in "Recently used"
+DEAD_PIXEL_UNDO_STEPS = 20  # changes "Undo Last Change" remembers
 COLORMAP_HISTORY_DELAY_MS = 10 * 60 * 1000
 
 GRID_COLOR = "gray"
@@ -53,8 +61,6 @@ FIT_ELLIPSE_ALPHA = 0.9
 # fit error text color: (from this error in %, color)
 FIT_ERROR_THRESHOLDS = (5.0, 10.0, 15.0)  # yellow, orange, red [%]
 FIT_ERROR_COLORS = ("white", "#ffdf38", "#ff9b42", "#ff4b4b")
-FIT_LIMIT_CENTER_MARGIN_PX = 0.5
-FIT_LIMIT_WIDTH_MARGIN = 0.01  # fraction of a diameter limit
 
 # ROI rectangle
 ROI_RECT_COLORS = ("red", "white")
@@ -62,8 +68,6 @@ ROI_RECT_THICKNESS = 2
 ROI_RECT_DASH_PERIOD = 20
 ROI_EDGE_GRAB_MARGIN_PX = 12  # how close to an edge/corner a click resizes the ROI
 ROI_CORNER_GRAB_MARGIN_PX = 20
-ROI_VIEW_SUPERSAMPLE_BELOW_PX = 150  # ROIs smaller than this are shown with ...
-ROI_VIEW_SUPERSAMPLE_FACTOR = 3  # ... pixels repeated this many times (sharper lines)
 
 X_MARKER_SIZE_PX = 24
 CIRCLE_MARKER_DIAMETER_PX = 36
@@ -91,13 +95,11 @@ METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
 METRICS_HISTORY_POINTS = 36_000
 METRICS_PLOT_REFRESH_S = 0.25  # refresh interval for the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
-METRICS_FIT_WARMUP_S = 0.25
 
 # screen updates
 PROFILE_PLOT_REFRESH_S = 0.2  # a Matplotlib redraw costs ~20-50 ms
 HEIGHT_MAP_REFRESH_S = 1 / 15  # default 3D redraw interval (its plot menu changes it)
 STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
-IMAGE_VIEW_FIT_REFRESH_MS = 16
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
 INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement

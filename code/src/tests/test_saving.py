@@ -95,8 +95,8 @@ def test_recording_stops_after_max_seconds(tmp_path: Path):
 def test_background_save_failure_preserves_previous_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
     from cameras import Camera
+    from src import config
     from src.core.saving import background_path, save_background
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
@@ -119,8 +119,8 @@ def test_background_save_failure_preserves_previous_file(
 def test_camera_calibration_is_isolated_for_two_units(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
     from cameras import Camera
+    from src import config
     from src.core.saving import (
         background_path,
         load_background,
@@ -159,7 +159,7 @@ def test_stop_without_waiting_returns_while_the_queue_is_full(
 ):
     import threading
 
-    import config
+    from src import config
 
     release = threading.Event()
 
@@ -237,8 +237,8 @@ def test_mp4_encoder_failure_is_reported(
 def test_background_keeps_capture_conditions(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    import config
     from cameras import Camera
+    from src import config
     from src.core.saving import (
         load_background,
         read_background,

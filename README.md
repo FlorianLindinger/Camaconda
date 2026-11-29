@@ -430,11 +430,11 @@ Data logs, stability runs and M² sessions are CSV files with a header row, for 
 ```
 code/
   main.py              application entry point
-  config.py            settings (paths, colors, power limit, update rates)
   cameras/             one folder per camera type: camera.py + settings.py (see "Adding a
                        camera"); flir_boson/control.py: Boson serial commands;
                        flir_pointgrey/: PySpin and FlyCapture2 backends; simulated/ is the debug beam
   src/
+    config.py            developer settings (paths, colors, update rates)
     core/                state.py (GUI <-> worker data), acquisition.py (camera, fit and
                        metrics threads), saving.py (snapshots, backgrounds, recordings),
                        data_log.py (CSV log), utils.py

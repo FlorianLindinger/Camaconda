@@ -16,10 +16,10 @@ from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import config
 import cv2
 import numpy as np
 from cameras import Camera, create_camera
+from src import config
 from src.analysis.processing import (
     ColormapMode,
     EllipseOverlay,
@@ -873,7 +873,7 @@ class AcquisitionLoop:
         """Send changed exposure/gain to the camera (always from this thread).
 
         Only successful writes count as applied; a failed one is retried every
-        ``_CONTROL_RETRY_S`` and reported once per value.
+        ``config.CAMERA_CONTROL_RETRY_S`` and reported once per value.
         """
         now = time.perf_counter()
         for name, unit in (
@@ -895,7 +895,10 @@ class AcquisitionLoop:
             except Exception as e:  # noqa: BLE001
                 # the camera's actual value is unknown now
                 self._applied_controls.pop(name, None)
-                self._failed_controls[name] = (value, now + _CONTROL_RETRY_S)
+                self._failed_controls[name] = (
+                    value,
+                    now + config.CAMERA_CONTROL_RETRY_S,
+                )
                 if failed is None or failed[0] != value:
                     log.log(PROBLEM, f"Could not set the {name} to {value} {unit}: {e}")
                 continue
@@ -1447,7 +1450,7 @@ class MetricsLoop:
             self._last_history_time = None
             self._history_gap = False
             self._pause_requested.set(False)
-            self._enable_time = time.time() + config.METRICS_FIT_WARMUP_S
+            self._enable_time = time.time() + _METRICS_FIT_WARMUP_S
             for values in self._history.values():
                 values.clear()
             self.shared.metrics_series.set(None)
@@ -1716,7 +1719,10 @@ def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.n
 # --- Private helpers ---
 
 _CONNECTING = ("Connecting...", "")
-_CONTROL_RETRY_S = 1.0  # wait before sending a rejected exposure/gain again
+# a fit this close to a center limit [px] or a width limit [fraction] is "near" it
+_FIT_LIMIT_CENTER_MARGIN_PX = 0.5
+_FIT_LIMIT_WIDTH_MARGIN = 0.01
+_METRICS_FIT_WARMUP_S = 0.25  # metrics ignore fits for this long after a reset
 
 
 def _conditions_mismatch(
@@ -1761,12 +1767,12 @@ def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:
                 y - job.y0 - top,
                 bottom - (y - job.y0),
             )
-            <= config.FIT_LIMIT_CENTER_MARGIN_PX
+            <= _FIT_LIMIT_CENTER_MARGIN_PX
         ):
             reasons.append("ROI edge" if job.center_limited_to_roi else "frame edge")
     if job.diameter_bounds_px is not None:
         widths = tuple(zip((dx, dy), job.diameter_bounds_px))
-        margin = config.FIT_LIMIT_WIDTH_MARGIN
+        margin = _FIT_LIMIT_WIDTH_MARGIN
         if any(
             low is not None and value - low <= low * margin
             for value, (low, _) in widths
@@ -1787,7 +1793,7 @@ def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:
     ):
         if low == high:
             continue
-        tolerance = max(1e-6, abs(result[0]) * config.FIT_LIMIT_WIDTH_MARGIN)
+        tolerance = max(1e-6, abs(result[0]) * _FIT_LIMIT_WIDTH_MARGIN)
         if low is not None and value - low <= tolerance:
             reasons.append(f"min {name}")
         if high is not None and high - value <= tolerance:

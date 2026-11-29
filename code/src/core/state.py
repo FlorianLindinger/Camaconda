@@ -9,9 +9,9 @@
 from dataclasses import dataclass, field
 from typing import TypeVar
 
-import config
 import numpy as np
 from PySide6.QtCore import QObject, Signal
+from src import config
 from src.analysis.processing import ColormapMode, FitSummary, PowerScale
 from src.core.utils import LockedValue
 

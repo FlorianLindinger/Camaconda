@@ -12,7 +12,6 @@ from math import ceil, isfinite
 from pathlib import Path
 from typing import TypeVar
 
-import config
 import numpy as np
 from cameras import Camera, Source, camera_types, list_sources
 from cameras.simulated import SIMULATED_KEY
@@ -70,6 +69,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from src import config
 from src.analysis import stability
 from src.analysis.dead_pixels import (
     displayed_to_raw_pixel,
@@ -289,6 +289,7 @@ class MainWindow(ImageWindow):
             default_width=1600,
             default_height=900,
             default_sidebar_width=260,
+            sidebar_max_width=config.SIDEBAR_MAX_WIDTH_PX,
             state_file_path=state_file_path,
             add_output_terminal=True,
             image_widget=image_view,
@@ -1310,7 +1311,7 @@ class MainWindow(ImageWindow):
         """Copies of the last settings changed in the sidebar, at its top."""
         self._recent_section = CollapsibleSection(
             "Recently used",
-            tooltip=f"The last {_RECENT_SETTINGS} settings you changed. Changing a "
+            tooltip=f"The last {config.RECENT_SETTINGS} settings you changed. Changing a "
             "copy here changes the setting itself.",
         )
         self._recent_empty = QLabel("Settings you change appear here.")
@@ -1318,7 +1319,7 @@ class MainWindow(ImageWindow):
         self._recent_section.add(self._recent_empty)
         self._recent_names = _str_list(
             self.gui_state.value("sidebar/recent_settings", [])
-        )[:_RECENT_SETTINGS]
+        )[: config.RECENT_SETTINGS]
         # (copy, function that brings it up to date with its original)
         self._recent_copies: list[tuple[QWidget, Callable[[], None]]] = []
         self._recent_sync_timer = QTimer(self)
@@ -1352,7 +1353,7 @@ class MainWindow(ImageWindow):
         if self._recent_names[:1] == [name]:
             return
         self._recent_names = [name, *(n for n in self._recent_names if n != name)]
-        del self._recent_names[_RECENT_SETTINGS:]
+        del self._recent_names[config.RECENT_SETTINGS :]
         if not self.gui_state.do_not_save_on_next_close:
             self.gui_state.setValue("sidebar/recent_settings", self._recent_names)
         QTimer.singleShot(0, self._rebuild_recent_copies)  # after the change itself
@@ -3210,8 +3211,8 @@ class MainWindow(ImageWindow):
                 self.settings.colormap,
             )
         factor = (
-            config.ROI_VIEW_SUPERSAMPLE_FACTOR
-            if min(rw, rh) < config.ROI_VIEW_SUPERSAMPLE_BELOW_PX
+            _ROI_VIEW_SUPERSAMPLE_FACTOR
+            if min(rw, rh) < _ROI_VIEW_SUPERSAMPLE_BELOW_PX
             else 1
         )
         if factor > 1:
@@ -3431,7 +3432,7 @@ class MainWindow(ImageWindow):
             return
         if undoable and pixels != previous:
             self._dead_pixel_history.append(previous)
-            del self._dead_pixel_history[:-_DEAD_PIXEL_UNDO_STEPS]
+            del self._dead_pixel_history[: -config.DEAD_PIXEL_UNDO_STEPS]
         self._camera.dead_pixels = pixels
         self.undo_dead_button.setEnabled(bool(self._dead_pixel_history))
         self._update_dead_pixel_label()
@@ -4061,7 +4062,6 @@ def _toggle_button(text: str, tooltip: str):
 
 # --- Private helpers ---
 
-_RECENT_SETTINGS = 5  # copies in the sidebar's "Recently used" section
 _Copyable = Checkbox | FloatSelector | IntSelector | Dropdown | RadioButtons
 _COPYABLE = (Checkbox, FloatSelector, IntSelector, Dropdown, RadioButtons)
 _V = TypeVar("_V")
@@ -4223,7 +4223,9 @@ def _snapshot_icon(color: QColor) -> QIcon:
     return QIcon(pixmap)
 
 
-_DEAD_PIXEL_UNDO_STEPS = 20
+# ROIs smaller than this [px] show their pixels repeated (sharper lines in the ROI View)
+_ROI_VIEW_SUPERSAMPLE_BELOW_PX = 150
+_ROI_VIEW_SUPERSAMPLE_FACTOR = 3
 _MEDIAN_COLOR = "#ffffff"
 _MIN_COLOR = "#4f8fff"
 _LOW_COLOR = "#7cf2c8"

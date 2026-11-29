@@ -5,11 +5,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-import config
 import numpy as np
 import pytest
 from cameras import Camera
 from PySide6.QtWidgets import QApplication
+from src import config
 from src.analysis.processing import ColormapMode
 from src.core import acquisition
 from src.core.acquisition import (
@@ -447,7 +447,7 @@ def test_background_from_another_exposure_is_not_subtracted(
 def test_failed_exposure_is_retried_and_resent_after_reconnect(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
-    monkeypatch.setattr(acquisition, "_CONTROL_RETRY_S", 0.0)
+    monkeypatch.setattr(config, "CAMERA_CONTROL_RETRY_S", 0.0)
     camera = ExposureCamera([np.full((4, 4), 15, np.uint16)] * 8, failures=1)
     patch_camera(monkeypatch, camera)
     settings = Settings(source="COM9", exposure=100.0)

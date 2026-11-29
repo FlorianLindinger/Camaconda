@@ -10,10 +10,10 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from math import isfinite
 
-import config
 from PySide6.QtCore import QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPaintEvent
 from PySide6.QtWidgets import QApplication, QLabel, QMenu
+from src import config
 from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status

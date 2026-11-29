@@ -3,7 +3,6 @@
 from collections.abc import Iterable, Sequence
 from enum import IntEnum
 
-import config
 import matplotlib.colors
 import numpy as np
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
@@ -35,6 +34,7 @@ from PySide6.QtWidgets import (
     QStyleOptionGraphicsItem,
     QWidget,
 )
+from src import config
 from src.analysis.processing import parse_color_to_rgb
 
 THEME_REFRESH_EVENT_TYPES = {
@@ -553,7 +553,7 @@ class ImageView(QGraphicsView):
         self._fit_view_pending = False
         self._fit_view_timer = QTimer(self)
         self._fit_view_timer.setSingleShot(True)
-        self._fit_view_timer.setInterval(max(1, int(config.IMAGE_VIEW_FIT_REFRESH_MS)))
+        self._fit_view_timer.setInterval(_FIT_IN_VIEW_DELAY_MS)
         self._fit_view_timer.timeout.connect(self._apply_fit_in_view)
 
         self._scene = QGraphicsScene(self)
@@ -1214,6 +1214,7 @@ def draw_image_grid(
 
 # --- Private helpers ---
 
+_FIT_IN_VIEW_DELAY_MS = 16  # fit the image to a resized view this much later
 _MAX_HIGHLIGHTED_PIXELS = 5000  # more circles would only slow down drawing
 
 

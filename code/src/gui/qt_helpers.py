@@ -1619,13 +1619,13 @@ class Sidebar(QScrollArea):
 
     _wheel_controls = (QComboBox, QAbstractSpinBox, QSlider)
     WHEEL_SPEED = 0.8  # of Qt's default scroll step per wheel notch
-    MAX_WIDTH = 400  # wider only spreads the settings out
 
     def __init__(
         self,
         window: "SidebarWindow",
         expanded_state: bool = True,
         start_width: int = 200,
+        max_width: int = 400,
         button_label: str = "☰",
         spacing: int = 4,
         minimum_width: int = 50,
@@ -1673,7 +1673,7 @@ class Sidebar(QScrollArea):
         self.column_layout.setContentsMargins(0, 0, 0, 0)
         self.column_layout.addWidget(self.search)
         self.column_layout.addWidget(self, 1)
-        self.column.setMaximumWidth(self.MAX_WIDTH)
+        self.column.setMaximumWidth(max_width)  # wider only spreads the settings out
         self.column.setVisible(expanded_state)
         self._start_width = start_width
         QTimer.singleShot(0, self._set_start_width)
@@ -1993,6 +1993,8 @@ class SidebarWindow(QMainWindow):
         Size before a saved geometry is restored [px].
     default_sidebar_width
         Sidebar width before a saved one is restored [px].
+    sidebar_max_width
+        Widest the sidebar gets [px].
     default_sidebar_expanded_state
         Show the sidebar at the first start.
     state_file_path
@@ -2008,6 +2010,7 @@ class SidebarWindow(QMainWindow):
         default_width: float = 1920 / 2,
         default_height: float = 1080 / 2,
         default_sidebar_width: int = 200,
+        sidebar_max_width: int = 400,
         default_sidebar_expanded_state: bool = True,
         state_file_path: str | Path = "gui_state.ini",
         add_output_terminal: bool = True,
@@ -2050,6 +2053,7 @@ class SidebarWindow(QMainWindow):
             self,
             expanded_state=default_sidebar_expanded_state,
             start_width=default_sidebar_width,
+            max_width=sidebar_max_width,
         )
         # title bar: sidebar toggle button (no stretch) + title widget (stretch 1)
         self.title_bar_layout = QHBoxLayout()
@@ -2190,6 +2194,7 @@ class ImageWindow(SidebarWindow):
         default_width: float = 1920 / 2,
         default_height: float = 1080 / 2,
         default_sidebar_width: int = 200,
+        sidebar_max_width: int = 400,
         default_sidebar_expanded_state: bool = True,
         state_file_path: str | Path = "gui_state.ini",
         add_output_terminal: bool = True,
@@ -2205,6 +2210,7 @@ class ImageWindow(SidebarWindow):
             default_width=default_width,
             default_height=default_height,
             default_sidebar_width=default_sidebar_width,
+            sidebar_max_width=sidebar_max_width,
             default_sidebar_expanded_state=default_sidebar_expanded_state,
             state_file_path=state_file_path,
             add_output_terminal=add_output_terminal,

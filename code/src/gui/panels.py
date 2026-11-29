@@ -8,7 +8,6 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 
-import config
 import numpy as np
 import pyqtgraph as pg
 from matplotlib.ticker import MaxNLocator
@@ -58,6 +57,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from scipy.ndimage import map_coordinates
+from src import config
 from src.analysis import m2, stability
 from src.analysis.processing import colormap_lut
 from src.analysis.second_moments import second_moment_widths
