@@ -1,5 +1,6 @@
 """The main window: sidebar settings, live image, power bar, and analysis tabs."""
 
+import logging
 import sys
 import time
 from collections.abc import Callable, Collection, Iterable
@@ -97,6 +98,7 @@ from src.core.acquisition import (
     MetricsLoop,
 )
 from src.core.data_log import LOG_METRICS, DataLogger
+from src.core.log import PROBLEM
 from src.core.packages import PackageInstaller, install_command
 from src.core.power import set_windows_awake
 from src.core.saving import (
@@ -163,6 +165,8 @@ from src.gui.qt_helpers import (
     complete_order,
     edit_item_order,
 )
+
+log = logging.getLogger(__name__)
 
 SNAPSHOT_ENDINGS = (
     [fmt.ending for fmt in SnapshotFormat]
@@ -1274,7 +1278,7 @@ class MainWindow(ImageWindow):
         except (OSError, TypeError, ValueError) as error:
             QMessageBox.warning(self, "Save GUI Settings", str(error))
         else:
-            print(f"Saved GUI settings to {path.name}")
+            log.info(f"Saved GUI settings to {path.name}")
 
     def _load_gui_profile(self):
         selected, _ = QFileDialog.getOpenFileName(
@@ -1288,7 +1292,7 @@ class MainWindow(ImageWindow):
             QMessageBox.warning(self, "Load GUI Settings", str(error))
         else:
             message = "GUI settings will apply the next time Camaconda starts."
-            print(message)
+            log.info(message)
             QMessageBox.information(self, "Load GUI Settings", message)
 
     def _apply_sidebar_order(self, saved: Iterable[str]) -> None:
@@ -2335,7 +2339,7 @@ class MainWindow(ImageWindow):
             return
         keys = self.log_metrics_list.get_saved_state()
         if not keys:
-            print("[Problem] Tick at least one value to log")
+            log.log(PROBLEM, "Tick at least one value to log")
             return
         base = strip_ending(
             resolve_save_path(self.log_path_selector.get(), "logs"), SNAPSHOT_ENDINGS
@@ -2362,7 +2366,7 @@ class MainWindow(ImageWindow):
         self._log_timer.start(50)
         self.log_button.widget.setText("Stop Data Log (Ctrl+L)")
         self._update_activity()
-        print(f"Logging to {path.name} ...")
+        log.info(f"Logging to {path.name} ...")
 
     def _log_tick(self):
         values: dict[str, float | None] = dict(self.shared.latest_metrics.get() or {})
@@ -2373,7 +2377,7 @@ class MainWindow(ImageWindow):
             if self.data_log.add(values):
                 return
         except OSError as error:
-            print(f"[Error] Could not write the data log: {error}")
+            log.error(f"Could not write the data log: {error}")
         self._stop_log()
 
     def _stop_log(self):
@@ -2381,7 +2385,7 @@ class MainWindow(ImageWindow):
         try:
             self.data_log.stop()
         except OSError as error:
-            print(f"[Error] Could not close the data log: {error}")
+            log.error(f"Could not close the data log: {error}")
         self._log_timer.stop()
         self.settings.logging_enabled = False
         self.settings.logged_sizes = frozenset()
@@ -2391,7 +2395,7 @@ class MainWindow(ImageWindow):
         self.log_button.widget.setText("Start Data Log (Ctrl+L)")
         self._update_activity()
         if was_running and self.data_log.path is not None:
-            print(f"Logged {self.data_log.rows} rows")
+            log.info(f"Logged {self.data_log.rows} rows")
             self._print_html(saved_path_html(self.data_log.path))
 
     def _update_activity(self):
@@ -2420,7 +2424,7 @@ class MainWindow(ImageWindow):
         try:
             set_windows_awake(active)
         except OSError as error:
-            print(f"[Warning] {error}")
+            log.warning(f"{error}")
 
     # --- Worker signals ---
 
@@ -2524,15 +2528,15 @@ class MainWindow(ImageWindow):
         if new >= current * 0.999:
             if not self._warned_minimum_exposure:
                 self._warned_minimum_exposure = True
-                print(
-                    f"[Warning] Peak at {peak:.0f} %, but the exposure is already at "
+                log.warning(
+                    f"Peak at {peak:.0f} %, but the exposure is already at "
                     f"its minimum ({current:.4g} {unit}). Lower the power."
                 )
             return
         self._warned_minimum_exposure = False
         self.exposure_selector.set_and_trigger(new)
-        print(
-            f"[Warning] Peak reached {peak:.0f} % (limit {trigger:g} %): camera exposure "
+        log.warning(
+            f"Peak reached {peak:.0f} % (limit {trigger:g} %): camera exposure "
             f"lowered from {current:.4g} to {new:.4g} {unit}."
         )
 
@@ -2543,11 +2547,11 @@ class MainWindow(ImageWindow):
         if self.settings.source:
             self._paused_source = self.settings.source
             self._apply_camera_selection("")
-            print("Camera disconnected. Click Connect to use it again.")
+            log.info("Camera disconnected. Click Connect to use it again.")
         elif self._paused_source:
             self._on_source_selected(self._paused_source)
         else:
-            print("[Problem] Pick a camera in the dropdown first")
+            log.log(PROBLEM, "Pick a camera in the dropdown first")
         self._update_connect_button()
 
     def _update_connect_button(self):
@@ -2566,7 +2570,7 @@ class MainWindow(ImageWindow):
         if (zero, full) == (camera.zero_level, camera.full_scale):
             return
         if not full > zero:
-            print("[Problem] The 100 % value must be above the 0 % value")
+            log.log(PROBLEM, "The 100 % value must be above the 0 % value")
             self._load_power_scale(camera)
             return
         previous = camera.zero_level, camera.full_scale
@@ -2575,7 +2579,7 @@ class MainWindow(ImageWindow):
             save_camera_limits(camera)
         except OSError as error:
             camera.zero_level, camera.full_scale = previous
-            print(f"[Error] Could not save the power scale: {error}")
+            log.error(f"Could not save the power scale: {error}")
         self._load_power_scale(camera)
 
     def _reset_power_scale(self):
@@ -2613,10 +2617,10 @@ class MainWindow(ImageWindow):
     def _on_measure_mode_changed(self, enabled: bool) -> None:
         self.status_measure_button.widget.setText("Stop" if enabled else "Measure")
         if enabled:
-            print("Measuring: click two points in the image (Esc ends).")
+            log.info("Measuring: click two points in the image (Esc ends).")
 
     def _on_distance_measured(self, dx: float, dy: float) -> None:
-        print(f"Distance: {distance_text(dx, dy, self.settings.pixel_size_um)}")
+        log.info(f"Distance: {distance_text(dx, dy, self.settings.pixel_size_um)}")
 
     # --- file names ---
 
@@ -2734,7 +2738,7 @@ class MainWindow(ImageWindow):
             "Minimize Camaconda to pause acquisition when Record while minimized is off "
             "and no capture, stability run, or log is active."
         )
-        print(f"[Warning] {message}")
+        log.warning(f"{message}")
         self._show_tray_message(
             "Camaconda camera reminder",
             message,
@@ -2991,7 +2995,7 @@ class MainWindow(ImageWindow):
             try:
                 self.stability_panel.stop()
             except OSError as error:
-                print(f"[Error] Could not save the stability run: {error}")
+                log.error(f"Could not save the stability run: {error}")
             super().closeEvent(event)  # saves the GUI state and stops the loop threads
             self.acquisition.shutdown()
             self.fit_loop.shutdown()
@@ -3115,7 +3119,7 @@ class MainWindow(ImageWindow):
         try:
             self._save_annotated_screenshot(self._snapshot_base_path("screenshots"))
         except OSError as error:
-            print(f"[Error] Could not save screenshot: {error}")
+            log.error(f"Could not save screenshot: {error}")
 
     def _save_annotated_screenshot(self, base_path: Path):
         """PNG of the visible panels with the title text and settings written below."""
@@ -3169,7 +3173,7 @@ class MainWindow(ImageWindow):
         path.parent.mkdir(parents=True, exist_ok=True)
         if not image.save(str(path)):
             raise OSError(f"Could not write {path}")
-        print(f"Saved screenshot {path.name}")
+        log.info(f"Saved screenshot {path.name}")
 
     def _update_roi_view(self, rgb: np.ndarray) -> None:
         if self.settings.roi_rect is None:
@@ -3423,7 +3427,7 @@ class MainWindow(ImageWindow):
         try:
             save_dead_pixels(self._camera, pixels)
         except OSError as error:
-            print(f"[Error] Could not save dead pixels: {error}")
+            log.error(f"Could not save dead pixels: {error}")
             return
         if undoable and pixels != previous:
             self._dead_pixel_history.append(previous)
@@ -3441,7 +3445,7 @@ class MainWindow(ImageWindow):
             self._dead_pixel_history.append(previous)
             self.undo_dead_button.setEnabled(True)
             return
-        print(f"Undone: {len(previous)} pixel(s) marked as dead")
+        log.info(f"Undone: {len(previous)} pixel(s) marked as dead")
 
     def _update_dead_pixel_label(self):
         count = len(self._camera.dead_pixels) if self._camera is not None else 0
@@ -3462,28 +3466,28 @@ class MainWindow(ImageWindow):
         pixels.symmetric_difference_update({pixel})
         self._store_dead_pixels(pixels)
         state = "marked" if pixel in pixels else "unmarked"
-        print(f"Pixel row {pixel[0]}, column {pixel[1]} {state} as dead")
+        log.info(f"Pixel row {pixel[0]}, column {pixel[1]} {state} as dead")
 
     def _detect_dead_pixels(self):
         if self._camera is None:
-            print("[Problem] Connect a camera first")
+            log.log(PROBLEM, "Connect a camera first")
             return
         try:
             background = load_background(self._camera)
         except (OSError, ValueError) as error:
-            print(f"[Problem] Could not read the background ({error}). Retake it")
+            log.log(PROBLEM, f"Could not read the background ({error}). Retake it")
             return
         if background is None:
-            print("[Problem] Take a background first: dead pixels are found in it")
+            log.log(PROBLEM, "Take a background first: dead pixels are found in it")
             return
         found = find_outlier_pixels(background, self.dead_sigma_selector.get())
         if len(found) > 0.01 * background.size:
-            print(f"[Warning] {len(found)} pixels found: too many, raise the threshold")
+            log.warning(f"{len(found)} pixels found: too many, raise the threshold")
             return
         marked = set(self._camera.dead_pixels)
         new = sorted(set(found) - marked)
         if not new:
-            print(f"No new hot/dead pixels in the background ({len(found)} known)")
+            log.info(f"No new hot/dead pixels in the background ({len(found)} known)")
             return
         # preview: circle the candidates in the shown (rotated/mirrored) image
         shown = raw_to_displayed_pixels(
@@ -3501,10 +3505,10 @@ class MainWindow(ImageWindow):
         finally:
             self.image_view.set_highlighted_pixels([])
         if answer != QMessageBox.StandardButton.Yes:
-            print("Detected pixels discarded")
+            log.info("Detected pixels discarded")
             return
         self._store_dead_pixels(marked | set(new))
-        print(f"Marked {len(new)} hot/dead pixel(s) found in the background")
+        log.info(f"Marked {len(new)} hot/dead pixel(s) found in the background")
 
     def _clear_dead_pixels(self):
         self._store_dead_pixels(())
@@ -3542,7 +3546,7 @@ class MainWindow(ImageWindow):
         except OSError as error:
             setattr(camera, name, previous)
             self._load_camera_limits(camera)
-            print(f"[Error] Could not save camera limits: {error}")
+            log.error(f"Could not save camera limits: {error}")
         self._sync_power_level()
         self._update_warning_banner()
 
@@ -3611,7 +3615,7 @@ class MainWindow(ImageWindow):
         if minimum is None:
             return
         self.exposure_selector.set_and_trigger(minimum)  # also remembers it
-        print(
+        log.info(
             f"First time with {camera.type_name}: camera exposure set to its minimum "
             f"({minimum:g} {camera.exposure_unit})."
         )
@@ -3733,7 +3737,7 @@ class MainWindow(ImageWindow):
     def _install_packages(self, packages: Iterable[str], note: str) -> None:
         """Ask, then pip-install ``packages`` into this Python in the background."""
         if self.package_installer.running:
-            print("[Problem] Another package installation is still running")
+            log.log(PROBLEM, "Another package installation is still running")
             return
         command = " ".join(install_command(tuple(packages)))
         answer = QMessageBox.question(
@@ -3745,7 +3749,7 @@ class MainWindow(ImageWindow):
         if answer != QMessageBox.StandardButton.Yes:
             return
         if self.package_installer.install(tuple(packages)):
-            print(f"Installing {' '.join(packages)} in the background...")
+            log.info(f"Installing {' '.join(packages)} in the background...")
 
     def _on_packages_installed(
         self, packages: tuple[str, ...], ok: bool, output: str
@@ -3753,12 +3757,12 @@ class MainWindow(ImageWindow):
         names = " ".join(packages)
         if not ok:
             tail = "\n".join(output.strip().splitlines()[-6:])
-            print(f"[Problem] Installing {names} failed:\n{tail}")
+            log.log(PROBLEM, f"Installing {names} failed:\n{tail}")
             return
         if "PyOpenGL" in packages:
-            print(f"Installed {names}. Restart Camaconda to use the 3D Height Map.")
+            log.info(f"Installed {names}. Restart Camaconda to use the 3D Height Map.")
         else:
-            print(f"Installed {names}. Pick the camera in the camera dropdown.")
+            log.info(f"Installed {names}. Pick the camera in the camera dropdown.")
 
     def _on_subtract_background_change(self, state: bool) -> None:
         self._restore_background_on_connect = False
@@ -3824,7 +3828,7 @@ class MainWindow(ImageWindow):
 
     def _on_snapshot_click(self):
         if not self.acquisition.camera.connected:
-            print("[Problem] Connect a camera first")
+            log.log(PROBLEM, "Connect a camera first")
             return
         if not self.status_snapshot_button.widget.isEnabled():
             return
@@ -3863,7 +3867,7 @@ class MainWindow(ImageWindow):
             return True
         request = self.acquisition.request_background(self.bg_seconds_selector.get())
         if request is None:
-            print("[Problem] Connect a camera first")
+            log.log(PROBLEM, "Connect a camera first")
             return False
         self._background_request = request
         self._set_operation_active("background", True)
@@ -3900,7 +3904,7 @@ class MainWindow(ImageWindow):
         if "recording" in self._active_operations:
             return  # The writer still has queued frames to finish.
         if not self.acquisition.camera.connected:
-            print("[Problem] Connect a camera first")
+            log.log(PROBLEM, "Connect a camera first")
             return
         fmt = next(
             f for f in RecordingFormat if f.label == self.record_format_dropdown.get()
@@ -3925,7 +3929,7 @@ class MainWindow(ImageWindow):
             info=self.acquisition.snapshot_info(),
         )
         self._set_operation_active("recording", True)
-        print(f"Recording to {path.name} ...")
+        log.info(f"Recording to {path.name} ...")
         self.record_button.widget.setText("Stop Recording (Ctrl+R)")
         self._update_activity()
         self.record_button.widget.setStyleSheet(
@@ -3948,7 +3952,7 @@ class MainWindow(ImageWindow):
         if self.output_terminal is not None:
             self.output_terminal.log(html)
         else:
-            print(strip_html(html))
+            log.info(strip_html(html))
 
     @Slot(str)
     def _on_connection_lost(self, source: str) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations  # Camera only in annotations: see TYPE_CHECKING
 
 import json
+import logging
 import queue
 import threading
 import time
@@ -20,6 +21,8 @@ import cv2
 import numpy as np
 import tifffile
 from src.analysis.processing import PowerScale
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     # imported lazily: the cameras package imports this module (simulated camera)
@@ -470,7 +473,7 @@ class VideoRecorder:
                 self.error = self.error or f"could not finalize the file: {error}"
             finally:
                 if self.error is not None and self.on_finished is None:
-                    print(f"[Error] Recording failed: {self.error}")
+                    log.error(f"Recording failed: {self.error}")
                 if self.on_finished is not None:
                     self.on_finished(path)
 

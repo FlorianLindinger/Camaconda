@@ -1,5 +1,6 @@
 """FLIR Boson thermal camera: 16-bit video over USB (UVC) + serial commands (control.py)."""
 
+import logging
 import re
 
 import cv2
@@ -15,6 +16,8 @@ from cameras.discovery import (
 )
 from cameras.flir_boson import settings
 from cameras.flir_boson.control import BosonControl, BosonError
+
+log = logging.getLogger(__name__)
 
 MAX_ALLOWED_RAW = (settings.MAX_ALLOWED_TEMP_C + 273) * 100
 ZERO_LEVEL = MAX_ALLOWED_RAW * settings.ZERO_FRACTION
@@ -138,8 +141,8 @@ class BosonCamera(Camera):
             control.close()
             # The picture comes from the USB video device, not from the COM port, so it works
             # with any COM port. Only the serial commands (e.g. FFC) need the right one.
-            print(
-                f"[Warning] No Boson answered on {self.com_port} ({e}). The image works, "
+            log.warning(
+                f"No Boson answered on {self.com_port} ({e}). The image works, "
                 "but camera commands like the background self-correction (FFC) won't."
             )
             return

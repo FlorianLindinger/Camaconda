@@ -1,6 +1,7 @@
 """Image processing for display and analysis (no Qt): power scale, color map, averaging,
 orientation and the overlays drawn into images."""
 
+import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import IntEnum
@@ -12,6 +13,8 @@ import cv2
 import matplotlib.colors
 import numpy as np
 from numpy.typing import ArrayLike
+
+log = logging.getLogger(__name__)
 
 _RGB = tuple[int, int, int]
 _Color = str | tuple[float, float, float] | tuple[float, float, float, float]
@@ -288,7 +291,7 @@ def parse_color_to_rgb(
         rgb = matplotlib.colors.to_rgb(color_value)
     except ValueError:
         rgb = matplotlib.colors.to_rgb(fallback)
-        print(f'[Warning] Invalid color "{color_value}", using "{fallback}".')
+        log.warning(f'Invalid color "{color_value}", using "{fallback}".')
     r, g, b = (round(c * 255) for c in rgb)
     return r, g, b
 

@@ -2,7 +2,6 @@
 
 import builtins
 import threading
-import traceback
 from contextlib import contextmanager
 from typing import Any, Generic, TypeVar
 
@@ -33,17 +32,6 @@ class LockedValue(Generic[T]):
         with self._lock:
             previous, self._value = self._value, value
             return previous
-
-
-def error_print(
-    message: str, wrapper_symbol: str = "=", max_wrapper_len: int = 20
-) -> None:
-    """Print ``message`` and the current exception's traceback between separator lines."""
-    line = wrapper_symbol * min(len(message), max_wrapper_len)
-    print(f"[Error] {message}")
-    print(line)
-    print(traceback.format_exc(), end="")
-    print(line)
 
 
 @contextmanager

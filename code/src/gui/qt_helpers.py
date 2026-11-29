@@ -7,7 +7,6 @@ import os
 import re
 import sys
 import time
-import traceback
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -22,10 +21,13 @@ from typing import (
     runtime_checkable,
 )
 
+from src.core.log import PROBLEM, message_text
 from src.core.utils import print_is_suppressed
 
 # Keep Matplotlib on the same Qt binding as the rest of the app.
 os.environ["QT_API"] = "pyside6"
+
+import logging
 
 import numpy as np
 from PySide6.QtCore import (
@@ -106,6 +108,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+log = logging.getLogger(__name__)
 
 # --- Splitters ---
 
@@ -797,6 +801,12 @@ class OutputTerminal(QWidget):
 
             self._print_hook = _print_and_log
             builtins.print = self._print_hook
+        # the app's messages (logging); print() above still catches other output
+        self._log_handler = _TerminalLogHandler(self)
+        root = logging.getLogger()
+        root.addHandler(self._log_handler)
+        if root.getEffectiveLevel() > logging.INFO:
+            root.setLevel(logging.INFO)
 
     def changeEvent(self, event: QEvent) -> None:
         super().changeEvent(event)
@@ -911,6 +921,7 @@ class OutputTerminal(QWidget):
         return None
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        logging.getLogger().removeHandler(self._log_handler)
         if builtins.print is self._print_hook:
             builtins.print = self.builtins_original_print
         super().closeEvent(event)
@@ -1017,8 +1028,8 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
     def _entries(self) -> list[tuple[str, str]]:
         try:
             return list(self.list_function())
-        except Exception:  # noqa: BLE001
-            traceback.print_exc()
+        except Exception:
+            log.exception("Could not list the entries")
             return []
 
     def _list_entries(self) -> None:
@@ -1808,7 +1819,7 @@ class GuiStateStore(QSettings):
             try:
                 values = self._decode_profile(pending)
             except (TypeError, ValueError) as error:
-                print(f"[Warning] Could not load GUI settings: {error}")
+                log.warning(f"Could not load GUI settings: {error}")
                 self.remove(self._PENDING_PROFILE)
             else:
                 self.clear()
@@ -1820,7 +1831,7 @@ class GuiStateStore(QSettings):
         """Forget the saved state; the next start uses the defaults."""
         self.do_not_save_on_next_close = True
         self.clear()
-        print("The GUI starts with default settings next time.")
+        log.info("The GUI starts with default settings next time.")
 
     def save_state(self) -> None:
         if self.do_not_save_on_next_close:
@@ -1945,7 +1956,7 @@ class GuiStateStore(QSettings):
                 else:
                     widget.set(value)
             except (TypeError, ValueError) as e:
-                print(f"[Warning] Could not restore {widget.objectName()}: {e}")
+                log.warning(f"Could not restore {widget.objectName()}: {e}")
         for widget in self._named(QWidget):
             if isinstance(widget, _RestoresState):
                 value = self.value(f"custom/{widget.objectName()}")
@@ -1953,9 +1964,7 @@ class GuiStateStore(QSettings):
                     try:
                         widget.restore_saved_state(value)
                     except (KeyError, TypeError, ValueError) as error:
-                        print(
-                            f"[Warning] Could not restore {widget.objectName()}: {error}"
-                        )
+                        log.warning(f"Could not restore {widget.objectName()}: {error}")
         sidebar = self.window.sidebar
         if (expanded := self.value("sidebar/expanded")) is not None:
             sidebar.set_expanded_state(str(expanded).lower() in ("true", "1"))
@@ -2243,9 +2252,8 @@ class ImageWindow(SidebarWindow):
             self._last_image_id = id(new_image)
             self.current_image = new_image
             self._repaint_image()
-        except Exception as e:  # noqa: BLE001 - isolate image failures from the GUI timer
-            print(f"[Error] Could not show the image: {e}")
-            print(traceback.format_exc(), end="")
+        except Exception:
+            log.exception("Could not show the image")
 
     def get_image(self) -> np.ndarray | None:
         raise NotImplementedError(f"{type(self).__name__} must implement get_image()")
@@ -2305,6 +2313,25 @@ def _replace_widget(
             return widget
     layout.addWidget(widget, 1)
     return widget
+
+
+class _TerminalLogHandler(logging.Handler):
+    """Shows log messages in an `OutputTerminal`, colored by level (any thread)."""
+
+    def __init__(self, terminal: "OutputTerminal") -> None:
+        super().__init__()
+        self._terminal = terminal
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if print_is_suppressed():
+            return
+        if record.levelno >= logging.ERROR:
+            color = _ERROR_COLOR
+        elif record.levelno >= PROBLEM:
+            color = _WARNING_COLOR
+        else:
+            color = None
+        self._terminal.log(message_text(record), color=color)
 
 
 class _PopupComboBox(QComboBox):
@@ -2723,9 +2750,8 @@ class _LoopWorker(QObject):
                 # frames until restart), so report it and keep looping.
                 try:
                     output = self.step()
-                except Exception:  # noqa: BLE001 - backend failures must leave the worker running
-                    print(f"[Error] in {getattr(self.step, '__name__', 'loop')}:")
-                    print(traceback.format_exc(), end="")
+                except Exception:
+                    log.exception(f"Error in {getattr(self.step, '__name__', 'loop')}")
                     time.sleep(0.5)
                     continue
                 if output is not None:

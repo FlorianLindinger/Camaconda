@@ -9,8 +9,10 @@ import sys
 
 def main() -> int:
     from PySide6.QtWidgets import QApplication
+    from src.core.log import setup_logging
     from src.gui.main_window import MainWindow
 
+    setup_logging()
     app = QApplication(sys.argv)
     window = MainWindow()
     window.show()

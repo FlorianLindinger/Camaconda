@@ -1,5 +1,6 @@
 """Analysis panels: stability measurement, M² caustic and 3-D height map (OpenGL)."""
 
+import logging
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
@@ -66,6 +67,7 @@ from src.core.acquisition import (
     FrameCaptureResult,
     MetricsLoop,
 )
+from src.core.log import PROBLEM
 from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_helpers import (
@@ -75,6 +77,8 @@ from src.gui.qt_helpers import (
     IntSelector,
     ScrollingRow,
 )
+
+log = logging.getLogger(__name__)
 
 #: a point of the 3D view (scene units) and an axis label at one
 _Point3 = tuple[ArrayLike, ArrayLike, ArrayLike]
@@ -244,15 +248,15 @@ class StabilityPanel(QWidget):
             units,
             stability.statistics(series, units),
         )
-        print(f"Saved stability data {path} (+ _stats.csv)")
+        log.info(f"Saved stability data {path} (+ _stats.csv)")
         missing = [
             stability.LABELS[key]
             for key in self.quantities
             if not np.isfinite(series[key]).any()
         ]
         if missing:
-            print(
-                f"[Warning] No values for {', '.join(missing)} "
+            log.warning(
+                f"No values for {', '.join(missing)} "
                 "(fit quantities need the Gaussian fit to succeed)"
             )
 
@@ -959,17 +963,18 @@ class M2Panel(QWidget):
         if self.capturing:
             return
         if not self._acquisition.camera.connected:
-            print("[Problem] Connect a camera first")
+            log.log(PROBLEM, "Connect a camera first")
             return
         settings = self._settings
         orientation = (int(settings.rotation_deg) % 360, bool(settings.mirror))
         if self.points and any(
             (p.rotation_deg, p.mirror) != orientation for p in self.points
         ):
-            print(
-                "[Problem] M² point not taken: rotation/mirror changed since the first "
+            log.log(
+                PROBLEM,
+                "M² point not taken: rotation/mirror changed since the first "
                 "point (horizontal/vertical would swap). Change it back or start a new "
-                "measurement."
+                "measurement.",
             )
             return
         z = self.position_selector.get()
@@ -1014,7 +1019,7 @@ class M2Panel(QWidget):
         self._acquisition.cancel_frame_capture()
         self._end_capture()
         if reason:
-            print(f"[Problem] M² capture cancelled: {reason}")
+            log.log(PROBLEM, f"M² capture cancelled: {reason}")
 
     def remove_selected(self) -> None:
         rows = {index.row() for index in self.table.selectionModel().selectedRows()}
@@ -1053,7 +1058,7 @@ class M2Panel(QWidget):
         try:
             points, wavelength = m2.load_csv(path)
         except (OSError, ValueError, KeyError) as error:
-            print(f"[Problem] Could not open {path}: {error}")
+            log.log(PROBLEM, f"Could not open {path}: {error}")
             return
         self.cancel_capture()
         self.points = sorted(points, key=lambda p: p.z_mm)
@@ -1073,7 +1078,7 @@ class M2Panel(QWidget):
         context = self._pending_context
         self._end_capture()
         if context is None or result.frame is None or result.raw_peak is None:
-            print(f"[Problem] M² point not taken: {result.error}")
+            log.log(PROBLEM, f"M² point not taken: {result.error}")
             return
         crop = _roi_crop(result.frame, context.roi)
         peak = _roi_crop(result.raw_peak, context.roi)
@@ -1088,13 +1093,14 @@ class M2Panel(QWidget):
             or moments is None
             or not (moments.d_x > 0 and moments.d_y > 0)
         ):
-            print("[Problem] M² point not taken: no beam found in the ROI")
+            log.log(PROBLEM, "M² point not taken: no beam found in the ROI")
             return
         peak_percent = float(result.scale.to_percent(float(np.max(peak))))
         if peak_percent >= self.SATURATION_PERCENT:
-            print(
-                f"[Problem] M² point not taken: saturated ({peak_percent:.1f} % in the "
-                "ROI). Lower the exposure or the power."
+            log.log(
+                PROBLEM,
+                f"M² point not taken: saturated ({peak_percent:.1f} % in the "
+                "ROI). Lower the exposure or the power.",
             )
             return
         z = context.z
@@ -1126,7 +1132,7 @@ class M2Panel(QWidget):
             background_subtracted=bool(result.background_subtracted),
         )
         if notes:
-            print(f"[Warning] M² point at {z:g} mm: {point.notes}")
+            log.warning(f"M² point at {z:g} mm: {point.notes}")
         self.points.append(point)
         self.points.sort(key=lambda p: p.z_mm)
         step = self.step_selector.get()
@@ -1207,7 +1213,7 @@ class M2Panel(QWidget):
                 m2.save_csv(self._session_dir / "m2.csv", points, self.fits, wavelength)
                 self.plots.grab().save(str(self._session_dir / "m2_plot.png"))
             except OSError as error:
-                print(f"[Error] Could not save the M² data: {error}")
+                log.error(f"Could not save the M² data: {error}")
 
     def _axis_widths(self) -> tuple[tuple[str, str], list[np.ndarray]]:
         """Axis names and D4σ [px] per point along them (image or beam axes)."""

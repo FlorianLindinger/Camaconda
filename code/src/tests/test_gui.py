@@ -444,6 +444,29 @@ def test_source_dropdown(qapp: QApplication):
     assert selected == ["a"]
 
 
+def test_terminal_shows_log_messages_with_level_prefix_and_color(qapp: QApplication):
+    import logging
+
+    from src.core.log import PROBLEM
+
+    terminal = OutputTerminal(copy_prints_to_log=False)
+    messages: list[str] = []
+    terminal.message_changed.connect(messages.append)
+    log = logging.getLogger("test_terminal")
+    log.log(PROBLEM, "Take a background first")
+    log.error("Disk full")
+    log.info("Saved")
+    qapp.processEvents()
+    html = terminal.widget.toHtml()
+    assert "[Problem] Take a background first" in html and "[Error] Disk full" in html
+    assert "#f5a524" in html and "#e5484d" in html  # problem orange, error red
+    assert messages[-1] == "Saved"
+    terminal.close()  # stops showing messages
+    log.error("after close")
+    qapp.processEvents()
+    assert "after close" not in terminal.widget.toHtml()
+
+
 def test_terminal_colors_errors(qapp: QApplication):
     terminal = OutputTerminal(copy_prints_to_log=False)
     assert terminal._auto_color("[Error] boom")

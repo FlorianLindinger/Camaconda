@@ -16,6 +16,10 @@ if str(CODE_DIR) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from src.core.log import setup_logging
+
+setup_logging()  # messages reach stdout, where tests read them with capsys
+
 
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":

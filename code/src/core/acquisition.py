@@ -5,6 +5,7 @@ in its own thread. They talk to the GUI only through ``state.Settings`` (read),
 ``state.SharedData`` (mailboxes) and ``state.AppSignals`` (notifications).
 """
 
+import logging
 import math
 import multiprocessing
 import threading
@@ -40,6 +41,7 @@ from src.analysis.processing import (
     parse_color_to_rgb,
 )
 from src.analysis.second_moments import encircled_power_d80, second_moment_widths
+from src.core.log import PROBLEM
 from src.core.saving import (
     SnapshotFormat,
     VideoRecorder,
@@ -63,7 +65,9 @@ from src.core.state import (
     SharedData,
     Status,
 )
-from src.core.utils import LockedValue, call_by_name, clean_sys_path, error_print
+from src.core.utils import LockedValue, call_by_name, clean_sys_path
+
+log = logging.getLogger(__name__)
 
 NO_CAMERA_IMAGE_SHAPE = (512, 640, 3)
 _AnalysisScope = tuple[int, bool, int, bool]
@@ -106,7 +110,7 @@ class CameraHandler:
                     f"Invalid camera power scale: 0%={zero}, 100%={full}. "
                     "Use finite endpoints with full scale above zero."
                 )
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             if camera is not None:
                 try:
                     camera.close()
@@ -117,10 +121,10 @@ class CameraHandler:
                 if isinstance(
                     e, (ConnectionError, ImportError, FileNotFoundError, ValueError)
                 ):
-                    print(f"[Problem] Can't connect to {source}: {e}")
+                    log.log(PROBLEM, f"Can't connect to {source}: {e}")
                 else:
-                    error_print(f"Error connecting to {source}: {e}")
-                print("Try another camera or COM port or replug the cable.")
+                    log.exception(f"Error connecting to {source}")
+                log.info("Try another camera or COM port or replug the cable.")
             return False
 
         load_camera_limits(camera)
@@ -131,10 +135,10 @@ class CameraHandler:
         self._read_failure_start = None
         self._warned_read_failure = False
         self._last_failed_source = None
-        print(f"Connected to {camera.description}")
+        log.info(f"Connected to {camera.description}")
         if not camera.tested_on_hardware:
-            print(
-                f"[Warning] {camera.type_name} support is untested on real hardware. "
+            log.warning(
+                f"{camera.type_name} support is untested on real hardware. "
                 "Check the image, the % scale and exposure/gain before trusting values."
             )
         self.signals.source_changed.emit(camera)
@@ -147,9 +151,9 @@ class CameraHandler:
             try:
                 self.camera.close()
                 if not quiet:
-                    print(f"Disconnected from {description}.")
-            except Exception as e:  # noqa: BLE001
-                error_print(f"Error disconnecting from {description}: {e}")
+                    log.info(f"Disconnected from {description}.")
+            except Exception:
+                log.exception(f"Error disconnecting from {description}")
             self.signals.source_changed.emit(None)
             if unexpected and self.source is not None:
                 self.signals.connection_lost.emit(self.source)
@@ -182,14 +186,14 @@ class CameraHandler:
         ):
             self._warned_read_failure = True
             if error is not None:
-                print(f"[Error] Reading the camera failed: {error}")
+                log.error(f"Reading the camera failed: {error}")
             else:
-                print(f"[Problem] No image from the camera for {failing_for_s:.1f} s")
+                log.log(PROBLEM, f"No image from the camera for {failing_for_s:.1f} s")
         if not self._is_connected():
-            print("[Problem] Lost the connection to the camera")
+            log.log(PROBLEM, "Lost the connection to the camera")
             self.disconnect(unexpected=True)
         elif failing_for_s > self.camera.reconnect_after_no_frames_s:
-            print(f"[Problem] No image for {failing_for_s:.0f} s, reconnecting")
+            log.log(PROBLEM, f"No image for {failing_for_s:.0f} s, reconnecting")
             self.disconnect(unexpected=True)
         return None
 
@@ -218,16 +222,16 @@ class CameraHandler:
         self.time_of_last_self_correction = time.time()
         try:
             camera.run_self_correction()
-        except Exception as e:  # noqa: BLE001
-            error_print(f"Error running the camera self-correction: {e}")
+        except Exception:
+            log.exception("Error running the camera self-correction")
             if not self._is_connected():
                 self.disconnect(unexpected=True)
 
     def _is_connected(self) -> bool:
         try:
             return self.camera is not None and self.camera.is_connected()
-        except Exception as e:  # noqa: BLE001
-            error_print(f"Error checking the camera connection: {e}")
+        except Exception:
+            log.exception("Error checking the camera connection")
             return False
 
 
@@ -588,7 +592,7 @@ class AcquisitionLoop:
         self._last_status = None
         request = self._background_request
         if self._snapshot_request is not None or request is not None:
-            print("[Problem] Snapshot/background cancelled: the camera changed")
+            log.log(PROBLEM, "Snapshot/background cancelled: the camera changed")
         if self._snapshot_request is not None:
             self._snapshot_request = None
             self.signals.action_finished.emit("snapshot")
@@ -629,7 +633,7 @@ class AcquisitionLoop:
                     self._background_conditions, self._control_conditions(camera)
                 )
         if problem:
-            print(f"[Problem] {problem}")
+            log.log(PROBLEM, f"{problem}")
             self._background_rejected = True
             self.signals.background_switched_off.emit()
             return None
@@ -668,9 +672,10 @@ class AcquisitionLoop:
         conditions = request.conditions
         changed = _conditions_mismatch(conditions, self._control_conditions(camera))
         if changed is not None:
-            print(
-                "[Problem] Background not saved: the camera settings changed "
-                "during the capture. Take it again"
+            log.log(
+                PROBLEM,
+                "Background not saved: the camera settings changed "
+                "during the capture. Take it again",
             )
             self.signals.background_finished.emit(request, False)
             return
@@ -684,9 +689,9 @@ class AcquisitionLoop:
                     self._background_conditions = dict(conditions)
                     self._background_rejected = False
                 saved = True
-                print("Saved background")
-            except Exception as e:  # noqa: BLE001
-                error_print(f"Error saving the background: {e}")
+                log.info("Saved background")
+            except Exception:
+                log.exception("Error saving the background")
             finally:
                 self.signals.background_finished.emit(request, saved)
 
@@ -748,8 +753,8 @@ class AcquisitionLoop:
                     request.overwrite,
                 )
                 self.signals.print_html.emit(saved_path_html(path))
-            except Exception as e:  # noqa: BLE001
-                error_print(f"Error saving the snapshot: {e}")
+            except Exception:
+                log.exception("Error saving the snapshot")
             finally:
                 self.signals.action_finished.emit("snapshot")
 
@@ -892,7 +897,7 @@ class AcquisitionLoop:
                 self._applied_controls.pop(name, None)
                 self._failed_controls[name] = (value, now + _CONTROL_RETRY_S)
                 if failed is None or failed[0] != value:
-                    print(f"[Problem] Could not set the {name} to {value} {unit}: {e}")
+                    log.log(PROBLEM, f"Could not set the {name} to {value} {unit}: {e}")
                 continue
             self._applied_controls[name] = value
             self._failed_controls.pop(name, None)
@@ -1119,7 +1124,7 @@ class AcquisitionLoop:
         if max_percent > limit:
             if episode is None:
                 self._power_episode = (now, max_percent, limit, None)
-                print(f"[Warning] Power above {limit:g} %: {max_percent:.1f} %")
+                log.warning(f"Power above {limit:g} %: {max_percent:.1f} %")
             else:
                 start, peak, _limit, _below = episode
                 self._power_episode = (start, max(peak, max_percent), limit, None)
@@ -1138,8 +1143,8 @@ class AcquisitionLoop:
             return
         start, peak, limit, below_since = episode
         end = below_since if below_since is not None else end
-        print(
-            f"[Warning] Power was above {limit:g} % for {end - start:.1f} s, "
+        log.warning(
+            f"Power was above {limit:g} % for {end - start:.1f} s, "
             f"highest: {peak:.1f} %"
         )
 
@@ -1252,12 +1257,12 @@ class AcquisitionLoop:
             else ""
         )
         if recorder.error is not None:
-            print(
-                f"[Error] Recording failed after {recorder.frames_written} frames"
+            log.error(
+                f"Recording failed after {recorder.frames_written} frames"
                 f"{dropped}: {recorder.error}"
             )
         else:
-            print(f"Recorded {recorder.frames_written} frames{dropped}")
+            log.info(f"Recorded {recorder.frames_written} frames{dropped}")
         if path.exists() and (recorder.error is None or recorder.frames_written):
             self.signals.print_html.emit(saved_path_html(path))
         self.signals.action_finished.emit("recording")
@@ -1291,8 +1296,8 @@ class FitLoop:
             return
         try:
             result = self._fit(job)
-        except Exception as e:  # noqa: BLE001
-            error_print(f"Error during the fit: {e}")
+        except Exception:
+            log.exception("Error during the fit")
             time.sleep(0.1)
             return
         if (
@@ -1380,8 +1385,8 @@ class FitLoop:
                 # by name: the GUI process never has to import Numba/SciPy
                 return executor.submit(call_by_name, *_FIT_FUNCTION, *args).result()
             except Exception as e:  # noqa: BLE001
-                print(
-                    f"[Warning] Fit worker process failed ({e}); fitting in this thread (slower)"
+                log.warning(
+                    f"Fit worker process failed ({e}); fitting in this thread (slower)"
                 )
                 self._executor_broken = True
                 self.shutdown()

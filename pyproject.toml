@@ -30,6 +30,11 @@ seek = ["pyusb", "libusb"]  # Seek Thermal CompactPRO
 # (see README, "SDKs and drivers"); this extra then just names it:
 pointgrey = ["spinnaker-python"]
 
+[tool.ruff.lint]
+# Ruff's defaults plus BLE: a catch-all `except Exception` needs a `noqa: BLE001`
+# with the reason (e.g. a camera backend must not stop the acquisition thread)
+extend-select = ["BLE"]
+
 [tool.pytest.ini_options]
 testpaths = ["code/src/tests"]
 pythonpath = ["code"]
