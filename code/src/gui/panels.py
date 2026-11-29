@@ -1,17 +1,22 @@
 """Analysis panels: stability measurement, M² caustic and 3-D height map (OpenGL)."""
 
 import time
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 import config
 import numpy as np
 import pyqtgraph as pg
 from matplotlib.ticker import MaxNLocator
+from numpy.typing import ArrayLike
 from PySide6.QtCore import (
     QEvent,
+    QObject,
     QPoint,
+    QPointF,
     QRectF,
     QSizeF,
     Qt,
@@ -23,7 +28,9 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QFont,
+    QImage,
     QMatrix4x4,
+    QMouseEvent,
     QOpenGLContext,
     QPainter,
     QPalette,
@@ -53,6 +60,13 @@ from scipy.ndimage import map_coordinates
 from src.analysis import m2, stability
 from src.analysis.processing import colormap_lut
 from src.analysis.second_moments import second_moment_widths
+from src.core.acquisition import (
+    AcquisitionLoop,
+    FrameCapture,
+    FrameCaptureResult,
+    MetricsLoop,
+)
+from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_helpers import (
     Button,
@@ -61,6 +75,10 @@ from src.gui.qt_helpers import (
     IntSelector,
     ScrollingRow,
 )
+
+#: a point of the 3D view (scene units) and an axis label at one
+_Point3 = tuple[ArrayLike, ArrayLike, ArrayLike]
+_Label = tuple[_Point3, str]
 
 try:  # the 3D height map draws with OpenGL; the rest works without it
     import OpenGL
@@ -78,7 +96,7 @@ try:  # the 3D height map draws with OpenGL; the rest works without it
     _ALWAYS_ON_TOP = {**GLOptions["translucent"], GL.GL_DEPTH_TEST: False}
 except ImportError:
     gl = None
-    _ALWAYS_ON_TOP = {}
+    _ALWAYS_ON_TOP: dict[object, object] = {}
 
 
 class StabilityPanel(QWidget):
@@ -93,7 +111,7 @@ class StabilityPanel(QWidget):
         "#665191",
     )  # fmt: skip
 
-    def __init__(self, metrics_loop):
+    def __init__(self, metrics_loop: MetricsLoop) -> None:
         super().__init__()
         self.run = metrics_loop.stability
         self._settings = metrics_loop.settings
@@ -155,7 +173,7 @@ class StabilityPanel(QWidget):
         layout.addWidget(scroll, 1)
         self.set_quantities(self.quantities)
 
-    def set_quantities(self, keys) -> None:
+    def set_quantities(self, keys: Collection[str]) -> None:
         """Record, plot and summarize these quantities (keys of stability.QUANTITIES)."""
         known = [key for key, _label, _unit in stability.QUANTITIES]
         self.quantities = tuple(key for key in known if key in keys)
@@ -214,7 +232,7 @@ class StabilityPanel(QWidget):
         for plot in self.plots.values():
             plot.reset_history()
 
-    def _finish(self, series, units):
+    def _finish(self, series: dict[str, np.ndarray], units: dict[str, str]) -> None:
         self.start_button.widget.setText("Start Stability Run")
         self.progress_label.setText("finished")
         if not len(series["t"]):
@@ -247,7 +265,7 @@ class StabilityPanel(QWidget):
                 unit = "µm" if pixel else "px"
             change = " − mean" if key in stability.RELATIVE else ""
             title = f"{label}{change}" + (f" [{unit}]" if unit else "")
-            self.plots[key].plotItem.setTitle(title, size="9pt")
+            self.plots[key].plot_item.setTitle(title, size="9pt")
 
 
 class HeightMapPanel(QWidget):
@@ -269,12 +287,12 @@ class HeightMapPanel(QWidget):
         "move | right-click or double-click: plot settings"
     )
 
-    def __init__(self, on_fit_change=None):
+    def __init__(self, on_fit_change: Callable[[bool], object] | None = None) -> None:
         super().__init__()
         self.setObjectName("height_map_limits")
         self._dragging = False
-        self._plot_popup = None
-        self._right_click_origin = None
+        self._plot_popup: QMenu | None = None
+        self._right_click_origin: QPointF | None = None
         self._shape: tuple[int, int] | None = None
         self._columns = np.arange(2)
         self._rows = np.arange(2)
@@ -287,7 +305,8 @@ class HeightMapPanel(QWidget):
         self._lut = np.zeros((256, 3))
         self._fit_segments = np.empty((0, 2, 3))  # image pixels, percent
         self._fit_above = np.empty(0, dtype=bool)
-        self._axes_key = None
+        self._axes_key: tuple[int, int, float, float, str] | None = None
+        self._text: QColor | None = None  # axis text color, from apply_theme
         self.view_angles = self.DEFAULT_VIEW
         self.axis_visible = {"x": True, "y": True, "z": True}
 
@@ -393,11 +412,9 @@ class HeightMapPanel(QWidget):
             lock.setToolTip(
                 f"Keep the current height {name}; then edit its value if needed."
             )
-            lock.toggled.connect(
-                lambda fixed, index=index: self._toggle_height_limit(index, fixed)
-            )
+            lock.toggled.connect(partial(self._toggle_height_limit, index))
             field = FloatSelector(
-                lambda value, index=index: self._edit_height_limit(index, value),
+                partial(self._edit_height_limit, index),
                 start_value=self._auto_height_limits[index],
                 min_float=-1e6,
                 max_float=1e6,
@@ -419,11 +436,11 @@ class HeightMapPanel(QWidget):
         self._set_view(*self.DEFAULT_VIEW)
         self.apply_theme()
 
-    def set_plot_popup(self, menu):
+    def set_plot_popup(self, menu: QMenu) -> None:
         self._plot_popup = menu
         self.options_button.setMenu(menu)
 
-    def eventFilter(self, watched, event):
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._input:
             kind = event.type()
             if kind == QEvent.Type.MouseButtonPress:
@@ -432,7 +449,12 @@ class HeightMapPanel(QWidget):
                 self._set_dragging(False)
             elif kind == QEvent.Type.Enter and self._input is not self.canvas:
                 QTimer.singleShot(700, self._show_canvas_tip)  # windows get no tooltips
-        if watched is self._input and self._plot_popup is not None:
+        popup = self._plot_popup
+        if (
+            watched is self._input
+            and popup is not None
+            and isinstance(event, QMouseEvent)
+        ):
             kind = event.type()
             if (
                 kind == QEvent.Type.MouseButtonPress
@@ -455,17 +477,24 @@ class HeightMapPanel(QWidget):
                     < QApplication.startDragDistance()
                 ):
                     point = event.globalPosition().toPoint()
-                    QTimer.singleShot(0, lambda: self._plot_popup.popup(point))
+                    QTimer.singleShot(0, lambda: popup.popup(point))
             elif (
                 kind == QEvent.Type.MouseButtonDblClick
                 and event.button() == Qt.MouseButton.LeftButton
             ):
-                self._plot_popup.popup(event.globalPosition().toPoint())
+                popup.popup(event.globalPosition().toPoint())
                 return True
         return super().eventFilter(watched, event)
 
     def update_map(
-        self, frame, limits, colormap, to_percent, *, fit=None, origin=(0, 0)
+        self,
+        frame: np.ndarray | None,
+        limits: tuple[float, float],
+        colormap: str,
+        to_percent: Callable[[np.ndarray], ArrayLike],
+        *,
+        fit: FitResult | None = None,
+        origin: tuple[int, int] = (0, 0),
     ) -> None:
         """``frame``: the ROI (raw values); ``limits``: the image's color map limits."""
         if self._dragging or frame is None or min(np.shape(frame)[:2], default=0) < 2:
@@ -516,7 +545,7 @@ class HeightMapPanel(QWidget):
             or time.monotonic() - since > 1.0  # no frame came: don't stall for good
         )
 
-    def paint_3d_into(self, image, ancestor):
+    def paint_3d_into(self, image: QImage, ancestor: QWidget) -> None:
         """Draw the 3D view into ``image``, a grab of ``ancestor``.
 
         Widget grabs leave the separate OpenGL window of the 3D view empty.
@@ -537,7 +566,7 @@ class HeightMapPanel(QWidget):
     def get_saved_state(self):
         return self._fixed_height_limits.copy()
 
-    def restore_saved_state(self, limits):
+    def restore_saved_state(self, limits: Sequence[float | None]) -> None:
         low, high = limits
         if low is not None and high is not None and low >= high:
             return
@@ -561,12 +590,12 @@ class HeightMapPanel(QWidget):
 
     # --- height limits ---
 
-    def _toggle_height_limit(self, index, fixed):
+    def _toggle_height_limit(self, index: int, fixed: bool) -> None:
         self._fixed_height_limits[index] = self.height_limits[index] if fixed else None
         self.height_fields[index].setEnabled(fixed)
         self._apply_height_limits()
 
-    def _edit_height_limit(self, index, value):
+    def _edit_height_limit(self, index: int, value: float) -> None:
         other = self._fixed_height_limits[1 - index]
         if other is None or (value < other if index == 0 else value > other):
             self._fixed_height_limits[index] = value
@@ -594,7 +623,9 @@ class HeightMapPanel(QWidget):
 
     # --- drawing ---
 
-    def _to_world(self, x, y, height):
+    def _to_world(
+        self, x: ArrayLike, y: ArrayLike, height: ArrayLike
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Image pixels and percent -> scene units (longer side 1, image top at +y)."""
         width, rows = self._columns[-1], self._rows[-1]
         side = max(width, rows, 1)
@@ -649,7 +680,7 @@ class HeightMapPanel(QWidget):
 
     def _draw_axes(self):
         """Floor grid, axis lines, tick labels and titles (rebuilt only on changes)."""
-        if self._items is None or not hasattr(self, "_text"):
+        if self._items is None or self._text is None:  # no theme colors yet
             return
         width, height = int(self._columns[-1]), int(self._rows[-1])
         low, high = self.height_limits
@@ -667,7 +698,7 @@ class HeightMapPanel(QWidget):
         lines = [((x0, y0, 0), (x1, y0, 0)), ((x1, y0, 0), (x1, y1, 0)),
                  ((x0, y1, 0), (x0, y1, z1)), ((x0, y0, 0), (x0, y1, 0)),
                  ((x0, y1, 0), (x1, y1, 0))]  # fmt: skip
-        grid = []
+        grid: list[tuple[_Point3, _Point3]] = []
         for value in x_ticks:
             x, _, _ = self._to_world(value, 0, low)
             grid.append(((x, y0, 0), (x, y1, 0)))
@@ -690,7 +721,11 @@ class HeightMapPanel(QWidget):
             color=faint.getRgbF(),
         )
         margin = 0.06
-        labels = {"x": [], "y": [], "z": []}
+        labels: dict[str, list[_Label]] = {
+            "x": [],
+            "y": [],
+            "z": [],
+        }
         for value in x_ticks:
             x, _, _ = self._to_world(value, 0, low)
             labels["x"].append(((x, y0 - margin, 0), _format_tick(value)))
@@ -706,7 +741,7 @@ class HeightMapPanel(QWidget):
         items.set_labels(labels, text)
         self._update_axis_visibility()
 
-    def _set_view(self, elev, azim):
+    def _set_view(self, elev: float, azim: float) -> None:
         self.view_angles = (float(elev), float(azim))
         if self._gl_view is not None:
             self._gl_view.setCameraPosition(elevation=elev, azimuth=azim)
@@ -740,7 +775,7 @@ class HeightMapPanel(QWidget):
         if inside and QApplication.mouseButtons() == Qt.MouseButton.NoButton:
             QToolTip.showText(QCursor.pos(), self.CANVAS_TIP, self.canvas)
 
-    def _set_dragging(self, dragging):
+    def _set_dragging(self, dragging: bool) -> None:
         self._dragging = dragging
         self._update_axis_visibility()
         if not dragging and self.shading.get():
@@ -765,7 +800,7 @@ class M2Panel(QWidget):
     SATURATION_PERCENT = 99.0
     CAPTURE_TIMEOUT_S = 10.0  # plus twice the expected averaging time
 
-    def __init__(self, settings, acquisition):
+    def __init__(self, settings: Settings, acquisition: AcquisitionLoop) -> None:
         super().__init__()
         self._settings = settings
         self._acquisition = acquisition
@@ -773,7 +808,7 @@ class M2Panel(QWidget):
         self.fits: dict[str, m2.CausticFit | None] = dict.fromkeys(m2.IMAGE_AXES)
         self.beam_angle_deg: float | None = None  # common axis angle in beam-axes mode
         self._session_dir: Path | None = None
-        self._pending = None  # FrameCapture being collected
+        self._pending: FrameCapture | None = None  # being collected
         self._pending_context: _CaptureContext | None = None
         self._capture_deadline = 0.0
         self._watchdog = QTimer(self, interval=100)
@@ -860,8 +895,11 @@ class M2Panel(QWidget):
         for plot in (self.plot, self.residual_plot):  # same width: z axes line up
             plot.getAxis("left").setWidth(56)
         self.residual_plot.addLine(y=0, pen=pg.mkPen("#888888", width=1))
-        self._markers, self._residuals, self._curves = [], [], []
-        self._zr_regions, self._waists = [], []
+        self._markers: list[pg.PlotDataItem] = []
+        self._residuals: list[pg.PlotDataItem] = []
+        self._curves: list[pg.PlotDataItem] = []
+        self._zr_regions: list[pg.LinearRegionItem] = []
+        self._waists: list[pg.PlotDataItem] = []
         for symbol, color in zip(("o", "t"), self.COLORS, strict=True):
             style = {"pen": None, "symbol": symbol, "symbolSize": 8,
                      "symbolPen": None, "symbolBrush": color}  # fmt: skip
@@ -970,7 +1008,7 @@ class M2Panel(QWidget):
         self.capture_button.start_running_appearance("Capturing...")
         self._watchdog.start()
 
-    def cancel_capture(self, reason="") -> None:
+    def cancel_capture(self, reason: str = "") -> None:
         if self._pending is None:
             return
         self._acquisition.cancel_frame_capture()
@@ -998,7 +1036,7 @@ class M2Panel(QWidget):
         self._session_dir = None
         self._refresh()
 
-    def open_session(self, path=None) -> None:
+    def open_session(self, path: str | Path | None = None) -> None:
         """Load a saved ``m2.csv``; new points are added to that session."""
         if path is None:
             if self.points and not self._confirm(
@@ -1029,7 +1067,7 @@ class M2Panel(QWidget):
         self._refresh(save=bool(self.points))
 
     @Slot(object)
-    def on_capture_finished(self, result) -> None:
+    def on_capture_finished(self, result: FrameCaptureResult) -> None:
         if result.request is not self._pending:
             return  # cancelled or from an older capture
         context = self._pending_context
@@ -1110,14 +1148,14 @@ class M2Panel(QWidget):
         self._watchdog.stop()
         self.capture_button.stop_running_appearance()
 
-    def _point_number_at(self, z) -> int | None:
+    def _point_number_at(self, z: float) -> int | None:
         """Table row number (from 1) of a point at ``z``, None if there is none."""
         return next(
             (row for row, p in enumerate(self.points, 1) if abs(p.z_mm - z) < 1e-9),
             None,
         )
 
-    def _confirm(self, title, text) -> bool:
+    def _confirm(self, title: str, text: str) -> bool:
         answer = QMessageBox.question(self, title, text)
         return answer == QMessageBox.StandardButton.Yes
 
@@ -1126,7 +1164,7 @@ class M2Panel(QWidget):
     def _refit(self, *_):
         self._refresh(save=bool(self.points))
 
-    def _on_item_changed(self, item):
+    def _on_item_changed(self, item: QTableWidgetItem) -> None:
         if item.column() != 0 or item.row() >= len(self.points):
             return
         try:
@@ -1140,7 +1178,7 @@ class M2Panel(QWidget):
         self.points.sort(key=lambda p: p.z_mm)
         self._refresh(save=True)
 
-    def _refresh(self, save=False):
+    def _refresh(self, save: bool = False) -> None:
         pixel_size = self._settings.pixel_size_um
         if pixel_size:  # points taken before the pixel size was set
             self.points = [
@@ -1187,7 +1225,13 @@ class M2Panel(QWidget):
         names = (f"Axis {angle:.1f}°", f"Axis {(angle + 90 + 90) % 180 - 90:.1f}°")
         return names, [pairs[:, 0], pairs[:, 1]]
 
-    def _fill_table(self, z, diameters, axes, unit):
+    def _fill_table(
+        self,
+        z: np.ndarray,
+        diameters: dict[str, np.ndarray],
+        axes: tuple[str, str],
+        unit: str,
+    ) -> None:
         self.table.blockSignals(True)
         self.table.setHorizontalHeaderLabels(
             ("Position [mm]", *(f"D4σ {name}" for name in axes), *self.COLUMNS[3:])
@@ -1213,7 +1257,13 @@ class M2Panel(QWidget):
         self.table.resizeColumnsToContents()
         self.table.blockSignals(False)
 
-    def _draw_plot(self, z, diameters, axes, unit):
+    def _draw_plot(
+        self,
+        z: np.ndarray,
+        diameters: dict[str, np.ndarray],
+        axes: tuple[str, str],
+        unit: str,
+    ) -> None:
         self.plot.setLabel("left", f"D4σ diameter [{unit}]")
         self.residual_plot.setLabel("left", f"Residual [{unit}]")
         self._legend.clear()
@@ -1243,7 +1293,13 @@ class M2Panel(QWidget):
             region.setRegion((z0 - z_r, z0 + z_r))
             region.show()
 
-    def _results(self, z, diameters, in_um, wavelength) -> str:
+    def _results(
+        self,
+        z: np.ndarray,
+        diameters: dict[str, np.ndarray],
+        in_um: bool,
+        wavelength: float,
+    ) -> str:
         points = self.points
         if not points:
             return "Enter the position, then capture a point."
@@ -1289,19 +1345,33 @@ class _CaptureContext:
     gain_unit: str = ""
 
 
-def _gaussian_fit_wire(fit, origin, surface, columns, rows, to_percent, xlim, ylim):
+def _gaussian_fit_wire(
+    fit: FitResult | None,
+    origin: tuple[int, int],
+    surface: np.ndarray,
+    columns: np.ndarray,
+    rows: np.ndarray,
+    to_percent: Callable[[np.ndarray], ArrayLike],
+    xlim: tuple[float, float],
+    ylim: tuple[float, float],
+) -> tuple[np.ndarray, np.ndarray]:
     if fit is None or not np.isfinite(fit[:7]).all() or min(fit[3:5]) <= 0:
         return np.empty((0, 2, 3)), np.empty(0, dtype=bool)
     amplitude, center_x, center_y, width_x, width_y, angle, offset = fit[:7]
     center_x -= origin[0]
     center_y -= origin[1]
-    x = np.unique(np.append(np.linspace(*xlim, 71), np.clip(center_x, *xlim)))
-    y = np.unique(np.append(np.linspace(*ylim, 71), np.clip(center_y, *ylim)))
-    x_lines = np.unique(np.append(np.linspace(*xlim, 13), np.clip(center_x, *xlim)))
-    y_lines = np.unique(np.append(np.linspace(*ylim, 13), np.clip(center_y, *ylim)))
+    (x_low, x_high), (y_low, y_high) = xlim, ylim
+    x = np.unique(np.append(np.linspace(x_low, x_high, 71), np.clip(center_x, *xlim)))
+    y = np.unique(np.append(np.linspace(y_low, y_high, 71), np.clip(center_y, *ylim)))
+    x_lines = np.unique(
+        np.append(np.linspace(x_low, x_high, 13), np.clip(center_x, *xlim))
+    )
+    y_lines = np.unique(
+        np.append(np.linspace(y_low, y_high, 13), np.clip(center_y, *ylim))
+    )
     cos, sin = np.cos(angle), np.sin(angle)
 
-    def grid_segments(horizontal, vertical):
+    def grid_segments(horizontal: np.ndarray, vertical: np.ndarray) -> np.ndarray:
         dx, dy = horizontal - center_x, vertical - center_y
         u = (cos * dx + sin * dy) / (width_x / 2)
         v = (cos * dy - sin * dx) / (width_y / 2)
@@ -1331,7 +1401,9 @@ def _gaussian_fit_wire(fit, origin, surface, columns, rows, to_percent, xlim, yl
     return segments, ~within_surface | (height >= measured)
 
 
-def _clip_wire_heights(segments, low, high):
+def _clip_wire_heights(
+    segments: np.ndarray, low: float, high: float
+) -> tuple[np.ndarray, np.ndarray]:
     heights = segments[:, :, 2]
     start, end = heights.T
     visible = (np.maximum(start, end) >= low) & (np.minimum(start, end) <= high)
@@ -1353,7 +1425,7 @@ def _clip_wire_heights(segments, low, high):
 _AMBIENT = 0.4  # brightness of surfaces facing away from the light
 
 
-def _camera_light(elevation, azimuth):
+def _camera_light(elevation: float, azimuth: float) -> np.ndarray:
     """Unit vector towards a light above and left of the camera (degrees, as GL view)."""
     # azimuth - 90° points to the camera's left; the light sits 35° that way, 30° higher
     elev = np.deg2rad(min(elevation + 30.0, 85.0))
@@ -1363,7 +1435,9 @@ def _camera_light(elevation, azimuth):
     )
 
 
-def _hillshade(x, y, z, light):
+def _hillshade(
+    x: np.ndarray, y: np.ndarray, z: np.ndarray, light: np.ndarray
+) -> np.ndarray:
     """Brightness factor (rows, columns): 1 facing ``light``, ``_AMBIENT`` facing away."""
     if len(x) < 2 or len(y) < 2:
         return np.ones_like(z)
@@ -1374,7 +1448,9 @@ def _hillshade(x, y, z, light):
     return _AMBIENT + (1.0 - _AMBIENT) * diffuse
 
 
-def _roi_crop(frame, rect):
+def _roi_crop(
+    frame: np.ndarray, rect: tuple[int, int, int, int] | None
+) -> np.ndarray | None:
     """``frame`` inside the ROI rectangle (x, y, w, h), all of it for ``None``."""
     if rect is None:
         return frame
@@ -1384,19 +1460,19 @@ def _roi_crop(frame, rect):
     return frame[y1:y2, x1:x2] if x2 > x1 and y2 > y1 else None
 
 
-def _ticks(low, high):
+def _ticks(low: float, high: float) -> list[float]:
     """About five round tick values within ``low``..``high``."""
     values = MaxNLocator(nbins=5).tick_values(low, high)
     span = max(high - low, 1e-12)
     return [v for v in values if low - 1e-9 * span <= v <= high + 1e-9 * span]
 
 
-def _format_tick(value):
+def _format_tick(value: float) -> str:
     # Python formatting: independent of the Qt locale (always a decimal point)
     return f"{value:.4g}"
 
 
-def _missing_gl_widget(on_install):
+def _missing_gl_widget(on_install: Callable[[], object] | None) -> QWidget:
     """Placeholder for the 3D view; ``on_install=None``: OpenGL itself is missing."""
     widget = QWidget()
     widget.setObjectName("missing_opengl")
@@ -1422,7 +1498,7 @@ def _opengl_works():
     return QOpenGLContext().create()
 
 
-def _make_gl_view(panel):
+def _make_gl_view(panel: "HeightMapPanel") -> "_HeightMapView":
     view = _HeightMapView()
     view.setCameraPosition(
         pos=QVector3D(0, 0, panel.BOX_HEIGHT / 3),
@@ -1481,11 +1557,11 @@ if gl is not None:
                 painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
             painter.end()
 
-        def mousePressEvent(self, ev):
+        def mousePressEvent(self, ev: QMouseEvent) -> None:
             self._zoom_origin = ev.position()
             super().mousePressEvent(ev)
 
-        def mouseMoveEvent(self, ev):
+        def mouseMoveEvent(self, ev: QMouseEvent) -> None:
             if ev.buttons() == Qt.MouseButton.RightButton:
                 position = ev.position()
                 dy = position.y() - self._zoom_origin.y()
@@ -1498,7 +1574,7 @@ if gl is not None:
     class _GLItems:
         """The OpenGL items of the height map."""
 
-        def __init__(self, view):
+        def __init__(self, view: "_HeightMapView") -> None:
             self.surface = gl.GLSurfacePlotItem(
                 smooth=False, shader=None, glOptions="opaque"
             )
@@ -1529,15 +1605,22 @@ if gl is not None:
             self._labels: dict[str, list[tuple[QVector3D, str]]] = {}
             self._visible = {"x": True, "y": True, "z": True}
 
-        def set_labels(self, labels, color):
+        def set_labels(
+            self,
+            labels: dict[str, list[_Label]],
+            color: QColor,
+        ) -> None:
             self._labels = {
-                axis: [(QVector3D(*map(float, pos)), text) for pos, text in entries]
+                axis: [
+                    (QVector3D(*(float(np.asarray(v)) for v in pos)), text)
+                    for pos, text in entries
+                ]
                 for axis, entries in labels.items()
             }
             self._view.label_color = QColor(color)
             self._push_labels()
 
-        def show_labels(self, visible):
+        def show_labels(self, visible: dict[str, bool]) -> None:
             if visible != self._visible:
                 self._visible = dict(visible)
                 self._push_labels()

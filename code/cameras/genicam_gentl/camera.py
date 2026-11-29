@@ -5,6 +5,7 @@ A camera may also appear under its vendor's own type (Basler, IDS peak, ...); us
 
 import os
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -29,8 +30,8 @@ class GenICamCamera(SdkCamera):
 
     def __init__(self, serial: str = ""):
         super().__init__(serial)
-        self._harvester = None
-        self._acquirer = None
+        self._harvester: Any = None  # SDK object: the SDK has no type information
+        self._acquirer: Any = None
 
     @classmethod
     def missing_software(cls) -> str | None:

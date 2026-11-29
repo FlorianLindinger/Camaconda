@@ -39,14 +39,14 @@ class BosonCamera(Camera):
     zero_level = ZERO_LEVEL
     full_scale = FULL_SCALE
 
-    def __init__(self, com_port=None, device_idx=None):
+    def __init__(self, com_port: str | None = None, device_idx: int | None = None):
         self.com_port = com_port
         self.device_idx = device_idx
         self.width = settings.WIDTH
         self.height = settings.HEIGHT
         self.serial_number = None
         self._control: BosonControl | None = None
-        self._capture = None
+        self._capture: cv2.VideoCapture | None = None
 
     @classmethod
     def list_sources(cls) -> list[Source]:
@@ -57,19 +57,19 @@ class BosonCamera(Camera):
         ]
 
     @classmethod
-    def from_key(cls, key):
+    def from_key(cls, key: str) -> Camera | None:
         if re.fullmatch(r"COM\d+|/dev/tty\w+", key):
             return cls(com_port=key)
         return None
 
     @classmethod
-    def from_video_device(cls, index, name):
+    def from_video_device(cls, index: int, name: str) -> Camera | None:
         if any(hint in name.casefold() for hint in cls.device_name_hints):
             return cls(device_idx=index)
         return None
 
     @property
-    def supports_self_correction(self) -> bool:  # type: ignore[override]
+    def supports_self_correction(self) -> bool:
         return self._control is not None
 
     def open(self) -> None:
@@ -146,7 +146,7 @@ class BosonCamera(Camera):
         self._control = control
 
 
-def find_video_index(com_port=None):
+def find_video_index(com_port: str | None = None) -> int | None:
     """Device index of a Boson's video stream.
 
     Looks for Boson-like device names first. With several Bosons, the n-th FLIR COM port is
@@ -177,4 +177,4 @@ def find_video_index(com_port=None):
 
 # --- Private helpers ---
 
-_video_index_cache: dict = {}
+_video_index_cache: dict[str | None, int] = {}

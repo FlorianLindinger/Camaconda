@@ -2,20 +2,25 @@
 ================= CAMACONDA ================
 ============================================
 
-add a sceond "gold arrow" in another color. i guess black
+More config.py or camera settings? I wouldn't add more to config.py. Per camera, worth adding later:
+a default exposure for the first connection;
+a "pauses for flat-field correction" flag (the timing values cover that now);
+Boson high/low gain mode.
 
-i menat that the power bar should show at the the cbar gradient along the bar. or is that expensive? with a 1to1 coreespondance of coloras on bar and image
+?a status icon for warnings instead of messages in the bottom bar (that's still open in TODO.md).
 
-in 3d gaussian gird. make hidden line more distinct form visible ones. maaybe black for hidden
+test with template pyapp
 
-is fit performance and outcome as good as it gets as a comprobise of those? or shiuld i put in an effort slider for the tradooff? 
+is 2photon mode correct
 
-make the metrics support up to 24h
+how minimal does it go wehn minitmied? can i do more?
 
 test and validate m2
 
+add more fit lines in image?
+enable disable Dsimga...
 
-
+test camera performance on battery low power mode
 
 """
 No camera source files are missing. The Boson SDK can stay out of Git. Camaconda already has the code it needs for Boson video and serial control.
@@ -32,10 +37,8 @@ Seek Thermal CompactPRO	pyusb and libusb are both missing. The camera also needs
 HIKMICRO Mini2 / generic USB cameras	Windows must expose the camera as a video device. The HIKMICRO backend expects the raw UVC stream. OpenCV is installed.
 """
 
-go through config.py . move needed settings to camera
 go thoguh .py files in cameras folder
 
-ask if i shoulkb add more setting to config.py
 
 check if warning popup on bottom right ar as i want. not misable if i come baclk and defintiey not missable if there. 
 
@@ -43,9 +46,6 @@ remove option to have messages at bottom bar. but have a warnig notifcation symb
 
 have a beam profile from amongus as example image in readme
 
-option to measure distance in image somehow. maybe persisten ruler? or measure dist button where i then lcik on 2 points and getr dsit and h dist and v dist?
-
-more ideas gnerally. what did flir RE gui have?
 
 test dead pixels functionaitly
 
@@ -55,9 +55,6 @@ test wincam
 
 do i want to move everything in sub folder that is not main.py and conifg and gitignore and cameras? ->src i gues
 
-does it say what needed all for camera impelentation
-
-how ot handle gitignoer for cmaera. defualt not sync unless whitelist?
 
 fix the roi subemnu in sidebar
 
@@ -77,7 +74,6 @@ overkill?
 have separcee color option in ROI. hm. ROI needs kind of all option of display that are for full. shoudl i just copy all over or have all separate with options to follow or kind of get rid of complicaiton and use either or or zoom? if speare it would still be nice to have option to follow full cmap
 move the color stuff in distaply under a color subcategrtoy. Have a copy of the color subcatorgy under the fit tab but not in subcatregroy but 
 
-fit vlaues jiggle in bottom bar
 
 make spome plots not hortzonaly moveable and resible. like metric and profile?
 
@@ -91,43 +87,21 @@ wincam features
 
 check default values
 
-add toggleable maximum point shown and i guess a setting for pixel blur applied before finding max if cheap
-
-i guess toggleable if scrollable zoom view in full image is roi or if roi sqare is ROI
 
 get FLIR's Spinnaker SDK  fromp that camera softawre
 
 have popup with manual information and option to close and never show again indicated by existance of file or setting or sometihng. do i want to somehow add that to pyappte,plate. might as well
 Indicate Minimum pixel for fit or disable minimum 
-Position again time 
-Min button like max button also for the intensity profile plot (metrics plots have it)
 Look at what bhaswar did and maybe take stuff over
-
-i dont seee roi? -> use roi setting hidden. kind of disable tab if not used or indicate not enabled?
-
-
-
-
-
 
 
 check notes google
 
- slider for camera integration on bottom?
-
-auto go down integration time if available and setting enabled and above 90% -> ~70% + indicaiton that that happend
 
 pbars "%" as "[%] below number to savve hspace
 
-warning for not succesful image like actually getting <=1hz? other color of banner
 
 set boson effective what campus
-
-dont say in title the camera
-
-default all rulers on
-
-
 
 
 check boson functionaly with open api
@@ -158,19 +132,10 @@ need AGC ?
 # bosonGetOverTempThreshold
 # bosonGetOverTempEventOccurred
 
-ask it if it knows more features from boson SDK or other sdks that allow to do sotuff or get info from camera
 
-add 1/e2 horizonal line to profile
+add 1/e2 vertical line in profiels
 
-make ROI image also black for no connection if it is not
-
-button to connect and disconnect. differnet image for nost running and not connect
-
-add back saving poath selector
-
-have in advanced an option to change the cmaera 0% 100% value that is synced with file. maybe also button to open current camera folder
-
-button to open output folder
+more fit resutsl in main image?
 
 add style to total window. maybe just dark theme
 ask AI for few vraaiotn to try
@@ -187,3 +152,15 @@ some way to zoom in on a point and zoom in on roi center
 # display release version somewhere
 
 # maybe spoaklshj screen should show version generally
+
+add autoscale y and min adn max as subbtons to tabs
+
+check zoom only where wanted possible and not futher out
+
+Add camp of old camera software 
+
+Window draftable and resizable like old software option for main thing and not roi
+
+Maybe slider more useful for settings like exposure and mike lef trighr clickable 
+
+add button for zoom out and zoom in via box and button to go manual and auto scaling.i guess to all

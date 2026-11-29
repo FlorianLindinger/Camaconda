@@ -1,6 +1,7 @@
 """Seek Thermal CompactPRO over USB (pyusb), ported from libseek-thermal (MIT)."""
 
 import struct
+from typing import Any
 
 import numpy as np
 
@@ -44,9 +45,9 @@ class SeekCamera(Camera):
     full_scale = settings.FULL_SCALE
 
     def __init__(self):
-        self._device = None
-        self._flat_field = None
-        self._dead = None
+        self._device: Any = None  # pyusb device: pyusb has no type information
+        self._flat_field: np.ndarray | None = None
+        self._dead: np.ndarray | None = None
 
     @classmethod
     def list_sources(cls) -> list[Source]:
@@ -55,7 +56,7 @@ class SeekCamera(Camera):
         return [Source(SEEK_KEY, "Seek Thermal CompactPRO (USB, needs pyusb + WinUSB)")]
 
     @classmethod
-    def from_key(cls, key):
+    def from_key(cls, key: str) -> Camera | None:
         return cls() if key == SEEK_KEY else None
 
     def open(self) -> None:
@@ -106,10 +107,10 @@ class SeekCamera(Camera):
             try_call(lambda: usb.util.dispose_resources(self._device))
         self._device = None
 
-    def _set(self, request, data):
+    def _set(self, request: int, data: bytes) -> None:
         self._device.ctrl_transfer(_OUT, request, 0, 0, data, settings.USB_TIMEOUT_MS)
 
-    def _get(self, request, length):
+    def _get(self, request: int, length: int) -> bytes:
         return self._device.ctrl_transfer(
             _IN, request, 0, 0, length, settings.USB_TIMEOUT_MS
         )
@@ -157,11 +158,11 @@ class SeekCamera(Camera):
 # --- Private helpers ---
 
 
-def _frame_id(frame) -> int:
+def _frame_id(frame: np.ndarray) -> int:
     return int(frame.flat[2])
 
 
-def _dead_pixel_mask(first_frame):
+def _dead_pixel_mask(first_frame: np.ndarray) -> np.ndarray | None:
     """libseek's rule: pixels far below the histogram peak of the first frame are dead."""
     values = first_frame[first_frame > 0]
     if values.size == 0:
@@ -173,7 +174,7 @@ def _dead_pixel_mask(first_frame):
     return mask if mask.any() else None
 
 
-def _fix_pixels(image, mask):
+def _fix_pixels(image: np.ndarray, mask: np.ndarray) -> np.ndarray:
     """Replace masked pixels by the mean of their unmasked 4-neighbors."""
     fixed = image.astype(np.float32)
     fixed[mask] = np.nan
@@ -206,8 +207,9 @@ def _libusb_backend():
         import libusb
         import usb.backend.libusb1
 
-        return usb.backend.libusb1.get_backend(
-            find_library=lambda _name: libusb.dll._name
-        )
+        def dll_path(_name: str) -> str:
+            return libusb.dll._name
+
+        return usb.backend.libusb1.get_backend(find_library=dll_path)
     except Exception:  # noqa: BLE001
         return None  # pyusb searches the system

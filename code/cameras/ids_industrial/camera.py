@@ -3,6 +3,8 @@
 Older uEye cameras (uEye driver, not peak) go through pylablib_scientific instead.
 """
 
+from typing import Any
+
 import numpy as np
 
 from cameras.base import register_camera, try_call
@@ -30,9 +32,9 @@ class IdsPeakCamera(SdkCamera):
 
     def __init__(self, serial: str = ""):
         super().__init__(serial)
-        self._device = None
-        self._nodes = None
-        self._stream = None
+        self._device: Any = None  # SDK object: the SDK has no type information
+        self._nodes: Any = None
+        self._stream: Any = None
 
     @classmethod
     def _find_cameras(cls):

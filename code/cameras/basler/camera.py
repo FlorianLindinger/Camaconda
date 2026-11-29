@@ -1,5 +1,7 @@
 """Basler cameras through pypylon. Untested on hardware: written from Basler's docs."""
 
+from typing import Any
+
 import numpy as np
 
 from cameras.base import register_camera, try_call
@@ -24,7 +26,7 @@ class BaslerCamera(SdkCamera):
 
     def __init__(self, serial: str = ""):
         super().__init__(serial)
-        self._camera = None
+        self._camera: Any = None  # SDK object: the SDK has no type information
 
     @classmethod
     def _find_cameras(cls):

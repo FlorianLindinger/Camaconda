@@ -19,6 +19,7 @@ from src.analysis.processing import (
     orient,
 )
 from src.core.utils import LockedValue, com_port_sort_key, suppress_print
+from src.tests.helpers import present
 
 
 def fit_frame(frame: np.ndarray, *, initial_guess: Sequence[float] | None = None):
@@ -267,12 +268,26 @@ def test_stability_statistics():
 
 
 def test_outlier_pixels_found():
-    from src.gui.main_window import displayed_to_raw_pixel, find_outlier_pixels
+    from src.analysis.dead_pixels import (
+        displayed_to_raw_pixel,
+        find_outlier_pixels,
+        raw_to_displayed_pixels,
+    )
 
     image = np.random.default_rng(0).normal(1000, 5, (50, 60)).astype(np.uint16)
     image[10, 20] = 5000
     assert find_outlier_pixels(image, 8) == [(10, 20)]
     assert displayed_to_raw_pixel((0, 0), (60, 50), 90, False) == (0, 59)
+    for rotation in (0, 90, 180, 270):
+        for mirror in (False, True):
+            shown = raw_to_displayed_pixels(
+                [(10, 20), (0, 59)], (50, 60), rotation, mirror
+            )
+            shape = (60, 50) if rotation in (90, 270) else (50, 60)
+            assert [
+                displayed_to_raw_pixel(pixel, shape, rotation, mirror)
+                for pixel in shown
+            ] == [(10, 20), (0, 59)]
 
 
 def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
@@ -399,7 +414,7 @@ def test_fit_caustic_recovers_m2_waist_and_rayleigh_length():
     assert fit.diameter_um([z0])[0] == pytest.approx(d0, rel=1e-6)
 
 
-def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path):
+def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path: Path):
     from src.analysis.m2 import M2Point, fit_caustic, load_csv, save_csv
 
     assert fit_caustic([0, 1], [100, 110], 1030) is None
@@ -452,12 +467,15 @@ def test_fit_caustic_error_bars_cover_the_true_values():
         fit_caustic(z, exact * (1 + 0.01 * rng.standard_normal(z.size)), 1030)
         for _ in range(200)
     ]
-    m2s = np.array([f.m2 for f in fits])
-    sigmas = np.array([f.m2_sigma for f in fits])
+    m2s = np.array([present(f).m2 for f in fits])
+    sigmas = np.array([present(f).m2_sigma for f in fits])
     # the reported σ matches the scatter of repeated measurements
     assert np.median(sigmas) == pytest.approx(m2s.std(), rel=0.3)
     assert np.mean(np.abs(m2s - m2) < 2 * sigmas) > 0.85
-    assert fits[0].waist_diameter_sigma_um > 0 and fits[0].waist_position_sigma_mm > 0
+    assert (
+        present(fits[0]).waist_diameter_sigma_um > 0
+        and present(fits[0]).waist_position_sigma_mm > 0
+    )
     three = fit_caustic(z[[0, 7, 14]], exact[[0, 7, 14]], 1030)
     assert three is not None and np.isnan(three.m2_sigma)
 
@@ -479,7 +497,7 @@ def test_m2_outliers_astigmatism_and_coverage_advice():
     assert outlier_notes(fits, z, clean, 1030) == []
     text = results_text(fits, z, len(z))
     assert "Astigmatism: Δz0 = -2" in text
-    advice = fits["Horizontal"].coverage_advice(z)
+    advice = present(fits["Horizontal"]).coverage_advice(z)
     assert advice is not None and advice.startswith("need 4 more within zR")
 
 
@@ -491,7 +509,7 @@ def test_beam_axes_follow_a_tilted_ellipse():
         diameters_along,
     )
 
-    def point(major, minor, angle):
+    def point(major: float, minor: float, angle: float) -> M2Point:
         return M2Point(0.0, 0.0, 0.0, 1.0, d_major_px=major, d_minor_px=minor,
                        angle_deg=angle)  # fmt: skip
 
@@ -502,6 +520,7 @@ def test_beam_axes_follow_a_tilted_ellipse():
     assert diameters_along(points[0], 30.0) == pytest.approx((80, 40))
     assert diameters_along(points[1], 30.0) == pytest.approx((50, 60))  # swapped
     assert diameters_along(points[0], 120.0) == pytest.approx((40, 80))
+    assert angle is not None
     assert axis_twist_deg(points, angle) < 2
     assert axis_twist_deg([*points, point(80, 40, 60.0)], angle) > 25
     assert beam_axis_angle([point(50, 50, 10.0)]) is None  # round

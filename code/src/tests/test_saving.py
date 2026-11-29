@@ -33,6 +33,9 @@ def test_snapshot_formats(tmp_path: Path, fmt: SnapshotFormat):
             np.testing.assert_array_equal(tif.pages[2].asarray(), MINUS)
             info = json.loads(preview.description)["camaconda_snapshot"]
             assert info == {"fit": {"d": 1}}
+            # Windows Explorer: Properties > Details > Comments
+            comment = bytes(preview.tags[0x9C9C].value).decode("utf-16-le")
+            assert comment.startswith("Camaconda snapshot. Page 1: color")
 
 
 def test_unique_path_does_not_overwrite(tmp_path: Path):
@@ -149,3 +152,111 @@ def test_camera_calibration_is_isolated_for_two_units(
     assert load_background(second) is None
     assert load_dead_pixels(second) == ()
     assert background_path(first).parent != background_path(second).parent
+
+
+def test_stop_without_waiting_returns_while_the_queue_is_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+
+    import config
+
+    release = threading.Event()
+
+    class SlowWriter:
+        def __init__(self, _path: Path):
+            pass
+
+        def write(self, *_args: object, **_kwargs: object) -> None:
+            release.wait(5)
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(config, "RECORDING_QUEUE_FRAMES", 2)
+    monkeypatch.setattr(tifffile, "TiffWriter", SlowWriter)
+    recorder = VideoRecorder()
+    recorder.start(tmp_path / "rec", RecordingFormat.RAW_TIFF, PowerScale(0, 1), 30)
+    for _ in range(5):  # the writer holds one frame, the queue fills up
+        recorder.add(RAW, RGB)
+        time.sleep(0.02)
+    assert recorder.frames_dropped > 0
+    started = time.perf_counter()
+    recorder.stop(wait=False)
+    assert time.perf_counter() - started < 0.5
+    assert recorder.is_finishing
+    release.set()
+    recorder.stop()  # waits for the writer
+    assert not recorder.is_finishing
+    assert recorder.frames_written + recorder.frames_dropped == 5
+
+
+def test_mp4_encoder_failure_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.core import saving
+
+    class ClosedWriter:
+        def __init__(self, *_args: object):
+            pass
+
+        def isOpened(self) -> bool:
+            return False
+
+        def write(self, _frame: np.ndarray) -> None:
+            raise AssertionError("must not write to an unopened encoder")
+
+        def release(self) -> None:
+            pass
+
+        @staticmethod
+        def fourcc(*_chars: str) -> int:
+            return 0
+
+    class FakeCv2:
+        VideoWriter = ClosedWriter
+        COLOR_RGB2BGR = 0
+
+        @staticmethod
+        def cvtColor(frame: np.ndarray, _code: int) -> np.ndarray:
+            return frame
+
+    monkeypatch.setattr(saving, "cv2", FakeCv2)
+    finished: list[Path] = []
+    recorder = VideoRecorder(on_finished=finished.append)
+    path = recorder.start(
+        tmp_path / "rec", RecordingFormat.COLOR_MP4, PowerScale(0, 1), 30
+    )
+    recorder.add(RAW, np.zeros((16, 16, 3), np.uint8))
+    recorder.stop()
+    assert finished == [path]
+    assert recorder.frames_written == 0
+    assert recorder.error is not None and "encoder" in recorder.error
+
+
+def test_background_keeps_capture_conditions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import config
+    from cameras import Camera
+    from src.core.saving import (
+        load_background,
+        read_background,
+        save_background,
+        save_background_image,
+    )
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    camera = Camera()
+    frames = [np.full((3, 4), value, np.uint16) for value in (10, 11, 15)]
+    expected = np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
+    np.testing.assert_array_equal(save_background(frames, camera), expected)
+    np.testing.assert_array_equal(load_background(camera), expected)
+    old_style = read_background(camera)
+    assert old_style is not None and old_style[1] == {}
+    conditions = {"exposure": 250.0, "exposure_unit": "us"}
+    save_background_image(expected, camera, conditions)
+    loaded = read_background(camera)
+    assert loaded is not None
+    np.testing.assert_array_equal(loaded[0], expected)
+    assert loaded[1] == conditions

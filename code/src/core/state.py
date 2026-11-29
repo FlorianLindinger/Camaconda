@@ -151,6 +151,16 @@ class Status:
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""
     two_photon_corrected: bool = False
+    # (pixels at or above 100 % in the full camera frame, all pixels)
+    clipped_pixels: tuple[int, int] | None = None
+
+    @property
+    def clipped_percent(self) -> float | None:
+        """Share of the full camera frame at or above 100 % power."""
+        if self.clipped_pixels is None or not self.clipped_pixels[1]:
+            return None
+        count, total = self.clipped_pixels
+        return 100.0 * count / total
 
     @property
     def fit_texts(self) -> tuple[str, str, str]:

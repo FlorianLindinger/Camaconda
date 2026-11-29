@@ -2,6 +2,7 @@
 
 import sys
 import time
+from typing import Any
 
 import numpy as np
 
@@ -22,8 +23,8 @@ class DataRayCamera(Camera):
     full_scale = settings.FULL_SCALE
 
     def __init__(self):
-        self._control = None
-        self._last_frame = None
+        self._control: Any = None  # the DataRay ActiveX control (COM, untyped)
+        self._last_frame: np.ndarray | None = None
 
     @classmethod
     def list_sources(cls) -> list[Source]:
@@ -34,7 +35,7 @@ class DataRayCamera(Camera):
         return [Source(DATARAY_KEY, f"DataRay WinCam (ActiveX, {note})")]
 
     @classmethod
-    def from_key(cls, key):
+    def from_key(cls, key: str) -> Camera | None:
         return cls() if key == DATARAY_KEY else None
 
     def open(self) -> None:

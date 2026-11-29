@@ -44,10 +44,10 @@ class PointGreyCamera(Camera):
         device_idx: int = 0,
         exposure_us: float | None = None,
         gain_db: float | None = settings.DEFAULT_GAIN_DB,
-        disable_auto=settings.SWITCH_OFF_AUTOMATICS,
-        prefer_16_bit=settings.PREFER_16_BIT,
-        timeout_ms=settings.FRAME_TIMEOUT_MS,
-    ):
+        disable_auto: bool = settings.SWITCH_OFF_AUTOMATICS,
+        prefer_16_bit: bool = settings.PREFER_16_BIT,
+        timeout_ms: int = settings.FRAME_TIMEOUT_MS,
+    ) -> None:
         self.device_idx = int(device_idx)
         self.exposure_us = exposure_us
         self.gain_db = gain_db
@@ -79,13 +79,13 @@ class PointGreyCamera(Camera):
         return None
 
     @classmethod
-    def from_key(cls, key):
+    def from_key(cls, key: str) -> Camera | None:
         if key.startswith(POINTGREY_PREFIX):
             return cls(device_idx=int(key[len(POINTGREY_PREFIX) :]))
         return None
 
     @classmethod
-    def from_video_device(cls, index, name):
+    def from_video_device(cls, index: int, name: str) -> Camera | None:
         # The PointGrey DirectShow driver lists the camera as a video device too; the
         # n-th PointGrey video device is the n-th camera of PySpin/FlyCapture2.
         if not any(hint in name.casefold() for hint in cls.device_name_hints):

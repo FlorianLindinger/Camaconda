@@ -1,5 +1,7 @@
 """Allied Vision cameras through vmbpy (Vimba X). Untested on hardware."""
 
+from typing import Any
+
 import numpy as np
 
 from cameras.allied_vision import settings
@@ -31,8 +33,8 @@ class AlliedVisionCamera(SdkCamera):
 
     def __init__(self, serial: str = ""):
         super().__init__(serial)
-        self._system = None
-        self._camera = None
+        self._system: Any = None  # SDK object: the SDK has no type information
+        self._camera: Any = None
 
     @classmethod
     def _find_cameras(cls):

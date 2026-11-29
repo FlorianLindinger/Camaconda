@@ -72,22 +72,21 @@ def _call(command: list[str], root: Path) -> int:
 
 
 def _check_test_python() -> None:
-    """The pre-push tests run with the ``python`` on PATH: warn if it can't."""
-    python = shutil.which("python")
-    ok = python is not None and (
-        subprocess.run(
-            [python, "-c", "import PySide6, numpy, scipy, cv2"],
-            capture_output=True,
-            check=False,
-        ).returncode
-        == 0
+    """The type check and push tests use this Python (``run_check.py``): warn if it
+    lacks Camaconda's packages or pyrefly."""
+    imports = subprocess.run(
+        [sys.executable, "-c", "import PySide6, numpy, scipy, cv2"],
+        capture_output=True,
+        check=False,
     )
-    if not ok:
+    if imports.returncode != 0:
         print(
-            "Note: the 'python' on PATH can't import Camaconda's packages, so the "
-            "tests before each push will fail. Install them there, or skip the tests "
-            "once with: SKIP=pytest-fast git push"
+            "Note: this Python can't import Camaconda's packages, so the type check "
+            "and the tests before each push will fail. Run this script with the "
+            "Python that runs Camaconda."
         )
+    if shutil.which("pyrefly") is None and importlib.util.find_spec("pyrefly") is None:
+        print("Note: pyrefly is missing for the type check: pip install -e .[dev]")
 
 
 if __name__ == "__main__":

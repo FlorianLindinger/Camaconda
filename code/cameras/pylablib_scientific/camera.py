@@ -4,6 +4,8 @@ All families share ``start_acquisition`` / ``read_newest_image`` / ``set_exposur
 seconds); only finding and opening a camera differs.
 """
 
+from typing import Any
+
 import numpy as np
 
 from cameras.base import register_camera, try_call
@@ -26,8 +28,8 @@ class PylablibCamera(SdkCamera):
         super().__init__(serial)
         # the families share one calibration folder and number their cameras from 0
         self.serial_number = f"{self.family}:{self.serial}"
-        self._camera = None
-        self._first_frame = None
+        self._camera: Any = None  # SDK object: the SDK has no type information
+        self._first_frame: np.ndarray | None = None
 
     def open(self) -> None:
         self._require_sdk()

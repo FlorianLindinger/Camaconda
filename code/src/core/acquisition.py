@@ -5,6 +5,7 @@ in its own thread. They talk to the GUI only through ``state.Settings`` (read),
 ``state.SharedData`` (mailboxes) and ``state.AppSignals`` (notifications).
 """
 
+import math
 import multiprocessing
 import threading
 import time
@@ -43,10 +44,10 @@ from src.core.saving import (
     SnapshotFormat,
     VideoRecorder,
     background_path,
-    load_background,
     load_camera_limits,
     load_dead_pixels,
-    save_background,
+    read_background,
+    save_background_image,
     save_snapshot,
     saved_path_html,
     timestamp,
@@ -267,7 +268,11 @@ class FrameCaptureResult:
 class BackgroundRequest:
     camera: Camera
     until: float
-    frames: list[np.ndarray] = field(default_factory=list)
+    # camera settings at the start; the capture fails if they change meanwhile
+    conditions: dict[str, float | str] = field(default_factory=dict)
+    # running float64 sum of the frames: memory stays one frame however long it runs
+    total: np.ndarray | None = None
+    count: int = 0
     average: RollingAverage = field(default_factory=RollingAverage)
 
 
@@ -286,10 +291,13 @@ class AcquisitionLoop:
         self._reconnect_requested = True
         self._shown_message: tuple[str, str] | None = None  # no-camera image text
         self._last_connected_source = ""
-        self._applied_controls: dict[str, float] = {}
+        self._applied_controls: dict[str, float] = {}  # confirmed by the camera
+        # name -> (value, perf_counter time of the next try) after a failed write
+        self._failed_controls: dict[str, tuple[float, float]] = {}
         self._peak_lock = threading.Lock()
         self._peak_hold: float | None = None
         self._background: np.ndarray | None = None
+        self._background_conditions: dict[str, float | str] = {}
         self._background_rejected = False
         self._camera_average = RollingAverage()
         self._analysis_average = RollingAverage()
@@ -360,7 +368,9 @@ class AcquisitionLoop:
         if camera is None:
             return None
         request = BackgroundRequest(
-            camera, time.perf_counter() + max(0.0, float(seconds))
+            camera,
+            time.perf_counter() + max(0.0, float(seconds)),
+            self._control_conditions(camera),
         )
         self._background_request = request
         return request
@@ -396,9 +406,12 @@ class AcquisitionLoop:
             self._reconnect_requested = False
             self.camera.disconnect()
             self.reset_display(*_CONNECTING)
-            self._applied_controls = {}
         if not self.camera.connected:
             if self.camera.connect(settings.source):
+                # a new connection (also an automatic reconnect) starts with the
+                # camera's own settings: send exposure and gain again
+                self._applied_controls = {}
+                self._failed_controls = {}
                 self.reset_display()
                 self._last_connected_source = settings.source
             else:
@@ -422,6 +435,12 @@ class AcquisitionLoop:
         self.shared.power_scale.set(scale)
         raw_max = float(raw.max())
         max_percent = float(scale.to_percent(raw_max))
+        # the same unprocessed frame as the power bar; counting only when needed
+        clipped = (
+            int(np.count_nonzero(raw >= camera.full_scale))
+            if raw_max >= camera.full_scale
+            else 0
+        )
         self._track_power(max_percent, camera.max_power_allowed_percent)
         raw = self._correct_dead_pixels(raw)
 
@@ -532,6 +551,7 @@ class AcquisitionLoop:
                 colormap=colormap,
                 two_photon=two_photon,
                 power_roi=power_roi,
+                clipped_pixels=(clipped, raw.size),
             )
 
     def reset_display(self, title: str = "", detail: str = "") -> None:
@@ -543,6 +563,7 @@ class AcquisitionLoop:
             title, detail = _no_camera_message(self.settings.source, False)
         self._shown_message = (title, detail)
         self._background = None
+        self._background_conditions = {}
         self._background_rejected = False
         self._camera_average.reset()
         self._camera_average_length = None
@@ -595,20 +616,35 @@ class AcquisitionLoop:
         camera = self.camera.camera
         if camera is None:
             return None
-        if self._background is None:
-            self._background = load_background(camera)
-        problem = None
-        if self._background is None:
-            problem = "Take a background first"
-        elif self._background.shape != raw.shape:
-            problem = "The background has a different size than the image. Retake it"
-            self._background = None
+        problem = self._load_background(camera) if self._background is None else None
+        background = self._background
+        if problem is None and background is not None:
+            if background.shape != raw.shape:
+                problem = (
+                    "The background has a different size than the image. Retake it"
+                )
+                self._background = None
+            else:
+                problem = _conditions_mismatch(
+                    self._background_conditions, self._control_conditions(camera)
+                )
         if problem:
             print(f"[Problem] {problem}")
             self._background_rejected = True
             self.signals.background_switched_off.emit()
             return None
         return self._background
+
+    def _load_background(self, camera: Camera) -> str | None:
+        """Load this camera's saved background; the problem if there is none."""
+        try:
+            loaded = read_background(camera)
+        except (OSError, ValueError) as error:
+            return f"Could not read the background ({error}). Retake it"
+        if loaded is None:
+            return "Take a background first"
+        self._background, self._background_conditions = loaded
+        return None
 
     def _collect_background_frame(
         self, raw: np.ndarray, camera_average_frames: int
@@ -617,21 +653,35 @@ class AcquisitionLoop:
         if request is None:
             return
         frame = request.average.add(raw, camera_average_frames, fractional=True)
-        request.frames.append(frame.copy())
+        if request.total is None or request.total.shape != frame.shape:
+            request.total = np.zeros(frame.shape, np.float64)
+            request.count = 0
+        request.total += frame
+        request.count += 1
         if time.perf_counter() < request.until:
             return
         self._background_request = None
-        frames = request.frames
-        request.frames = []
+        total, count = request.total, request.count
+        request.total = None
         request.average.reset()
         camera = request.camera
+        conditions = request.conditions
+        changed = _conditions_mismatch(conditions, self._control_conditions(camera))
+        if changed is not None:
+            print(
+                "[Problem] Background not saved: the camera settings changed "
+                "during the capture. Take it again"
+            )
+            self.signals.background_finished.emit(request, False)
+            return
 
         def job():
             saved = False
             try:
-                background = save_background(frames, camera)
+                background = save_background_image(total / count, camera, conditions)
                 if self.camera.camera is camera:
                     self._background = background
+                    self._background_conditions = dict(conditions)
                     self._background_rejected = False
                 saved = True
                 print("Saved background")
@@ -815,7 +865,12 @@ class AcquisitionLoop:
         return info
 
     def _apply_camera_controls(self, camera: Camera) -> None:
-        """Send changed exposure/gain to the camera (always from this thread)."""
+        """Send changed exposure/gain to the camera (always from this thread).
+
+        Only successful writes count as applied; a failed one is retried every
+        ``_CONTROL_RETRY_S`` and reported once per value.
+        """
+        now = time.perf_counter()
         for name, unit in (
             ("exposure", camera.exposure_unit),
             ("gain", camera.gain_unit),
@@ -827,11 +882,32 @@ class AcquisitionLoop:
                 or self._applied_controls.get(name) == value
             ):
                 continue
-            self._applied_controls[name] = value
+            failed = self._failed_controls.get(name)
+            if failed is not None and failed[0] == value and now < failed[1]:
+                continue
             try:
                 getattr(camera, f"set_{name}")(value)
             except Exception as e:  # noqa: BLE001
-                print(f"[Problem] Could not set the {name} to {value} {unit}: {e}")
+                # the camera's actual value is unknown now
+                self._applied_controls.pop(name, None)
+                self._failed_controls[name] = (value, now + _CONTROL_RETRY_S)
+                if failed is None or failed[0] != value:
+                    print(f"[Problem] Could not set the {name} to {value} {unit}: {e}")
+                continue
+            self._applied_controls[name] = value
+            self._failed_controls.pop(name, None)
+
+    def _control_conditions(self, camera: Camera) -> dict[str, float | str]:
+        """Exposure/gain the camera confirmed, with units (stored with a background)."""
+        conditions: dict[str, float | str] = {}
+        for name, unit in (
+            ("exposure", camera.exposure_unit),
+            ("gain", camera.gain_unit),
+        ):
+            if unit is not None and name in self._applied_controls:
+                conditions[name] = float(self._applied_controls[name])
+                conditions[f"{name}_unit"] = unit
+        return conditions
 
     def _correct_dead_pixels(self, raw: np.ndarray) -> np.ndarray:
         """Replace marked dead/hot pixels by the median of their neighbors."""
@@ -900,7 +976,7 @@ class AcquisitionLoop:
         scale = self.shared.power_scale.get()
         subtracted = bool(self.shared.background_subtracted.get())
 
-        def counts(value, *, amplitude):
+        def counts(value: float | None, *, amplitude: bool) -> float | None:
             if value is None:
                 return None
             if amplitude:  # a height above the offset: only the span counts
@@ -1098,6 +1174,7 @@ class AcquisitionLoop:
         colormap: str,
         two_photon: bool,
         power_roi: np.ndarray,
+        clipped_pixels: tuple[int, int] | None = None,
     ) -> None:
         fit_summary = None
         fit_limits = ()
@@ -1159,6 +1236,7 @@ class AcquisitionLoop:
             colormap_limits_percent=(float(color_low), float(color_high)),
             colormap_name=colormap,
             two_photon_corrected=two_photon,
+            clipped_pixels=clipped_pixels,
             median_percent=float(p50),
         )
         self._last_status_time = now
@@ -1173,8 +1251,15 @@ class AcquisitionLoop:
             if recorder.frames_dropped
             else ""
         )
-        print(f"Recorded {recorder.frames_written} frames{dropped}")
-        self.signals.print_html.emit(saved_path_html(path))
+        if recorder.error is not None:
+            print(
+                f"[Error] Recording failed after {recorder.frames_written} frames"
+                f"{dropped}: {recorder.error}"
+            )
+        else:
+            print(f"Recorded {recorder.frames_written} frames{dropped}")
+        if path.exists() and (recorder.error is None or recorder.frames_written):
+            self.signals.print_html.emit(saved_path_html(path))
         self.signals.action_finished.emit("recording")
 
 
@@ -1626,6 +1711,28 @@ def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.n
 # --- Private helpers ---
 
 _CONNECTING = ("Connecting...", "")
+_CONTROL_RETRY_S = 1.0  # wait before sending a rejected exposure/gain again
+
+
+def _conditions_mismatch(
+    stored: dict[str, float | str], current: dict[str, float | str]
+) -> str | None:
+    """Why a background taken under ``stored`` doesn't fit ``current``, or None.
+
+    Settings missing on either side (old backgrounds, cameras without the control)
+    are not compared.
+    """
+    for name in ("exposure", "gain"):
+        then, now = stored.get(name), current.get(name)
+        if not isinstance(then, (int, float)) or not isinstance(now, (int, float)):
+            continue
+        if not math.isclose(float(then), float(now), rel_tol=1e-6, abs_tol=1e-12):
+            unit = current.get(f"{name}_unit", "")
+            return (
+                f"The background was taken at {name} {then:g} {unit}, now it is "
+                f"{now:g} {unit}. Retake it"
+            ).replace("  ", " ")
+    return None
 
 
 def _no_camera_message(source: str, was_connected: bool) -> tuple[str, str]:

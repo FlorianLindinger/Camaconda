@@ -4,7 +4,7 @@ import builtins
 import threading
 import traceback
 from contextlib import contextmanager
-from typing import Generic, TypeVar
+from typing import Any, Generic, TypeVar
 
 T = TypeVar("T")
 
@@ -35,7 +35,9 @@ class LockedValue(Generic[T]):
             return previous
 
 
-def error_print(message: str, wrapper_symbol="=", max_wrapper_len=20) -> None:
+def error_print(
+    message: str, wrapper_symbol: str = "=", max_wrapper_len: int = 20
+) -> None:
     """Print ``message`` and the current exception's traceback between separator lines."""
     line = wrapper_symbol * min(len(message), max_wrapper_len)
     print(f"[Error] {message}")
@@ -70,7 +72,7 @@ def com_port_sort_key(device: str) -> tuple[str, int]:
     return (prefix, int(number) if number else -1)
 
 
-def call_by_name(module_name: str, function_name: str, *args):
+def call_by_name(module_name: str, function_name: str, *args: object):
     """Import ``module_name`` and call its function. For worker processes: submitting
     this instead of the function itself keeps the heavy module out of the GUI process."""
     import importlib
@@ -94,7 +96,7 @@ _thread_state = threading.local()
 def _install_print_filter() -> None:
     original_print = builtins.print
 
-    def filtered_print(*args, **kwargs):
+    def filtered_print(*args: object, **kwargs: Any) -> None:  # print's keywords
         if not print_is_suppressed():
             original_print(*args, **kwargs)
 

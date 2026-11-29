@@ -1,5 +1,7 @@
 {
-    "python.pyrefly.disableTypeErrors": false,
-    "python.pyrefly.configPath": "",
-    "python.pyrefly.typeCheckingMode": "strict"
+    "cSpell.words": [
+        "Camaconda",
+        "libusb",
+        "pointgrey"
+    ]
 }

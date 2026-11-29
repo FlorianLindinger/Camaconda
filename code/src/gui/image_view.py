@@ -1,28 +1,39 @@
 """The main image view: image with ROI rectangle, markers, grid, ruler and optional zoom."""
 
+from collections.abc import Iterable, Sequence
 from enum import IntEnum
 
 import config
 import matplotlib.colors
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QBrush,
     QColor,
+    QContextMenuEvent,
     QCursor,
     QFont,
+    QKeyEvent,
+    QMouseEvent,
+    QNativeGestureEvent,
     QPainter,
     QPainterPath,
     QPainterPathStroker,
     QPen,
     QPixmap,
+    QResizeEvent,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem,
     QGraphicsPixmapItem,
     QGraphicsRectItem,
     QGraphicsScene,
+    QGraphicsSceneHoverEvent,
+    QGraphicsSceneMouseEvent,
     QGraphicsView,
+    QStyleOptionGraphicsItem,
+    QWidget,
 )
 from src.analysis.processing import parse_color_to_rgb
 
@@ -37,7 +48,7 @@ THEME_REFRESH_EVENT_TYPES = {
 }
 
 
-def qcolor(color_value) -> QColor:
+def qcolor(color_value: str) -> QColor:
     """Named/hex/matplotlib color -> QColor."""
     r, g, b, a = matplotlib.colors.to_rgba(color_value)
     return QColor(round(r * 255), round(g * 255), round(b * 255), round(a * 255))
@@ -57,7 +68,7 @@ class _DragMode(IntEnum):
 
 
 class ROIRect(QGraphicsRectItem):
-    def __init__(self, img_rect: QRectF, width=120, height=120):
+    def __init__(self, img_rect: QRectF, width: float = 120, height: float = 120):
         super().__init__(0, 0, width, height)
         self.setPen(self._build_pen(_ROI_COLORS[0]))
         self.setBrush(QBrush(Qt.BrushStyle.NoBrush))
@@ -98,7 +109,12 @@ class ROIRect(QGraphicsRectItem):
             )
         return pen
 
-    def paint(self, painter, option, widget=None):
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionGraphicsItem,
+        widget: QWidget | None = None,
+    ) -> None:
         del option, widget
         painter.save()
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -110,7 +126,7 @@ class ROIRect(QGraphicsRectItem):
             painter.drawRect(self.rect())
         painter.restore()
 
-    def set_roi_geometry(self, x, y, w, h):
+    def set_roi_geometry(self, x: float, y: float, w: float, h: float) -> None:
         self.setRect(0, 0, w, h)
         self.setPos(x, y)
 
@@ -154,7 +170,7 @@ class ROIRect(QGraphicsRectItem):
             return _DragMode.B
         return _DragMode.MOVE
 
-    def _set_cursor(self, m):
+    def _set_cursor(self, m: _DragMode) -> None:
         c = Qt.CursorShape.ArrowCursor
         if m in (_DragMode.L, _DragMode.R):
             c = Qt.CursorShape.SizeHorCursor
@@ -168,11 +184,11 @@ class ROIRect(QGraphicsRectItem):
             c = Qt.CursorShape.SizeAllCursor
         self.setCursor(QCursor(c))
 
-    def hoverMoveEvent(self, ev):
+    def hoverMoveEvent(self, ev: QGraphicsSceneHoverEvent) -> None:
         self._set_cursor(self._hit(ev.pos()))
         super().hoverMoveEvent(ev)
 
-    def mousePressEvent(self, ev):
+    def mousePressEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         if ev.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(ev)
         self.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -183,7 +199,7 @@ class ROIRect(QGraphicsRectItem):
         ev.accept()
         return None
 
-    def mouseMoveEvent(self, ev):
+    def mouseMoveEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         if self._mode == _DragMode.NONE:
             return super().mouseMoveEvent(ev)
 
@@ -249,11 +265,11 @@ class ROIRect(QGraphicsRectItem):
         ev.accept()
         return None
 
-    def mouseReleaseEvent(self, ev):
+    def mouseReleaseEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         self._mode = _DragMode.NONE
         super().mouseReleaseEvent(ev)
 
-    def _move_by(self, dx, dy):
+    def _move_by(self, dx: float, dy: float) -> None:
         r = self._rect_global()
         tl = r.topLeft()
         tl.setX(tl.x() + float(dx))
@@ -264,7 +280,7 @@ class ROIRect(QGraphicsRectItem):
         tl.setY(min(max(self.img_rect.top(), tl.y()), max_y))
         self.setPos(tl)
 
-    def keyPressEvent(self, ev):
+    def keyPressEvent(self, ev: QKeyEvent) -> None:
         step = 30 if (ev.modifiers() & Qt.KeyboardModifier.ShiftModifier) else 3
         k = ev.key()
         if k == Qt.Key.Key_Left:
@@ -290,7 +306,7 @@ class ROIRect(QGraphicsRectItem):
 
 
 class XMarkerItem(QGraphicsRectItem):
-    def __init__(self, img_rect: QRectF, size=config.X_MARKER_SIZE_PX):
+    def __init__(self, img_rect: QRectF, size: float = config.X_MARKER_SIZE_PX):
         super().__init__(-1.0, -1.0, 2.0, 2.0)
         self.setBrush(QBrush(Qt.BrushStyle.NoBrush))
         self.setAcceptHoverEvents(True)
@@ -333,7 +349,12 @@ class XMarkerItem(QGraphicsRectItem):
         pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
         return pen
 
-    def paint(self, painter, option, widget=None):
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionGraphicsItem,
+        widget: QWidget | None = None,
+    ) -> None:
         del option, widget
         rect = self.rect()
         tl = rect.topLeft()
@@ -348,7 +369,7 @@ class XMarkerItem(QGraphicsRectItem):
         painter.drawLine(bl, tr)
         painter.restore()
 
-    def hoverMoveEvent(self, ev):
+    def hoverMoveEvent(self, ev: QGraphicsSceneHoverEvent) -> None:
         self.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
         super().hoverMoveEvent(ev)
 
@@ -372,7 +393,7 @@ class XMarkerItem(QGraphicsRectItem):
             min(max(float(center.y()), min_y), max_y),
         )
 
-    def update_size_for_image(self, img_rect=None):
+    def update_size_for_image(self, img_rect: QRectF | None = None) -> None:
         if img_rect is not None:
             self.img_rect = img_rect
         size = self._size
@@ -388,7 +409,7 @@ class XMarkerItem(QGraphicsRectItem):
     def half_size_in_image(self) -> float:
         return max(0.0, self.rect().width() * 0.5)
 
-    def set_center(self, x, y, *, user_positioned=False):
+    def set_center(self, x: float, y: float, *, user_positioned: bool = False) -> None:
         center = self._clamped_center(QPointF(float(x), float(y)))
         self.setPos(center)
         if user_positioned:
@@ -405,12 +426,14 @@ class XMarkerItem(QGraphicsRectItem):
     def center_in_image(self) -> QPointF:
         return QPointF(self.pos())
 
-    def restore_state(self, x, y, *, user_positioned=False):
+    def restore_state(
+        self, x: float, y: float, *, user_positioned: bool = False
+    ) -> None:
         self._user_positioned = bool(user_positioned)
         self.set_center(x, y, user_positioned=bool(user_positioned))
         self._user_positioned = bool(user_positioned)
 
-    def mousePressEvent(self, ev):
+    def mousePressEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         if ev.button() != Qt.MouseButton.LeftButton or self.locked:
             return super().mousePressEvent(ev)
         self.setFocus(Qt.FocusReason.MouseFocusReason)
@@ -420,7 +443,7 @@ class XMarkerItem(QGraphicsRectItem):
         ev.accept()
         return None
 
-    def mouseMoveEvent(self, ev):
+    def mouseMoveEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         if not self._dragging:
             return super().mouseMoveEvent(ev)
         center = self._press_center + (ev.scenePos() - self._press_pos)
@@ -428,17 +451,17 @@ class XMarkerItem(QGraphicsRectItem):
         ev.accept()
         return None
 
-    def mouseReleaseEvent(self, ev):
+    def mouseReleaseEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         self._dragging = False
         super().mouseReleaseEvent(ev)
 
-    def _move_by(self, dx, dy):
+    def _move_by(self, dx: float, dy: float) -> None:
         center = self.center_in_image()
         self.set_center(
             center.x() + float(dx), center.y() + float(dy), user_positioned=True
         )
 
-    def keyPressEvent(self, ev):
+    def keyPressEvent(self, ev: QKeyEvent) -> None:
         if self.locked:
             super().keyPressEvent(ev)
             return
@@ -476,7 +499,12 @@ class CircleMarkerItem(XMarkerItem):
         stroker.setWidth(6)
         return outline.united(stroker.createStroke(outline))
 
-    def paint(self, painter, option, widget=None):
+    def paint(
+        self,
+        painter: QPainter,
+        option: QStyleOptionGraphicsItem,
+        widget: QWidget | None = None,
+    ) -> None:
         painter.save()
         painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_Difference)
         painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -528,11 +556,11 @@ class ImageView(QGraphicsView):
         self._fit_view_timer.setInterval(max(1, int(config.IMAGE_VIEW_FIT_REFRESH_MS)))
         self._fit_view_timer.timeout.connect(self._apply_fit_in_view)
 
-        self.scene = QGraphicsScene(self)  # type: ignore
-        self.setScene(self.scene)  # type: ignore
+        self._scene = QGraphicsScene(self)
+        self.setScene(self._scene)
 
         self.img_item = QGraphicsPixmapItem(pixmap)
-        self.scene.addItem(self.img_item)  # type: ignore
+        self._scene.addItem(self.img_item)
 
         img_rect = QRectF(pixmap.rect())
         self.roi = ROIRect(
@@ -542,7 +570,7 @@ class ImageView(QGraphicsView):
         cx = (img_rect.width() - self.roi.rect().width()) / 2
         cy = (img_rect.height() - self.roi.rect().height()) / 2
         self.roi.setPos(cx, cy)
-        self.scene.addItem(self.roi)  # type: ignore
+        self._scene.addItem(self.roi)
         self.x_marker = XMarkerItem(img_rect, size=config.X_MARKER_SIZE_PX)
         self.circle_marker = CircleMarkerItem(
             img_rect, size=config.CIRCLE_MARKER_DIAMETER_PX
@@ -551,18 +579,19 @@ class ImageView(QGraphicsView):
         for marker in self.markers:
             marker.setZValue(2.0)
             marker.setVisible(False)
-            self.scene.addItem(marker)
+            self._scene.addItem(marker)
 
         self.x_marker.setZValue(3.0)  # The X receives clicks where the markers overlap.
         self.setSceneRect(img_rect)
         self._queue_fit_in_view()
         self._grid_line_count = 7
-        self._ruler_pixel_size_um = None
+        self._ruler_pixel_size_um: float | None = None
         self._ruler_shown = False
         self._pixel_size_um: float | None = None  # for distances, also without a ruler
         self._edge_numbers = False
         self._measure_mode = False
         self._measure_points: list[QPointF] = []  # 0, 1 or 2 points in image pixels
+        self._highlighted_pixels: list[tuple[int, int]] = []  # (x, y) to circle
         self._measure_hover: QPointF | None = None
 
     def _queue_fit_in_view(self):
@@ -627,7 +656,7 @@ class ImageView(QGraphicsView):
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         return shown.intersected(self.img_item.sceneBoundingRect())
 
-    def wheelEvent(self, event):
+    def wheelEvent(self, event: QWheelEvent) -> None:
         if not self._zoom_enabled:
             return super().wheelEvent(event)
         delta = event.angleDelta()
@@ -644,17 +673,17 @@ class ImageView(QGraphicsView):
         event.accept()
         return None
 
-    def viewportEvent(self, event):
+    def viewportEvent(self, event: QEvent) -> bool:
         if (
             self._zoom_enabled
-            and event.type() == QEvent.Type.NativeGesture
+            and isinstance(event, QNativeGestureEvent)
             and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture
         ):  # macOS pinch
             self.zoom_by(1.0 + event.value(), event.position())
             return True
         return super().viewportEvent(event)
 
-    def mouseDoubleClickEvent(self, event):
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self._zoom_enabled and event.button() == Qt.MouseButton.LeftButton:
             item = self.itemAt(event.position().toPoint())
             if item is None or item is self.img_item:
@@ -663,7 +692,7 @@ class ImageView(QGraphicsView):
                 return
         super().mouseDoubleClickEvent(event)
 
-    def mouseMoveEvent(self, event):
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._measure_mode and len(self._measure_points) == 1:
             self._measure_hover = self._clamped(
                 self.mapToScene(event.position().toPoint())
@@ -679,7 +708,7 @@ class ImageView(QGraphicsView):
             return
         super().mouseMoveEvent(event)
 
-    def mouseReleaseEvent(self, event):
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
         if self._pan_origin is not None and event.button() == Qt.MouseButton.LeftButton:
             self._pan_origin = None
             self.viewport().unsetCursor()
@@ -743,7 +772,7 @@ class ImageView(QGraphicsView):
     def set_circle_marker_visible(self, visible: bool):
         self._set_marker_visible(self.circle_marker, visible)
 
-    def _set_marker_visible(self, marker, visible):
+    def _set_marker_visible(self, marker: XMarkerItem, visible: bool) -> None:
         marker.setVisible(visible)
         if visible:
             if not marker.has_user_position():
@@ -753,7 +782,7 @@ class ImageView(QGraphicsView):
         else:
             marker.cancel_interaction()
 
-    def _focus_marker(self, marker):
+    def _focus_marker(self, marker: XMarkerItem) -> None:
         self.setFocus(Qt.FocusReason.OtherFocusReason)
         marker.setFocus(Qt.FocusReason.OtherFocusReason)
 
@@ -769,7 +798,7 @@ class ImageView(QGraphicsView):
     def get_x_marker_state(self):
         return self._marker_state(self.x_marker)
 
-    def set_x_marker_state(self, state_tuple):
+    def set_x_marker_state(self, state_tuple: Sequence[float] | None) -> None:
         if state_tuple and len(state_tuple) >= 3:
             self._restore_marker_state(self.x_marker, state_tuple[:3])
 
@@ -781,7 +810,7 @@ class ImageView(QGraphicsView):
         self._grid_line_count = max(0, int(count))
         self.viewport().update()
 
-    def mousePressEvent(self, event):
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         if self._measure_mode and event.button() == Qt.MouseButton.LeftButton:
             self._add_measure_point(self.mapToScene(event.position().toPoint()))
             event.accept()
@@ -808,7 +837,7 @@ class ImageView(QGraphicsView):
                 return
         super().mousePressEvent(event)
 
-    def contextMenuEvent(self, event):
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         skip, self._skip_context_menu = self._skip_context_menu, False
         if not skip and not self._measure_mode:
             self.context_menu_requested.emit(event.globalPos())
@@ -844,7 +873,7 @@ class ImageView(QGraphicsView):
         start, end = self._measure_points
         return end.x() - start.x(), end.y() - start.y()
 
-    def keyPressEvent(self, event):
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         if self._measure_mode and event.key() == Qt.Key.Key_Escape:
             self.set_measure_mode(False)
             event.accept()
@@ -892,7 +921,7 @@ class ImageView(QGraphicsView):
             fields.append(f"{x:.1f},{y:.1f},{positioned}")
         return ";".join(fields)
 
-    def restore_saved_state(self, text) -> None:
+    def restore_saved_state(self, text: object) -> None:
         roi_text, *marker_fields = str(text).split(";")
         try:
             self.set_roi_rect(tuple(float(v) for v in roi_text.split(",")))
@@ -902,49 +931,61 @@ class ImageView(QGraphicsView):
             self._restore_marker_state(marker, field.split(","))
 
     @staticmethod
-    def _marker_state(marker):
+    def _marker_state(marker: XMarkerItem) -> tuple[float, float, int]:
         center = marker.center_in_image()
         return center.x(), center.y(), int(marker.has_user_position())
 
     @staticmethod
-    def _restore_marker_state(marker, state):
+    def _restore_marker_state(
+        marker: XMarkerItem, state: Iterable[str | float]
+    ) -> None:
         try:
             x, y, positioned = (float(v) for v in state)
             marker.restore_state(x, y, user_positioned=bool(round(positioned)))
         except (TypeError, ValueError):
             pass
 
-    def drawForeground(self, painter, rect):
+    def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:
         super().drawForeground(painter, rect)
         self._draw_ruler(painter)
         draw_image_grid(
-            painter, self.img_item.sceneBoundingRect(), self._grid_line_count, rect
+            painter,
+            self.img_item.sceneBoundingRect(),
+            self._grid_line_count,
+            QRectF(rect),
         )
         if self._edge_numbers:
             self._draw_edge_numbers(painter)
         if self._measure_points:
             self._draw_measurement(painter)
+        if self._highlighted_pixels:
+            self._draw_highlighted_pixels(painter)
+
+    def set_highlighted_pixels(self, pixels: list[tuple[int, int]]) -> None:
+        """Circle these (x, y) image pixels, e.g. dead pixel candidates; [] = none."""
+        self._highlighted_pixels = list(pixels)
+        self.viewport().update()
 
     def current_roi(self) -> QRectF:
         return self.roi.roi_rect_in_image()
 
-    def resizeEvent(self, event):
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self.sceneRect().isValid():
             self._queue_fit_in_view()
 
-    def get_roi_rect(self):
+    def get_roi_rect(self) -> tuple[float, float, float, float]:
         r = self.roi.rect()
         p = self.roi.pos()
         return (p.x(), p.y(), r.width(), r.height())
 
-    def set_roi_rect(self, rect_tuple):
+    def set_roi_rect(self, rect_tuple: Sequence[float] | None) -> None:
         if not rect_tuple or len(rect_tuple) != 4:
             return
         x, y, w, h = rect_tuple
         self.roi.set_roi_geometry(x, y, w, h)
 
-    def _draw_edge_numbers(self, painter):
+    def _draw_edge_numbers(self, painter: QPainter) -> None:
         """Pixel coordinates along the top and left edges of the visible image."""
         img_rect = self.img_item.sceneBoundingRect()
         on_screen = self.viewportTransform().mapRect(img_rect)
@@ -957,7 +998,27 @@ class ImageView(QGraphicsView):
         draw_edge_numbers(painter, visible, shown)
         painter.restore()
 
-    def _draw_measurement(self, painter):
+    def _draw_highlighted_pixels(self, painter: QPainter) -> None:
+        """Circles that stay visible however far the image is zoomed out."""
+        to_screen = self.viewportTransform()
+        pixel = to_screen.mapRect(QRectF(0, 0, 1, 1)).width()
+        radius = max(6.0, pixel)
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        shown = self._highlighted_pixels[:_MAX_HIGHLIGHTED_PIXELS]
+        centers = [
+            to_screen.map(QPointF(x + 0.5, y + 0.5))  # scene = image pixels
+            for x, y in shown
+        ]
+        for color, width in ((QColor(0, 0, 0, 210), 4), (QColor("#ff3b30"), 2)):
+            painter.setPen(QPen(color, width))
+            for center in centers:
+                painter.drawEllipse(center, radius, radius)
+        painter.restore()
+
+    def _draw_measurement(self, painter: QPainter) -> None:
         """Line between the measured points with its length, Δx and Δy."""
         points = list(self._measure_points)
         if len(points) == 1 and self._measure_hover is not None:
@@ -985,7 +1046,7 @@ class ImageView(QGraphicsView):
                 painter.drawText(middle + QPointF(offset, offset), text)
         painter.restore()
 
-    def _draw_ruler(self, painter):
+    def _draw_ruler(self, painter: QPainter) -> None:
         """Scale bar in the bottom left corner, drawn in screen pixels (stays sharp)."""
         img_rect = self.img_item.sceneBoundingRect()
         if not self._ruler_shown or img_rect.isEmpty():
@@ -1153,8 +1214,10 @@ def draw_image_grid(
 
 # --- Private helpers ---
 
+_MAX_HIGHLIGHTED_PIXELS = 5000  # more circles would only slow down drawing
 
-def _is_touchpad_scroll(event) -> bool:
+
+def _is_touchpad_scroll(event: QWheelEvent) -> bool:
     """Two-finger touchpad scrolling (moves the image) rather than a wheel notch.
 
     Ctrl+wheel is always a zoom: Windows sends touchpad pinches that way.
@@ -1173,7 +1236,7 @@ def _length_text(um: float) -> str:
     return f"{um / 1000:.3g} mm" if um >= 1000 else f"{um:.4g} µm"
 
 
-def _nice_length(value):
+def _nice_length(value: float) -> float:
     """Largest 1, 2 or 5 times a power of ten that is <= value."""
     if value <= 0:
         return 1.0

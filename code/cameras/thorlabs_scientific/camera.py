@@ -6,6 +6,7 @@ automatically.
 
 import os
 import threading
+from typing import Any
 
 import numpy as np
 
@@ -40,7 +41,7 @@ class ThorlabsScientificCamera(SdkCamera):
 
     def __init__(self, serial: str = ""):
         super().__init__(serial)
-        self._camera = None
+        self._camera: Any = None  # SDK object: the SDK has no type information
 
     @classmethod
     def _find_cameras(cls):
@@ -99,7 +100,7 @@ class ThorlabsScientificCamera(SdkCamera):
 
 # The TSI SDK may only be opened once per process: share it between list and cameras.
 _SDK_LOCK = threading.Lock()
-_SDK_INSTANCE = []
+_SDK_INSTANCE: list[Any] = []  # the one TLCameraSDK, once opened
 
 
 def _sdk():

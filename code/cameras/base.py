@@ -99,12 +99,16 @@ class Camera:
     #: e.g. during a flat-field correction), and before reconnecting.
     warn_after_no_frames_s: ClassVar[float] = 1.0
     reconnect_after_no_frames_s: ClassVar[float] = 5.0
-    supports_self_correction = False
     max_power_allowed_percent: float = 99.0
     run_self_correction_every_s: float = 0.0
     source_identity: str = ""
     serial_number: int | str | None = None
     dead_pixels: tuple[tuple[int, int], ...] = ()
+
+    @property
+    def supports_self_correction(self) -> bool:
+        """Whether ``run_self_correction`` does anything (e.g. a Boson's FFC)."""
+        return False
 
     @property
     def calibration_key(self) -> str:
@@ -325,7 +329,7 @@ D = TypeVar("D")
 def try_call(function: Callable[[], T]) -> T | None: ...
 @overload
 def try_call(function: Callable[[], T], default: D) -> T | D: ...
-def try_call(function, default=None):
+def try_call(function: Callable[[], T], default: D | None = None) -> T | D | None:
     """Call ``function`` and return ``default`` if it raises (for optional camera features)."""
     try:
         return function()

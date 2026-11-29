@@ -27,18 +27,18 @@ class GenericCamera(Camera):
     def __init__(
         self,
         device_idx: int = 0,
-        bit_depth=settings.BIT_DEPTH,
-        backend=settings.BACKEND,
-    ):
+        bit_depth: int | None = settings.BIT_DEPTH,
+        backend: int | None = settings.BACKEND,
+    ) -> None:
         self.device_idx = int(device_idx)
         self.bit_depth = bit_depth
         if backend is None:
             backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
         self.backend = backend
-        self._capture = None
+        self._capture: cv2.VideoCapture | None = None
 
     @classmethod
-    def from_video_device(cls, index, name):
+    def from_video_device(cls, index: int, name: str) -> Camera | None:
         return cls(device_idx=index)  # takes every video device no other type claimed
 
     def open(self) -> None:
@@ -51,7 +51,7 @@ class GenericCamera(Camera):
             raise ConnectionError(f"Camera {self.device_idx} opened but sent no frame")
         self._set_scale(frame.dtype)
 
-    def _set_scale(self, dtype) -> None:
+    def _set_scale(self, dtype: np.dtype) -> None:
         if self.bit_depth is not None:
             self.full_scale = float(2**self.bit_depth - 1)
         elif np.issubdtype(dtype, np.integer):

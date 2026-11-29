@@ -76,7 +76,7 @@ class Beam:
     angle_rad: float = 0.0
 
 
-def scenario_beams(t: float, width=WIDTH, height=HEIGHT) -> list[Beam]:
+def scenario_beams(t: float, width: int = WIDTH, height: int = HEIGHT) -> list[Beam]:
     """Ground truth: the beams visible at time ``t`` (seconds, wraps around)."""
     t = float(t) % SCENARIO_LENGTH_S
     cx, cy = width / 2.0, height / 2.0
@@ -126,7 +126,14 @@ class SimulatedBeamCamera(Camera):
     zero_level = flir_boson.ZERO_LEVEL
     full_scale = flir_boson.FULL_SCALE
 
-    def __init__(self, fps=FPS, width=WIDTH, height=HEIGHT, seed=SEED, realtime=True):
+    def __init__(
+        self,
+        fps: float = FPS,
+        width: int = WIDTH,
+        height: int = HEIGHT,
+        seed: int = SEED,
+        realtime: bool = True,
+    ) -> None:
         self.fps = float(fps)
         self.realtime = realtime
         self._renderer = FrameRenderer(width, height, seed=seed)
@@ -135,7 +142,7 @@ class SimulatedBeamCamera(Camera):
         self._open = False
 
     @classmethod
-    def from_key(cls, key):
+    def from_key(cls, key: str) -> Camera | None:
         return cls() if key == SIMULATED_KEY else None
 
     def set_gain(self, value: float) -> None:
@@ -175,7 +182,7 @@ class SimulatedBeamCamera(Camera):
 class FrameRenderer:
     """Renders scenario frames as uint16 in Boson units."""
 
-    def __init__(self, width=WIDTH, height=HEIGHT, seed=SEED):
+    def __init__(self, width: int = WIDTH, height: int = HEIGHT, seed: int = SEED):
         self.width = int(width)
         self.height = int(height)
         rng = np.random.default_rng(seed)
@@ -238,7 +245,9 @@ class FrameRenderer:
         )
         return out
 
-    def _spots(self, rng, x, y):
+    def _spots(
+        self, rng: np.random.Generator, x: np.ndarray, y: np.ndarray
+    ) -> np.ndarray:
         out = np.zeros((self.height, self.width))
         for _ in range(SPOT_COUNT):
             cx, cy = rng.uniform(0, self.width), rng.uniform(0, self.height)
@@ -249,8 +258,12 @@ class FrameRenderer:
 
 
 def write_test_video(
-    path, seconds=SCENARIO_LENGTH_S, fps=10.0, width=WIDTH, height=HEIGHT
-):
+    path: str | Path,
+    seconds: float = SCENARIO_LENGTH_S,
+    fps: float = 10.0,
+    width: int = WIDTH,
+    height: int = HEIGHT,
+) -> Path:
     """Export the scenario. ``.tif``: 16 bit + calibration; other endings: color video."""
     path = Path(path)
     renderer = FrameRenderer(width, height)
@@ -288,7 +301,7 @@ def write_test_video(
     return path
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Export the simulated beam test video."
     )

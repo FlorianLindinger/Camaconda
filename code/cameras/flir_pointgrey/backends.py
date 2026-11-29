@@ -9,6 +9,8 @@ Spinnaker and FlyCapture2 each bring their own driver; the camera works with the
 driver it currently uses. Both backends offer the same small ``SpinnakerBackend`` interface.
 """
 
+from typing import Any
+
 import numpy as np
 
 from cameras.base import try_call
@@ -60,10 +62,11 @@ class PySpinBackend(SpinnakerBackend):
 
     def __init__(self):
         super().__init__()
-        self._pyspin = None
-        self._system = None
-        self._cam_list = None
-        self._cam = None
+        # PySpin objects: the SDK has no type information
+        self._pyspin: Any = None
+        self._system: Any = None
+        self._cam_list: Any = None
+        self._cam: Any = None
 
     @classmethod
     def available(cls) -> bool:
@@ -88,7 +91,7 @@ class PySpinBackend(SpinnakerBackend):
             cam_list.Clear()
             system.ReleaseInstance()
 
-    def open(self, index, disable_auto, prefer_16_bit):
+    def open(self, index: int, disable_auto: bool, prefer_16_bit: bool) -> None:
         import PySpin
 
         self._pyspin = PySpin
@@ -128,7 +131,7 @@ class PySpinBackend(SpinnakerBackend):
         )
         cam.BeginAcquisition()
 
-    def read(self, timeout_ms):
+    def read(self, timeout_ms: int) -> np.ndarray | None:
         if self._cam is None:
             return None
         image = self._cam.GetNextImage(timeout_ms)
@@ -139,13 +142,13 @@ class PySpinBackend(SpinnakerBackend):
         finally:
             image.Release()
 
-    def set_exposure_us(self, value):
+    def set_exposure_us(self, value: float) -> None:
         cam, pyspin = self._cam, self._pyspin
         if cam is not None and pyspin is not None:
             try_call(lambda: cam.ExposureAuto.SetValue(pyspin.ExposureAuto_Off))
             cam.ExposureTime.SetValue(float(value))
 
-    def set_gain_db(self, value):
+    def set_gain_db(self, value: float) -> None:
         cam, pyspin = self._cam, self._pyspin
         if cam is not None and pyspin is not None:
             try_call(lambda: cam.GainAuto.SetValue(pyspin.GainAuto_Off))

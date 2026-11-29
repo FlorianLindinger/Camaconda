@@ -21,6 +21,8 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
+# checks before a commit (see README, "Development"); versions as in CI
+dev = ["pytest", "pre-commit", "ruff==0.17.6", "pyrefly==1.4.1"]
 seek = ["pyusb", "libusb"]  # Seek Thermal CompactPRO
 # PointGrey cameras: FLIR's PySpin ("spinnaker-python"). PyPI only has an old version
 # (2.4, Python 3.8), so install the wheel from the Spinnaker download instead, e.g.
@@ -34,3 +36,24 @@ pythonpath = ["code"]
 
 [tool.pyrefly]
 search-path = ["code"]
+preset = "strict"
+# optional camera SDKs and the 3D view's OpenGL: imported only where available
+ignore-missing-imports = [
+    "OpenGL.*",
+    "PySpin",
+    "harvesters.*",
+    "ids_peak.*",
+    "libusb",
+    "pylablib.*",
+    "pypylon.*",
+    "thorlabs_tsi_sdk.*",
+    "usb.*",
+    "vmbpy.*",
+]
+# pyqtgraph picks PyQt5/PyQt6/PySide at run time: type its Qt layer the same
+# everywhere, whichever bindings happen to be installed
+replace-imports-with-any = ["pyqtgraph.Qt", "pyqtgraph.Qt.*"]
+
+[tool.pyrefly.errors]
+# @override needs Python 3.12 (typing) or typing_extensions; Camaconda supports 3.10
+missing-override-decorator = "ignore"

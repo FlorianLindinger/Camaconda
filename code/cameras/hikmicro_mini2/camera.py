@@ -23,11 +23,11 @@ class HikmicroCamera(Camera):
 
     def __init__(self, device_idx: int = 0):
         self.device_idx = int(device_idx)
-        self._capture = None
+        self._capture: cv2.VideoCapture | None = None
         self._frame_bytes = settings.SENSOR_WIDTH * settings.FRAME_HEIGHT * 2
 
     @classmethod
-    def from_video_device(cls, index, name):
+    def from_video_device(cls, index: int, name: str) -> Camera | None:
         if any(hint in name.casefold() for hint in cls.device_name_hints):
             return cls(index)
         return None

@@ -5,6 +5,7 @@ A subclass names its SDK (``sdk_module``, ``install_hint``), lists the connected
 ``<key_prefix><serial number>``, so a camera keeps its entry when the USB order changes.
 """
 
+from collections.abc import Iterable
 from typing import ClassVar
 
 from cameras.base import Camera, Source, module_available, try_call
@@ -45,7 +46,7 @@ class SdkCamera(Camera):
     def list_sources(cls) -> list[Source]:
         if not cls.sdk_installed():
             return []
-        cameras = try_call(cls._find_cameras, [])
+        cameras = try_call(cls._find_cameras) or []
         return [
             Source(f"{cls.key_prefix}{serial}", f"{model} {serial} ({cls.type_name})")
             for serial, model in cameras
@@ -86,13 +87,13 @@ def mono_full_scale(pixel_format: str) -> float:
     return float(2**bits - 1)
 
 
-def float_pair(values, scale: float = 1.0) -> tuple[float, float]:
+def float_pair(values: Iterable[float], scale: float = 1.0) -> tuple[float, float]:
     """(low, high) from an SDK's range object or sequence, times ``scale``."""
     low, high = values
     return float(low) * scale, float(high) * scale
 
 
-def best_mono_format(available) -> str | None:
+def best_mono_format(available: Iterable[str]) -> str | None:
     """The deepest mono format among ``available`` (names), None if there is none."""
     names = set(available)
     return next((name for name in MONO_FORMATS if name in names), None)

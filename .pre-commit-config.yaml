@@ -25,12 +25,9 @@ repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
     rev: v0.17.6
     hooks:
+      # only the staged Python files: unstaged edits elsewhere don't block a commit
       - id: ruff
-        args: [code]
-        pass_filenames: false
       - id: ruff-format # rewrites unformatted files; stage them again and recommit
-        args: [code]
-        pass_filenames: false
 
   - repo: local
     hooks:
@@ -39,10 +36,19 @@ repos:
         entry: per-PC files (local_data, captures) must not be committed
         language: fail
         files: ^(code/src/local_data/|code/local_data/|captures/)
+      - id: pyrefly
+        name: pyrefly type check (strict, new errors only)
+        # errors that existed when strict checking started are in the baseline;
+        # after fixing some, shrink it: pyrefly check --baseline=pyrefly-baseline.json --update-baseline
+        # with the Python that runs Camaconda (editors' git can see another python)
+        entry: python code/tools/run_check.py pyrefly check --baseline=pyrefly-baseline.json
+        language: python
+        pass_filenames: false
+        types: [python]
       - id: pytest-fast
         name: camera and analysis tests (fast)
-        entry: python -m pytest -q code/src/tests/test_cameras.py code/src/tests/test_processing_and_fit.py code/src/tests/test_saving.py
-        language: system # the Python on PATH needs the app's packages
+        entry: python code/tools/run_check.py pytest -q code/src/tests/test_cameras.py code/src/tests/test_processing_and_fit.py code/src/tests/test_saving.py
+        language: python
         pass_filenames: false
         types: [python]
         stages: [pre-push] # runs on git push (pre-commit install -t pre-push)

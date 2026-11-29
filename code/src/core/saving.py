@@ -6,7 +6,7 @@ import json
 import queue
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime
 from enum import Enum
 from html import escape
@@ -110,6 +110,11 @@ def save_snapshot(
                     photometric=photometric,
                     description=description if i == 0 else title,
                     metadata=None,
+                    extratags=(
+                        _windows_info("Camaconda snapshot", _SNAPSHOT_COMMENT)
+                        if i == 0
+                        else ()
+                    ),
                 )
     elif fmt is SnapshotFormat.PNG:
         cv2.imwrite(str(path), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
@@ -190,16 +195,56 @@ def background_path(camera: Camera) -> Path:
     return camera_data_path(camera) / "background.tiff"
 
 
-def save_background(frames: list[np.ndarray], camera: Camera) -> np.ndarray:
-    """Average ``frames`` (float32: keeps the precision gained by averaging), save them as
-    this camera's background and return it."""
-    background = np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
+def save_background(
+    frames: list[np.ndarray],
+    camera: Camera,
+    conditions: dict[str, float | str] | None = None,
+) -> np.ndarray:
+    """Average ``frames``, save them as this camera's background and return it.
+
+    Parameters
+    ----------
+    frames
+        Frames of equal shape; averaged in float64, stored as float32.
+    camera
+        Camera whose data folder receives ``background.tiff``.
+    conditions
+        Camera settings during the capture (see `save_background_image`).
+    """
+    background = np.mean(np.stack(frames).astype(np.float64), axis=0)
+    return save_background_image(background, camera, conditions)
+
+
+def save_background_image(
+    background: np.ndarray,
+    camera: Camera,
+    conditions: dict[str, float | str] | None = None,
+) -> np.ndarray:
+    """Save an averaged background (as float32) for ``camera`` and return it.
+
+    Parameters
+    ----------
+    background
+        The averaged image.
+    camera
+        Camera whose data folder receives ``background.tiff``.
+    conditions
+        Camera settings during the capture, e.g. ``{"exposure": 250.0,
+        "exposure_unit": "us"}``; stored in the file and returned by `read_background`.
+    """
+    background = np.asarray(background).astype(np.float32)
     path = background_path(camera)
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, suffix=".tiff", delete=False) as temporary:
         draft = Path(temporary.name)
     try:
-        tifffile.imwrite(draft, background, compression="zlib")
+        tifffile.imwrite(
+            draft,
+            background,
+            compression="zlib",
+            description=json.dumps({_BACKGROUND_KEY: conditions or {}}),
+            metadata=None,
+        )
         draft.replace(path)
     finally:
         draft.unlink(missing_ok=True)
@@ -207,17 +252,50 @@ def save_background(frames: list[np.ndarray], camera: Camera) -> np.ndarray:
 
 
 def load_background(camera: Camera) -> np.ndarray | None:
+    """This camera's background as float32, or None if none was saved."""
+    loaded = read_background(camera)
+    return None if loaded is None else loaded[0]
+
+
+def read_background(
+    camera: Camera,
+) -> tuple[np.ndarray, dict[str, float | str]] | None:
+    """(background as float32, capture conditions), or None if none was saved.
+
+    The conditions are empty for backgrounds saved without them.
+
+    Raises
+    ------
+    OSError, ValueError
+        If the file can't be read (``tifffile.TiffFileError`` is a ValueError).
+    """
     path = background_path(camera)
     if not path.exists():
         return None
-    return tifffile.imread(path).astype(np.float32)
+    with tifffile.TiffFile(path) as tif:
+        image = tif.asarray().astype(np.float32)
+        page = tif.pages[0] if tif.pages else None
+        description = page.description if isinstance(page, tifffile.TiffPage) else ""
+    stored: object = None
+    try:
+        decoded: object = json.loads(description)
+        if isinstance(decoded, dict):
+            stored = decoded.get(_BACKGROUND_KEY)
+    except ValueError:
+        pass
+    conditions: dict[str, float | str] = {
+        str(key): value
+        for key, value in (stored.items() if isinstance(stored, dict) else ())
+        if isinstance(value, (int, float, str)) and not isinstance(value, bool)
+    }
+    return image, conditions
 
 
 def video_description(
     zero_level: float,
     full_scale: float,
     fps: float,
-    info: dict[str, object] | None = None,
+    info: Mapping[str, object] | None = None,
 ) -> str:
     """JSON stored in the first page of a raw recording.
 
@@ -253,14 +331,22 @@ class VideoRecorder:
         )
         self._thread: threading.Thread | None = None
         self._accepting = False
+        self._stopping = threading.Event()
         self._lock = threading.Lock()
         self.path: Path | None = None
         self.frames_written = 0
         self.frames_dropped = 0
+        self.error: str | None = None  # why the last recording failed, if it did
 
     @property
     def is_recording(self) -> bool:
         return self._accepting
+
+    @property
+    def is_finishing(self) -> bool:
+        """Stopped, but the writer is still saving queued frames."""
+        thread = self._thread
+        return not self._accepting and thread is not None and thread.is_alive()
 
     def start(
         self,
@@ -271,7 +357,7 @@ class VideoRecorder:
         max_seconds: float = 0.0,
         every_nth: float | str = 1,
         overwrite: bool = False,
-        info: dict[str, object] | None = None,
+        info: Mapping[str, object] | None = None,
     ) -> Path:
         self.stop()
         self.path = unique_path(path_without_ending, fmt.ending, overwrite)
@@ -283,7 +369,9 @@ class VideoRecorder:
         self._start_time = time.perf_counter()
         self.frames_written = 0
         self.frames_dropped = 0
+        self.error = None
         self._queue = queue.Queue(maxsize=config.RECORDING_QUEUE_FRAMES)
+        self._stopping = threading.Event()
         self._thread = threading.Thread(
             target=self._write_loop,
             args=(self.path, fmt, scale, max(1.0, fps / self._every_nth), info),
@@ -313,10 +401,13 @@ class VideoRecorder:
             self.frames_dropped += 1
 
     def stop(self, wait: bool = True) -> None:
+        """End the recording; the writer saves the queued frames first.
+
+        With ``wait=False`` this returns at once, even while the queue is full.
+        """
         with self._lock:
-            if self._accepting:
-                self._accepting = False
-                self._queue.put(None)  # end marker
+            self._accepting = False
+            self._stopping.set()
             thread = self._thread
         if wait and thread is not None and thread is not threading.current_thread():
             thread.join()
@@ -327,14 +418,14 @@ class VideoRecorder:
         fmt: RecordingFormat,
         scale: PowerScale,
         fps: float,
-        info: dict[str, object] | None = None,
+        info: Mapping[str, object] | None = None,
     ) -> None:
         writer = None
         try:
             if fmt is RecordingFormat.RAW_TIFF:
                 writer = tifffile.TiffWriter(path)
                 first = True
-                while (frame := self._queue.get()) is not None:
+                for frame in self._queued_frames():
                     description = (
                         video_description(scale.zero_level, scale.full_scale, fps, info)
                         if first
@@ -347,19 +438,27 @@ class VideoRecorder:
                         predictor=frame.dtype.kind in "iu",
                         description=description,
                         metadata=None,
+                        extratags=(
+                            _windows_info("Camaconda recording", _RECORDING_COMMENT)
+                            if first
+                            else ()
+                        ),
                     )
                     first = False
                     self.frames_written += 1
             else:
-                while (frame := self._queue.get()) is not None:
+                for frame in self._queued_frames():
                     if writer is None:
                         h, w = frame.shape[:2]
                         fourcc = cv2.VideoWriter.fourcc(*"mp4v")
                         writer = cv2.VideoWriter(str(path), fourcc, float(fps), (w, h))
+                        if not writer.isOpened():
+                            writer = None
+                            raise OSError("could not open the MP4 encoder")
                     writer.write(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
                     self.frames_written += 1
         except Exception as e:  # noqa: BLE001
-            print(f"[Error] Recording failed: {e}")
+            self.error = str(e) or type(e).__name__
             self._accepting = False
         finally:
             try:
@@ -368,13 +467,67 @@ class VideoRecorder:
                 elif writer is not None:
                     writer.release()
             except OSError as error:
-                print(f"[Error] Could not finalize recording: {error}")
+                self.error = self.error or f"could not finalize the file: {error}"
             finally:
+                if self.error is not None and self.on_finished is None:
+                    print(f"[Error] Recording failed: {self.error}")
                 if self.on_finished is not None:
                     self.on_finished(path)
 
+    def _queued_frames(self) -> Iterator[np.ndarray]:
+        """Queued frames until ``stop`` was called and the queue is empty."""
+        while True:
+            try:
+                frame = self._queue.get(timeout=0.05)
+            except queue.Empty:
+                if self._stopping.is_set():
+                    return
+                continue
+            if frame is not None:
+                yield frame
+
 
 # --- Private helpers ---
+
+_BACKGROUND_KEY = "camaconda_background"
+# shown by Windows Explorer under Properties > Details > Comments
+_SNAPSHOT_COMMENT = (
+    "Camaconda snapshot. Page 1: color image as shown. Page 2: camera counts "
+    "(dead pixels replaced, averaged, rotated/mirrored as shown). Page 3, if present: "
+    "page 2 minus the background. Time, camera, settings and fit: JSON in the "
+    "description of page 1, e.g. in Python: "
+    "tifffile.TiffFile(path).pages[0].description"
+)
+_RECORDING_COMMENT = (
+    "Camaconda raw recording: one page per frame, camera counts (dead pixels "
+    "replaced, averaged, rotated/mirrored as shown). Power scale, frame rate and "
+    "settings: JSON in the description of page 1, e.g. in Python: "
+    "tifffile.TiffFile(path).pages[0].description"
+)
+# Windows "XP" tags: UTF-16 text stored as BYTE values
+_XP_TITLE_TAG, _XP_COMMENT_TAG, _XP_SUBJECT_TAG = 0x9C9B, 0x9C9C, 0x9C9F
+
+
+def _windows_info(
+    title: str, comment: str
+) -> tuple[tuple[int, int, int, bytes, bool], ...]:
+    """TIFF extra tags with the title, subject and comment Windows Explorer shows.
+
+    Without them Explorer shows the JSON description as title and subject.
+    """
+    return tuple(
+        _xp_tag(code, text)
+        for code, text in (
+            (_XP_TITLE_TAG, title),
+            (_XP_SUBJECT_TAG, title),
+            (_XP_COMMENT_TAG, comment),
+        )
+    )
+
+
+def _xp_tag(code: int, text: str) -> tuple[int, int, int, bytes, bool]:
+    data = (text + "\0").encode("utf-16-le")
+    return (code, 1, len(data), data, True)
 
 
 def _write_calibration_json(

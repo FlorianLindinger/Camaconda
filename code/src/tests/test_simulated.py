@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -12,11 +13,13 @@ from cameras.simulated import (
     write_test_video,
 )
 from cameras.simulated.settings import SCENARIO_LENGTH_S
+from numpy.typing import ArrayLike
+from src.tests.helpers import present
 
 SPAN = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
 
 
-def to_percent(values):
+def to_percent(values: ArrayLike) -> np.ndarray:
     return (np.asarray(values, dtype=np.float64) - flir_boson.ZERO_LEVEL) / SPAN * 100.0
 
 
@@ -55,14 +58,14 @@ def test_camera_interface():
     camera = SimulatedBeamCamera(realtime=False)
     assert camera.read() is None
     camera.open()
-    assert camera.is_simulated and camera.read().shape == (512, 640)
+    assert camera.is_simulated and present(camera.read()).shape == (512, 640)
 
 
-def test_exported_tiff_round_trips(tmp_path):
+def test_exported_tiff_round_trips(tmp_path: Path):
     path = write_test_video(tmp_path / "test_video.tif", seconds=0.3, fps=10)
     with tifffile.TiffFile(path) as tif:
         assert len(tif.pages) == 3
-        info = json.loads(tif.pages[0].description)["camaconda_video"]
+        info = json.loads(tif.pages.first.description)["camaconda_video"]
         assert info["zero_level"] == pytest.approx(flir_boson.ZERO_LEVEL)
         np.testing.assert_array_equal(
             tif.pages[0].asarray(), FrameRenderer().render(0.0, 0)

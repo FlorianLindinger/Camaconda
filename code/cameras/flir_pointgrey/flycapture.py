@@ -69,7 +69,7 @@ class FlyCaptureBackend(SpinnakerBackend):
         finally:
             lib.fc2DestroyContext(context)
 
-    def open(self, index, disable_auto, prefer_16_bit):
+    def open(self, index: int, disable_auto: bool, prefer_16_bit: bool) -> None:
         lib = load_library()
         self._lib = lib
         _check(lib, lib.fc2CreateContext(ctypes.byref(self._context)))
@@ -100,7 +100,7 @@ class FlyCaptureBackend(SpinnakerBackend):
         _check(lib, lib.fc2StartCapture(self._context))
         self._capturing = True
 
-    def read(self, timeout_ms):
+    def read(self, timeout_ms: int) -> np.ndarray | None:
         lib, image = self._lib, self._image
         if lib is None or image is None or not self._capturing:
             return None
@@ -110,10 +110,10 @@ class FlyCaptureBackend(SpinnakerBackend):
         _check(lib, error)
         return image_to_array(image)
 
-    def set_exposure_us(self, value):
+    def set_exposure_us(self, value: float) -> None:
         self._set_manual(SHUTTER, float(value) / 1000.0)
 
-    def set_gain_db(self, value):
+    def set_gain_db(self, value: float) -> None:
         self._set_manual(GAIN, float(value))
 
     def is_connected(self):

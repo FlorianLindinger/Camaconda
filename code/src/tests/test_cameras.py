@@ -1,15 +1,20 @@
 import struct
 import sys
 import types
+from collections.abc import Callable, Iterable
+from functools import partial
+from importlib.machinery import ModuleSpec
 
 import numpy as np
 import pytest
 from cameras import Camera, create_camera, list_sources
 from cameras.base import camera_type_for_device, to_grayscale
 from cameras.flir_boson import BosonCamera
+from cameras.flir_boson.control import BosonControl
 from cameras.flir_pointgrey import PointGreyCamera
 from cameras.generic import GenericCamera
 from cameras.simulated import SIMULATED_KEY, SimulatedBeamCamera
+from src.tests.helpers import present, returns
 
 
 def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
@@ -54,11 +59,13 @@ def test_to_grayscale_handles_common_layouts():
         ("Integrated Camera", None),
     ],
 )
-def test_camera_type_detected_from_device_name(name, expected):
+def test_camera_type_detected_from_device_name(
+    name: str, expected: type[Camera] | None
+):
     assert camera_type_for_device(name) is expected
 
 
-def test_create_camera_from_keys(monkeypatch):
+def test_create_camera_from_keys(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "cameras.base.list_video_devices", lambda: ["Webcam", "FLIR Video"]
     )
@@ -71,12 +78,14 @@ def test_create_camera_from_keys(monkeypatch):
         create_camera("nonsense")
 
 
-def test_list_sources_filters_serial_ports_and_reports_usb_metadata(monkeypatch):
+def test_list_sources_filters_serial_ports_and_reports_usb_metadata(
+    monkeypatch: pytest.MonkeyPatch,
+):
     monkeypatch.setattr(
         "cameras.base.list_video_device_paths",
         lambda: [("Integrated Camera", "built-in"), ("External Camera", "external")],
     )
-    monkeypatch.setattr("cameras.base.usb_arrival_order", lambda _: {"external": 100})
+    monkeypatch.setattr("cameras.base.usb_arrival_order", returns({"external": 100}))
     monkeypatch.setattr(
         "cameras.flir_boson.camera.list_com_ports",
         lambda: [("COM3", "Newport", False), ("COM7", "Boson", True)],
@@ -93,17 +102,21 @@ def test_list_sources_filters_serial_ports_and_reports_usb_metadata(monkeypatch)
     ("dtype", "bit_depth", "expected"),
     [(np.uint8, None, 255.0), (np.uint16, None, 65535.0), (np.uint16, 12, 4095.0)],
 )
-def test_generic_camera_full_scale(dtype, bit_depth, expected):
+def test_generic_camera_full_scale(
+    dtype: type[np.generic], bit_depth: int | None, expected: float
+):
     camera = GenericCamera(device_idx=0, bit_depth=bit_depth)
     camera._set_scale(np.dtype(dtype))
     assert camera.full_scale == expected
 
 
-def test_pointgrey_without_sdk_explains_what_to_install(monkeypatch):
+def test_pointgrey_without_sdk_explains_what_to_install(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from cameras.flir_pointgrey import backends, flycapture
 
     monkeypatch.setattr(
-        backends.PySpinBackend, "available", classmethod(lambda c: False)
+        backends.PySpinBackend, "available", classmethod(returns(False))
     )
     monkeypatch.setattr(flycapture, "find_library", lambda: None)
     camera = PointGreyCamera()
@@ -126,30 +139,39 @@ def test_seek_frames_are_flat_field_corrected():
     from cameras.seek_thermal_compactpro import camera as seek
 
     class FakeDevice:
-        def __init__(self, frame_ids):
-            self.frames = []
+        def __init__(self, frame_ids: list[int]) -> None:
+            self.frames: list[bytes] = []
             for i, frame_id in enumerate(frame_ids):
                 raw = np.full((260, 342), 0x4100 + 100 * i, dtype="<u2")
                 raw.flat[2] = frame_id
                 self.frames.append(raw.tobytes())
             self.pending = b""
 
-        def ctrl_transfer(self, request_type, request, value, index, data, timeout):
+        def ctrl_transfer(
+            self,
+            request_type: int,
+            request: int,
+            value: int,
+            index: int,
+            data: bytes,
+            timeout: int,
+        ) -> bytes:
             if request == seek._START_GET_IMAGE_TRANSFER:
                 assert struct.unpack("<I", data)[0] == 342 * 260
                 self.pending = self.frames.pop(0)
             return data
 
-        def read(self, endpoint, size, timeout):
+        def read(self, endpoint: int, size: int, timeout: int) -> bytearray:
             chunk, self.pending = self.pending[:size], self.pending[size:]
             return bytearray(chunk)
 
     camera = seek.SeekCamera()
     camera._device = FakeDevice([seek._FRAME_SHUTTER, seek._FRAME_IMAGE])
     image = camera.read()
+    assert image is not None
     assert image.shape == (240, 320)
     # image (0x4100 + 100) + zero level (0x4000) - flat field (0x4100)
-    assert int(np.median(image)) == 0x4000 + 100
+    assert int(np.median(present(image))) == 0x4000 + 100
 
 
 def test_seek_dead_pixels_are_filled_from_neighbors():
@@ -161,7 +183,7 @@ def test_seek_dead_pixels_are_filled_from_neighbors():
     assert _fix_pixels(image, mask)[2, 2] == 100
 
 
-def test_hikmicro_reads_the_raw_rows(monkeypatch):
+def test_hikmicro_reads_the_raw_rows(monkeypatch: pytest.MonkeyPatch):
     from cameras.hikmicro_mini2 import camera as hik
     from cameras.hikmicro_mini2 import settings
 
@@ -182,20 +204,22 @@ def test_hikmicro_reads_the_raw_rows(monkeypatch):
         def release(self):
             pass
 
-    monkeypatch.setattr(hik.cv2, "VideoCapture", lambda *_args: FakeCapture())
+    monkeypatch.setattr(hik.cv2, "VideoCapture", returns(FakeCapture()))
     camera = hik.HikmicroCamera(0)
     camera.open()
     np.testing.assert_array_equal(camera.read(), raw)
 
 
-def test_dataray_is_only_offered_when_installed_and_present(monkeypatch):
+def test_dataray_is_only_offered_when_installed_and_present(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from cameras.dataray_wincam import DataRayCamera
     from cameras.dataray_wincam import camera as backend
 
     monkeypatch.setattr(backend, "control_bitness", lambda: {64})
-    monkeypatch.setattr(backend, "has_present_usb_device", lambda *_parts: False)
+    monkeypatch.setattr(backend, "has_present_usb_device", returns(False))
     assert DataRayCamera.list_sources() == []
-    monkeypatch.setattr(backend, "has_present_usb_device", lambda *_parts: True)
+    monkeypatch.setattr(backend, "has_present_usb_device", returns(True))
     assert DataRayCamera.list_sources()
     monkeypatch.setattr(backend, "control_bitness", lambda: set())
     assert DataRayCamera.list_sources() == []
@@ -207,15 +231,15 @@ def test_dataray_is_only_offered_when_installed_and_present(monkeypatch):
 class _FakeBosonPort:
     """Answers each command frame like a Boson: same sequence/id, return code 0."""
 
-    def __init__(self, answers):
+    def __init__(self, answers: dict[int, bytes]) -> None:
         self.answers = answers  # function id -> payload
-        self.sent = []
+        self.sent: list[tuple[int, bytes]] = []
         self._out = b""
 
     def reset_input_buffer(self):
         self._out = b""
 
-    def write(self, frame):
+    def write(self, frame: bytes) -> None:
         from cameras.flir_boson import control
 
         sequence, function_id, _, payload = control.decode_frame(frame)
@@ -226,7 +250,7 @@ class _FakeBosonPort:
         self._out = b"\x00\x01" + bytes([control.START]) + control._escape(body)
         self._out += bytes([control.END])
 
-    def read(self, n=1):
+    def read(self, n: int = 1) -> bytes:
         data, self._out = self._out[:n], self._out[n:]
         return data
 
@@ -249,7 +273,7 @@ def test_boson_frames_round_trip_with_escaping():
         decode_frame(bytes(broken))
 
 
-def test_boson_commands_over_fake_port():
+def test_boson_commands_over_fake_port(monkeypatch: pytest.MonkeyPatch):
     from cameras.flir_boson import control
 
     port = _FakeBosonPort(
@@ -260,7 +284,7 @@ def test_boson_commands_over_fake_port():
         }
     )
     boson = control.BosonControl("COM9")
-    boson._serial = port
+    monkeypatch.setattr(boson, "_serial", port)
     assert boson.camera_serial() == 123456
     assert boson.ffc_is_auto()
     assert boson.fpa_temperature_c() == pytest.approx(31.5)
@@ -273,12 +297,12 @@ def test_boson_commands_over_fake_port():
     )
 
 
-def test_boson_camera_uses_serial_control(monkeypatch):
+def test_boson_camera_uses_serial_control(monkeypatch: pytest.MonkeyPatch):
     from cameras.flir_boson import camera as boson_camera
     from cameras.flir_boson import control
 
     port = _FakeBosonPort({control.GET_CAMERA_SERIAL: struct.pack(">I", 42)})
-    monkeypatch.setattr(control.serial, "Serial", lambda *a, **k: port)
+    monkeypatch.setattr(control.serial, "Serial", returns(port))
     monkeypatch.setattr(boson_camera.settings, "MANUAL_FFC", True)
     camera = BosonCamera(com_port="COM9", device_idx=0)
     camera._open_control()
@@ -294,14 +318,16 @@ def test_boson_camera_uses_serial_control(monkeypatch):
     ]
 
 
-def test_boson_without_answer_keeps_image_only(monkeypatch, capsys):
+def test_boson_without_answer_keeps_image_only(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
     from cameras.flir_boson import control
 
     class SilentPort(_FakeBosonPort):
-        def write(self, frame):
+        def write(self, frame: bytes) -> None:
             self._out = b""
 
-    monkeypatch.setattr(control.serial, "Serial", lambda *a, **k: SilentPort({}))
+    monkeypatch.setattr(control.serial, "Serial", returns(SilentPort({})))
     camera = BosonCamera(com_port="COM9", device_idx=0)
     monkeypatch.setattr(control.BosonControl, "__init__", _fast_timeout_init)
     camera._open_control()
@@ -309,7 +335,7 @@ def test_boson_without_answer_keeps_image_only(monkeypatch, capsys):
     assert "No Boson answered on COM9" in capsys.readouterr().out
 
 
-def _fast_timeout_init(self, port, timeout_s=1.0):
+def _fast_timeout_init(self: BosonControl, port: str, timeout_s: float = 1.0) -> None:
     self.port, self.timeout_s, self._serial, self._sequence = port, 0.05, None, 0
 
 
@@ -317,13 +343,18 @@ def _fast_timeout_init(self, port, timeout_s=1.0):
 
 
 class _FakeSpinNode:
-    def __init__(self, value=None, minimum=None, maximum=None):
+    def __init__(
+        self,
+        value: object = None,
+        minimum: float | None = None,
+        maximum: float | None = None,
+    ) -> None:
         self.value, self.minimum, self.maximum = value, minimum, maximum
 
     def GetValue(self):
         return self.value
 
-    def SetValue(self, value):
+    def SetValue(self, value: object) -> None:
         self.value = value
 
     def GetMin(self):
@@ -334,7 +365,7 @@ class _FakeSpinNode:
 
 
 class _FakeSpinImage:
-    def __init__(self, frame):
+    def __init__(self, frame: np.ndarray) -> None:
         self.frame = frame
 
     def IsIncomplete(self):
@@ -367,10 +398,10 @@ class _FakeSpinCamera:
         pass
 
     def GetTLStreamNodeMap(self):
-        return types.SimpleNamespace(GetNode=lambda name: None)
+        return types.SimpleNamespace(GetNode=returns(None))
 
     def GetTLDeviceNodeMap(self):
-        return types.SimpleNamespace(GetNode=lambda name: self.DeviceModelName)
+        return types.SimpleNamespace(GetNode=returns(self.DeviceModelName))
 
     def BeginAcquisition(self):
         self.streaming = True
@@ -378,7 +409,7 @@ class _FakeSpinCamera:
     def EndAcquisition(self):
         self.streaming = False
 
-    def GetNextImage(self, timeout_ms):
+    def GetNextImage(self, timeout_ms: int) -> _FakeSpinImage:
         return _FakeSpinImage(self.frame)
 
     def IsValid(self):
@@ -389,12 +420,12 @@ class _FakeSpinCamera:
 
 
 @pytest.fixture
-def fake_pyspin(monkeypatch):
+def fake_pyspin(monkeypatch: pytest.MonkeyPatch) -> _FakeSpinCamera:
     from cameras.flir_pointgrey import backends
 
     camera = _FakeSpinCamera()
     cam_list = types.SimpleNamespace(
-        GetSize=lambda: 1, GetByIndex=lambda i: camera, Clear=lambda: None
+        GetSize=lambda: 1, GetByIndex=returns(camera), Clear=lambda: None
     )
     system = types.SimpleNamespace(
         GetCameras=lambda: cam_list, ReleaseInstance=lambda: None
@@ -402,11 +433,11 @@ def fake_pyspin(monkeypatch):
     pyspin = types.ModuleType("PySpin")
     names = {
         "System": types.SimpleNamespace(GetInstance=lambda: system),
-        "CEnumerationPtr": lambda node: node,
-        "CStringPtr": lambda node: node,
-        "IsAvailable": lambda node: node is not None,
-        "IsWritable": lambda node: node is not None,
-        "IsReadable": lambda node: node is not None,
+        "CEnumerationPtr": _same_node,
+        "CStringPtr": _same_node,
+        "IsAvailable": _node_exists,
+        "IsWritable": _node_exists,
+        "IsReadable": _node_exists,
         "AcquisitionMode_Continuous": "Continuous",
         "PixelFormat_Mono16": "Mono16",
         "PixelFormat_Mono8": "Mono8",
@@ -416,13 +447,11 @@ def fake_pyspin(monkeypatch):
     for name, value in names.items():
         setattr(pyspin, name, value)
     monkeypatch.setitem(sys.modules, "PySpin", pyspin)
-    monkeypatch.setattr(
-        backends.PySpinBackend, "available", classmethod(lambda c: True)
-    )
+    monkeypatch.setattr(backends.PySpinBackend, "available", classmethod(returns(True)))
     return camera
 
 
-def test_pointgrey_through_pyspin(fake_pyspin):
+def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     from cameras.flir_pointgrey.camera import list_spinnaker_cameras
 
     assert list_spinnaker_cameras() == ["Blackfly S"]
@@ -445,7 +474,13 @@ def test_pointgrey_through_pyspin(fake_pyspin):
 
 
 class _PylonNode:
-    def __init__(self, value=None, minimum=None, maximum=None, symbolics=()):
+    def __init__(
+        self,
+        value: object = None,
+        minimum: float | None = None,
+        maximum: float | None = None,
+        symbolics: Iterable[str] = (),
+    ) -> None:
         self.Value, self.Min, self.Max = value, minimum, maximum
         self.Symbolics = list(symbolics)
 
@@ -488,27 +523,29 @@ class _FakeBaslerCamera:
 
 
 @pytest.fixture
-def fake_pylon(monkeypatch):
+def fake_pylon(monkeypatch: pytest.MonkeyPatch) -> _FakeBaslerCamera:
     camera = _FakeBaslerCamera()
     info = types.SimpleNamespace(
         GetSerialNumber=lambda: "40012345", GetModelName=lambda: "acA1300-200um"
     )
     factory = types.SimpleNamespace(
-        EnumerateDevices=lambda: [info], CreateDevice=lambda _info: "device"
+        EnumerateDevices=lambda: [info], CreateDevice=returns("device")
     )
     pylon = types.SimpleNamespace(
         TlFactory=types.SimpleNamespace(GetInstance=lambda: factory),
-        InstantCamera=lambda _device: camera,
+        InstantCamera=returns(camera),
         GrabStrategy_LatestImageOnly=1,
         TimeoutHandling_Return=0,
     )
     module = types.ModuleType("pypylon")
-    module.pylon = pylon
+    vars(module)["pylon"] = pylon  # a module attribute, like the real pypylon
     monkeypatch.setitem(sys.modules, "pypylon", module)
     return camera
 
 
-def test_sdk_cameras_are_listed_by_serial_and_marked_untested(fake_pylon, monkeypatch):
+def test_sdk_cameras_are_listed_by_serial_and_marked_untested(
+    fake_pylon: _FakeBaslerCamera, monkeypatch: pytest.MonkeyPatch
+):
     from cameras.basler import BaslerCamera
 
     monkeypatch.setattr("cameras.base.list_video_device_paths", list)
@@ -520,7 +557,9 @@ def test_sdk_cameras_are_listed_by_serial_and_marked_untested(fake_pylon, monkey
     assert BaslerCamera.missing_software() is None
 
 
-def test_basler_uses_the_deepest_mono_format_without_automatics(fake_pylon):
+def test_basler_uses_the_deepest_mono_format_without_automatics(
+    fake_pylon: _FakeBaslerCamera,
+):
     from cameras.basler import BaslerCamera
 
     camera = BaslerCamera("40012345")
@@ -539,13 +578,15 @@ def test_basler_uses_the_deepest_mono_format_without_automatics(fake_pylon):
         BaslerCamera("1").open()
 
 
-def test_sdk_cameras_without_their_sdk_explain_what_to_install(monkeypatch):
+def test_sdk_cameras_without_their_sdk_explain_what_to_install(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from cameras.allied_vision import AlliedVisionCamera
     from cameras.sdk_camera import SdkCamera
 
-    monkeypatch.setattr(SdkCamera, "sdk_installed", classmethod(lambda cls: False))
+    monkeypatch.setattr(SdkCamera, "sdk_installed", classmethod(returns(False)))
     assert AlliedVisionCamera.list_sources() == []
-    assert "vmbpy" in AlliedVisionCamera.missing_software()
+    assert "vmbpy" in present(AlliedVisionCamera.missing_software())
     with pytest.raises(ConnectionError, match="vmbpy"):
         AlliedVisionCamera("1").open()
 
@@ -560,12 +601,14 @@ def test_pylablib_families_keep_separate_calibrations():
     assert mono_full_scale("Mono14") == 16383.0
 
 
-def test_missing_camera_packages_get_one_install_entry_per_package_set(monkeypatch):
+def test_missing_camera_packages_get_one_install_entry_per_package_set(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from cameras import base
 
     monkeypatch.setattr("cameras.base.list_video_device_paths", list)
     installed = {"pypylon"}
-    monkeypatch.setattr(base, "module_available", lambda name: name in installed)
+    monkeypatch.setattr(base, "module_available", installed.__contains__)
     monkeypatch.setattr(base, "connected_usb_vendor_ids", set)
     installs = {s.key: s for s in list_sources(all_installs=True) if s.install_packages}
     assert "install:pypylon" not in installs
@@ -576,13 +619,15 @@ def test_missing_camera_packages_get_one_install_entry_per_package_set(monkeypat
     assert installs["install:pyusb+libusb"].install_packages == ("pyusb", "libusb")
 
 
-def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(monkeypatch):
+def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from cameras import base
     from cameras.sdk_camera import SdkCamera
 
     monkeypatch.setattr("cameras.base.list_video_device_paths", list)
-    monkeypatch.setattr(base, "module_available", lambda _name: False)
-    monkeypatch.setattr(SdkCamera, "sdk_installed", classmethod(lambda cls: False))
+    monkeypatch.setattr(base, "module_available", returns(False))
+    monkeypatch.setattr(SdkCamera, "sdk_installed", classmethod(returns(False)))
     monkeypatch.setattr(base, "connected_usb_vendor_ids", set)
     assert not [s for s in list_sources() if s.install_packages or s.setup_for]
     monkeypatch.setattr(base, "connected_usb_vendor_ids", lambda: {0x2676, 0x1313})
@@ -595,16 +640,39 @@ def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(monkeyp
     assert not any(s.install_packages == ("pylablib",) for s in sources.values())
 
 
-def test_install_command_uses_uv_when_the_environment_has_no_pip(monkeypatch):
+def test_install_command_uses_uv_when_the_environment_has_no_pip(
+    monkeypatch: pytest.MonkeyPatch,
+):
     from src.core import packages
 
     real_find_spec = packages.importlib.util.find_spec
     monkeypatch.setattr(
         packages.importlib.util,
         "find_spec",
-        lambda name: None if name == "pip" else real_find_spec(name),
+        partial(_find_spec_without_pip, real_find_spec),
     )
-    monkeypatch.setattr(packages.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(packages.shutil, "which", _which_in_bin)
     command = packages.install_command(("pypylon",))
     assert command[:3] == ["/bin/uv", "pip", "install"]
     assert command[-1] == "pypylon" and sys.executable in command
+
+
+# --- Private helpers ---
+
+
+def _same_node(node: object) -> object:
+    return node
+
+
+def _node_exists(node: object) -> bool:
+    return node is not None
+
+
+def _find_spec_without_pip(
+    find_spec: Callable[[str], ModuleSpec | None], name: str
+) -> ModuleSpec | None:
+    return None if name == "pip" else find_spec(name)
+
+
+def _which_in_bin(name: str) -> str:
+    return f"/bin/{name}"

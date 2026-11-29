@@ -470,16 +470,24 @@ It installs `pre-commit` if needed (pip, or uv) and registers the commit and pus
 Each commit then checks the staged files for secrets (gitleaks, private keys), files
 over 1 MB, merge-conflict leftovers, broken YAML/TOML/JSON, Python files that don't parse,
 leftover `breakpoint()`/`pdb`, file names that differ only in case, Ruff lint errors
-and formatting (it reformats the files; stage them again), and per-PC files
-(`local_data`, `captures`). Each push also runs the fast tests (cameras, analysis,
-saving) with the `python` on PATH, which needs Camaconda's packages. Run everything on
+and formatting (it reformats the files; stage them again), new Pyrefly type errors
+(strict preset), and per-PC files (`local_data`, `captures`). Each push also runs the fast tests (cameras, analysis,
+saving). The type check and the tests use the Python the hooks were installed with
+(`code/tools/run_check.py`; set `CAMACONDA_PYTHON` to pick another), so they work
+from an editor's git too. Run everything on
 all files with `pre-commit run --all-files`; skip one check once with e.g.
 `SKIP=pytest-fast git push`.
 
+**Type checking**: Pyrefly runs with the *strict* preset (`pyproject.toml`). The errors
+that existed when it was switched on are listed in `pyrefly-baseline.json` and don't
+fail the check; any new one does. The hook needs `pyrefly` in the Python environment
+(`pip install -e .[dev]` installs it with Ruff and pre-commit). After fixing old errors, shrink the list with
+`pyrefly check --baseline=pyrefly-baseline.json --update-baseline`.
+
 **GitHub workflows** (`.github/`):
 
-* *tests*: Ruff lint and format check (Linux) and the full test suite (Windows, offscreen Qt) on every
-  push and pull request. A newer push cancels the older run.
+* *tests*: Ruff lint and format check (Linux), Pyrefly against the baseline (Windows)
+  and the full test suite (Windows, offscreen Qt) on every push and pull request. A newer push cancels the older run.
 * *secrets*: gitleaks scans the whole history for passwords and keys.
 * Dependabot opens a pull request when a used GitHub Action has a new version.
 
