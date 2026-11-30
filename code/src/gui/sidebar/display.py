@@ -51,6 +51,7 @@ class DisplayControls:
             self.digital_gain_selector,
             self.colormap_dropdown,
             self.cmap_radio,
+            self.log_colors_checkbox,
             self.cmap_min_selector,
             self.cmap_max_selector,
             self.cmap_range_label,
@@ -111,6 +112,15 @@ class DisplayControls:
         self.cmap_radio.setToolTip(
             "Image maps colors to the current image minimum and maximum. "
             "100% maps to 0–100% power. Custom uses your limits."
+        )
+        self.log_colors_checkbox = Checkbox(
+            window._on_log_colors_change, "Logarithmic colors"
+        )
+        self.log_colors_checkbox.setObjectName("colormap_log")
+        self.log_colors_checkbox.setToolTip(
+            "Spread the colors over three decades below the color maximum (1000:1), "
+            "to see faint wings and side lobes. Image, ROI view, power bar and saved "
+            "color images; measurements and raw data are unaffected."
         )
         self.cmap_min_selector = FloatSelector(
             lambda _v: window._on_custom_range_change(), start_value=0.0,

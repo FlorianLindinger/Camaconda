@@ -87,6 +87,7 @@ class Settings:
     stability_enabled: bool = False
     stability_quantities: frozenset[str] = frozenset()  # see stability.QUANTITIES
     two_photon_correction: bool = False
+    colormap_log: bool = False  # logarithmic colors (see processing.apply_colormap)
     peak_blur_px: float = 0.0  # Gaussian σ before searching the brightest pixel
     metrics_history_s: float = 300.0  # the Metrics tab's history length
 
@@ -163,6 +164,7 @@ class Status:
     roi_power_range_percent: tuple[float, float] | None = None
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""
+    colormap_log: bool = False
     two_photon_corrected: bool = False
     # (pixels at or above 100 % in the full camera frame, all pixels)
     clipped_pixels: tuple[int, int] | None = None

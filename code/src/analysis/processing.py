@@ -161,6 +161,7 @@ def colormap_limits(
     return vmin, vmax
 
 
+LOG_COLOR_DECADES = 3  # the log color scale spans 1000:1 below the color maximum
 #: Dropdown order favors common general-purpose palettes. RGB gradient stops are
 #: hand-tuned from vendor palette swatches.
 DEFAULT_COLORMAP_STOPS = (
@@ -271,16 +272,38 @@ def colormap_lut(name: str) -> np.ndarray:
 
 
 def apply_colormap(
-    image: ArrayLike, limits: tuple[float, float], colormap: str = "Jet"
+    image: ArrayLike,
+    limits: tuple[float, float],
+    colormap: str = "Jet",
+    log_scale: bool = False,
 ) -> np.ndarray:
-    """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax)."""
+    """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax).
+
+    ``log_scale`` spreads the colors logarithmically over ``LOG_COLOR_DECADES``
+    decades below vmax (see ``log_color_levels``), which shows faint wings.
+    """
     vmin, vmax = limits
     # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
     # extra BGR->RGB conversion (matters for large machine vision sensors).
     scaled = np.asarray(image, dtype=np.float32) - np.float32(vmin)
     scaled *= np.float32(255.0 / (vmax - vmin))
     np.clip(scaled, 0.0, 255.0, out=scaled)
+    if log_scale:
+        log_color_levels(scaled)
     return cv2.applyColorMap(scaled.astype(np.uint8), colormap_lut(colormap))
+
+
+def log_color_levels(levels: np.ndarray) -> np.ndarray:
+    """Map linear color levels 0..255 (float32, changed in place) logarithmically.
+
+    255 stays 255; each decade below the top gets 255 / ``LOG_COLOR_DECADES`` levels,
+    and 0 stays 0. Returns ``levels``.
+    """
+    top = np.float32(10.0**LOG_COLOR_DECADES - 1)
+    levels *= top / np.float32(255.0)
+    np.log1p(levels, out=levels)
+    levels *= np.float32(255.0 / np.log1p(top))
+    return levels
 
 
 def parse_color_to_rgb(

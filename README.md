@@ -204,12 +204,16 @@ shortcuts and mouse controls.
   report averaged minima and maxima before color clipping, at up to 5 Hz.
   *Use current full range* copies the full-image
   values into *Custom* and selects it. *Use current ROI range* copies the active
-  ROI's minimum and maximum instead.
+  ROI's minimum and maximum instead. *Logarithmic colors* spreads the palette over
+  three decades below the color maximum (1000:1) to show faint wings; it applies to
+  the image, ROI view, power bar and saved color images, not to measurements or the
+  3D height map.
 * **Two-photon correction:** under *Background*, enable *Two-photon correction
   (square root)* if the unsaturated camera signal is proportional to excitation
   squared. Camaconda removes the baseline, clips negative values and takes the
   square root in full-scale-normalized units for the image, profiles, fit and Metrics.
-  A purple strip above the panels shows while it is on.
+  While it or *Logarithmic colors* is on, a purple strip above the panels says so and
+  a copy of the setting appears in *Active modes* at the top of the sidebar.
   The option starts off. The power bar uses camera signal. Raw recordings and
   TIFF sensor channels retain sensor values.
 * **Power bar:** the number and bar show the brightest pixel (the number also above 100 %);
@@ -274,7 +278,8 @@ shortcuts and mouse controls.
   The Profile fit overlays, Metrics history, and ROI color matching controls sit in their
   respective tab headers.
 * **Top & bottom bars:** for each live reading, button and the messages, choose
-  *Top* (a bar above the panels, hidden while it has nothing to show), *Bottom* (the
+  *Top* (a full-width bar above the sidebar and panels, hidden while it has nothing to
+  show), *Bottom* (the
   status bar) or *Off*. Set the maximum update rate (default 2 Hz) and each bar's font
   size; its buttons and fields grow with the font.
   *Exp.* is an exposure slider on supported cameras. *Measure* (or M) measures a

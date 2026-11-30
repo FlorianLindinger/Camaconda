@@ -130,6 +130,7 @@ class RoiView(QLabel):
                     digital_gain=settings.digital_gain,
                 ),
                 self.settings.colormap,
+                self.settings.colormap_log,
             )
         factor = _SUPERSAMPLE_FACTOR if min(rw, rh) < _SUPERSAMPLE_BELOW_PX else 1
         if factor > 1:

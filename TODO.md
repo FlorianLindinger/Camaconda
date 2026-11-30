@@ -2,6 +2,14 @@
 ================= CAMACONDA ================
 ============================================
 
+Pos of x and o
+
+ask if every setting works as expected. in particual expection wioth menaing of % of power. shoild i soemhow claerly differentiat between reala % and processed %?
+
+add a request feature or report but button soemhwere
+
+under recently used settings it must indicate somehwo which group the setting belongs to
+
 --- High: does it work correctly? ---
 
 does disconnecting the Boson work?

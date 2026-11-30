@@ -124,6 +124,7 @@ from src.gui.qt_helpers import (
 from src.gui.recent_settings import RecentSettings
 from src.gui.roi_view import RoiView
 from src.gui.screenshot import annotate, screenshot_lines
+from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import AdvancedControls
 from src.gui.sidebar.bottom_bar import BarControls
 from src.gui.sidebar.camera import CameraControls
@@ -266,7 +267,7 @@ class MainWindow(ImageWindow):
         self._auto_exposure_hold_until = 0.0
         self._warned_minimum_exposure = False
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
-        self.two_photon_banner = self._build_two_photon_banner()
+        self.mode_banner = self._build_mode_banner()
         self._build_sidebar()
         self._build_docks()
         self._build_shortcuts()
@@ -309,16 +310,16 @@ class MainWindow(ImageWindow):
         )
         return column
 
-    def _build_two_photon_banner(self) -> QLabel:
-        """Narrow strip above the image, shown while two-photon correction is on."""
-        banner = QLabel("TWO-PHOTON CORRECTION ON: image and measurements show √signal")
-        banner.setObjectName("two_photon_banner")
+    def _build_mode_banner(self) -> QLabel:
+        """Narrow strip above the panels naming the display modes that are on."""
+        banner = QLabel()
+        banner.setObjectName("mode_banner")
         banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
         banner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         banner.setStyleSheet(
             "background: #7b2ff7; color: #ffffff; font-weight: 700; padding: 2px;"
         )
-        banner.setToolTip("Turn it off in Camera → Two-photon correction")
+        banner.setToolTip("Switch the modes off under Active modes, atop the sidebar")
         banner.hide()
         # below the power warning banner, above the panels
         self.main_area_layout.insertWidget(1, banner)
@@ -353,7 +354,16 @@ class MainWindow(ImageWindow):
         }
         self.camera_preferences = CameraPreferences(self.gui_state)
         self.recent_settings = RecentSettings(self.gui_state, config.RECENT_SETTINGS)
-        self.sidebar.add(self.recent_settings.section, *sections)
+        # copies of the modes that change what the image shows, on top while on
+        self.active_modes = ActiveModes(
+            (
+                self.camera_controls.two_photon_checkbox,
+                self.display_controls.log_colors_checkbox,
+            )
+        )
+        self.sidebar.add(
+            self.active_modes.section, self.recent_settings.section, *sections
+        )
         self._apply_sidebar_order(
             self.gui_state.string_list("sidebar/section_order", [])
         )
@@ -362,7 +372,8 @@ class MainWindow(ImageWindow):
         self._sidebar_order = complete_order(saved, self._sidebar_sections)
         self.sidebar.set_section_order(
             [
-                self.recent_settings.section,  # always on top
+                self.active_modes.section,  # always on top
+                self.recent_settings.section,
                 *(self._sidebar_sections[key] for key in self._sidebar_order),
             ]
         )
@@ -638,9 +649,9 @@ class MainWindow(ImageWindow):
         self.top_readouts.hide()
         self.top_bar.addWidget(self.top_readouts, 1)
         self.top_bar.hide()
-        # under the warning banners, above the panels
-        index = self.main_area_layout.indexOf(self.two_photon_banner) + 1
-        self.main_area_layout.insertWidget(index, self.top_bar)
+        # full width: above the sidebar and the main area (with its banners)
+        index = self.frame_layout.indexOf(self.sidebar_main_splitter)
+        self.frame_layout.insertWidget(index, self.top_bar)
         self._bars = {
             BarPlacement.TOP: self.top_bar,
             BarPlacement.BOTTOM: self.statusBar(),
@@ -843,6 +854,7 @@ class MainWindow(ImageWindow):
         self._toggle_ruler(self.display_controls.ruler_checkbox.get())
         self.fit_controls.sync_width_controls()
         self._on_bottom_settings_change()
+        self._sync_display_modes()
 
     def _sync_fit_demand(self, *_signal_args: object) -> None:
         if not self._ui_built:
@@ -1081,7 +1093,6 @@ class MainWindow(ImageWindow):
                 self._bottom_timer.start(ceil(1000 * remaining))
 
     def _on_two_photon_change(self, enabled: bool) -> None:
-        self.two_photon_banner.setVisible(enabled)
         if enabled != self.settings.two_photon_correction:
             self.settings.two_photon_correction = enabled
             self._invalidate_fit()
@@ -1089,6 +1100,30 @@ class MainWindow(ImageWindow):
             self.roi_metrics_plot_widget.reset_history()
             for panel in self.profile_panels.values():
                 panel.plot.reset_history()
+        self._sync_display_modes()
+
+    def _on_log_colors_change(self, enabled: bool) -> None:
+        self.settings.colormap_log = enabled
+        self._sync_display_modes()
+
+    def _sync_display_modes(self) -> None:
+        """Banner and Active modes section for the display modes that are on."""
+        if not self._ui_built:
+            return  # _finish_build calls it once the widgets exist
+        self.active_modes.sync()
+        modes = [
+            text
+            for on, text in (
+                (
+                    self.settings.two_photon_correction,
+                    "TWO-PHOTON CORRECTION ON: values show √signal",
+                ),
+                (self.settings.colormap_log, "LOG COLORS ON: 1000:1 color range"),
+            )
+            if on
+        ]
+        self.mode_banner.setText("     ·     ".join(modes))
+        self.mode_banner.setVisible(bool(modes))
 
     def _on_power_level_dragged(self, fraction: float) -> None:
         self._reminder_level = fraction
@@ -1547,7 +1582,7 @@ class MainWindow(ImageWindow):
         )
         if place == BarPlacement.BOTTOM:
             width = self.width()
-        else:  # the top bar spans the area right of the sidebar
+        else:  # the top bar spans the window's frame
             area = bar.parentWidget()
             width = area.width() if area is not None else self.width()
         available = width - controls - activity - 40
@@ -1637,6 +1672,14 @@ class MainWindow(ImageWindow):
             return
         now = time.perf_counter()
         interacting = self._ui_interaction_active()
+        # dragging the 3D view: its redraws come first, so only a visible full image
+        # updates, and rarely (side panels redrawing in between made the drag stutter)
+        dragging_3d = self.height_map_panel.dragging
+        if dragging_3d and (
+            "full" not in self._visible_docks
+            or now - self._last_interaction_display_t < config.DRAG_3D_IMAGE_REFRESH_S
+        ):
+            return
         if (
             interacting
             and now - self._last_interaction_display_t
@@ -1667,7 +1710,7 @@ class MainWindow(ImageWindow):
         )
 
         # Refresh the selected panel less often during layout interaction.
-        if (
+        if dragging_3d or (
             interacting
             and now - self._last_interaction_aux_t
             < config.INTERACTIVE_SIDE_PANEL_REFRESH_S

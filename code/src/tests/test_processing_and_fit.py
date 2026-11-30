@@ -16,6 +16,7 @@ from src.analysis.processing import (
     downscaled_to_full_px,
     draw_fit_guides,
     full_to_downscaled_px,
+    log_color_levels,
     orient,
 )
 from src.core.utils import LockedValue, com_port_sort_key, suppress_print
@@ -170,6 +171,20 @@ def test_apply_colormap_matches_opencv():
         cv2.applyColorMap(gray, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB
     )
     assert np.abs(rgb.astype(int) - expected.astype(int)).max() <= 4
+
+
+def test_log_colors_give_each_decade_an_equal_share_of_the_colors():
+    levels = np.array([0.0, 0.255, 2.55, 25.5, 255.0], dtype=np.float32)
+    log_color_levels(levels)
+    # 0, 1e-3, 1e-2, 1e-1, 1 of the range: log(1 + 999 x) / log(1000)
+    expected = 255 * np.log1p(999 * np.array([0, 1e-3, 1e-2, 1e-1, 1])) / np.log1p(999)
+    assert levels == pytest.approx(expected, abs=0.01)
+    assert levels[3] == pytest.approx(2 * 255 / 3, abs=1)  # a decade ≈ a third
+    image = np.array([[0.0, 10.0, 1000.0]])
+    linear = apply_colormap(image, (0, 1000), "Gray")
+    log = apply_colormap(image, (0, 1000), "Gray", log_scale=True)
+    assert linear[0, 1, 0] < log[0, 1, 0]  # faint values brighter
+    assert (log[0, 0] == linear[0, 0]).all() and (log[0, 2] == linear[0, 2]).all()
 
 
 def test_colormap_limits_custom_mode():

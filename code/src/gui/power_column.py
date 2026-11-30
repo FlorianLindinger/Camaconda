@@ -6,7 +6,12 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QContextMenuEvent, QFont, QImage, QMouseEvent
 from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
-from src.analysis.processing import PowerScale, colormap_lut, linearize_two_photon
+from src.analysis.processing import (
+    PowerScale,
+    colormap_lut,
+    linearize_two_photon,
+    log_color_levels,
+)
 from src.core.state import Status
 from src.gui.bottom_bar import clipped_text
 from src.gui.qt_helpers import ColoredProgressBar
@@ -125,6 +130,7 @@ class PowerColumn(QWidget):
             key = (
                 status.colormap_name,
                 status.colormap_limits_percent,
+                status.colormap_log,
                 status.two_photon_corrected,
                 rows,
             )
@@ -138,9 +144,10 @@ class PowerColumn(QWidget):
         signal = np.linspace(100, 0, rows, dtype=np.float32)
         if status.two_photon_corrected:
             signal = linearize_two_photon(signal, PowerScale(0, 100))
-        indices = np.clip((signal - low) * (255 / (high - low)), 0, 255).astype(
-            np.uint8
-        )
+        levels = np.clip((signal - low) * (255 / (high - low)), 0, 255)
+        if status.colormap_log:
+            log_color_levels(levels)
+        indices = levels.astype(np.uint8)
         rgb = colormap_lut(status.colormap_name)[indices, 0, :]
         progress.set_fill_image(
             QImage(rgb.tobytes(), 1, rows, 3, QImage.Format.Format_RGB888).copy()

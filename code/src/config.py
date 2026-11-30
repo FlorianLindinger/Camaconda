@@ -105,6 +105,8 @@ HEIGHT_MAP_REFRESH_S = 1 / 15  # default 3D redraw interval (its plot menu chang
 STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
 INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
+# main image while the 3D view is dragged (other panels wait until it is let go)
+DRAG_3D_IMAGE_REFRESH_S = 0.1
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
 BANNER_HOLD_S = 0.5  # a warning banner goes away only after its cause is gone this long
 MINIMIZED_SLEEP_S = 0.25

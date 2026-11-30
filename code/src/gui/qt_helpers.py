@@ -101,6 +101,8 @@ from PySide6.QtWidgets import (
     QSlider,
     QSpinBox,
     QSplitter,
+    QStyle,
+    QStyleOptionSpinBox,
     QTabWidget,
     QTextBrowser,
     QTextEdit,
@@ -251,7 +253,22 @@ def _fit_spin_box_width(
     width = max(
         metrics.horizontalAdvance(text + prefix_suffix) for text in [*expected, special]
     )
+    # styles with wide step buttons (Windows 11) need more than the usual padding
+    padding = max(padding, _spin_box_chrome(spin_box) + 12)
     spin_box.setFixedWidth(max(minimum, int(width + padding)))
+
+
+def _spin_box_chrome(spin_box: QAbstractSpinBox) -> int:
+    """Width of a spin box's frame and step buttons: all but its text field."""
+    option = QStyleOptionSpinBox()
+    spin_box.initStyleOption(option)  # with the field's current size
+    field = spin_box.style().subControlRect(
+        QStyle.ComplexControl.CC_SpinBox,
+        option,
+        QStyle.SubControl.SC_SpinBoxEditField,
+        spin_box,
+    )
+    return spin_box.width() - field.width()
 
 
 V = TypeVar("V")  # the value a ValueWidget holds
@@ -2262,7 +2279,8 @@ class SidebarWindow(QMainWindow):
         self.sidebar_main_splitter.setChildrenCollapsible(False)
 
         frame = QWidget()
-        frame_layout = QVBoxLayout(frame)
+        # title bar above sidebar | main area (subclasses may add full-width rows)
+        frame_layout = self.frame_layout = QVBoxLayout(frame)
         frame_layout.setSpacing(0)
         frame_layout.addLayout(self.title_bar_layout)
         frame_layout.addWidget(self.sidebar_main_splitter, 1)

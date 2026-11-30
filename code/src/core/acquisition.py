@@ -534,7 +534,7 @@ class AcquisitionLoop:
             digital_gain=settings.digital_gain,
         )
         colormap = settings.colormap
-        rgb = apply_colormap(display_frame, limits, colormap)
+        rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
         self.recorder.add(oriented_raw, rgb)
         if settings.show_d4s_ellipse or settings.show_d80_circle:
             draw_size_overlays(
@@ -727,6 +727,7 @@ class AcquisitionLoop:
         digital_gain = settings.digital_gain
         colormap_mode = settings.colormap_mode
         colormap = settings.colormap
+        log_colors = settings.colormap_log
         two_photon = settings.two_photon_correction
         info["digital_gain"] = digital_gain
         info["two_photon_correction"] = two_photon
@@ -754,7 +755,7 @@ class AcquisitionLoop:
                 path = save_snapshot(
                     request.path_without_ending,
                     request.fmt,
-                    apply_colormap(shown, limits, colormap),
+                    apply_colormap(shown, limits, colormap, log_colors),
                     raw,
                     minus,
                     info,
@@ -787,6 +788,7 @@ class AcquisitionLoop:
             settings.colormap_custom_percent,
             settings.digital_gain,
             settings.colormap,
+            settings.colormap_log,
         )
         info = self.snapshot_info()
         info["digital_gain"] = settings.digital_gain
@@ -808,7 +810,7 @@ class AcquisitionLoop:
             else:
                 path, error = None, ""
                 if request.path_without_ending is not None:
-                    mode, custom, gain, colormap = colors
+                    mode, custom, gain, colormap, log_colors = colors
                     try:
                         limits = colormap_limits(
                             shown, mode, scale, subtracted, custom, digital_gain=gain
@@ -816,7 +818,7 @@ class AcquisitionLoop:
                         path = save_snapshot(
                             request.path_without_ending,
                             SnapshotFormat.TIFF,
-                            apply_colormap(shown, limits, colormap),
+                            apply_colormap(shown, limits, colormap, log_colors),
                             raw,
                             minus,
                             info,
@@ -1251,6 +1253,7 @@ class AcquisitionLoop:
             roi_power_range_percent=(float(power_low), float(power_high)),
             colormap_limits_percent=(float(color_low), float(color_high)),
             colormap_name=colormap,
+            colormap_log=self.settings.colormap_log,
             two_photon_corrected=two_photon,
             clipped_pixels=clipped_pixels,
             median_percent=float(p50),

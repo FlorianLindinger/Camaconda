@@ -148,15 +148,31 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     assert not window.settings.fit_enabled
 
 
-def test_two_photon_banner_follows_the_correction(window: "MainWindow"):
-    banner = window.two_photon_banner
-    assert banner.isHidden()
+def test_display_modes_show_a_banner_and_copies_on_top_of_the_sidebar(
+    window: "MainWindow",
+):
+    banner = window.mode_banner
+    active = window.active_modes.section
+    assert banner.isHidden() and active.isHidden()
     window.camera_controls.two_photon_checkbox.set_and_trigger(True)
-    assert banner.isVisible() and window.settings.two_photon_correction
+    window.display_controls.log_colors_checkbox.set_and_trigger(True)
+    assert window.settings.two_photon_correction and window.settings.colormap_log
+    assert (
+        banner.isVisible() and "TWO-PHOTON" in banner.text() and "LOG" in banner.text()
+    )
     banner_bottom = banner.mapTo(window, QPoint(0, banner.height())).y()
     assert banner_bottom <= window.workspace.mapTo(window, QPoint()).y()  # above
-    window.camera_controls.two_photon_checkbox.set_and_trigger(False)
-    assert banner.isHidden()
+    content = present(window.sidebar.widget())
+    assert active.isVisible()
+    assert active.y() < window.recent_settings.section.y()  # first in the sidebar
+    copies = [box for box in active.findChildren(Checkbox) if not box.isHidden()]
+    assert len(copies) == 2 and all(box.get() for box in copies)
+    copies[0].widget.click()  # unticking a copy switches the mode off
+    assert not window.settings.two_photon_correction
+    assert "TWO-PHOTON" not in banner.text() and banner.isVisible()
+    window.display_controls.log_colors_checkbox.set_and_trigger(False)
+    assert banner.isHidden() and active.isHidden()
+    assert content.isAncestorOf(active)
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
@@ -331,6 +347,10 @@ def test_top_bar_shows_what_is_placed_there_and_hides_when_empty(
     controls.readout_places["fps"].set_and_trigger(BarPlacement.TOP)
     run_events_for(0.05)
     assert window.top_bar.isVisible() and "FPS" in window.top_readouts.text()
+    # full width, above the sidebar
+    top_bottom = window.top_bar.mapTo(window, QPoint(0, window.top_bar.height())).y()
+    assert top_bottom <= window.sidebar.column.mapTo(window, QPoint()).y()
+    assert window.top_bar.width() > window.workspace.width()
     assert "FPS" not in window.status_readouts.text()
 
     controls.button_places["snapshot"].set_and_trigger(BarPlacement.TOP)
@@ -1598,7 +1618,9 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     assert recent.isAncestorOf(window.recent_settings.empty_label)
     assert window.recent_settings.copies == []
     layout = present(present(window.sidebar.widget()).layout())
-    assert _widget_at(layout, 0) is recent  # above the sections, also after reordering
+    # above the sections (below Active modes), also after reordering
+    assert _widget_at(layout, 0) is window.active_modes.section
+    assert _widget_at(layout, 1) is recent
     used = [
         window.display_controls.ruler_checkbox,
         window.display_controls.grid_lines_selector,
@@ -2818,6 +2840,24 @@ def test_messages_keep_latest_visible_when_shrinking(window: "MainWindow"):
     assert scrollbar.maximum() > 0 and scrollbar.value() == 0
 
 
+def test_dragging_the_3d_view_pauses_the_side_panels(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    window.current_image = np.zeros((40, 60, 3), dtype=np.uint8)
+    window._visible_docks = {"full", "roi"}
+    shown: list[tuple[object, ...]] = []
+    monkeypatch.setattr(window, "_update_roi_view", records(shown))
+    window.height_map_panel._set_dragging(True)
+    window._last_interaction_display_t = 0.0
+    window._repaint_image()
+    assert shown == []  # the full image updated, the ROI view waits
+    window.height_map_panel._set_dragging(False)
+    window._layout_interaction_deadline = 0.0
+    window._last_interaction_aux_t = 0.0
+    window._repaint_image()
+    assert len(shown) == 1
+
+
 def test_height_map_follows_new_frames_and_keeps_the_view(window: "MainWindow"):
     panel = window.height_map_panel
     first = np.arange(16).reshape(4, 4)
@@ -2974,9 +3014,10 @@ def test_sidebar_section_order_moves_actual_widgets(
     window._edit_sidebar_order()
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
-    assert _widget_at(layout, 0) is window.recent_settings.section  # always first
-    assert _widget_at(layout, 1).objectName() == "section_Fit"
-    assert _widget_at(layout, 2).objectName() == "section_Camera"
+    assert _widget_at(layout, 0) is window.active_modes.section  # always first
+    assert _widget_at(layout, 1) is window.recent_settings.section
+    assert _widget_at(layout, 2).objectName() == "section_Fit"
+    assert _widget_at(layout, 3).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
     assert isinstance(saved_order, list)
     assert saved_order[:2] == [
