@@ -444,6 +444,8 @@ code/
                        (pyqtgraph), image_view.py, roi_view.py, docks.py, bottom_bar.py,
                        recent_settings.py, screenshot.py, camera_preferences.py,
                        file_naming.py, power_column.py, profile_panel.py,
+                       plot_menus.py (right-click settings menus),
+                       sidebar/ (one module per sidebar section: its controls),
                        qt_helpers.py (reusable widgets), icon.png
     tests/
     local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)

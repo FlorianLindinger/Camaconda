@@ -1,0 +1,240 @@
+"""Sidebar "Camera" section: source, exposure, background and power scale."""
+
+from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
+
+from collections.abc import Callable
+from typing import TYPE_CHECKING
+
+from src.gui.qt_helpers import (
+    Button,
+    Checkbox,
+    CollapsibleSection,
+    FloatSelector,
+    IntSelector,
+    RadioButtons,
+    SourceDropdown,
+)
+
+if TYPE_CHECKING:
+    from src.gui.main_window import MainWindow
+
+
+class CameraControls:
+    """Camera choice and settings; changes go to ``window``'s handlers."""
+
+    def __init__(self, window: MainWindow) -> None:
+        s = window.settings
+        self.source_dropdown = SourceDropdown(
+            window._source_entries,
+            on_change=window._on_source_selected,
+            empty_text="No camera selected",
+        )
+        self.source_dropdown.restore_closed_state = False
+        self.source_dropdown.setToolTip(
+            "Camera to use. The type is detected from the device; "
+            "a COM port is a FLIR Boson's control port."
+        )
+        self.correction_interval_selector = FloatSelector(
+            lambda value: window._set_camera_limit(
+                "run_self_correction_every_s", value
+            ),
+            start_value=0,
+            min_float=0,
+            max_float=1e7,
+            decimals=1,
+            label="Self-correction [s]",
+            restore_closed_state=False,
+        )
+        self.correction_interval_selector.setToolTip("0 disables scheduled correction.")
+        self.correction_interval_selector.hide()
+        self.pixel_size_selector = FloatSelector(
+            window._on_pixel_size_change, start_value=0.0, min_float=0.0,
+            max_float=1000.0, step=0.1, decimals=2, label="Pixel size [µm]",
+            select_all_on_focus=True,
+        )  # fmt: skip
+        self.pixel_size_selector.widget.setSpecialValueText("Unset")
+        self.pixel_size_selector.setEnabled(False)
+        self.pixel_size_selector.restore_closed_state = False  # remembered per camera
+        self.pixel_size_selector.setToolTip(
+            "Pixel pitch of this camera. Enter 0 to unset it. Remembered per camera type."
+        )
+        self.exposure_selector = FloatSelector(
+            lambda v: window._on_camera_control("exposure", v), start_value=0.0,
+            min_float=-1e6, max_float=1e7, step=1, decimals=2, label="Camera exposure",
+            label_pos="top",
+        )  # fmt: skip
+        self.exposure_selector.setEnabled(False)
+        self.exposure_selector.restore_closed_state = False
+        self.exposure_selector.setToolTip(
+            "The camera's real exposure time in its own unit (see the label); only for "
+            "cameras that support it. Remembered per camera type. A typed value is "
+            "applied with Enter or when leaving the field; the slider (logarithmic, over "
+            "the camera's range), arrow keys and the mouse wheel over the field apply at "
+            "once."
+        )
+        self.gain_selector = FloatSelector(
+            lambda v: window._on_camera_control("gain", v), start_value=1.0,
+            min_float=-100.0, max_float=1000.0, step=0.5, decimals=2, label="Camera gain",
+            label_pos="top",
+        )  # fmt: skip
+        self.gain_selector.setEnabled(False)
+        self.gain_selector.restore_closed_state = False
+        self.gain_selector.setToolTip(
+            "The camera's real gain in its own unit; remembered per type"
+        )
+        # sliders over the camera's range (shown once a camera tells its limits)
+        self.exposure_selector.add_slider()
+        self.gain_selector.add_slider()
+        self.rotation_radio = RadioButtons(
+            on_change=lambda v: setattr(s, "rotation_deg", 90 * (v or 0)),
+            button_labels=["0°", "90°", "180°", "270°"],
+            columns=4,
+            start_value=0,
+            label="Rotate",
+            label_pos="top",
+        )
+        self.rotation_radio.setObjectName("rotation")
+        self.rotation_radio.setToolTip("Rotate the image (counter-clockwise)")
+        self.mirror_checkbox = Checkbox(lambda v: setattr(s, "mirror", v), "Mirror")
+        self.mirror_checkbox.setObjectName("mirror")
+        self.mirror_checkbox.setToolTip("Mirror the image left-right")
+        self.camera_avg_selector = IntSelector(
+            lambda v: setattr(s, "camera_average_frames", v),
+            label="Average frames", start_value=1, min_int=1, max_int=1000,
+        )  # fmt: skip
+        self.camera_avg_selector.setObjectName("camera_average_frames")
+        self.camera_avg_selector.setToolTip(
+            "Moving average for the image, measurements and saves. "
+            "The full-image power fill and warning use the current camera frame."
+        )
+        self.connect_button = Button(window._toggle_connection, "Disconnect")
+        self.connect_button.setToolTip(
+            "Stop using the camera (it is released for other programs) or connect again"
+        )
+        self.two_photon_checkbox = Checkbox(
+            window._on_two_photon_change, "Two-photon correction (square root)"
+        )
+        self.two_photon_checkbox.setObjectName("two_photon_correction")
+        self.two_photon_checkbox.setToolTip(
+            "Use for an unsaturated camera signal proportional to excitation squared. "
+            "The power bar and raw recordings still use camera data."
+        )
+        self._build_auto_exposure(window)
+        self._build_background(window)
+        self._build_power_scale(window)
+
+    def section(
+        self, dead_pixels: Callable[[], CollapsibleSection]
+    ) -> CollapsibleSection:
+        """The "Camera" sidebar section; ``dead_pixels`` makes its last part."""
+        return CollapsibleSection(
+            "Camera",
+            self.source_dropdown,
+            self.connect_button,
+            self.pixel_size_selector,
+            self.exposure_selector,
+            self.gain_selector,
+            self.correction_interval_selector,
+            self.rotation_radio,
+            self.mirror_checkbox,
+            self.camera_avg_selector,
+            self.two_photon_checkbox,
+            CollapsibleSection(
+                "Auto exposure",
+                self.auto_exposure_checkbox,
+                self.auto_exposure_level,
+                self.auto_exposure_target,
+            ),
+            CollapsibleSection(
+                "Background",
+                self.take_bg_button,
+                self.bg_seconds_selector,
+                self.bg_checkbox,
+            ),
+            CollapsibleSection(
+                "Camera power scale",
+                self.zero_level_selector,
+                self.full_scale_selector,
+                self.power_scale_default_button,
+                self.open_camera_folder_button,
+            ),
+            dead_pixels(),
+        )
+
+    def _build_auto_exposure(self, window: MainWindow) -> None:
+        self.auto_exposure_checkbox = Checkbox(
+            lambda _v: window._sync_power_level(),
+            "Auto-lower exposure when too bright",
+            start_value=True,
+        )
+        self.auto_exposure_checkbox.setObjectName("auto_lower_exposure")
+        self.auto_exposure_checkbox.setToolTip(
+            "When the brightest pixel reaches the black arrow on the power bar, shorten "
+            "the camera exposure so the peak drops to the target. A message says each "
+            "time it happens. Only for cameras with an exposure control."
+        )
+        self.auto_exposure_level = FloatSelector(
+            lambda _v: window._sync_power_level(), start_value=90.0, min_float=1.0,
+            max_float=100.0, step=1, decimals=1, label="Lower above [%]",
+        )  # fmt: skip
+        self.auto_exposure_level.setObjectName("auto_lower_exposure_above")
+        self.auto_exposure_level.setToolTip("Black arrow on the power bar (drag it)")
+        self.auto_exposure_target = FloatSelector(
+            None, start_value=70.0, min_float=1.0, max_float=99.0, step=1, decimals=1,
+            label="Lower to [%]",
+        )  # fmt: skip
+        self.auto_exposure_target.setObjectName("auto_lower_exposure_to")
+
+    def _build_background(self, window: MainWindow) -> None:
+        self.take_bg_button = Button(
+            window._on_take_background_click, "Take Background"
+        )
+        self.take_bg_button.setToolTip(
+            "Block the beam! Averages the frames of 'Average over' and saves them as "
+            "background (Ctrl+B)"
+        )
+        self.bg_seconds_selector = FloatSelector(
+            None, start_value=2.0, min_float=0.0, max_float=600.0, step=0.5, decimals=1,
+            label="Average over [s]",
+        )  # fmt: skip
+        self.bg_seconds_selector.setObjectName("background_seconds")
+        self.bg_seconds_selector.setToolTip(
+            "How long to average the background (min. one frame)"
+        )
+        self.bg_checkbox = Checkbox(
+            window._on_subtract_background_change,
+            "Subtract Background",
+            restore_closed_state=False,
+        )
+        self.bg_checkbox.setObjectName("subtract_background")
+        self.bg_checkbox.setToolTip(
+            "Subtract the saved background. Block the beam first if no background is "
+            "saved."
+        )
+
+    def _build_power_scale(self, window: MainWindow) -> None:
+        self.zero_level_selector = FloatSelector(
+            lambda v: window._set_power_scale(zero=v), start_value=0.0, min_float=-1e9,
+            max_float=1e9, step=1, decimals=2, label="Raw value at 0 %",
+            restore_closed_state=False,
+        )  # fmt: skip
+        self.full_scale_selector = FloatSelector(
+            lambda v: window._set_power_scale(full=v), start_value=255.0, min_float=-1e9,
+            max_float=1e9, step=1, decimals=2, label="Raw value at 100 %",
+            restore_closed_state=False,
+        )  # fmt: skip
+        for selector in (self.zero_level_selector, self.full_scale_selector):
+            selector.setEnabled(False)
+            selector.setToolTip(
+                "Camera value shown as 0 % / 100 % on the power bar and in all power "
+                "readouts. Saved for this camera (limits.json in its folder)."
+            )
+        self.power_scale_default_button = Button(
+            window._reset_power_scale, "Use Camera Default"
+        )
+        self.open_camera_folder_button = Button(
+            window._open_camera_folder, "Open Camera Folder"
+        )
+        self.open_camera_folder_button.setToolTip(
+            "This camera's background, dead pixels and limits files"
+        )

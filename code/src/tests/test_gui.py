@@ -81,8 +81,8 @@ def window(qapp: QApplication, tmp_path: Path):
 
 
 def test_simulated_source_runs_with_fit(window: "MainWindow"):
-    window.simulated_beam_checkbox.set_and_trigger(True)
-    window.bottom_readouts["fit_minor"].set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
     window.docks["profile"].raise_()
     deadline = time.monotonic() + 15.0
     while (
@@ -99,18 +99,18 @@ def test_simulated_source_runs_with_fit(window: "MainWindow"):
 def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     window: "MainWindow",
 ):
-    window.show_fit_checkbox.set_and_trigger(False)  # on by default
+    window.fit_controls.show_fit_checkbox.set_and_trigger(False)  # on by default
     window.docks["full"].raise_()
     run_events_for(0.1)
-    assert window.bottom_readouts["fit_fps"].get()
+    assert window.bottom_bar_controls.bottom_readouts["fit_fps"].get()
     assert not window.settings.fit_enabled
 
-    window.show_fit_checkbox.set_and_trigger(True)
+    window.fit_controls.show_fit_checkbox.set_and_trigger(True)
     assert window.settings.fit_enabled
     window.docks["stability"].raise_()
     run_events_for(0.1)
     assert not window.settings.fit_enabled
-    window.show_fit_checkbox.set_and_trigger(False)
+    window.fit_controls.show_fit_checkbox.set_and_trigger(False)
 
     window.docks["metrics"].raise_()
     run_events_for(0.1)
@@ -132,16 +132,16 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     window.roi_metrics_plot_widget.background_history.set_and_trigger(True)
     assert window.settings.fit_enabled
     for key in ("width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"):
-        window.metric_checkboxes[key].set_and_trigger(False)
+        window.metrics_controls.metric_checkboxes[key].set_and_trigger(False)
     assert not window.settings.fit_enabled
-    window.metric_checkboxes["fit_error"].set_and_trigger(True)
+    window.metrics_controls.metric_checkboxes["fit_error"].set_and_trigger(True)
     assert window.settings.fit_enabled
     window.roi_metrics_plot_widget.background_history.set_and_trigger(False)
     assert not window.settings.fit_enabled
 
-    window.bottom_readouts["fit_minor"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
     assert window.settings.fit_enabled
-    window.bottom_readouts["fit_minor"].set_and_trigger(False)
+    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(False)
     assert not window.settings.fit_enabled
 
 
@@ -210,7 +210,7 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     window._on_status(Status(max_percent=75))
     assert not window.get_banner_showing_state()
 
-    window.power_bar_colormap.set_and_trigger(True)
+    window.display_controls.power_bar_colormap.set_and_trigger(True)
     window._on_status(
         Status(
             max_percent=75,
@@ -223,7 +223,7 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     assert _rgb(image.pixelColor(0, 0)) == (255, 255, 255)
     assert _rgb(image.pixelColor(0, image.height() - 1)) == (0, 0, 0)
     assert window.power_bar.get_fill_percent() == 75
-    window.power_bar_colormap.set_and_trigger(False)
+    window.display_controls.power_bar_colormap.set_and_trigger(False)
     assert progress._fill_image is None
 
 
@@ -248,7 +248,7 @@ def test_roi_grid_lines_survive_pixmap_scaling(
     window: "MainWindow", roi_width: int, roi_height: int
 ):
     window.roi_view_image.setFixedSize(297, 203)
-    window.roi_same_cmap_checkbox.set(True)
+    window.display_controls.roi_same_cmap_checkbox.set(True)
     window._set_grid_lines(5)
     window.settings.roi_rect = (5, 9, roi_width, roi_height)
     for marker in window.image_view.markers:
@@ -272,7 +272,7 @@ def test_roi_grid_lines_survive_pixmap_scaling(
 def test_roi_fit_strokes_scale_with_display_size_without_baked_overlay(
     window: "MainWindow", same_colors: bool
 ):
-    window.roi_same_cmap_checkbox.set(same_colors)
+    window.display_controls.roi_same_cmap_checkbox.set(same_colors)
     window._set_grid_lines(0)
     window.settings.roi_rect = (10, 10, 120, 120)
     window.settings.colormap = "Gray"
@@ -310,35 +310,41 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     first = MainWindow(state_file_path=path)
     first.show()
     run_events_for(0.2)
-    first.grid_lines_selector.set(3)
-    first.marker_snap["x"].set("Peak")
-    first.fit_guides[0].set_and_trigger(True)
-    first.normalize_d80.set_and_trigger(True)
+    first.display_controls.grid_lines_selector.set(3)
+    first.display_controls.marker_snap["x"].set("Peak")
+    first.fit_controls.fit_guides[0].set_and_trigger(True)
+    first.metrics_controls.normalize_d80.set_and_trigger(True)
     first.workspace.removeDockWidget(first.docks["profile_max"])
-    first.symmetric_fit_checkbox.set_and_trigger(True)
-    first.fit_center_outside_roi.set_and_trigger(False)
-    first.fit_width_larger_than_roi.set_and_trigger(False)
-    first.fit_width_fields[0].set_and_trigger(13)
+    first.fit_controls.symmetric_fit_checkbox.set_and_trigger(True)
+    first.fit_controls.fit_center_outside_roi.set_and_trigger(False)
+    first.fit_controls.fit_width_larger_than_roi.set_and_trigger(False)
+    first.fit_controls.fit_width_fields[0].set_and_trigger(13)
     first._set_pixel_size(2.0)
-    first.fit_width_unit.set_and_trigger("µm")
-    first.fit_width_um_fields[1].set_and_trigger(50)
-    first.bottom_rate.set_and_trigger(2.5)
-    first.analysis_avg_selector.set_and_trigger(5)
-    first.metrics_avg_selector.set_and_trigger(17)
+    first.fit_controls.fit_width_unit.set_and_trigger("µm")
+    first.fit_controls.fit_width_um_fields[1].set_and_trigger(50)
+    first.bottom_bar_controls.bottom_rate.set_and_trigger(2.5)
+    first.fit_controls.analysis_avg_selector.set_and_trigger(5)
+    first.metrics_controls.metrics_avg_selector.set_and_trigger(17)
     first.roi_metrics_plot_widget.show_x_axis.set_and_trigger(True)
     first.roi_metrics_plot_widget.background_history.set_and_trigger(True)
-    first.bottom_messages.set_and_trigger(False)
-    first.bottom_readouts["fit_error"].set_and_trigger(False)
-    first.fit_error_fields[0].set_and_trigger(3)
+    first.bottom_bar_controls.bottom_messages.set_and_trigger(False)
+    first.bottom_bar_controls.bottom_readouts["fit_error"].set_and_trigger(False)
+    first.fit_controls.fit_error_fields[0].set_and_trigger(3)
     first.height_map_panel.height_locks[0].setChecked(True)
     first.height_map_panel.height_fields[0].widget.setValue(-5)
     present(first.status_digital_gain_selector.slider).setValue(35)
     gain = first.status_digital_gain_selector.get()
     assert gain > 1
-    assert first.digital_gain_selector.get() == first.settings.digital_gain == gain
-    first.digital_gain_selector.widget.setValue(0.1)
-    QTest.keyClick(present(first.digital_gain_selector.slider), Qt.Key.Key_Right)
-    gain = first.digital_gain_selector.get()
+    assert (
+        first.display_controls.digital_gain_selector.get()
+        == first.settings.digital_gain
+        == gain
+    )
+    first.display_controls.digital_gain_selector.widget.setValue(0.1)
+    QTest.keyClick(
+        present(first.display_controls.digital_gain_selector.slider), Qt.Key.Key_Right
+    )
+    gain = first.display_controls.digital_gain_selector.get()
     assert gain == 0.11
     assert (
         first.status_digital_gain_selector.get() == first.settings.digital_gain == gain
@@ -354,13 +360,13 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
         first.docks["metrics"]
     )
     first.docks["metrics"].raise_()
-    first.metric_checkboxes["peak_y"].set_and_trigger(False)
+    first.metrics_controls.metric_checkboxes["peak_y"].set_and_trigger(False)
     metrics = first.roi_metrics_plot_widget
     for key in ("peak_x", "peak_y"):
         metrics.plot_area.removeDockWidget(
             metrics.plot_docks[metrics.position_plots[key]]
         )
-    first.show_circle_checkbox.set_and_trigger(True)
+    first.display_controls.show_circle_checkbox.set_and_trigger(True)
     first.image_view.circle_marker.set_center(114, 97, user_positioned=True)
     splitter = first.findChild(QSplitter, "sidebar_messages_splitter")
     assert splitter is not None
@@ -371,10 +377,10 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     second = MainWindow(state_file_path=path)
     second.show()
     run_events_for(0.2)
-    assert second.grid_lines_selector.get() == 3
-    assert second.marker_snap["x"].get() == "Peak"
+    assert second.display_controls.grid_lines_selector.get() == 3
+    assert second.display_controls.marker_snap["x"].get() == "Peak"
     assert second.settings.show_fit_minor
-    assert second.normalize_d80.get()
+    assert second.metrics_controls.normalize_d80.get()
     assert (
         second.workspace.dockWidgetArea(second.docks["profile_max"])
         != Qt.DockWidgetArea.NoDockWidgetArea
@@ -385,20 +391,23 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     assert second.settings.fit_width_limits_px == (13, None)
     assert second.settings.fit_width_limit_unit == "µm"
     assert second.settings.fit_width_limits_um == (None, 50)
-    assert not second.fit_width_um_fields[1].isEnabled()
-    assert second.bottom_rate.get() == 2.5
+    assert not second.fit_controls.fit_width_um_fields[1].isEnabled()
+    assert second.bottom_bar_controls.bottom_rate.get() == 2.5
     assert second.settings.analysis_average_frames == 5
     assert second.settings.metrics_average_frames == 17
     assert second.roi_metrics_plot_widget.show_x_axis.get()
     assert second.settings.metrics_in_background
-    assert not second.bottom_messages.get() and second.status_message.isHidden()
-    assert not second.bottom_readouts["fit_error"].get()
-    assert second._fit_error_thresholds == (3, 10, 15)
+    assert (
+        not second.bottom_bar_controls.bottom_messages.get()
+        and second.status_message.isHidden()
+    )
+    assert not second.bottom_bar_controls.bottom_readouts["fit_error"].get()
+    assert second.fit_controls.error_thresholds == (3, 10, 15)
     assert second.height_map_panel.get_saved_state() == [-5.0, None]
     assert second.height_map_panel.height_locks[0].isChecked()
     assert (
         second.status_digital_gain_selector.get()
-        == second.digital_gain_selector.get()
+        == second.display_controls.digital_gain_selector.get()
         == second.settings.digital_gain
         == gain
     )
@@ -413,7 +422,7 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     assert second.docks["profile"] in second.workspace.tabifiedDockWidgets(
         second.docks["full"]
     )
-    assert second.show_circle_checkbox.get()
+    assert second.display_controls.show_circle_checkbox.get()
     center = second.image_view.circle_marker.center_in_image()
     assert (center.x(), center.y()) == (114, 97)
     metrics = second.roi_metrics_plot_widget
@@ -483,11 +492,11 @@ def test_dead_pixel_ctrl_click_maps_to_raw(
     from src import config
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
-    window._toggle_dead_pixel(10, 20)  # x, y in the shown image
+    window.dead_pixel_controls.toggle_pixel(10, 20)  # x, y in the shown image
     assert (20, 10) in present(window._camera).dead_pixels
-    window._toggle_dead_pixel(10, 20)
+    window.dead_pixel_controls.toggle_pixel(10, 20)
     assert (20, 10) not in present(window._camera).dead_pixels
 
 
@@ -498,7 +507,7 @@ def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
     from src.core.saving import save_background_image
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     frame = window.shared.analysis_frame.get()
     assert frame is not None
@@ -507,7 +516,9 @@ def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
     save_background_image(background, present(window._camera))
     window.settings.rotation_deg = 0
     window.settings.mirror = False
-    window._toggle_dead_pixel(3, 4)  # marked by hand first: (row 4, column 3)
+    window.dead_pixel_controls.toggle_pixel(
+        3, 4
+    )  # marked by hand first: (row 4, column 3)
     shown = []
 
     def answer(button: QMessageBox.StandardButton) -> Callable[..., object]:
@@ -518,23 +529,23 @@ def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
         return question
 
     monkeypatch.setattr(QMessageBox, "question", answer(QMessageBox.StandardButton.No))
-    window._detect_dead_pixels()
+    window.dead_pixel_controls.detect()
     assert shown == [[(10, 20)]]  # circled at (x, y) while asking
     assert window.image_view._highlighted_pixels == []
     assert present(window._camera).dead_pixels == ((4, 3),)
 
     monkeypatch.setattr(QMessageBox, "question", answer(QMessageBox.StandardButton.Yes))
-    window._detect_dead_pixels()
+    window.dead_pixel_controls.detect()
     assert present(window._camera).dead_pixels == ((4, 3), (20, 10))
-    window._clear_dead_pixels()
+    window.dead_pixel_controls.clear()
     assert present(window._camera).dead_pixels == ()
-    window.undo_dead_button.widget.click()
+    window.dead_pixel_controls.undo_dead_button.widget.click()
     assert present(window._camera).dead_pixels == ((4, 3), (20, 10))
-    window.undo_dead_button.widget.click()
+    window.dead_pixel_controls.undo_dead_button.widget.click()
     assert present(window._camera).dead_pixels == ((4, 3),)
-    window.undo_dead_button.widget.click()
+    window.dead_pixel_controls.undo_dead_button.widget.click()
     assert present(window._camera).dead_pixels == ()
-    assert not window.undo_dead_button.isEnabled()
+    assert not window.dead_pixel_controls.undo_dead_button.isEnabled()
 
 
 def test_tabs_messages_and_status_bar(
@@ -551,7 +562,7 @@ def test_tabs_messages_and_status_bar(
         tab_bar.mapTo(window, QPoint()).x() > window.sidebar.mapTo(window, QPoint()).x()
     )
     assert not window.menuBar().isVisible()
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["metrics"].raise_()
     run_events_for(1.5)
     assert window.settings.metrics_enabled
@@ -585,7 +596,7 @@ def test_tabs_messages_and_status_bar(
 
 
 def test_peak_hold_and_reset(window: "MainWindow"):
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.5)
     assert window._last_status.peak_hold_percent is not None
     message = window.status_message.text()
@@ -600,13 +611,13 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
     calls: list[bool] = []
     monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 5
     while not window.acquisition.camera.connected and time.monotonic() < deadline:
         run_events_for(0.1)
     assert window.acquisition.camera.connected
-    window.screenshot_checkbox.set(False)
-    window.snapshot_avg_selector.set(10)
+    window.save_controls.screenshot_checkbox.set(False)
+    window.save_controls.snapshot_avg_selector.set(10)
     window._on_record_click()
     window._on_snapshot_click()
     assert calls == [True]
@@ -623,7 +634,9 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
 def test_keep_awake_for_stability_without_camera_frames(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
-    window.show_fit_checkbox.set_and_trigger(False)  # only the run needs the fit
+    window.fit_controls.show_fit_checkbox.set_and_trigger(
+        False
+    )  # only the run needs the fit
     calls: list[bool] = []
     monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     panel = window.stability_panel
@@ -644,8 +657,8 @@ def test_stability_records_the_quantities_chosen_in_the_sidebar(window: "MainWin
     panel = window.stability_panel
     shown = {key for key, plot in panel.plots.items() if not plot.isHidden()}
     assert shown == {"max", "fit_x", "fit_y", "fit_d"}  # the defaults
-    window.stability_checkboxes["fit_d"].set_and_trigger(False)
-    window.stability_checkboxes["centroid_x"].set_and_trigger(True)
+    window.metrics_controls.stability_checkboxes["fit_d"].set_and_trigger(False)
+    window.metrics_controls.stability_checkboxes["centroid_x"].set_and_trigger(True)
     assert panel.quantities == ("max", "fit_x", "fit_y", "centroid_x")
     assert window.settings.stability_quantities == set(panel.quantities)
     assert panel.plots["fit_d"].isHidden() and not panel.plots["centroid_x"].isHidden()
@@ -670,12 +683,15 @@ def test_keep_awake_releases_after_data_log_write_failure(
     def fail(_values):
         raise OSError("disk write failed")
 
-    monkeypatch.setattr(window.data_log, "add", fail)
-    window._on_log_click()
-    assert calls == [True] and window.data_log.running
-    window._log_tick()
+    monkeypatch.setattr(window.data_log_controls.logger, "add", fail)
+    window.data_log_controls.toggle()
+    assert calls == [True] and window.data_log_controls.logger.running
+    window.data_log_controls.tick()
     assert calls == [True, False]
-    assert not window.data_log.running and not window.settings.capture_active
+    assert (
+        not window.data_log_controls.logger.running
+        and not window.settings.capture_active
+    )
 
 
 def test_data_log_writes_csv(
@@ -684,15 +700,17 @@ def test_data_log_writes_csv(
     from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.show_fit_checkbox.set_and_trigger(False)  # only the log needs the fit
-    window.simulated_beam_checkbox.set_and_trigger(True)
-    window.log_path_selector.set("log")
-    window.log_interval_selector.set(0.2)
+    window.fit_controls.show_fit_checkbox.set_and_trigger(
+        False
+    )  # only the log needs the fit
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window.data_log_controls.log_path_selector.set("log")
+    window.data_log_controls.log_interval_selector.set(0.2)
     run_events_for(1.0)
-    window._on_log_click()
+    window.data_log_controls.toggle()
     assert window.settings.fit_enabled
     run_events_for(1.5)
-    window._on_log_click()
+    window.data_log_controls.toggle()
     assert not window.settings.fit_enabled
     lines = (tmp_path / "logs" / "log.csv").read_text(encoding="utf-8").splitlines()
     assert lines[0].startswith("time,elapsed [s],brightest pixel")
@@ -700,16 +718,16 @@ def test_data_log_writes_csv(
 
 
 def test_second_moments_and_height_map(window: "MainWindow"):
-    window.simulated_beam_checkbox.set_and_trigger(True)
-    window.bottom_readouts["d4s_major"].set_and_trigger(True)
-    window.bottom_readouts["d80"].set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["d4s_major"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(True)
     window.docks["height_map"].raise_()
     run_events_for(2.0)
     assert "D4σ" in window.status_readouts.text()
     assert "D80" in window.status_readouts.text()
     assert "Fit err" not in window.status_readouts.text()
-    window.bottom_readouts["d4s_major"].set_and_trigger(False)
-    window.bottom_readouts["d80"].set_and_trigger(False)
+    window.bottom_bar_controls.bottom_readouts["d4s_major"].set_and_trigger(False)
+    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(False)
     run_events_for(0.3)
     assert not window.settings.bottom_size_readouts
     assert not window.shared.beam_sizes.get()
@@ -721,13 +739,13 @@ def test_csv_automatically_requests_sizes_without_enabling_readouts(
     import csv
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
-    window.log_interval_selector.set(0.1)
-    for i in range(window.log_metrics_list.count()):
-        item = window.log_metrics_list.item(i)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window.data_log_controls.log_interval_selector.set(0.1)
+    for i in range(window.data_log_controls.log_metrics_list.count()):
+        item = window.data_log_controls.log_metrics_list.item(i)
         wanted = item.data(Qt.ItemDataRole.UserRole) in {"d4s_minor_px", "d80_px"}
         item.setCheckState(Qt.CheckState.Checked if wanted else Qt.CheckState.Unchecked)
-    window._on_log_click()
+    window.data_log_controls.toggle()
     assert window.settings.logged_sizes == {"d4s_minor", "d80"}
 
     def wait_for(condition: Callable[[], object], seconds: float = 10) -> None:
@@ -742,13 +760,15 @@ def test_csv_automatically_requests_sizes_without_enabling_readouts(
             {"d4s_minor_px", "d80_px"} <= set(window.shared.latest_metrics.get() or {})
         )
     )
-    rows = window.data_log.rows
-    wait_for(lambda: window.data_log.rows >= rows + 2)
-    window._stop_log()
+    rows = window.data_log_controls.logger.rows
+    wait_for(lambda: window.data_log_controls.logger.rows >= rows + 2)
+    window.data_log_controls.stop()
     assert not window.settings.logged_sizes
     assert not window.settings.bottom_size_readouts
     assert "D80" not in window.status_readouts.text()
-    with present(window.data_log.path).open(encoding="utf-8", newline="") as handle:
+    with present(window.data_log_controls.logger.path).open(
+        encoding="utf-8", newline=""
+    ) as handle:
         assert any(
             float(row["D4σ minor [px]"] or 0) > 0 and float(row["D80 [px]"] or 0) > 0
             for row in csv.DictReader(handle)
@@ -762,14 +782,20 @@ def test_tab_controls_and_profile_fit_legend(window: "MainWindow"):
         assert panel.isAncestorOf(panel.show_fit)
     assert (
         present(
-            present(window.roi_mode_radio.parentWidget()).parentWidget()
+            present(
+                window.display_controls.roi_mode_radio.parentWidget()
+            ).parentWidget()
         ).objectName()
         == "section_Display"
     )
     assert (
-        window.docks["roi"].titleBarWidget().isAncestorOf(window.roi_same_cmap_checkbox)
+        window.docks["roi"]
+        .titleBarWidget()
+        .isAncestorOf(window.display_controls.roi_same_cmap_checkbox)
     )
-    assert window.roi_metrics_plot_widget.isAncestorOf(window.metrics_seconds_selector)
+    assert window.roi_metrics_plot_widget.isAncestorOf(
+        window.metrics_controls.metrics_seconds_selector
+    )
 
     frame = np.array([[1, 2], [5, 8]], dtype=np.float32)
     window.settings.roi_rect = (0, 0, 2, 2)
@@ -817,23 +843,23 @@ def test_size_plots_are_independent_and_use_calibrated_units(window: "MainWindow
     window.docks["metrics"].raise_()
     for key, plot in metrics.size_plots.items():
         assert metrics.plot_docks[plot].isHidden()
-        window.metric_checkboxes[key].set_and_trigger(True)
+        window.metrics_controls.metric_checkboxes[key].set_and_trigger(True)
     metrics.update_plot(series)
     assert all(plot.get_current_value() == 4 for plot in metrics.size_plots.values())
-    window.normalize_d80.set_and_trigger(True)
+    window.metrics_controls.normalize_d80.set_and_trigger(True)
     metrics.update_plot(series, pixel_size_um=2.5)
     for key, plot in metrics.size_plots.items():
         expected = 10 * np.sqrt(2 / np.log(5)) if key == "d80" else 10
         assert plot.get_current_value() == pytest.approx(expected)
         assert metrics.plot_docks[plot].windowTitle().endswith("[µm]")
-        window.metric_checkboxes[key].set_and_trigger(False)
+        window.metrics_controls.metric_checkboxes[key].set_and_trigger(False)
         assert metrics.plot_docks[plot].isHidden()
 
     series["fit_angle_deg"] = np.array([10.0, 20.0])
     series["d4s_angle_deg"] = np.array([30.0, 40.0])
     for key, plot in metrics.angle_plots.items():
         assert metrics.plot_docks[plot].isHidden()
-        window.metric_checkboxes[key].set_and_trigger(True)
+        window.metrics_controls.metric_checkboxes[key].set_and_trigger(True)
     assert "d4s_angle" in window.settings.size_plots  # computes the moments
     metrics.update_plot(series)
     assert metrics.angle_plots["fit_angle"].get_current_value() == 20
@@ -857,9 +883,9 @@ def test_new_camera_type_starts_at_minimum_exposure(
     window._camera = camera
     window._load_camera_settings(camera)
     assert window.settings.exposure == 4.0
-    assert window.exposure_selector.get() == 4.0
+    assert window.camera_controls.exposure_selector.get() == 4.0
     # remembered: the next time the stored value wins over the minimum
-    window.exposure_selector.set_and_trigger(10.0)
+    window.camera_controls.exposure_selector.set_and_trigger(10.0)
     window._load_camera_settings(camera)
     assert window.settings.exposure == 10.0
 
@@ -868,20 +894,31 @@ def test_picking_a_camera_ends_the_simulation(window: "MainWindow"):
     from cameras.simulated import SIMULATED_KEY
 
     assert SIMULATED_KEY not in dict(window._source_entries())
-    window.source_dropdown.set_and_trigger("video:7")
-    window.simulated_beam_checkbox.set_and_trigger(True)
-    assert window.settings.source == window.source_dropdown.get() == SIMULATED_KEY
-    assert window.source_dropdown.widget.currentText() == "Debug: Simulated Beam"
+    window.camera_controls.source_dropdown.set_and_trigger("video:7")
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    assert (
+        window.settings.source
+        == window.camera_controls.source_dropdown.get()
+        == SIMULATED_KEY
+    )
+    assert (
+        window.camera_controls.source_dropdown.widget.currentText()
+        == "Debug: Simulated Beam"
+    )
     assert SIMULATED_KEY in dict(window._source_entries())
-    assert window.source_dropdown.isEnabled()
-    window.simulated_beam_checkbox.set_and_trigger(False)
-    assert window.settings.source == window.source_dropdown.get() == "video:7"
+    assert window.camera_controls.source_dropdown.isEnabled()
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(False)
+    assert (
+        window.settings.source
+        == window.camera_controls.source_dropdown.get()
+        == "video:7"
+    )
     assert SIMULATED_KEY not in dict(window._source_entries())
-    window.simulated_beam_checkbox.set_and_trigger(True)
-    window.source_dropdown.set_and_trigger("video:7")
-    assert not window.simulated_beam_checkbox.get()
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window.camera_controls.source_dropdown.set_and_trigger("video:7")
+    assert not window.advanced_controls.simulated_beam_checkbox.get()
     assert window.settings.source == "video:7"
-    assert window.source_dropdown.widget.findData(SIMULATED_KEY) == -1
+    assert window.camera_controls.source_dropdown.widget.findData(SIMULATED_KEY) == -1
 
 
 def test_camera_menu_usb_and_success_order(
@@ -911,7 +948,7 @@ def test_camera_menu_usb_and_success_order(
         "video:3",
         "video:2",
     ]
-    window.hide_integrated_camera.set_and_trigger(False)
+    window.advanced_controls.hide_integrated_camera.set_and_trigger(False)
     assert window._source_entries()[-1][0] == "video:0"
     window.settings.source = window.acquisition.camera.source = ""
 
@@ -919,7 +956,7 @@ def test_camera_menu_usb_and_success_order(
 def test_colormap_preview_restores_selection_and_recency_requires_dwell(
     window: "MainWindow",
 ):
-    combo = window.colormap_dropdown.widget
+    combo = window.display_controls.colormap_dropdown.widget
     assert combo.itemText(0) == "Default"
     timer = window._colormap_history_timer
     assert timer.interval() == 600_000
@@ -957,7 +994,7 @@ def test_dropdown_triggers_again_after_forget(qapp: QApplication):
 
 
 def test_exposure_and_gain_sliders(window: "MainWindow"):
-    selector = window.exposure_selector
+    selector = window.camera_controls.exposure_selector
     selector.set_slider_range((10.0, 10000.0), logarithmic=True)
     assert present(selector.slider).isVisibleTo(window)
     present(selector.slider).setValue(
@@ -970,7 +1007,7 @@ def test_exposure_and_gain_sliders(window: "MainWindow"):
     )
     selector.set_slider_range(None)
     assert not present(selector.slider).isVisibleTo(window)
-    gain = window.gain_selector
+    gain = window.camera_controls.gain_selector
     gain.set_slider_range((0.0, 20.0))
     assert present(gain.slider).isVisibleTo(window)
     present(gain.slider).setValue(present(gain.slider).maximum() // 2)
@@ -984,13 +1021,13 @@ def test_pixel_size_is_unset_until_configured_or_remembered(window: "MainWindow"
     assert window.settings.pixel_size_um is None
     generic = GenericCamera()
     window._on_source_changed(generic)
-    assert window.pixel_size_selector.widget.text() == "Unset"
-    window.pixel_size_selector.set_and_trigger(4.2)
+    assert window.camera_controls.pixel_size_selector.widget.text() == "Unset"
+    window.camera_controls.pixel_size_selector.set_and_trigger(4.2)
     window._on_source_changed(SimulatedBeamCamera())
     assert window.settings.pixel_size_um == 12.0
     window._on_source_changed(generic)
     assert window.settings.pixel_size_um == 4.2
-    window.pixel_size_selector.set_and_trigger(0.0)
+    window.camera_controls.pixel_size_selector.set_and_trigger(0.0)
     window._on_source_changed(generic)
     assert window.settings.pixel_size_um is None
 
@@ -1001,19 +1038,19 @@ def test_snapshot_and_screenshot_paths(
     from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.snapshot_path_selector.set("test/beam.tif")
+    window.save_controls.snapshot_path_selector.set("test/beam.tif")
     assert window._snapshot_base_path() == tmp_path / "snapshots" / "test" / "beam"
     assert window._snapshot_base_path("screenshots") == (
         tmp_path / "screenshots" / "test" / "beam"
     )
-    window.snapshot_path_selector.set(str(tmp_path / "beam.tif"))
+    window.save_controls.snapshot_path_selector.set(str(tmp_path / "beam.tif"))
     assert window._snapshot_base_path("screenshots") == tmp_path / "beam"
 
 
 def test_bottom_bar_screenshot_saves_a_standalone_png(
     window: "MainWindow", tmp_path: Path
 ):
-    window.snapshot_path_selector.set(str(tmp_path / "beam"))
+    window.save_controls.snapshot_path_selector.set(str(tmp_path / "beam"))
     assert window.status_digital_gain_selector.width() == 280
     assert not window.status_screenshot_button.isHidden()
     window.status_screenshot_button.widget.click()
@@ -1027,7 +1064,7 @@ def test_status_background_button_shares_capture_state(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
     requests = []
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     assert window.acquisition.camera.connected
     request = object()
@@ -1037,16 +1074,16 @@ def test_status_background_button_shares_capture_state(
         return request
 
     monkeypatch.setattr(window.acquisition, "request_background", start)
-    window.bg_seconds_selector.set(2.5)
+    window.camera_controls.bg_seconds_selector.set(2.5)
     window.status_bg_button.widget.click()
     assert requests == [2.5]
     assert not window.status_bg_button.widget.isEnabled()
-    assert not window.take_bg_button.widget.isEnabled()
+    assert not window.camera_controls.take_bg_button.widget.isEnabled()
     window._on_take_background_click()
     assert requests == [2.5]
     window.signals.background_finished.emit(request, True)
     assert window.status_bg_button.widget.isEnabled()
-    assert window.take_bg_button.widget.isEnabled()
+    assert window.camera_controls.take_bg_button.widget.isEnabled()
 
 
 def test_docks_can_move_but_have_no_close_or_float_buttons(window: "MainWindow"):
@@ -1168,18 +1205,18 @@ def test_sidebar_output_stops_at_one_line(window: "MainWindow"):
 def test_metric_toggles_and_distinct_tracking_lines(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.docks["metrics"].raise_()
-    window.metric_checkboxes["width"].set_and_trigger(False)
+    window.metrics_controls.metric_checkboxes["width"].set_and_trigger(False)
     assert metrics.plot_docks[metrics.avg_plot].isHidden()
     assert metrics._time_leader is metrics.max_plot
     fit_x = metrics.plot_docks[metrics.position_plots["fit_x"]]
     peak_x = metrics.plot_docks[metrics.position_plots["peak_x"]]
     peak_y = metrics.plot_docks[metrics.position_plots["peak_y"]]
     assert len({fit_x, peak_x, peak_y}) == 3
-    window.metric_checkboxes["fit_x"].set_and_trigger(False)
+    window.metrics_controls.metric_checkboxes["fit_x"].set_and_trigger(False)
     assert fit_x.isHidden() and not peak_x.isHidden()
-    window.metric_checkboxes["peak_x"].set_and_trigger(False)
+    window.metrics_controls.metric_checkboxes["peak_x"].set_and_trigger(False)
     assert peak_x.isHidden() and not peak_y.isHidden()
-    window.metric_checkboxes["fit_x"].set_and_trigger(True)
+    window.metrics_controls.metric_checkboxes["fit_x"].set_and_trigger(True)
     assert not fit_x.isHidden() and peak_x.isHidden()
 
     plot = metrics.max_plot
@@ -1211,14 +1248,18 @@ def test_camera_source_restores_after_debug_is_turned_off(
     saved.sync()
 
     first = MainWindow(state_file_path=path)
-    assert first.simulated_beam_checkbox.get()
-    first.simulated_beam_checkbox.set_and_trigger(False)
-    assert first.source_dropdown.get() == "video:7"
+    assert first.advanced_controls.simulated_beam_checkbox.get()
+    first.advanced_controls.simulated_beam_checkbox.set_and_trigger(False)
+    assert first.camera_controls.source_dropdown.get() == "video:7"
     first.close()
 
     second = MainWindow(state_file_path=path)
-    assert not second.simulated_beam_checkbox.get()
-    assert second.settings.source == second.source_dropdown.get() == "video:7"
+    assert not second.advanced_controls.simulated_beam_checkbox.get()
+    assert (
+        second.settings.source
+        == second.camera_controls.source_dropdown.get()
+        == "video:7"
+    )
     second.close()
 
 
@@ -1228,7 +1269,7 @@ def test_decimal_point_used_under_german_locale(qapp: QApplication, tmp_path: Pa
     QLocale.setDefault(QLocale(QLocale.Language.German))
     window = MainWindow(state_file_path=tmp_path / "state.ini")
     try:
-        widget = window.gain_selector.widget
+        widget = window.camera_controls.gain_selector.widget
         widget.setValue(2.5)
         assert widget.text() == "2.50"
         widget.lineEdit().setText("3.75")
@@ -1258,21 +1299,21 @@ def test_status_snapshot_button_uses_snapshot_settings(
 
     requests = []
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     assert window.acquisition.camera.connected
     monkeypatch.setattr(window.acquisition, "request_snapshot", records(requests))
-    window.snapshot_path_selector.set("beam")
-    window.snapshot_avg_selector.set(3)
+    window.save_controls.snapshot_path_selector.set("beam")
+    window.save_controls.snapshot_avg_selector.set(3)
     window.status_snapshot_button.widget.click()
     assert len(requests) == 1
     assert requests[0][0] == tmp_path / "snapshots" / "beam"
     assert requests[0][2] == 3
     assert not window.status_snapshot_button.widget.isEnabled()
-    assert not window.snapshot_button.widget.isEnabled()
+    assert not window.save_controls.snapshot_button.widget.isEnabled()
     window._on_action_finished("snapshot")
     assert window.status_snapshot_button.widget.isEnabled()
-    assert window.snapshot_button.widget.isEnabled()
+    assert window.save_controls.snapshot_button.widget.isEnabled()
 
 
 def test_help_button_replaces_f1_and_quit_shortcuts(
@@ -1312,9 +1353,9 @@ def test_unmovable_markers_ignore_mouse_and_arrow_keys(window: "MainWindow"):
     from PySide6.QtGui import QKeyEvent
 
     view = window.image_view
-    window.show_x_checkbox.set_and_trigger(True)
+    window.display_controls.show_x_checkbox.set_and_trigger(True)
     view.x_marker.set_center(100, 120, user_positioned=True)
-    window.marker_snap["x"].set_and_trigger("Unmovable")
+    window.display_controls.marker_snap["x"].set_and_trigger("Unmovable")
     right = QKeyEvent(
         QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier
     )
@@ -1325,7 +1366,7 @@ def test_unmovable_markers_ignore_mouse_and_arrow_keys(window: "MainWindow"):
     QTest.mouseMove(view.viewport(), end)
     QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
     assert view.x_marker.center_in_image() == QPointF(100, 120)
-    window.marker_snap["x"].set_and_trigger("Manual")
+    window.display_controls.marker_snap["x"].set_and_trigger("Manual")
     view.x_marker.keyPressEvent(right)
     assert view.x_marker.center_in_image() == QPointF(101, 120)
 
@@ -1335,11 +1376,11 @@ def test_saved_layout_does_not_bring_back_the_roi_view_outside_roi_mode(
 ):
     roi_dock = window.docks["roi"]
     layout_with_roi_view = window.workspace.get_saved_state()
-    window.roi_mode_radio.set_and_trigger(2)  # Zoomed
+    window.display_controls.roi_mode_radio.set_and_trigger(2)  # Zoomed
     assert roi_dock.isHidden()
     window.workspace.restore_saved_state(layout_with_roi_view)  # as on start-up
     assert roi_dock.isHidden()
-    window.roi_mode_radio.set_and_trigger(0)
+    window.display_controls.roi_mode_radio.set_and_trigger(0)
     assert not roi_dock.isHidden()
 
 
@@ -1348,30 +1389,43 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     sections = window._sidebar_sections
     camera, colors = sections["Camera"], sections["Colors"]
     assert camera.get() and not colors.get()  # few sections open by default
-    window.cmap_use_current_button.hide()  # hidden by the app: must stay hidden
+    window.display_controls.cmap_use_current_button.hide()  # hidden by the app: must stay hidden
     sidebar.search.setText("colormap")
     assert colors.get() and not colors.isHidden()
-    assert not window.colormap_dropdown.isHidden()
-    assert window.digital_gain_selector.isHidden()
-    assert window.cmap_use_current_button.isHidden()
+    assert not window.display_controls.colormap_dropdown.isHidden()
+    assert window.display_controls.digital_gain_selector.isHidden()
+    assert window.display_controls.cmap_use_current_button.isHidden()
     assert camera.isHidden()
     sidebar.search.setText("auto exposure")  # nested section title
-    assert not camera.isHidden() and not window.auto_exposure_checkbox.isHidden()
-    assert window.source_dropdown.isHidden()
+    assert (
+        not camera.isHidden()
+        and not window.camera_controls.auto_exposure_checkbox.isHidden()
+    )
+    assert window.camera_controls.source_dropdown.isHidden()
     sidebar.search.clear()
     assert not camera.isHidden() and not colors.get()
-    assert not window.source_dropdown.isHidden()
+    assert not window.camera_controls.source_dropdown.isHidden()
     assert "Background" not in sections and "ROI" not in sections
-    for control in (window.take_bg_button, window.two_photon_checkbox):
+    for control in (
+        window.camera_controls.take_bg_button,
+        window.camera_controls.two_photon_checkbox,
+    ):
         assert camera.isAncestorOf(control)
-    assert sections["Display"].isAncestorOf(window.roi_mode_radio)
-    for control in (window.dead_correct_checkbox, window.zero_level_selector):
+    assert sections["Display"].isAncestorOf(window.display_controls.roi_mode_radio)
+    for control in (
+        window.dead_pixel_controls.dead_correct_checkbox,
+        window.camera_controls.zero_level_selector,
+    ):
         assert camera.isAncestorOf(control)
     assert list(sections) == [
         "Camera", "Colors", "Display", "Fit", "Metrics", "Save", "Stability",
         "Bottom bar", "Advanced",
     ]  # fmt: skip
-    for control in (window.snapshot_button, window.record_button, window.log_button):
+    for control in (
+        window.save_controls.snapshot_button,
+        window.save_controls.record_button,
+        window.data_log_controls.log_button,
+    ):
         assert sections["Save"].isAncestorOf(control)
     subsections = [
         child
@@ -1379,8 +1433,8 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         for child in section.findChildren(type(camera))
     ]
     assert subsections and all(child.get() for child in subsections)
-    assert not window.digital_gain_selector.isHidden()
-    assert window.cmap_use_current_button.isHidden()
+    assert not window.display_controls.digital_gain_selector.isHidden()
+    assert window.display_controls.cmap_use_current_button.isHidden()
     assert sidebar.verticalScrollBar().singleStep() == 16  # 20 % slower than Qt's 20
 
 
@@ -1396,14 +1450,14 @@ def test_image_right_click_menu_offers_display_options(window: "MainWindow"):
         )
 
     right_click()
-    menu = window._image_menu
+    menu = present(window.plot_menus.image_menu)
     texts = {action.text() for action in menu.actions()}
     assert {"Show X", "Show Circle", "Measure distance (M)"} <= texts
     menu.close()
     view.set_measure_mode(True)
     QTest.mousePress(view.viewport(), Qt.MouseButton.RightButton, pos=point)
     right_click()  # the click that ends measuring opens no menu
-    assert window._image_menu is menu and not view.measure_mode
+    assert window.plot_menus.image_menu is menu and not view.measure_mode
 
 
 def test_tab_right_click_hides_tabs_and_lists_them_to_show_again(window: "MainWindow"):
@@ -1430,7 +1484,9 @@ def test_tab_right_click_hides_tabs_and_lists_them_to_show_again(window: "MainWi
     run_events_for(0.1)
     assert button.isVisible() and button.text() == "Hidden tabs (1)"
     assert button.geometry().right() <= workspace.width()
-    window.roi_mode_radio.set_and_trigger(1)  # the ROI View hides with the mode ...
+    window.display_controls.roi_mode_radio.set_and_trigger(
+        1
+    )  # the ROI View hides with the mode ...
     menu, actions, hidden = menu_for(None)
     assert set(hidden) == {"Show Profile Mean"}  # ... and is not a hidden tab
     hidden["Show Profile Mean"].trigger()
@@ -1469,12 +1525,12 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     layout = present(present(window.sidebar.widget()).layout())
     assert _widget_at(layout, 0) is recent  # above the sections, also after reordering
     used = [
-        window.ruler_checkbox,
-        window.grid_lines_selector,
-        window.edge_numbers_checkbox,
-        window.mirror_checkbox,
-        window.peak_blur_selector,
-        window.ruler_checkbox,  # used again: moves to the top, no duplicate
+        window.display_controls.ruler_checkbox,
+        window.display_controls.grid_lines_selector,
+        window.display_controls.edge_numbers_checkbox,
+        window.camera_controls.mirror_checkbox,
+        window.display_controls.peak_blur_selector,
+        window.display_controls.ruler_checkbox,  # used again: moves to the top, no duplicate
     ]
     for setting in used:
         QTest.mouseClick(setting.widget, Qt.MouseButton.LeftButton)
@@ -1487,42 +1543,44 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     assert len(copies) == 5 and not window.recent_settings.empty_label.isVisible()
     ruler_copy = copies[0]
     assert isinstance(ruler_copy, Checkbox)
-    assert ruler_copy.get() == window.ruler_checkbox.get()
+    assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
     ruler_copy.widget.click()  # changing the copy changes the setting
-    assert window.ruler_checkbox.get() == ruler_copy.get()
-    window.ruler_checkbox.set_and_trigger(not window.ruler_checkbox.get())
+    assert window.display_controls.ruler_checkbox.get() == ruler_copy.get()
+    window.display_controls.ruler_checkbox.set_and_trigger(
+        not window.display_controls.ruler_checkbox.get()
+    )
     run_events_for(0.4)  # ... and the copy follows changes made elsewhere
-    assert ruler_copy.get() == window.ruler_checkbox.get()
+    assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
     assert window.recent_settings.names == expected  # using a copy doesn't reorder
 
 
 def test_circle_and_x_markers_can_be_shown_independently(window: "MainWindow"):
     view = window.image_view
-    window.show_x_checkbox.set_and_trigger(True)
-    window.show_circle_checkbox.set_and_trigger(True)
+    window.display_controls.show_x_checkbox.set_and_trigger(True)
+    window.display_controls.show_circle_checkbox.set_and_trigger(True)
     assert view.x_marker.isVisible() and view.circle_marker.isVisible()
     x_center = view.x_marker.center_in_image()
     view.circle_marker.set_center(150, 210, user_positioned=True)
-    window.show_circle_checkbox.set_and_trigger(False)
+    window.display_controls.show_circle_checkbox.set_and_trigger(False)
     assert view.x_marker.isVisible() and not view.circle_marker.isVisible()
-    window.show_circle_checkbox.set_and_trigger(True)
+    window.display_controls.show_circle_checkbox.set_and_trigger(True)
     assert view.circle_marker.center_in_image() == QPoint(150, 210)
     assert view.x_marker.center_in_image() == x_center
 
 
 def test_custom_colormap_range_can_be_replaced_by_typing(window: "MainWindow"):
     colors = window._sidebar_sections["Colors"]
-    assert colors.isAncestorOf(window.cmap_min_selector)
-    assert colors.isAncestorOf(window.digital_gain_selector)
+    assert colors.isAncestorOf(window.display_controls.cmap_min_selector)
+    assert colors.isAncestorOf(window.display_controls.digital_gain_selector)
     colors.set(True)
-    custom = window.cmap_radio.buttons_by_id[ColormapMode.CUSTOM]
+    custom = window.display_controls.cmap_radio.buttons_by_id[ColormapMode.CUSTOM]
     window.sidebar.ensureWidgetVisible(custom)
     QTest.mouseClick(custom, Qt.MouseButton.LeftButton)
     assert window.settings.colormap_mode == ColormapMode.CUSTOM
 
     for selector, text in (
-        (window.cmap_min_selector, "-12.5"),
-        (window.cmap_max_selector, "92.5"),
+        (window.display_controls.cmap_min_selector, "-12.5"),
+        (window.display_controls.cmap_max_selector, "92.5"),
     ):
         editor = selector.widget.lineEdit()
         window.sidebar.ensureWidgetVisible(editor)
@@ -1537,27 +1595,40 @@ def test_custom_colormap_range_can_be_replaced_by_typing(window: "MainWindow"):
 
 
 def test_use_current_range_in_absolute_mode(window: "MainWindow"):
-    assert window.colormap_dropdown.widget.itemText(0) == "Default"
-    assert window.cmap_radio.button_labels == ["Image", "100%", "Custom"]
-    window.cmap_radio.set_and_trigger(ColormapMode.ABSOLUTE)
+    assert window.display_controls.colormap_dropdown.widget.itemText(0) == "Default"
+    assert window.display_controls.cmap_radio.button_labels == [
+        "Image",
+        "100%",
+        "Custom",
+    ]
+    window.display_controls.cmap_radio.set_and_trigger(ColormapMode.ABSOLUTE)
     window._on_status(
         Status(image_range_percent=(12.0, 85.5), roi_range_percent=(20.5, 65.1))
     )
-    assert window.cmap_range_label.text() == "Current full range: 12.0 to 85.5 %"
-    assert window.cmap_roi_range_label.text() == "Current ROI range: 20.5 to 65.1 %"
+    assert (
+        window.display_controls.cmap_range_label.text()
+        == "Current full range: 12.0 to 85.5 %"
+    )
+    assert (
+        window.display_controls.cmap_roi_range_label.text()
+        == "Current ROI range: 20.5 to 65.1 %"
+    )
     window._on_status(Status(image_range_percent=(0, 100)))
-    assert window.cmap_range_label.text() == "Current full range: 12.0 to 85.5 %"
+    assert (
+        window.display_controls.cmap_range_label.text()
+        == "Current full range: 12.0 to 85.5 %"
+    )
     window._on_status(
         Status(image_range_percent=(12.0, 85.5), roi_range_percent=(20.5, 65.1))
     )
-    assert window.cmap_use_current_button.widget.isEnabled()
-    window.cmap_use_current_button.widget.click()
-    assert window.cmap_radio.get() == ColormapMode.CUSTOM
+    assert window.display_controls.cmap_use_current_button.widget.isEnabled()
+    window.display_controls.cmap_use_current_button.widget.click()
+    assert window.display_controls.cmap_radio.get() == ColormapMode.CUSTOM
     assert window.settings.colormap_mode == ColormapMode.CUSTOM
     assert window.settings.colormap_custom_percent == (12.0, 85.5)
-    window.cmap_radio.set_and_trigger(ColormapMode.ABSOLUTE)
-    assert window.cmap_use_roi_range_button.widget.isEnabled()
-    window.cmap_use_roi_range_button.widget.click()
+    window.display_controls.cmap_radio.set_and_trigger(ColormapMode.ABSOLUTE)
+    assert window.display_controls.cmap_use_roi_range_button.widget.isEnabled()
+    window.display_controls.cmap_use_roi_range_button.widget.click()
     assert window.settings.colormap_mode == ColormapMode.CUSTOM
     assert window.settings.colormap_custom_percent == (20.5, 65.1)
 
@@ -1568,21 +1639,27 @@ def test_background_subtraction_toggle_stays_synced(
     monkeypatch.setattr(window.acquisition, "background_exists", lambda: False)
     window.status_bg_checkbox.widget.click()
     assert not window.settings.subtract_background
-    assert not window.bg_checkbox.get() and not window.status_bg_checkbox.get()
+    assert (
+        not window.camera_controls.bg_checkbox.get()
+        and not window.status_bg_checkbox.get()
+    )
 
     monkeypatch.setattr(window.acquisition, "background_exists", lambda: True)
     window.status_bg_checkbox.widget.click()
     assert window.settings.subtract_background
-    assert window.bg_checkbox.get() and window.status_bg_checkbox.get()
-    window.bg_checkbox.widget.click()
+    assert window.camera_controls.bg_checkbox.get() and window.status_bg_checkbox.get()
+    window.camera_controls.bg_checkbox.widget.click()
     assert not window.settings.subtract_background
     assert not window.status_bg_checkbox.get()
 
-    window.bg_checkbox.widget.click()
+    window.camera_controls.bg_checkbox.widget.click()
     assert window.status_bg_checkbox.get()
     window.signals.background_switched_off.emit()
     assert not window.settings.subtract_background
-    assert not window.bg_checkbox.get() and not window.status_bg_checkbox.get()
+    assert (
+        not window.camera_controls.bg_checkbox.get()
+        and not window.status_bg_checkbox.get()
+    )
 
 
 def test_ini_restores_typed_controls_from_strings(qapp: QApplication, tmp_path: Path):
@@ -1596,14 +1673,14 @@ def test_ini_restores_typed_controls_from_strings(qapp: QApplication, tmp_path: 
     window = MainWindow(state_file_path=path)
     try:
         run_events_for(0.2)
-        assert window.grid_lines_selector.get() == 7
-        assert window.metrics_seconds_selector.get() == 42
+        assert window.display_controls.grid_lines_selector.get() == 7
+        assert window.metrics_controls.metrics_seconds_selector.get() == 42
         assert window.settings.analysis_average_frames == 5
         assert window.settings.camera_average_frames == 4
         assert window.settings.metrics_average_frames == 1
         assert not window.profile_panels["profile"].show_fit.get()
         assert window.profile_panels["profile_max"].show_fit.get()
-        assert not window.metric_checkboxes["mean"].get()
+        assert not window.metrics_controls.metric_checkboxes["mean"].get()
         assert (
             "Could not restore"
             not in present(window.output_terminal).widget.toPlainText()
@@ -1623,13 +1700,13 @@ def test_gui_profile_round_trips_settings_on_next_start(
     first.show()
     run_events_for(0.05)
     try:
-        first.grid_lines_selector.set_and_trigger(7)
-        first.cmap_min_selector.set_and_trigger(12.5)
-        first.log_metrics_list.restore_saved_state(["max", "d80_px"])
+        first.display_controls.grid_lines_selector.set_and_trigger(7)
+        first.display_controls.cmap_min_selector.set_and_trigger(12.5)
+        first.data_log_controls.log_metrics_list.restore_saved_state(["max", "d80_px"])
         first.gui_state.setValue("camera/HIKMICRO Mini2/gain", 3.75)
         first.gui_state.setValue("sidebar/section_order", ["Colors", "Camera"])
         monkeypatch.setattr(QFileDialog, "getSaveFileName", returns((str(profile), "")))
-        first._save_gui_profile()
+        first.advanced_controls.save_gui_profile()
         assert profile.is_file()
     finally:
         first.close()
@@ -1639,13 +1716,13 @@ def test_gui_profile_round_trips_settings_on_next_start(
     second.show()
     run_events_for(0.05)
     try:
-        second.grid_lines_selector.set_and_trigger(3)
-        second.log_metrics_list.restore_saved_state(["sum"])
+        second.display_controls.grid_lines_selector.set_and_trigger(3)
+        second.data_log_controls.log_metrics_list.restore_saved_state(["sum"])
         notices = []
         monkeypatch.setattr(QFileDialog, "getOpenFileName", returns((str(profile), "")))
         monkeypatch.setattr(QMessageBox, "information", records(notices))
-        second._load_gui_profile()
-        assert second.grid_lines_selector.get() == 3
+        second.advanced_controls.load_gui_profile()
+        assert second.display_controls.grid_lines_selector.get() == 3
         assert "next time" in str(notices[0][-1])
     finally:
         second.close()
@@ -1654,9 +1731,12 @@ def test_gui_profile_round_trips_settings_on_next_start(
     restored.show()
     try:
         run_events_for(0.1)
-        assert restored.grid_lines_selector.get() == 7
-        assert restored.cmap_min_selector.get() == 12.5
-        assert restored.log_metrics_list.get_saved_state() == ["max", "d80_px"]
+        assert restored.display_controls.grid_lines_selector.get() == 7
+        assert restored.display_controls.cmap_min_selector.get() == 12.5
+        assert restored.data_log_controls.log_metrics_list.get_saved_state() == [
+            "max",
+            "d80_px",
+        ]
         assert (
             restored.gui_state.value("camera/HIKMICRO Mini2/gain", type=float) == 3.75
         )
@@ -1677,17 +1757,20 @@ def test_unrelated_json_is_not_queued_as_gui_settings(
 
 
 def test_marker_follow_modes_use_full_image_coordinates(window: "MainWindow"):
-    window.show_x_checkbox.set_and_trigger(True)
-    window.show_circle_checkbox.set_and_trigger(True)
-    window.marker_snap["x"].set_and_trigger("Peak")
-    assert window.marker_snap["circle"].widget.findText("Snap to fit") == -1
-    window.marker_snap["circle"].set_and_trigger("Peak")
+    window.display_controls.show_x_checkbox.set_and_trigger(True)
+    window.display_controls.show_circle_checkbox.set_and_trigger(True)
+    window.display_controls.marker_snap["x"].set_and_trigger("Peak")
+    assert (
+        window.display_controls.marker_snap["circle"].widget.findText("Snap to fit")
+        == -1
+    )
+    window.display_controls.marker_snap["circle"].set_and_trigger("Peak")
     window._last_status = Status(peak_xy_px=(25, 22))
     window._snap_markers()
     x, circle = window.image_view.markers
     assert (x.pos().x(), x.pos().y()) == (25.5, 22.5)
     assert (circle.pos().x(), circle.pos().y()) == (25.5, 22.5)
-    window.marker_snap["x"].set_and_trigger("Manual")
+    window.display_controls.marker_snap["x"].set_and_trigger("Manual")
     window._last_status = Status(peak_xy_px=(25, 32))
     window._snap_markers()
     assert (x.pos().x(), x.pos().y()) == (25.5, 22.5)
@@ -1696,9 +1779,10 @@ def test_marker_follow_modes_use_full_image_coordinates(window: "MainWindow"):
 
 def test_fit_width_inputs_default_blank_and_can_be_cleared(window: "MainWindow"):
     assert (
-        window.fit_center_outside_roi.get() and window.fit_width_larger_than_roi.get()
+        window.fit_controls.fit_center_outside_roi.get()
+        and window.fit_controls.fit_width_larger_than_roi.get()
     )
-    minimum, maximum = window.fit_width_fields
+    minimum, maximum = window.fit_controls.fit_width_fields
     assert not minimum.widget.lineEdit().text().strip()
     assert not maximum.widget.lineEdit().text().strip()
     assert window.settings.fit_width_limits_px == (None, None)
@@ -1708,15 +1792,17 @@ def test_fit_width_inputs_default_blank_and_can_be_cleared(window: "MainWindow")
     minimum.set_and_trigger(15)
     maximum.set_and_trigger(10)
     assert window.settings.fit_width_limits_px == (15, 10)
-    assert not window.fit_width_message.isHidden()  # its section may be folded
+    assert (
+        not window.fit_controls.fit_width_message.isHidden()
+    )  # its section may be folded
     minimum.widget.lineEdit().clear()
     QTest.keyClick(minimum.widget, Qt.Key.Key_Return)
     assert window.settings.fit_width_limits_px == (None, 10)
-    assert window.fit_width_message.isHidden()
+    assert window.fit_controls.fit_width_message.isHidden()
 
 
 def test_micrometer_width_fields_depend_on_camera_pixel_size(window: "MainWindow"):
-    unit = window.fit_width_unit
+    unit = window.fit_controls.fit_width_unit
     model = unit.widget.model()
     assert isinstance(model, QStandardItemModel)
     physical_item = present(model.item(1))
@@ -1724,19 +1810,19 @@ def test_micrometer_width_fields_depend_on_camera_pixel_size(window: "MainWindow
     window._set_pixel_size(2.5)
     assert physical_item.isEnabled()
     unit.set_and_trigger("µm")
-    assert all(field.isHidden() for field in window.fit_width_fields)
-    field = window.fit_width_um_fields[0]
+    assert all(field.isHidden() for field in window.fit_controls.fit_width_fields)
+    field = window.fit_controls.fit_width_um_fields[0]
     assert not field.isHidden() and field.isEnabled()
     field.set_and_trigger(25)
     window._set_pixel_size(None)
     assert not field.isEnabled()
     assert window.settings.fit_width_limits_um == (25, None)
-    assert "Camera → Pixel size" in window.fit_width_message.text()
+    assert "Camera → Pixel size" in window.fit_controls.fit_width_message.text()
 
 
 def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
-    window.metrics_seconds_selector.set_and_trigger(20)
+    window.metrics_controls.metrics_seconds_selector.set_and_trigger(20)
     leader = metrics._time_leader
     assert leader is not None
     leader.getViewBox().setXRange(-30, -24, padding=0)
@@ -1771,7 +1857,7 @@ def test_profile_navigation_stays_inside_data_and_y_padding(window: "MainWindow"
 
 
 def test_metrics_history_allows_one_hour(window: "MainWindow"):
-    history = window.metrics_seconds_selector
+    history = window.metrics_controls.metrics_seconds_selector
     history.set_and_trigger(3600)
     assert history.get() == 3600
     metrics = window.roi_metrics_plot_widget
@@ -1781,7 +1867,7 @@ def test_metrics_history_allows_one_hour(window: "MainWindow"):
 
 def test_metrics_axis_controls_apply_to_all_plots(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
-    window.metrics_seconds_selector.set_and_trigger(20)
+    window.metrics_controls.metrics_seconds_selector.set_and_trigger(20)
     assert not metrics.set_custom_x_range(-22, -1)
     assert metrics.set_custom_x_range(-18, -3)
     for plot in metrics.tracked_plots:
@@ -1851,9 +1937,9 @@ def test_bottom_bar_order_moves_readouts_across_groups(
     from src.analysis.processing import FitSummary
 
     monkeypatch.setattr(window, "width", lambda: 3000)
-    window.bottom_readouts["fit_minor"].set_and_trigger(True)
-    window.bottom_readouts["d80"].set_and_trigger(True)
-    window.bottom_readouts["roi_mean"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(True)
     order = [
         "roi_mean",
         "fit_error",
@@ -1899,7 +1985,7 @@ def test_metrics_x_axis_hides_text_and_keeps_ticks_by_default(window: "MainWindo
 def test_metrics_background_history_continues_while_hidden_and_minimized(
     window: "MainWindow",
 ):
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["full"].raise_()
     run_events_for(0.3)
     assert (
@@ -2062,14 +2148,14 @@ def test_plot_popup_uses_live_sidebar_controls(
         assert full.isChecked() == (not window.settings.use_roi)
         full.trigger()
         assert not window.settings.use_roi
-        window.roi_mode_radio.set_and_trigger(0)
+        window.display_controls.roi_mode_radio.set_and_trigger(0)
         averaging = next(
             action
             for action in settings.actions()
             if action.text() == "Fit average frames…"
         )
         if key == "metrics":
-            window.metrics_avg_selector.set_and_trigger(7)
+            window.metrics_controls.metrics_avg_selector.set_and_trigger(7)
         averaging.trigger()
         assert window.settings.analysis_average_frames == 23
         if key == "metrics":
@@ -2136,17 +2222,22 @@ def test_status_bar_keeps_summary_of_multiline_log(window: "MainWindow"):
 
 
 def test_bottom_bar_messages_can_be_hidden_without_hiding_log(window: "MainWindow"):
-    assert window.bottom_rate.get() == 2.0
-    assert window.bottom_readouts["fit_ellipticity"].label.text() == "Fit ellipticity"
+    assert window.bottom_bar_controls.bottom_rate.get() == 2.0
+    assert (
+        present(
+            window.bottom_bar_controls.bottom_readouts["fit_ellipticity"].label
+        ).text()
+        == "Fit ellipticity"
+    )
     window.sidebar.set_expanded_state(False)  # messages show only then
-    window.bottom_messages.set_and_trigger(False)
+    window.bottom_bar_controls.bottom_messages.set_and_trigger(False)
     present(window.output_terminal).log("Message while hidden")
     run_events_for(0.1)
     assert window.status_message.isHidden()
     assert (
         "Message while hidden" in present(window.output_terminal).widget.toPlainText()
     )
-    window.bottom_messages.set_and_trigger(True)
+    window.bottom_bar_controls.bottom_messages.set_and_trigger(True)
     assert window.status_message.isVisible()
     assert window.status_message.toolTip() == "Message while hidden"
 
@@ -2247,10 +2338,10 @@ def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
         "1235",
     ]
     assert format_bottom_value(123.45, 2) == "120"
-    window.show_fit_checkbox.set_and_trigger(False)  # no fit, no Fit FPS
-    window.bottom_rate.set_and_trigger(5)
-    window.bottom_readouts["roi_mean"].set_and_trigger(True)
-    window.bottom_readouts["fps"].set_and_trigger(False)
+    window.fit_controls.show_fit_checkbox.set_and_trigger(False)  # no fit, no Fit FPS
+    window.bottom_bar_controls.bottom_rate.set_and_trigger(5)
+    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["fps"].set_and_trigger(False)
     window._last_bottom_update = float("-inf")
     window._on_status(Status(fps=30, mean_percent=1.234))
     assert window.status_readouts.text() == "ROI mean: 1.23 %"
@@ -2260,24 +2351,24 @@ def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
     assert window.get_banner_showing_state()
     run_events_for(0.3)
     assert window.status_readouts.text() == "ROI mean: 346 %"
-    window.bottom_readouts["roi_mean"].set_and_trigger(False)
-    window.bottom_readouts["clipped"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(False)
+    window.bottom_bar_controls.bottom_readouts["clipped"].set_and_trigger(True)
     window._on_status(Status(clipped_pixels=(0, 1000)))
     run_events_for(0.3)
     assert window.status_readouts.text() == "Clipped: 0"
     window._on_status(Status(clipped_pixels=(12, 200000)))
     run_events_for(0.3)
     assert window.status_readouts.text() == "Clipped: 12 px (0.006 %)"
-    window.bottom_readouts["clipped"].set_and_trigger(False)
-    window.bottom_readouts["roi_mean"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["clipped"].set_and_trigger(False)
+    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(True)
 
-    window.bottom_readouts["fit_error"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["fit_error"].set_and_trigger(True)
     window._on_status(
         Status(fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.004567), None))
     )
     run_events_for(0.3)
     assert "Fit err: 0.46 %" in window.status_readouts.text()
-    window.symmetric_fit_checkbox.set_and_trigger(True)
+    window.fit_controls.symmetric_fit_checkbox.set_and_trigger(True)
     assert (
         window.settings.symmetric_fit and "Fit err" not in window.status_readouts.text()
     )
@@ -2300,7 +2391,7 @@ def test_peak_coordinate_plots_track_extremes_and_pin_first_value(window: "MainW
     series["peak_y_px"] = np.array([30.0, np.nan, 22.0])
     series["max"] = np.array([75.0, np.nan, 82.0])
     series["d4s_average_px"] = np.array([10.0, np.nan, 12.0])
-    window.metric_checkboxes["d4s_average"].set_and_trigger(True)
+    window.metrics_controls.metric_checkboxes["d4s_average"].set_and_trigger(True)
     metrics.update_plot(series, pixel_size_um=2.0)
     for plot, expected in (
         (metrics.max_plot, [75, np.nan, 82]),
@@ -2328,7 +2419,7 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     series = {key: np.arange(4.0) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)}
     series["fit_error_percent"] = np.array([1.0, 5.0, 10.0, 15.0])
-    window.metric_checkboxes["fit_error"].set_and_trigger(False)
+    window.metrics_controls.metric_checkboxes["fit_error"].set_and_trigger(False)
     assert not metrics.plot_docks[metrics.fit_error_plot].isHidden()
     metrics.update_plot(series)
     assert metrics.fit_error_plot.get_current_value() == 15.0
@@ -2337,21 +2428,21 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
         "#ffffff",
         *config.FIT_ERROR_COLORS[1:],
     ]
-    window.fit_error_fields[0].set_and_trigger(8)
+    window.fit_controls.fit_error_fields[0].set_and_trigger(8)
     assert (
         metrics.fit_error_plot.samples.scatter.data["brush"][1].color().name()
         == "#ffffff"
     )
     for key in ("width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"):
-        window.metric_checkboxes[key].set_and_trigger(False)
+        window.metrics_controls.metric_checkboxes[key].set_and_trigger(False)
     assert metrics.plot_docks[metrics.fit_error_plot].isHidden()
 
 
 def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainWindow"):
     from src.analysis.processing import FitSummary
 
-    window.bottom_readouts["fit_minor"].set_and_trigger(True)
-    window.bottom_readouts["fit_error"].set_and_trigger(False)
+    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["fit_error"].set_and_trigger(False)
     window._last_status = Status(
         fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.12), None),
         fit_limits=("min width [px]", "ROI edge", "ROI width", "max width [µm]"),
@@ -2369,7 +2460,7 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
         config.FIT_ERROR_COLORS[3],
     ]
     for key in ("fit_minor", "fit_major", "fit_average"):
-        window.bottom_readouts[key].set_and_trigger(False)
+        window.bottom_bar_controls.bottom_readouts[key].set_and_trigger(False)
     assert "Fit err" not in fit.text()
 
 
@@ -2377,11 +2468,11 @@ def test_bottom_bar_drops_trailing_zeros_from_pixel_widths(window: "MainWindow")
     from src.analysis.processing import FitSummary
 
     for key in ("fit_minor", "fit_major"):
-        window.bottom_readouts[key].set_and_trigger(True)
-    window.bottom_readouts["d4s_minor"].set_and_trigger(True)
-    window.bottom_readouts["d4s_average"].set_and_trigger(True)
+        window.bottom_bar_controls.bottom_readouts[key].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["d4s_minor"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["d4s_average"].set_and_trigger(True)
     assert "d4s_average" in window.settings.bottom_size_readouts
-    window.bottom_readouts["d80"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(True)
     window._last_status = Status(
         fit_summary=FitSummary.from_fit((1, 2, 3, 61, 63.5, 0, 0, 0), None),
         d4s_px=(61, 63.5, 0),
@@ -2423,7 +2514,7 @@ def test_marker_drag_uses_circle_interior_and_prefers_x_on_overlap(
 ):
     view = window.image_view
     viewport = view.viewport()
-    window.show_circle_checkbox.set_and_trigger(True)
+    window.display_controls.show_circle_checkbox.set_and_trigger(True)
     run_events_for(0.1)
     original = view.circle_marker.center_in_image()
     press = view.mapFromScene(original)
@@ -2434,7 +2525,7 @@ def test_marker_drag_uses_circle_interior_and_prefers_x_on_overlap(
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=target)
     assert view.circle_marker.center_in_image().x() > original.x()
 
-    window.show_x_checkbox.set_and_trigger(True)
+    window.display_controls.show_x_checkbox.set_and_trigger(True)
     center = view.x_marker.center_in_image()
     view.circle_marker.set_center(center.x(), center.y())
     press = view.mapFromScene(center)
@@ -2444,7 +2535,7 @@ def test_marker_drag_uses_circle_interior_and_prefers_x_on_overlap(
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=press)
 
 
-@pytest.mark.parametrize("checkbox", ["bg_checkbox", "status_bg_checkbox"])
+@pytest.mark.parametrize("checkbox", ["sidebar", "status_bar"])
 def test_subtraction_captures_missing_background_once(
     window: "MainWindow",
     tmp_path: Path,
@@ -2454,18 +2545,23 @@ def test_subtraction_captures_missing_background_once(
     from src import config
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     assert window.acquisition.camera.connected
     assert not window.acquisition.background_exists()
-    assert window.colormap_dropdown.get() == "Default"
+    assert window.display_controls.colormap_dropdown.get() == "Default"
 
-    window.bg_seconds_selector.set(0.2)
-    getattr(window, checkbox).widget.click()
+    window.camera_controls.bg_seconds_selector.set(0.2)
+    clicked = (
+        window.camera_controls.bg_checkbox
+        if checkbox == "sidebar"
+        else window.status_bg_checkbox
+    )
+    clicked.widget.click()
     pending = window._background_request
     assert pending is not None
     assert not window.settings.subtract_background
-    for button in (window.bg_checkbox, window.status_bg_checkbox):
+    for button in (window.camera_controls.bg_checkbox, window.status_bg_checkbox):
         assert not button.isEnabled() and not button.get()
         button.widget.click()
     assert window._background_request is pending
@@ -2475,7 +2571,10 @@ def test_subtraction_captures_missing_background_once(
         run_events_for(0.1)
     assert window.acquisition.background_exists()
     assert window.shared.background_subtracted.get()
-    assert window.bg_checkbox.isEnabled() and window.bg_checkbox.get()
+    assert (
+        window.camera_controls.bg_checkbox.isEnabled()
+        and window.camera_controls.bg_checkbox.get()
+    )
     assert window.status_bg_checkbox.isEnabled() and window.status_bg_checkbox.get()
 
 
@@ -2489,9 +2588,9 @@ def test_failed_auto_background_capture_leaves_subtraction_off(
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     monkeypatch.setattr("src.core.acquisition.save_background_image", fail_save)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
-    window.bg_seconds_selector.set(0.0)
+    window.camera_controls.bg_seconds_selector.set(0.0)
     window.status_bg_checkbox.widget.click()
     assert window._background_request is not None
     deadline = time.monotonic() + 5
@@ -2499,7 +2598,10 @@ def test_failed_auto_background_capture_leaves_subtraction_off(
         run_events_for(0.1)
     assert window._background_request is None
     assert not window.settings.subtract_background
-    assert window.bg_checkbox.isEnabled() and not window.bg_checkbox.get()
+    assert (
+        window.camera_controls.bg_checkbox.isEnabled()
+        and not window.camera_controls.bg_checkbox.get()
+    )
     assert window.status_bg_checkbox.isEnabled() and not window.status_bg_checkbox.get()
 
 
@@ -2530,12 +2632,21 @@ def test_saved_subtraction_preference_does_not_capture_on_startup(
 
 
 def test_sidebar_wheel_scrolls_without_changing_controls(window: "MainWindow"):
-    window.gain_selector.setEnabled(True)
-    window.gain_selector.set_slider_range((0, 20))
+    window.camera_controls.gain_selector.setEnabled(True)
+    window.camera_controls.gain_selector.set_slider_range((0, 20))
     controls = (
-        (window.colormap_dropdown.widget, window.colormap_dropdown.get),
-        (window.grid_lines_selector.widget, window.grid_lines_selector.get),
-        (window.gain_selector.slider, window.gain_selector.get),
+        (
+            window.display_controls.colormap_dropdown.widget,
+            window.display_controls.colormap_dropdown.get,
+        ),
+        (
+            window.display_controls.grid_lines_selector.widget,
+            window.display_controls.grid_lines_selector.get,
+        ),
+        (
+            window.camera_controls.gain_selector.slider,
+            window.camera_controls.gain_selector.get,
+        ),
     )
     scrollbar = window.sidebar.verticalScrollBar()
     for widget, get in controls:
@@ -2758,7 +2869,7 @@ def test_metrics_scroll_and_tab_title_fit_a_short_window(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.resize(1920, 700)
     window.docks["metrics"].raise_()
-    for control in window.metric_checkboxes.values():
+    for control in window.metrics_controls.metric_checkboxes.values():
         control.set_and_trigger(True)
     run_events_for(0.1)
     assert window.height() == 700
@@ -2768,10 +2879,10 @@ def test_metrics_scroll_and_tab_title_fit_a_short_window(window: "MainWindow"):
 
 def test_display_roi_outline_is_independent_of_analysis(window: "MainWindow"):
     assert window.settings.use_roi
-    window.show_roi_checkbox.set_and_trigger(False)
+    window.display_controls.show_roi_checkbox.set_and_trigger(False)
     assert not window.image_view.roi.isVisible()
     assert window.settings.use_roi
-    window.show_roi_checkbox.set_and_trigger(True)
+    window.display_controls.show_roi_checkbox.set_and_trigger(True)
     assert window.image_view.roi.isVisible()
 
 
@@ -2800,18 +2911,20 @@ def test_sidebar_section_order_moves_actual_widgets(
 
 
 def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWindow"):
-    window.bottom_button_options["background"].set_and_trigger(False)
-    window.bottom_button_options["record"].set_and_trigger(True)
-    window.bottom_font_size.set_and_trigger(12)
+    window.bottom_bar_controls.bottom_button_options["background"].set_and_trigger(
+        False
+    )
+    window.bottom_bar_controls.bottom_button_options["record"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_font_size.set_and_trigger(12)
     assert window.status_bg_button.isHidden()
     assert not window.status_record_button.isHidden()
     assert window.status_readouts.font().pointSize() == 12
     assert not window.status_snapshot_button.widget.icon().isNull()
 
-    window.show_x_checkbox.set_and_trigger(True)
-    window.show_circle_checkbox.set_and_trigger(True)
-    window.bottom_readouts["x_marker"].set_and_trigger(True)
-    window.bottom_readouts["circle_marker"].set_and_trigger(True)
+    window.display_controls.show_x_checkbox.set_and_trigger(True)
+    window.display_controls.show_circle_checkbox.set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["x_marker"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["circle_marker"].set_and_trigger(True)
     assert "X H/V" in window.status_readouts.text()
     assert "O H/V" in window.status_readouts.text()
 
@@ -2842,7 +2955,7 @@ def test_bottom_bar_hides_help_and_rates_before_message(
     window.sidebar.set_expanded_state(False)  # messages show only then
     window._on_message_changed("camera message")
     window._on_status(Status(fps=45, max_percent=50))
-    window.bottom_readouts["frame_max"].set_and_trigger(True)
+    window.bottom_bar_controls.bottom_readouts["frame_max"].set_and_trigger(True)
     assert "FPS:" in window.status_readouts.text()
     assert not window.status_help_button.isHidden()
 
@@ -2865,7 +2978,7 @@ def test_bottom_bar_hides_help_and_rates_before_message(
 
 
 def test_pixel_size_click_selects_the_existing_value(window: "MainWindow"):
-    widget = window.pixel_size_selector
+    widget = window.camera_controls.pixel_size_selector
     widget.setEnabled(True)
     widget.set(24.5)
     editor = widget.widget.lineEdit()
@@ -2889,8 +3002,14 @@ def test_bottom_exposure_edits_the_camera_control(
     bottom = window.status_exposure_selector
     assert not bottom.isHidden() and present(bottom.slider).isVisible() is not None
     bottom.set_and_trigger(120.0)  # the bottom slider drives the camera control
-    assert window.exposure_selector.get() == window.settings.exposure == 120.0
-    window.exposure_selector.set_and_trigger(300.0)  # and follows the sidebar
+    assert (
+        window.camera_controls.exposure_selector.get()
+        == window.settings.exposure
+        == 120.0
+    )
+    window.camera_controls.exposure_selector.set_and_trigger(
+        300.0
+    )  # and follows the sidebar
     assert bottom.get() == 300.0
 
 
@@ -2906,11 +3025,11 @@ def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(
             return (10, 10000)
 
     window._on_source_changed(ExposureCamera())
-    window.exposure_selector.set_and_trigger(1000.0)
+    window.camera_controls.exposure_selector.set_and_trigger(1000.0)
     progress = window.power_bar.progress
     assert progress.draggable_level("exposure") == pytest.approx(0.9)
     window._on_power_arrow_moved("exposure", 0.8)
-    assert window.auto_exposure_level.get() == 80.0
+    assert window.camera_controls.auto_exposure_level.get() == 80.0
     capsys.readouterr()
     window._on_status(Status(max_percent=95.0))
     assert window.settings.exposure == pytest.approx(1000 * 70 / 95, abs=0.01)
@@ -2920,7 +3039,7 @@ def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(
     window._auto_exposure_hold_until = 0.0
     window._on_status(Status(max_percent=100.0))  # clipped: halve
     assert window.settings.exposure == pytest.approx(368.42)
-    window.auto_exposure_checkbox.set_and_trigger(False)
+    window.camera_controls.auto_exposure_checkbox.set_and_trigger(False)
     assert progress.draggable_level("exposure") is None
     window._auto_exposure_hold_until = 0.0
     window._on_status(Status(max_percent=100.0))
@@ -2940,14 +3059,16 @@ def test_power_scale_override_is_saved_and_resets(
     saving.load_camera_limits(camera)
     window._camera = camera
     window._load_camera_limits(camera)
-    window.full_scale_selector.set_and_trigger(4095.0)
+    window.camera_controls.full_scale_selector.set_and_trigger(4095.0)
     assert camera.full_scale == 4095.0
     (limits,) = tmp_path.rglob("limits.json")
     assert json.loads(limits.read_text())["full_scale"] == 4095.0
     reloaded = Camera()
     saving.load_camera_limits(reloaded)
     assert reloaded.full_scale == 4095.0 and reloaded.default_power_scale == (0, 255)
-    window.zero_level_selector.set_and_trigger(5000.0)  # above 100 %: refused
+    window.camera_controls.zero_level_selector.set_and_trigger(
+        5000.0
+    )  # above 100 %: refused
     assert camera.zero_level == 0.0
     window._reset_power_scale()
     assert camera.full_scale == 255.0
@@ -2978,7 +3099,7 @@ def test_file_naming_options(
     from src.gui.file_naming import FILE_NAMING
 
     base = tmp_path / "shot"
-    dropdown = window.file_naming_dropdown
+    dropdown = window.save_controls.file_naming_dropdown
     assert window._output_target(base, ".tif") == (base, False)
     dropdown.set(FILE_NAMING["replace"])
     assert window._output_target(base, ".tif") == (base, True)
@@ -3019,7 +3140,7 @@ def test_m2_tab_captures_points_at_entered_positions(
     from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["m2"].raise_()
     panel = window.m2_panel
     panel.frames_selector.set(2)
@@ -3049,10 +3170,10 @@ def test_m2_tab_captures_points_at_entered_positions(
     assert panel.table.rowCount() == 3
     assert (session / "m2.csv").exists() and (session / "m2_fit.csv").exists()
 
-    window.rotation_radio.set_and_trigger(1)
+    window.camera_controls.rotation_radio.set_and_trigger(1)
     panel.capture()
     assert not panel.capturing  # horizontal/vertical would swap
-    window.rotation_radio.set_and_trigger(0)
+    window.camera_controls.rotation_radio.set_and_trigger(0)
 
     panel.table.selectRow(0)
     panel.remove_selected()
@@ -3072,19 +3193,19 @@ def test_bottom_zoom_buttons_zoom_roi_or_view_and_hide_in_full(window: "MainWind
     window.resize(1400, 900)
     window.docks["full"].raise_()
     run_events_for(0.2)
-    window.roi_mode_radio.set_and_trigger(0)  # ROI
+    window.display_controls.roi_mode_radio.set_and_trigger(0)  # ROI
     assert "zoom" in window._update_bottom_controls()
     view.set_roi_rect((100, 80, 200, 160))
     window._zoom_region(2.0)
     assert view.get_roi_rect() == (150, 120, 100, 80)  # same center
     window._zoom_region(0.01)  # never past the image
     assert view.get_roi_rect() == (0, 0, 640, 512)
-    window.roi_mode_radio.set_and_trigger(2)  # Zoomed
+    window.display_controls.roi_mode_radio.set_and_trigger(2)  # Zoomed
     run_events_for(0.1)
     shown = view.visible_image_rect().width()
     window._zoom_region(2.0)
     assert view.visible_image_rect().width() < shown
-    window.roi_mode_radio.set_and_trigger(1)  # Full
+    window.display_controls.roi_mode_radio.set_and_trigger(1)  # Full
     assert "zoom" not in window._update_bottom_controls()
     assert window.status_zoom_controls.isHidden()
 
@@ -3097,10 +3218,10 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
     window.docks["full"].raise_()
     run_events_for(0.2)
     view.set_roi_rect((100, 80, 200, 160))
-    window.roi_mode_radio.set_and_trigger(2)
+    window.display_controls.roi_mode_radio.set_and_trigger(2)
     assert view.zoom_enabled and window.settings.use_roi
     assert not view.roi.isVisible()
-    assert not window.show_roi_checkbox.isEnabled()
+    assert not window.display_controls.show_roi_checkbox.isEnabled()
     shown = view.visible_image_rect()
     roi = QRectF(100, 80, 200, 160)
     assert shown.intersects(roi) and shown.width() < view.sceneRect().width()
@@ -3130,10 +3251,10 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
     assert view.visible_image_rect() == view.sceneRect()
 
     assert window.docks["roi"].isHidden()
-    window.roi_mode_radio.set_and_trigger(1)
+    window.display_controls.roi_mode_radio.set_and_trigger(1)
     assert not view.zoom_enabled and not window.settings.use_roi
     assert window.docks["roi"].isHidden()
-    window.roi_mode_radio.set_and_trigger(0)
+    window.display_controls.roi_mode_radio.set_and_trigger(0)
     assert view.roi.isVisible() and window.settings.use_roi
     roi_dock = window.docks["roi"]
     assert not roi_dock.isHidden()
@@ -3325,7 +3446,7 @@ def test_m2_panel_rejects_bad_points_and_saves_metadata(
         return False
 
     monkeypatch.setattr(panel, "_confirm", decline)
-    window.simulated_beam_checkbox.set_and_trigger(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 20.0
     while not window.acquisition.camera.connected and time.monotonic() < deadline:
         run_events_for(0.1)
