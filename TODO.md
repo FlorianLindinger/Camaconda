@@ -4,6 +4,10 @@
 
 somehow display 2 photon mode enabled
 
+have buttons in tabs visible if space
+
+option for lager text in bottom bar or scale with stuff thertre
+
 --- High: does it work correctly? ---
 
 does disconnecting the Boson work?
