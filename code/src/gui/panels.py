@@ -43,7 +43,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QFileDialog,
     QFrame,
-    QHBoxLayout,
     QLabel,
     QMenu,
     QMessageBox,
@@ -73,6 +72,7 @@ from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_helpers import (
     Button,
+    ButtonsOrMenu,
     Checkbox,
     FloatSelector,
     IntSelector,
@@ -352,31 +352,23 @@ class HeightMapPanel(QWidget):
         self.rate_selector.setParent(self)
         self.rate_selector.hide()
 
-        self.view_buttons = {}
-        views = QHBoxLayout()
-        view_menu = QMenu(self)
-        view_selector = QToolButton()
-        view_selector.setText("View")
-        view_selector.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        view_selector.setMenu(view_menu)
+        # separate view buttons when the row has room, else one "View" menu
+        view_selector = ButtonsOrMenu(
+            "View",
+            (
+                (name, partial(self._set_view, elev, azim), direction)
+                for name, elev, azim, direction in (
+                    ("Front", 0, -90, "Look from negative y at the x–power plane"),
+                    ("Back", 0, 90, "Look from positive y at the x–power plane"),
+                    ("Left", 0, 180, "Look from negative x at the y–power plane"),
+                    ("Right", 0, 0, "Look from positive x at the y–power plane"),
+                    ("Top", 90, -90, "Look straight down at the x–y image plane"),
+                )
+            ),
+        )
+        self.view_buttons = view_selector.buttons
+        views = ScrollingRow()
         views.addWidget(view_selector)
-        for name, elev, azim, direction in (
-            ("Front", 0, -90, "Look from negative y at the x–power plane"),
-            ("Back", 0, 90, "Look from positive y at the x–power plane"),
-            ("Left", 0, 180, "Look from negative x at the y–power plane"),
-            ("Right", 0, 0, "Look from positive x at the y–power plane"),
-            ("Top", 90, -90, "Look straight down at the x–y image plane"),
-        ):
-            button = QToolButton(self)
-            button.hide()
-            button.setText(name)
-            button.setToolTip(direction)
-            button.clicked.connect(
-                lambda _checked=False, elev=elev, azim=azim: self._set_view(elev, azim)
-            )
-            action = view_menu.addAction(name, button.click)
-            action.setToolTip(direction)
-            self.view_buttons[name] = button
         self.match_full_colors = Checkbox(
             label="Match Full Image colors", start_value=True
         )
@@ -408,7 +400,7 @@ class HeightMapPanel(QWidget):
         self.options_button.setText("Options")
         self.options_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         views.addWidget(self.options_button)
-        views.addStretch()
+        views.row.addStretch()
         self.height_locks = []
         self.height_fields = []
         for index, name in enumerate(("min", "max")):
@@ -436,7 +428,7 @@ class HeightMapPanel(QWidget):
             self.height_fields.append(field)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.addLayout(views)
+        layout.addWidget(views)
         layout.addWidget(self.canvas, 1)
         self._set_view(*self.DEFAULT_VIEW)
         self.apply_theme()

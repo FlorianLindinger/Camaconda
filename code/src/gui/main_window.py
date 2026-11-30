@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     QObject,
     QPoint,
     QRectF,
+    QSize,
     Qt,
     QTimer,
     QUrl,
@@ -48,6 +49,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSizePolicy,
     QSplitter,
+    QStatusBar,
     QStyle,
     QSystemTrayIcon,
     QToolButton,
@@ -85,6 +87,7 @@ from src.gui.bottom_bar import (
     FIT_BOTTOM_VALUES,
     MODEL_FREE_SIZES,
     READOUT_SEPARATOR,
+    BarPlacement,
     BottomReadoutLabel,
     Readout,
     readout_segments,
@@ -122,7 +125,7 @@ from src.gui.recent_settings import RecentSettings
 from src.gui.roi_view import RoiView
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.advanced import AdvancedControls
-from src.gui.sidebar.bottom_bar import BottomBarControls
+from src.gui.sidebar.bottom_bar import BarControls
 from src.gui.sidebar.camera import CameraControls
 from src.gui.sidebar.data_log import DataLogControls
 from src.gui.sidebar.dead_pixels import DeadPixelControls
@@ -263,6 +266,7 @@ class MainWindow(ImageWindow):
         self._auto_exposure_hold_until = 0.0
         self._warned_minimum_exposure = False
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
+        self.two_photon_banner = self._build_two_photon_banner()
         self._build_sidebar()
         self._build_docks()
         self._build_shortcuts()
@@ -305,13 +309,28 @@ class MainWindow(ImageWindow):
         )
         return column
 
+    def _build_two_photon_banner(self) -> QLabel:
+        """Narrow strip above the image, shown while two-photon correction is on."""
+        banner = QLabel("TWO-PHOTON CORRECTION ON: image and measurements show √signal")
+        banner.setObjectName("two_photon_banner")
+        banner.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        banner.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        banner.setStyleSheet(
+            "background: #7b2ff7; color: #ffffff; font-weight: 700; padding: 2px;"
+        )
+        banner.setToolTip("Turn it off in Camera → Two-photon correction")
+        banner.hide()
+        # below the power warning banner, above the panels
+        self.main_area_layout.insertWidget(1, banner)
+        return banner
+
     def _build_sidebar(self) -> None:
         """Make the sidebar controls, then its sections in the saved order."""
         self.camera_controls = CameraControls(self)
         self.display_controls = DisplayControls(self)
         self.fit_controls = FitControls(self)
         self.metrics_controls = MetricsControls(self)
-        self.bottom_bar_controls = BottomBarControls(self)
+        self.bar_controls = BarControls(self)
         self.dead_pixel_controls = DeadPixelControls(
             self.settings, self.shared, self.image_view, lambda: self._camera
         )
@@ -326,7 +345,7 @@ class MainWindow(ImageWindow):
             self.metrics_controls.metrics_section(),
             self.save_controls.section(self.data_log_controls.section),
             self.metrics_controls.stability_section(),
-            self.bottom_bar_controls.section(),
+            self.bar_controls.section(),
             self.advanced_controls.section(),
         ]
         self._sidebar_sections = {
@@ -547,7 +566,6 @@ class MainWindow(ImageWindow):
             label="Exp.", label_pos="left", restore_closed_state=False,
         )  # fmt: skip
         self.status_exposure_selector.add_slider(inline=True)
-        self.status_exposure_selector.setFixedWidth(260)
         self.status_exposure_selector.trigger_function = (
             self.camera_controls.exposure_selector.set_and_trigger
         )
@@ -561,11 +579,11 @@ class MainWindow(ImageWindow):
         self.status_digital_gain_selector = self._make_digital_gain_selector(
             inline=True
         )
-        self.status_digital_gain_selector.setFixedWidth(280)
         self.status_zoom_controls = QWidget()
         zoom_layout = QHBoxLayout(self.status_zoom_controls)
         zoom_layout.setContentsMargins(0, 0, 0, 0)
         zoom_layout.setSpacing(2)
+        self._zoom_buttons: list[Button] = []
         for text, factor, name in (("+", 1.25, "Zoom in"), ("−", 1 / 1.25, "Zoom out")):
             button = Button(
                 partial(self._zoom_region, factor),
@@ -573,8 +591,10 @@ class MainWindow(ImageWindow):
                 tooltip=f"{name}: the ROI in ROI mode, the view in Zoomed mode",
             )
             button.widget.setAccessibleName(name)
-            button.widget.setFixedWidth(27)
             zoom_layout.addWidget(button)
+            self._zoom_buttons.append(button)
+        # widths and icons grow with the font size chosen for their bar
+        self._bar_base_point_size = max(1, status_bar.font().pointSize())
         self.status_controls = {
             "help": self.status_help_button,
             "background": self.status_bg_button,
@@ -595,16 +615,51 @@ class MainWindow(ImageWindow):
             self.status_message,
         ):
             status_bar.addPermanentWidget(label)
+        self._build_top_bar()
+        # which bar holds each control and the messages now (an "Off" item stays put)
+        self._control_bar = dict.fromkeys(self.status_controls, BarPlacement.BOTTOM)
+        self._message_bar = BarPlacement.BOTTOM
+        self._scale_bottom_controls()
         if self.output_terminal is not None:
             self.output_terminal.message_changed.connect(self._on_message_changed)
 
-    def _update_bottom_controls(self):
+    def _build_top_bar(self) -> None:
+        """Bar above the panels with the items placed "Top"; hidden while empty."""
+        self.top_bar = QStatusBar()
+        self.top_bar.setObjectName("top_bar")
+        self.top_bar.setSizeGripEnabled(False)
+        self.top_bar.setStyleSheet(self.statusBar().styleSheet())
+        self.top_readouts = BottomReadoutLabel()
+        self.top_readouts.setTextFormat(Qt.TextFormat.PlainText)
+        self.top_readouts.setMinimumWidth(1)
+        self.top_readouts.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+        )
+        self.top_readouts.hide()
+        self.top_bar.addWidget(self.top_readouts, 1)
+        self.top_bar.hide()
+        # under the warning banners, above the panels
+        index = self.main_area_layout.indexOf(self.two_photon_banner) + 1
+        self.main_area_layout.insertWidget(index, self.top_bar)
+        self._bars = {
+            BarPlacement.TOP: self.top_bar,
+            BarPlacement.BOTTOM: self.statusBar(),
+        }
+        self._bar_readouts = {
+            BarPlacement.TOP: self.top_readouts,
+            BarPlacement.BOTTOM: self.status_readouts,
+        }
+        self._bar_scale = dict.fromkeys(self._bars, 1.0)
+
+    def _update_bottom_controls(self) -> set[str]:
+        """Keys of the bar controls to show (in either bar); fits button widths."""
         self.status_record_button.widget.setText(
             "Stop" if self.acquisition.recorder.is_recording else "Rec"
         )
         selected = set()
         for key, control in self.status_controls.items():
-            enabled = self.bottom_bar_controls.bottom_button_options[key].get()
+            place = self.bar_controls.button_places[key].get()
+            enabled = place != BarPlacement.OFF
             if key == "exposure":
                 enabled = enabled and self.camera_controls.exposure_selector.isEnabled()
             elif key == "zoom":  # nothing to zoom while the whole image is shown
@@ -616,11 +671,27 @@ class MainWindow(ImageWindow):
                 selected.add(key)
             if isinstance(control, Button):
                 button = control.widget
+                scale = self._bar_scale[self._control_bar[key]]
                 content = button.fontMetrics().horizontalAdvance(button.text())
-                width = max(27, content + 14)
+                width = max(round(27 * scale), content + round(14 * scale))
                 if button.width() != width or button.minimumWidth() != width:
                     button.setFixedWidth(width)
         return selected
+
+    def _scale_bottom_controls(self) -> None:
+        """Size the fixed-width bar controls for the font size of their bar."""
+
+        def scale(key: str) -> float:
+            return self._bar_scale[self._control_bar[key]]
+
+        self.status_exposure_selector.setFixedWidth(round(260 * scale("exposure")))
+        self.status_digital_gain_selector.setFixedWidth(
+            round(280 * scale("visual_gain"))
+        )
+        for button in self._zoom_buttons:
+            button.widget.setFixedWidth(round(27 * scale("zoom")))
+        icon_size = round(16 * scale("snapshot"))
+        self.status_snapshot_button.widget.setIconSize(QSize(icon_size, icon_size))
 
     def _on_message_changed(self, message: str) -> None:
         if message.startswith(("Connected to ", "Disconnected from ", "Traceback (")):
@@ -794,7 +865,7 @@ class MainWindow(ImageWindow):
         )
         fit_readout = not settings.window_minimized and (
             self._bottom_requires_fit_error()
-            or self.bottom_bar_controls.bottom_readouts["fit_error"].get()
+            or self.bar_controls.readout_places["fit_error"].get() != BarPlacement.OFF
         )
         demand = (
             image_overlay
@@ -1001,7 +1072,7 @@ class MainWindow(ImageWindow):
                 )
                 label.setText(f"{title}: {text}")
         if not self._bottom_timer.isActive():
-            remaining = 1 / self.bottom_bar_controls.bottom_rate.get() - (
+            remaining = 1 / self.bar_controls.rate.get() - (
                 time.monotonic() - self._last_bottom_update
             )
             if remaining <= 0:
@@ -1010,6 +1081,7 @@ class MainWindow(ImageWindow):
                 self._bottom_timer.start(ceil(1000 * remaining))
 
     def _on_two_photon_change(self, enabled: bool) -> None:
+        self.two_photon_banner.setVisible(enabled)
         if enabled != self.settings.two_photon_correction:
             self.settings.two_photon_correction = enabled
             self._invalidate_fit()
@@ -1308,31 +1380,62 @@ class MainWindow(ImageWindow):
     def _on_bottom_settings_change(self, *_):
         if not self._ui_built:
             return
-        font = self.status_readouts.font()
-        if font.pointSize() != self.bottom_bar_controls.bottom_font_size.get():
-            font.setPointSize(self.bottom_bar_controls.bottom_font_size.get())
-            for widget in self.statusBar().findChildren(QWidget):
-                widget.setFont(font)
+        self._place_bar_items()
+        controls = self.bar_controls
+        for place, size in (
+            (BarPlacement.TOP, controls.top_font_size.get()),
+            (BarPlacement.BOTTOM, controls.bottom_font_size.get()),
+        ):
+            for widget in self._bars[place].findChildren(QWidget):
+                if widget.font().pointSize() != size:
+                    font = widget.font()
+                    font.setPointSize(size)
+                    widget.setFont(font)
+            self._bar_scale[place] = size / self._bar_base_point_size
+        self._scale_bottom_controls()
         self.settings.bottom_size_readouts = frozenset(
             key
             for key in MODEL_FREE_SIZES
-            if self.bottom_bar_controls.bottom_readouts[key].get()
+            if controls.readout_places[key].get() != BarPlacement.OFF
         )
-        self.bottom_bar_controls.bottom_readouts["fit_error"].setVisible(
+        controls.readout_places["fit_error"].setVisible(
             not self._bottom_requires_fit_error()
         )
         self._sync_fit_demand()
         self._refresh_bottom_bar()
 
+    def _place_bar_items(self) -> None:
+        """Move the bar controls and the messages into the bar chosen for them."""
+        keys = list(self.status_controls)
+        for key, control in self.status_controls.items():
+            place = self.bar_controls.placement(self.bar_controls.button_places[key])
+            if place == BarPlacement.OFF or place == self._control_bar[key]:
+                continue  # an "Off" control is hidden where it is
+            self._bars[self._control_bar[key]].removeWidget(control)
+            # keep the controls in their usual order in the new bar too
+            index = sum(
+                1
+                for other in keys[: keys.index(key)]
+                if self._control_bar[other] == place
+            )
+            self._bars[place].insertWidget(index, control)
+            self._control_bar[key] = place
+        place = self.bar_controls.placement(self.bar_controls.messages)
+        if place not in (BarPlacement.OFF, self._message_bar):
+            self._bars[self._message_bar].removeWidget(self.status_message)
+            self._bars[place].addPermanentWidget(self.status_message)
+            self._message_bar = place
+
     def _bottom_requires_fit_error(self):
+        """A fit value is shown: its bar shows the fit error too."""
         return any(
-            self.bottom_bar_controls.bottom_readouts[key].get()
+            self.bar_controls.readout_places[key].get() != BarPlacement.OFF
             for key in FIT_BOTTOM_VALUES
         )
 
     def _edit_bottom_order(self):
         order = edit_item_order(
-            self, "Bottom bar readout order", BOTTOM_READOUTS, self._bottom_order
+            self, "Bar readout order", BOTTOM_READOUTS, self._bottom_order
         )
         if order is not None:
             self._bottom_order = order
@@ -1341,6 +1444,7 @@ class MainWindow(ImageWindow):
             self._refresh_bottom_bar()
 
     def _refresh_bottom_bar(self):
+        """Update the readouts, controls and message of the top and bottom bars."""
         self._bottom_timer.stop()
         self._last_bottom_update = time.monotonic()
         status = self._last_status
@@ -1350,7 +1454,7 @@ class MainWindow(ImageWindow):
             ("circle_marker", self.image_view.circle_marker),
         ):
             if (
-                self.bottom_bar_controls.bottom_readouts[key].get()
+                self.bar_controls.readout_places[key].get() != BarPlacement.OFF
                 and marker.isVisible()
             ):
                 center = marker.center_in_image()
@@ -1369,24 +1473,40 @@ class MainWindow(ImageWindow):
             and status.fit_summary is not None
             and bool(status.fit_limits)
         )
-        self._set_bottom_readouts(
-            values,
-            force_fit_error=self._bottom_requires_fit_error(),
-            limit_reasons=status.fit_limits if near_limit else (),
+        buttons = self._update_bottom_controls()
+        for key, control in self.status_controls.items():
+            control.setVisible(key in buttons)
+        # the sidebar shows the messages itself while it is open
+        show_message = (
+            self.bar_controls.messages.get() != BarPlacement.OFF
+            and not self.sidebar.is_expanded()
         )
+        self.status_message.setVisible(show_message)
+        for place in self._bars:
+            self._set_bar_readouts(
+                place,
+                values,
+                limit_reasons=status.fit_limits if near_limit else (),
+            )
 
-    def _set_bottom_readouts(
+    def _set_bar_readouts(
         self,
+        place: BarPlacement,
         values: dict[str, Readout],
         *,
-        force_fit_error: bool = False,
         limit_reasons: Iterable[str] = (),
     ) -> None:
+        """Fill one bar's readouts; drop the help button and rates if too narrow."""
+        bar = self._bars[place]
         enabled = {
             key
-            for key, box in self.bottom_bar_controls.bottom_readouts.items()
-            if box.get()
+            for key, row in self.bar_controls.readout_places.items()
+            if row.get() == place
         }
+        # the fit error goes with the fit values (its own choice is hidden then)
+        force_fit_error = bool(enabled & FIT_BOTTOM_VALUES)
+        if self._bottom_requires_fit_error():
+            enabled.discard("fit_error")
         segments = readout_segments(
             values,
             self._bottom_order,
@@ -1404,42 +1524,47 @@ class MainWindow(ImageWindow):
         fit_segments = segments.fit
         general_segments = segments.general
         rate_segments = segments.rates
-        label = self.status_readouts
-        buttons = self._update_bottom_controls()
+        label = self._bar_readouts[place]
+        shown = [
+            key
+            for key, control in self.status_controls.items()
+            if self._control_bar[key] == place and not control.isHidden()
+        ]
         controls = sum(
             max(control.sizeHint().width(), control.minimumWidth()) + 5
-            for control in (self.status_controls[key] for key in buttons)
+            for control in (self.status_controls[key] for key in shown)
         )
         activity = (
             self.status_activity.sizeHint().width()
-            if self.status_activity.text()
+            if place == BarPlacement.BOTTOM and self.status_activity.text()
             else 0
         )
-        # the sidebar shows the messages itself while it is open
-        show_message = (
-            self.bottom_bar_controls.bottom_messages.get()
-            and not self.sidebar.is_expanded()
-        )
+        show_message = self._message_bar == place and not self.status_message.isHidden()
         message = (
             self.status_message.sizeHint().width() + 5
             if show_message and self.status_message.text()
             else 0
         )
-        available = self.width() - controls - activity - 40
+        if place == BarPlacement.BOTTOM:
+            width = self.width()
+        else:  # the top bar spans the area right of the sidebar
+            area = bar.parentWidget()
+            width = area.width() if area is not None else self.width()
+        available = width - controls - activity - 40
         if label.segment_width(fit_segments + general_segments) + message > available:
-            if "help" in buttons:
-                buttons.remove("help")
+            if "help" in shown:
+                self.status_help_button.hide()
+                shown.remove("help")
                 available += self.status_help_button.sizeHint().width() + 5
             general_segments = [
                 segment for segment in general_segments if segment not in rate_segments
             ]
-            show_message = show_message and (
+            if show_message and (
                 label.segment_width(fit_segments + general_segments) + message
-                <= available
-            )
-        for key, control in self.status_controls.items():
-            control.setVisible(key in buttons)
-        self.status_message.setVisible(show_message)
+                > available
+            ):
+                self.status_message.hide()
+                show_message = False
         label.fit_segments = fit_segments
         label.general_segments = general_segments
         segments = fit_segments + general_segments
@@ -1447,6 +1572,12 @@ class MainWindow(ImageWindow):
         label.setToolTip("\n".join(details))
         label.setVisible(bool(segments))
         label.update()
+        if place == BarPlacement.TOP:
+            bar.setVisible(
+                bool(segments)
+                or bool(shown)
+                or (show_message and bool(self.status_message.text()))
+            )
 
     # --- Qt events ---
 
@@ -2274,10 +2405,12 @@ def _fraction_or_none(percent: object) -> float | None:
 
 
 def _snapshot_icon(color: QColor) -> QIcon:
-    pixmap = QPixmap(16, 16)
+    # drawn on a 16 px grid at 4x: stays sharp when the bottom bar font is larger
+    pixmap = QPixmap(64, 64)
     pixmap.fill(Qt.GlobalColor.transparent)
     with QPainter(pixmap) as painter:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(4, 4)
         painter.setPen(QPen(color, 1.3))
         painter.drawRoundedRect(QRectF(1.5, 5, 13, 9), 1.5, 1.5)
         painter.drawEllipse(QRectF(5.5, 7, 5, 5))

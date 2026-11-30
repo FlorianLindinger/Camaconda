@@ -209,6 +209,7 @@ shortcuts and mouse controls.
   (square root)* if the unsaturated camera signal is proportional to excitation
   squared. Camaconda removes the baseline, clips negative values and takes the
   square root in full-scale-normalized units for the image, profiles, fit and Metrics.
+  A purple strip above the panels shows while it is on.
   The option starts off. The power bar uses camera signal. Raw recordings and
   TIFF sensor channels retain sensor values.
 * **Power bar:** the number and bar show the brightest pixel (the number also above 100 %);
@@ -243,7 +244,7 @@ shortcuts and mouse controls.
   within 0.5 px of a center bound or 1% of a width bound. Hover over *Near fit limit*
   to see whether the ROI, camera edge, or a numeric bound is involved and where to
   change it. ISO 11146 D4σ and D80 are calculated automatically when a selected
-  *Bottom bar* readout, active *Metrics* plot, or running CSV log needs them.
+  top or bottom bar readout, active *Metrics* plot, or running CSV log needs them.
   D4σ gives the minor and major second-moment widths. The average width is their
   arithmetic mean. D80 is the
   diameter enclosing 80% of the background-corrected signal around its centroid, using
@@ -272,8 +273,10 @@ shortcuts and mouse controls.
   samples, and older samples age out of the history window.
   The Profile fit overlays, Metrics history, and ROI color matching controls sit in their
   respective tab headers.
-* **Bottom bar:** choose individual live readings, set their maximum update rate
-  (default 2 Hz), set the font size, and choose which controls appear under *Buttons*.
+* **Top & bottom bars:** for each live reading, button and the messages, choose
+  *Top* (a bar above the panels, hidden while it has nothing to show), *Bottom* (the
+  status bar) or *Off*. Set the maximum update rate (default 2 Hz) and each bar's font
+  size; its buttons and fields grow with the font.
   *Exp.* is an exposure slider on supported cameras. *Measure* (or M) measures a
   distance: click two points; it shows the length, Δx and Δy (µm with a pixel size).
   *Screen* saves an annotated

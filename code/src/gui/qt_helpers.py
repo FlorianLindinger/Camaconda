@@ -1281,6 +1281,99 @@ class RadioButtons(ValueWidget[int | None, QWidget]):
             del blockers
 
 
+class ChoiceRow(ValueWidget[int, QWidget]):
+    """A label and one untitled radio button per column; the value is the column.
+
+    Rows stacked under a ``ChoiceHeader`` with the same ``choices`` form a table, e.g.
+    where each of several items is shown.
+
+    Parameters
+    ----------
+    on_change
+        Gets the chosen column index.
+    choices
+        Column titles: the buttons' tooltips and accessible names.
+    label
+        Text left of the buttons.
+    start_value
+        Column chosen at first.
+    """
+
+    CELL_WIDTH = 48  # px per column, shared with ChoiceHeader so the columns line up
+
+    def __init__(
+        self,
+        on_change: Callable[[int], object] | None,
+        choices: Sequence[str],
+        label: str,
+        start_value: int = 0,
+    ) -> None:
+        super().__init__()
+        self.choices = list(choices)
+        self.widget = QWidget()
+        cells = QHBoxLayout(self.widget)
+        cells.setContentsMargins(0, 0, 0, 0)
+        cells.setSpacing(0)
+        self.group = QButtonGroup(self)
+        self.buttons: list[QRadioButton] = []
+        for index, choice in enumerate(self.choices):
+            button = QRadioButton()
+            button.setToolTip(choice)
+            button.setAccessibleName(f"{label}: {choice}")
+            button.toggled.connect(self._on_button_toggled)
+            cell = QWidget()
+            cell.setFixedWidth(self.CELL_WIDTH)
+            cell_layout = QHBoxLayout(cell)
+            cell_layout.setContentsMargins(0, 0, 0, 0)
+            cell_layout.addWidget(button, 0, Qt.AlignmentFlag.AlignHCenter)
+            cells.addWidget(cell)
+            self.group.addButton(button, index)
+            self.buttons.append(button)
+        self.set(start_value)
+        self.trigger_function = on_change
+        self.label = QLabel(label)
+        self.label.setWordWrap(True)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        row.addWidget(self.label, 1)
+        row.addWidget(self.widget)
+
+    def _on_button_toggled(self, checked: bool) -> None:
+        if checked:
+            self.trigger()
+
+    def get(self) -> int:
+        return max(0, self.group.checkedId())
+
+    def set(self, value: int | str) -> None:
+        try:
+            button = self.buttons[int(value)]
+        except (IndexError, TypeError, ValueError):
+            return
+        blockers = [QSignalBlocker(button) for button in self.buttons]
+        try:
+            button.setChecked(True)
+        finally:
+            del blockers
+
+
+class ChoiceHeader(QWidget):
+    """Column titles above ``ChoiceRow`` rows with the same choices."""
+
+    def __init__(self, choices: Sequence[str]) -> None:
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addStretch(1)
+        for choice in choices:
+            title = QLabel(choice)
+            title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            title.setFixedWidth(ChoiceRow.CELL_WIDTH)
+            row.addWidget(title)
+
+
 class Checkbox(ValueWidget[bool, QCheckBox]):
     def __init__(
         self,
@@ -1556,6 +1649,63 @@ class FlowLayout(QLayout):
         return content + margins.top() + margins.bottom()
 
 
+class ButtonsOrMenu(QWidget):
+    """Buttons side by side, or one button with them in its menu when space is short.
+
+    In a ``ScrollingRow``, the row picks the form: buttons when all its controls fit.
+
+    Parameters
+    ----------
+    title
+        Text of the menu button.
+    actions
+        (label, callback, tooltip) per button, in order.
+    """
+
+    def __init__(
+        self, title: str, actions: Iterable[tuple[str, Callable[[], object], str]]
+    ) -> None:
+        super().__init__()
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(2)
+        self.menu_button = QToolButton()
+        self.menu_button.setText(title)
+        self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        menu = QMenu(self.menu_button)
+        self.menu_button.setMenu(menu)
+        layout.addWidget(self.menu_button)
+        self.buttons: dict[str, QToolButton] = {}
+        for label, callback, tooltip in actions:
+            button = QToolButton()
+            button.setText(label)
+            button.setToolTip(tooltip)
+            button.clicked.connect(lambda _checked=False, call=callback: call())
+            layout.addWidget(button)
+            self.buttons[label] = button
+            action = menu.addAction(label, button.click)
+            action.setToolTip(tooltip)
+        self.set_expanded(False)
+
+    def is_expanded(self) -> bool:
+        return self.menu_button.isHidden()
+
+    def set_expanded(self, expanded: bool) -> None:
+        """Show the separate buttons (True) or the menu button (False)."""
+        if expanded == self.is_expanded():
+            return
+        self.menu_button.setVisible(not expanded)
+        for button in self.buttons.values():
+            button.setVisible(expanded)
+
+    def expanded_width(self) -> int:
+        """Width with separate buttons (also while the menu button shows)."""
+        layout = self.layout()
+        spacing = layout.spacing() if layout is not None else 0
+        widths = [button.sizeHint().width() for button in self.buttons.values()]
+        return sum(widths) + spacing * max(0, len(widths) - 1)
+
+
 class ScrollingRow(QScrollArea):
     """One compact row of controls that scrolls sideways when the space is too narrow.
 
@@ -1609,12 +1759,29 @@ class ScrollingRow(QScrollArea):
         return height
 
     def _fit_height(self) -> None:
-        # scroll instead of squeezing the controls (labels would wrap and be cut)
         content = self._content
+        self._choose_button_forms()
+        # scroll instead of squeezing the controls (labels would wrap and be cut)
         content.setMinimumWidth(self.row.sizeHint().width())
         height = self._height()
         if self.height() != height:
             self.setFixedHeight(height)
+
+    def _choose_button_forms(self) -> None:
+        """Separate buttons when the whole row fits with them, else menus."""
+        groups = [
+            group
+            for group in self._content.findChildren(ButtonsOrMenu)
+            if not group.isHidden()
+        ]
+        if not groups:
+            return
+        # the row's width with every group expanded, whatever their current form
+        needed = self.row.sizeHint().width() + sum(
+            group.expanded_width() - group.sizeHint().width() for group in groups
+        )
+        for group in groups:
+            group.set_expanded(needed <= self.width())
 
 
 class Sidebar(QScrollArea):

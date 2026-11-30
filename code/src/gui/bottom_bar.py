@@ -1,4 +1,4 @@
-"""The bottom bar's readouts: which values it shows, their text, order and drawing.
+"""The top and bottom bars' readouts: which values they show, text, order, drawing.
 
 `readout_values` turns a `Status` into labeled values, `readout_segments` orders and
 colors the enabled ones, and `BottomReadoutLabel` draws them. The main window owns the
@@ -8,6 +8,7 @@ widgets and decides what fits.
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
+from enum import IntEnum
 from math import isfinite
 
 from PySide6.QtCore import QRect, QRectF, Qt
@@ -18,6 +19,16 @@ from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status
 
+
+class BarPlacement(IntEnum):
+    """Where a readout, button or the messages show (column in the sidebar)."""
+
+    TOP = 0
+    BOTTOM = 1
+    OFF = 2
+
+
+BAR_PLACEMENTS = ("Top", "Bottom", "Off")  # column titles, in BarPlacement order
 BOTTOM_READOUTS = {
     "fit_minor": "Fit minor diameter",
     "fit_major": "Fit major diameter",
@@ -45,10 +56,31 @@ BOTTOM_READOUTS = {
     "x_marker": "X marker position (horizontal, vertical)",
     "circle_marker": "Circle marker position (horizontal, vertical)",
 }
-DEFAULT_BOTTOM_READOUTS = {
-    "fps",
-    "fit_fps",
-    "metrics_fps",
+_TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
+#: start placements (unlisted readouts start "Off"): the beam's power and size on top,
+#: the update rates at the bottom; none needs the Gaussian fit, which costs CPU
+DEFAULT_READOUT_PLACES = {
+    "frame_max": _TOP,
+    "clipped": _TOP,
+    "roi_max": _TOP,
+    "d4s_average": _TOP,
+    "fps": _BOTTOM,
+    "fit_fps": _BOTTOM,
+    "metrics_fps": _BOTTOM,
+}
+#: start placements of the bar buttons: saving and measuring on top, camera and
+#: background controls at the bottom
+DEFAULT_BUTTON_PLACES = {
+    "help": _BOTTOM,
+    "background": _BOTTOM,
+    "subtract": _BOTTOM,
+    "snapshot": _TOP,
+    "screenshot": _TOP,
+    "exposure": _BOTTOM,
+    "visual_gain": _BOTTOM,
+    "record": _TOP,
+    "measure": _TOP,
+    "zoom": _TOP,
 }
 MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
 FIT_BOTTOM_VALUES = {

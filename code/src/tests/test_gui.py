@@ -49,12 +49,15 @@ from PySide6.QtWidgets import (
 from src import config
 from src.analysis.processing import ColormapMode
 from src.core.state import Status
+from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.qt_helpers import (
+    ButtonsOrMenu,
     Checkbox,
     ColoredProgressBar,
     FloatSelector,
     IntSelector,
     OutputTerminal,
+    ScrollingRow,
     SourceDropdown,
 )
 from src.tests.helpers import present, records, returns
@@ -82,7 +85,7 @@ def window(qapp: QApplication, tmp_path: Path):
 
 def test_simulated_source_runs_with_fit(window: "MainWindow"):
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
+    window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     window.docks["profile"].raise_()
     deadline = time.monotonic() + 15.0
     while (
@@ -102,7 +105,7 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     window.fit_controls.show_fit_checkbox.set_and_trigger(False)  # on by default
     window.docks["full"].raise_()
     run_events_for(0.1)
-    assert window.bottom_bar_controls.bottom_readouts["fit_fps"].get()
+    assert window.bar_controls.readout_places["fit_fps"].get() == BarPlacement.BOTTOM
     assert not window.settings.fit_enabled
 
     window.fit_controls.show_fit_checkbox.set_and_trigger(True)
@@ -139,10 +142,21 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     window.roi_metrics_plot_widget.background_history.set_and_trigger(False)
     assert not window.settings.fit_enabled
 
-    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
+    window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     assert window.settings.fit_enabled
-    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(False)
+    window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.OFF)
     assert not window.settings.fit_enabled
+
+
+def test_two_photon_banner_follows_the_correction(window: "MainWindow"):
+    banner = window.two_photon_banner
+    assert banner.isHidden()
+    window.camera_controls.two_photon_checkbox.set_and_trigger(True)
+    assert banner.isVisible() and window.settings.two_photon_correction
+    banner_bottom = banner.mapTo(window, QPoint(0, banner.height())).y()
+    assert banner_bottom <= window.workspace.mapTo(window, QPoint()).y()  # above
+    window.camera_controls.two_photon_checkbox.set_and_trigger(False)
+    assert banner.isHidden()
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
@@ -303,6 +317,64 @@ def test_roi_fit_strokes_scale_with_display_size_without_baked_overlay(
     assert np.all(rgb == 70)
 
 
+def test_top_bar_shows_what_is_placed_there_and_hides_when_empty(
+    window: "MainWindow",
+):
+    controls = window.bar_controls
+    for key in BOTTOM_READOUTS:
+        controls.readout_places[key].set_and_trigger(BarPlacement.OFF)
+    for key in BOTTOM_BUTTONS:
+        controls.button_places[key].set_and_trigger(BarPlacement.BOTTOM)
+    run_events_for(0.05)
+    assert window.top_bar.isHidden()
+
+    controls.readout_places["fps"].set_and_trigger(BarPlacement.TOP)
+    run_events_for(0.05)
+    assert window.top_bar.isVisible() and "FPS" in window.top_readouts.text()
+    assert "FPS" not in window.status_readouts.text()
+
+    controls.button_places["snapshot"].set_and_trigger(BarPlacement.TOP)
+    snapshot = window.status_snapshot_button
+    assert window.top_bar.isAncestorOf(snapshot) and snapshot.isVisible()
+    width = snapshot.widget.width()
+    controls.top_font_size.set_and_trigger(2 * window._bar_base_point_size)
+    assert window.top_readouts.font().pointSize() == 2 * window._bar_base_point_size
+    assert snapshot.widget.width() > width  # the button grows with its bar's font
+    assert (
+        window.status_readouts.font().pointSize()
+        != window.top_readouts.font().pointSize()
+    )
+
+    controls.button_places["snapshot"].set_and_trigger(BarPlacement.BOTTOM)
+    assert window.statusBar().isAncestorOf(snapshot)
+    controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
+    run_events_for(0.05)
+    assert window.top_bar.isHidden()
+
+
+def test_bar_placements_start_from_the_old_bottom_bar_checkboxes(
+    qapp: QApplication, tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+
+    path = tmp_path / "state.ini"
+    first = MainWindow(state_file_path=path)
+    first.gui_state.do_not_save_on_next_close = True
+    first.gui_state.setValue("value/bottom_button_record", True)
+    first.gui_state.setValue("value/bottom_bar_fps", "false")
+    first.gui_state.sync()
+    first.close()
+    second = MainWindow(state_file_path=path)
+    try:
+        places = second.bar_controls
+        # on before: in its default bar now
+        assert places.button_places["record"].get() == BarPlacement.TOP
+        assert places.readout_places["fps"].get() == BarPlacement.OFF
+        assert places.readout_places["fit_fps"].get() == BarPlacement.BOTTOM  # default
+    finally:
+        second.close()
+
+
 def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     from src.gui.main_window import MainWindow
 
@@ -322,13 +394,13 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     first._set_pixel_size(2.0)
     first.fit_controls.fit_width_unit.set_and_trigger("µm")
     first.fit_controls.fit_width_um_fields[1].set_and_trigger(50)
-    first.bottom_bar_controls.bottom_rate.set_and_trigger(2.5)
+    first.bar_controls.rate.set_and_trigger(2.5)
     first.fit_controls.analysis_avg_selector.set_and_trigger(5)
     first.metrics_controls.metrics_avg_selector.set_and_trigger(17)
     first.roi_metrics_plot_widget.show_x_axis.set_and_trigger(True)
     first.roi_metrics_plot_widget.background_history.set_and_trigger(True)
-    first.bottom_bar_controls.bottom_messages.set_and_trigger(False)
-    first.bottom_bar_controls.bottom_readouts["fit_error"].set_and_trigger(False)
+    first.bar_controls.messages.set_and_trigger(BarPlacement.OFF)
+    first.bar_controls.readout_places["fit_error"].set_and_trigger(BarPlacement.OFF)
     first.fit_controls.fit_error_fields[0].set_and_trigger(3)
     first.height_map_panel.height_locks[0].setChecked(True)
     first.height_map_panel.height_fields[0].widget.setValue(-5)
@@ -392,16 +464,16 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     assert second.settings.fit_width_limit_unit == "µm"
     assert second.settings.fit_width_limits_um == (None, 50)
     assert not second.fit_controls.fit_width_um_fields[1].isEnabled()
-    assert second.bottom_bar_controls.bottom_rate.get() == 2.5
+    assert second.bar_controls.rate.get() == 2.5
     assert second.settings.analysis_average_frames == 5
     assert second.settings.metrics_average_frames == 17
     assert second.roi_metrics_plot_widget.show_x_axis.get()
     assert second.settings.metrics_in_background
     assert (
-        not second.bottom_bar_controls.bottom_messages.get()
+        second.bar_controls.messages.get() == BarPlacement.OFF
         and second.status_message.isHidden()
     )
-    assert not second.bottom_bar_controls.bottom_readouts["fit_error"].get()
+    assert second.bar_controls.readout_places["fit_error"].get() == BarPlacement.OFF
     assert second.fit_controls.error_thresholds == (3, 10, 15)
     assert second.height_map_panel.get_saved_state() == [-5.0, None]
     assert second.height_map_panel.height_locks[0].isChecked()
@@ -718,16 +790,17 @@ def test_data_log_writes_csv(
 
 
 def test_second_moments_and_height_map(window: "MainWindow"):
+    window.bar_controls.readout_places["d4s_average"].set_and_trigger(BarPlacement.OFF)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["d4s_major"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(True)
+    window.bar_controls.readout_places["d4s_major"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.BOTTOM)
     window.docks["height_map"].raise_()
     run_events_for(2.0)
     assert "D4σ" in window.status_readouts.text()
     assert "D80" in window.status_readouts.text()
     assert "Fit err" not in window.status_readouts.text()
-    window.bottom_bar_controls.bottom_readouts["d4s_major"].set_and_trigger(False)
-    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(False)
+    window.bar_controls.readout_places["d4s_major"].set_and_trigger(BarPlacement.OFF)
+    window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.OFF)
     run_events_for(0.3)
     assert not window.settings.bottom_size_readouts
     assert not window.shared.beam_sizes.get()
@@ -741,6 +814,8 @@ def test_csv_automatically_requests_sizes_without_enabling_readouts(
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.data_log_controls.log_interval_selector.set(0.1)
+    # no size readout of its own (D4σ average is on by default)
+    window.bar_controls.readout_places["d4s_average"].set_and_trigger(BarPlacement.OFF)
     for i in range(window.data_log_controls.log_metrics_list.count()):
         item = window.data_log_controls.log_metrics_list.item(i)
         wanted = item.data(Qt.ItemDataRole.UserRole) in {"d4s_minor_px", "d80_px"}
@@ -1419,7 +1494,7 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         assert camera.isAncestorOf(control)
     assert list(sections) == [
         "Camera", "Colors", "Display", "Fit", "Metrics", "Save", "Stability",
-        "Bottom bar", "Advanced",
+        "Top & bottom bars", "Advanced",
     ]  # fmt: skip
     for control in (
         window.save_controls.snapshot_button,
@@ -1937,9 +2012,9 @@ def test_bottom_bar_order_moves_readouts_across_groups(
     from src.analysis.processing import FitSummary
 
     monkeypatch.setattr(window, "width", lambda: 3000)
-    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(True)
+    window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["roi_mean"].set_and_trigger(BarPlacement.BOTTOM)
     order = [
         "roi_mean",
         "fit_error",
@@ -2222,22 +2297,20 @@ def test_status_bar_keeps_summary_of_multiline_log(window: "MainWindow"):
 
 
 def test_bottom_bar_messages_can_be_hidden_without_hiding_log(window: "MainWindow"):
-    assert window.bottom_bar_controls.bottom_rate.get() == 2.0
+    assert window.bar_controls.rate.get() == 2.0
     assert (
-        present(
-            window.bottom_bar_controls.bottom_readouts["fit_ellipticity"].label
-        ).text()
+        present(window.bar_controls.readout_places["fit_ellipticity"].label).text()
         == "Fit ellipticity"
     )
     window.sidebar.set_expanded_state(False)  # messages show only then
-    window.bottom_bar_controls.bottom_messages.set_and_trigger(False)
+    window.bar_controls.messages.set_and_trigger(BarPlacement.OFF)
     present(window.output_terminal).log("Message while hidden")
     run_events_for(0.1)
     assert window.status_message.isHidden()
     assert (
         "Message while hidden" in present(window.output_terminal).widget.toPlainText()
     )
-    window.bottom_bar_controls.bottom_messages.set_and_trigger(True)
+    window.bar_controls.messages.set_and_trigger(BarPlacement.BOTTOM)
     assert window.status_message.isVisible()
     assert window.status_message.toolTip() == "Message while hidden"
 
@@ -2339,9 +2412,9 @@ def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
     ]
     assert format_bottom_value(123.45, 2) == "120"
     window.fit_controls.show_fit_checkbox.set_and_trigger(False)  # no fit, no Fit FPS
-    window.bottom_bar_controls.bottom_rate.set_and_trigger(5)
-    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["fps"].set_and_trigger(False)
+    window.bar_controls.rate.set_and_trigger(5)
+    window.bar_controls.readout_places["roi_mean"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
     window._last_bottom_update = float("-inf")
     window._on_status(Status(fps=30, mean_percent=1.234))
     assert window.status_readouts.text() == "ROI mean: 1.23 %"
@@ -2351,18 +2424,18 @@ def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
     assert window.get_banner_showing_state()
     run_events_for(0.3)
     assert window.status_readouts.text() == "ROI mean: 346 %"
-    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(False)
-    window.bottom_bar_controls.bottom_readouts["clipped"].set_and_trigger(True)
+    window.bar_controls.readout_places["roi_mean"].set_and_trigger(BarPlacement.OFF)
+    window.bar_controls.readout_places["clipped"].set_and_trigger(BarPlacement.BOTTOM)
     window._on_status(Status(clipped_pixels=(0, 1000)))
     run_events_for(0.3)
     assert window.status_readouts.text() == "Clipped: 0"
     window._on_status(Status(clipped_pixels=(12, 200000)))
     run_events_for(0.3)
     assert window.status_readouts.text() == "Clipped: 12 px (0.006 %)"
-    window.bottom_bar_controls.bottom_readouts["clipped"].set_and_trigger(False)
-    window.bottom_bar_controls.bottom_readouts["roi_mean"].set_and_trigger(True)
+    window.bar_controls.readout_places["clipped"].set_and_trigger(BarPlacement.OFF)
+    window.bar_controls.readout_places["roi_mean"].set_and_trigger(BarPlacement.BOTTOM)
 
-    window.bottom_bar_controls.bottom_readouts["fit_error"].set_and_trigger(True)
+    window.bar_controls.readout_places["fit_error"].set_and_trigger(BarPlacement.BOTTOM)
     window._on_status(
         Status(fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.004567), None))
     )
@@ -2441,8 +2514,8 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
 def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainWindow"):
     from src.analysis.processing import FitSummary
 
-    window.bottom_bar_controls.bottom_readouts["fit_minor"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["fit_error"].set_and_trigger(False)
+    window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["fit_error"].set_and_trigger(BarPlacement.OFF)
     window._last_status = Status(
         fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.12), None),
         fit_limits=("min width [px]", "ROI edge", "ROI width", "max width [µm]"),
@@ -2460,7 +2533,7 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
         config.FIT_ERROR_COLORS[3],
     ]
     for key in ("fit_minor", "fit_major", "fit_average"):
-        window.bottom_bar_controls.bottom_readouts[key].set_and_trigger(False)
+        window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.OFF)
     assert "Fit err" not in fit.text()
 
 
@@ -2468,11 +2541,13 @@ def test_bottom_bar_drops_trailing_zeros_from_pixel_widths(window: "MainWindow")
     from src.analysis.processing import FitSummary
 
     for key in ("fit_minor", "fit_major"):
-        window.bottom_bar_controls.bottom_readouts[key].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["d4s_minor"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["d4s_average"].set_and_trigger(True)
+        window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["d4s_minor"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["d4s_average"].set_and_trigger(
+        BarPlacement.BOTTOM
+    )
     assert "d4s_average" in window.settings.bottom_size_readouts
-    window.bottom_bar_controls.bottom_readouts["d80"].set_and_trigger(True)
+    window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.BOTTOM)
     window._last_status = Status(
         fit_summary=FitSummary.from_fit((1, 2, 3, 61, 63.5, 0, 0, 0), None),
         d4s_px=(61, 63.5, 0),
@@ -2910,12 +2985,36 @@ def test_sidebar_section_order_moves_actual_widgets(
     ]
 
 
-def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWindow"):
-    window.bottom_bar_controls.bottom_button_options["background"].set_and_trigger(
-        False
+def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
+    qapp: QApplication,
+):
+    clicks = []
+    group = ButtonsOrMenu(
+        "View", ((name, partial(clicks.append, name), "") for name in ("A", "B"))
     )
-    window.bottom_bar_controls.bottom_button_options["record"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_font_size.set_and_trigger(12)
+    row = ScrollingRow()
+    row.addWidget(group)
+    row.resize(400, 40)
+    row.show()
+    run_events_for(0.05)
+    assert group.is_expanded() and not group.buttons["A"].isHidden()
+    row.resize(present(group.menu_button.sizeHint()).width() + 2, 40)
+    run_events_for(0.05)
+    assert not group.is_expanded() and not group.menu_button.isHidden()
+    for action in present(group.menu_button.menu()).actions():
+        action.trigger()
+    assert clicks == ["A", "B"]
+    row.close()
+
+
+def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWindow"):
+    window.bar_controls.button_places["background"].set_and_trigger(BarPlacement.OFF)
+    window.bar_controls.button_places["record"].set_and_trigger(BarPlacement.BOTTOM)
+    exposure_width = window.status_exposure_selector.width()
+    base = window._bar_base_point_size
+    window.bar_controls.bottom_font_size.set_and_trigger(2 * base)
+    assert window.status_exposure_selector.width() == round(2 * exposure_width)
+    window.bar_controls.bottom_font_size.set_and_trigger(12)
     assert window.status_bg_button.isHidden()
     assert not window.status_record_button.isHidden()
     assert window.status_readouts.font().pointSize() == 12
@@ -2923,8 +3022,10 @@ def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWi
 
     window.display_controls.show_x_checkbox.set_and_trigger(True)
     window.display_controls.show_circle_checkbox.set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["x_marker"].set_and_trigger(True)
-    window.bottom_bar_controls.bottom_readouts["circle_marker"].set_and_trigger(True)
+    window.bar_controls.readout_places["x_marker"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.readout_places["circle_marker"].set_and_trigger(
+        BarPlacement.BOTTOM
+    )
     assert "X H/V" in window.status_readouts.text()
     assert "O H/V" in window.status_readouts.text()
 
@@ -2955,14 +3056,16 @@ def test_bottom_bar_hides_help_and_rates_before_message(
     window.sidebar.set_expanded_state(False)  # messages show only then
     window._on_message_changed("camera message")
     window._on_status(Status(fps=45, max_percent=50))
-    window.bottom_bar_controls.bottom_readouts["frame_max"].set_and_trigger(True)
+    window.bar_controls.readout_places["frame_max"].set_and_trigger(BarPlacement.BOTTOM)
     assert "FPS:" in window.status_readouts.text()
     assert not window.status_help_button.isHidden()
 
     controls = sum(
         max(item.sizeHint().width(), item.minimumWidth()) + 5
         for item in window.status_controls.values()
-        if not item.isHidden() and item is not window.status_help_button
+        if not item.isHidden()
+        and item is not window.status_help_button
+        and window.statusBar().isAncestorOf(item)
     )
     width_for_message = controls + 40 + window.status_message.sizeHint().width() + 5
     labels = window.status_readouts

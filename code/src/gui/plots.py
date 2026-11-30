@@ -24,13 +24,13 @@ from PySide6.QtWidgets import (
     QMenu,
     QPushButton,
     QScrollArea,
-    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.gui.qt_helpers import (
+    ButtonsOrMenu,
     Checkbox,
     DockArea,
     FloatSelector,
@@ -456,18 +456,16 @@ class MetricsTimePlots(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(0)
-        tools = QToolButton()
-        tools.setText("Axes & layout")
-        tools.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
-        menu = QMenu(tools)
-        tools.setMenu(menu)
-        for label, handler in (
-            ("Auto Y", self.auto_y),
-            ("Auto X", self.auto_x),
-            ("X range…", self.edit_x_range),
-            ("Arrange", self.arrange_plots),
-        ):
-            menu.addAction(label, handler)
+        # separate buttons when the header has room, else one "Axes & layout" menu
+        tools = ButtonsOrMenu(
+            "Axes & layout",
+            (
+                ("Auto Y", self.auto_y, "Fit each plot's y axis to its data"),
+                ("Auto X", self.auto_x, "Show the whole history again"),
+                ("X range…", self.edit_x_range, "Type the shown time span"),
+                ("Arrange", self.arrange_plots, "Lay the shown plots out evenly"),
+            ),
+        )
         header.addWidget(tools)
         layout.addWidget(header)
         # no tabs: a plot dropped onto another as a tab couldn't be dragged out again

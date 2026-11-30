@@ -2,12 +2,6 @@
 ================= CAMACONDA ================
 ============================================
 
-somehow display 2 photon mode enabled
-
-have buttons in tabs visible if space
-
-option for lager text in bottom bar or scale with stuff thertre
-
 --- High: does it work correctly? ---
 
 does disconnecting the Boson work?
@@ -31,7 +25,7 @@ look at the camera implementation code
 
 --- Medium: release and sharing ---
 
-check if I can update to Git
+check if I can upload to Git
 
 make README and send to KL
 
