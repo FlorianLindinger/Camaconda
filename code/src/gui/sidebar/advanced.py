@@ -70,6 +70,14 @@ class AdvancedControls:
             lambda: window.gui_state.reset(), "Reset GUI on Next Start"
         )
         self.reset_gui_button.setToolTip("Start with default settings next time")
+        self.report_button = Button(
+            window._report_problem, "Report a Problem or Request a Feature…"
+        )
+        self.report_button.setToolTip(
+            "Opens a new GitHub issue in the browser with Camaconda's version, Python, "
+            "the operating system and the camera type filled in. Nothing is sent "
+            "until you submit it there."
+        )
 
     def section(self) -> CollapsibleSection:
         return CollapsibleSection(
@@ -84,6 +92,7 @@ class AdvancedControls:
             Button(self.load_gui_profile, "Load GUI Settings…"),
             self.reset_gui_button,
             Button(self._window._edit_sidebar_order, "Sidebar section order…"),
+            self.report_button,
             expanded=False,
         )
 

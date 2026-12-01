@@ -29,7 +29,6 @@ class RoiMode(IntEnum):
     ZOOMED = 2  # the visible part of the zoomable full image
 
 
-MARKER_MODES = ("Manual", "Peak", "Unmovable")  # how the X and the circle move
 ROI_MODE_LABELS = (
     (RoiMode.ROI, "ROI"),
     (RoiMode.FULL, "Full"),
@@ -69,9 +68,10 @@ class DisplayControls:
             self.grid_lines_selector,
             self.show_roi_checkbox,
             self.show_x_checkbox,
-            self.marker_snap["x"],
             self.show_circle_checkbox,
-            self.marker_snap["circle"],
+            self.highlight_saturated_checkbox,
+            self.beam_contours_checkbox,
+            *self.crosshair_checkboxes.values(),
             self.d4s_ellipse_checkbox,
             self.d80_circle_checkbox,
             self.peak_blur_selector,
@@ -184,6 +184,49 @@ class DisplayControls:
             "Color the ROI view like the full image (else its own min..max)"
         )
 
+    def _build_annotations(self, window: MainWindow) -> None:
+        """Saturation highlight, measured contours and the three crosshairs."""
+        show = window._set_image_overlay
+        self.highlight_saturated_checkbox = Checkbox(
+            lambda v: show("highlight_saturated", v),
+            "Highlight saturated pixels",
+            start_value=True,
+        )
+        self.highlight_saturated_checkbox.setObjectName("highlight_saturated")
+        self.highlight_saturated_checkbox.setToolTip(
+            "Pixels at or above 100 % of the camera's full scale in pink (the camera "
+            "frame as the power bar sees it). Saved images are unaffected."
+        )
+        self.beam_contours_checkbox = Checkbox(
+            lambda v: show("show_beam_contours", v),
+            "Beam contours (50 % and 13.5 %)",
+        )
+        self.beam_contours_checkbox.setObjectName("show_beam_contours")
+        self.beam_contours_checkbox.setToolTip(
+            "Outlines of the measured beam in the analyzed region where it falls to "
+            "50 % (FWHM, white) and 13.5 % (1/e², orange) of its peak above the "
+            "baseline (the median of the region's edge). Drawn from the image "
+            "itself, not from the fit; keep the region larger than the beam."
+        )
+        self.crosshair_checkboxes: dict[str, Checkbox] = {}
+        tips = {
+            "peak": "Red solid lines through the brightest pixel of the analyzed "
+            "region (after the peak blur).",
+            "centroid": "Cyan dashed lines through the D4σ centroid (the beam's "
+            "center of power).",
+            "fit": "White dotted lines through the Gaussian fit's center (runs the fit).",
+        }
+        for key, label in (
+            ("peak", "Crosshair at peak"),
+            ("centroid", "Crosshair at centroid"),
+            ("fit", "Crosshair at fit center"),
+        ):
+            tip = tips[key]
+            checkbox = Checkbox(lambda v, key=key: show(f"crosshair_{key}", v), label)
+            checkbox.setObjectName(f"crosshair_{key}")
+            checkbox.setToolTip(tip)
+            self.crosshair_checkboxes[key] = checkbox
+
     def _build_overlays(self, window: MainWindow) -> None:
         s = window.settings
         image_view = window.image_view
@@ -209,20 +252,7 @@ class DisplayControls:
             "Drag from inside the circle or move it with the arrow keys. The X takes "
             "priority where they overlap."
         )
-        self.marker_snap: dict[str, Dropdown] = {}
-        for marker, label in (("x", "X position"), ("circle", "Circle position")):
-            selector = Dropdown(
-                MARKER_MODES,
-                on_select_function=window._on_marker_snap_change,
-                label=label,
-            )
-            selector.setToolTip(
-                "Manual: drag it or move it with the arrow keys. Peak: follows the "
-                "brightest pixel in the analyzed region (ROI, full or zoomed). "
-                "Unmovable: stays where it is."
-            )
-            selector.setObjectName(f"{marker}_snap")
-            self.marker_snap[marker] = selector
+        self._build_annotations(window)
         self.ruler_checkbox = Checkbox(
             window._toggle_ruler, "Show Ruler", start_value=True
         )

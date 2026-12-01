@@ -5,7 +5,7 @@ from functools import partial
 from typing import TypeVar
 
 from PySide6.QtCore import QEvent, QObject, QTimer
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from src.gui.qt_helpers import (
     Checkbox,
     CollapsibleSection,
@@ -50,6 +50,7 @@ class RecentSettings(QObject):
         self.names = gui_state.string_list(self._STATE_KEY)[:count]
         # (copy, function that brings it up to date with its original)
         self._copies: list[tuple[QWidget, Callable[[], None]]] = []
+        self._rows: list[QWidget] = []  # each copy below the name of its group
         self._settings: dict[str, _Copyable] = {}
         self._sync_timer = QTimer(self)
         self._sync_timer.setInterval(300)
@@ -97,9 +98,10 @@ class RecentSettings(QObject):
         QTimer.singleShot(0, self._rebuild)  # after the change itself
 
     def _rebuild(self) -> None:
-        for copy, _sync in self._copies:
-            self.section.content_layout.removeWidget(copy)
-            copy.deleteLater()
+        for row in self._rows:
+            self.section.content_layout.removeWidget(row)
+            row.deleteLater()
+        self._rows = []
         self._copies = []
         for name in self.names:
             original = self._settings.get(name)
@@ -107,7 +109,9 @@ class RecentSettings(QObject):
                 continue  # e.g. a setting of an older version
             copy, sync = _copy_setting(original)
             copy.setToolTip(original.toolTip())
-            self.section.add(copy)
+            row = _with_group_caption(copy, _group_path(original))
+            self.section.add(row)
+            self._rows.append(row)
             self._copies.append((copy, sync))
         self.empty_label.setVisible(not self._copies)
         self._sync()
@@ -204,6 +208,34 @@ def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
         _follow(number, original)
 
     return number, sync_number
+
+
+def _group_path(widget: QWidget) -> str:
+    """Titles of the sidebar sections around ``widget``, outermost first."""
+    titles = []
+    parent = widget.parentWidget()
+    while parent is not None:
+        if isinstance(parent, CollapsibleSection):
+            titles.append(parent.toggle.text())
+        parent = parent.parentWidget()
+    return " › ".join(reversed(titles))
+
+
+def _with_group_caption(copy: QWidget, group: str) -> QWidget:
+    """``copy`` below a small grey line naming the section it comes from."""
+    row = QWidget()
+    layout = QVBoxLayout(row)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(0)
+    if group:
+        caption = QLabel(group)
+        caption.setEnabled(False)  # grey: a hint, not a control
+        font = caption.font()
+        font.setPointSizeF(font.pointSizeF() * 0.85)
+        caption.setFont(font)
+        layout.addWidget(caption)
+    layout.addWidget(copy)
+    return row
 
 
 def _follow(copy: ValueWidget[_V, _W], original: ValueWidget[_V, _W]) -> None:

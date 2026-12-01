@@ -6,6 +6,7 @@
 * ``AppSignals``: worker -> GUI notifications (Qt queues them into the GUI thread).
 """
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TypeVar
 
@@ -68,6 +69,11 @@ class Settings:
     show_fit_center: bool = False
     show_d4s_ellipse: bool = False  # with the D4σ centroid
     show_d80_circle: bool = False
+    highlight_saturated: bool = True  # pixels at or above 100 % in a signal color
+    show_beam_contours: bool = False  # measured 50 % and 13.5 % outlines
+    crosshair_peak: bool = False
+    crosshair_centroid: bool = False  # the D4σ centroid
+    crosshair_fit: bool = False  # the Gaussian fit's center
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
     metrics_enabled: bool = False
@@ -105,7 +111,7 @@ class Settings:
         overlays = {
             key
             for key, shown in (
-                ("d4s_minor", self.show_d4s_ellipse),
+                ("d4s_minor", self.show_d4s_ellipse or self.crosshair_centroid),
                 ("d80", self.show_d80_circle),
             )
             if shown
@@ -184,6 +190,32 @@ class Status:
         )
 
 
+@dataclass(frozen=True, eq=False)
+class ImageAnnotations:
+    """What the camera thread found for the image overlays (frame pixel coordinates)."""
+
+    peak_xy: tuple[int, int] | None = None  # brightest pixel (after the peak blur)
+    #: per level of config.BEAM_CONTOURS, OpenCV contours (see beam_contours)
+    contours: tuple[tuple[np.ndarray, ...], ...] = ()
+    saturated: np.ndarray | None = None  # bool mask of the shown image, if any pixel
+
+    def crosshairs(
+        self,
+        settings: Settings,
+        sizes: Mapping[str, float] | None,
+        fit: FitResult | None,
+    ) -> dict[str, tuple[float, float]]:
+        """Frame (x, y) of each crosshair switched on whose point is known."""
+        points: dict[str, tuple[float, float]] = {}
+        if settings.crosshair_peak and self.peak_xy is not None:
+            points["peak"] = (float(self.peak_xy[0]), float(self.peak_xy[1]))
+        if settings.crosshair_centroid and sizes and "d4s_cx" in sizes:
+            points["centroid"] = (sizes["d4s_cx"], sizes["d4s_cy"])
+        if settings.crosshair_fit and settings.fit_enabled and fit is not None:
+            points["fit"] = (float(fit[1]), float(fit[2]))
+        return points
+
+
 @dataclass
 class SharedData:
     """Each field is a ``LockedValue`` mailbox; ``None`` = nothing yet."""
@@ -224,6 +256,9 @@ class SharedData:
     metrics_frame: LockedValue[tuple[float, np.ndarray] | None] = field(
         default_factory=_box
     )  # monotonic capture time and independently averaged frame
+    annotations: LockedValue[ImageAnnotations] = field(
+        default_factory=lambda: LockedValue(ImageAnnotations())
+    )
 
 
 class AppSignals(QObject):

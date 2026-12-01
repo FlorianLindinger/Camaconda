@@ -6,6 +6,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import cv2
 import numpy as np
 import pyqtgraph as pg
 import pytest
@@ -173,6 +174,24 @@ def test_display_modes_show_a_banner_and_copies_on_top_of_the_sidebar(
     window.display_controls.log_colors_checkbox.set_and_trigger(False)
     assert banner.isHidden() and active.isHidden()
     assert content.isAncestorOf(active)
+
+
+def test_report_button_opens_a_filled_in_github_issue(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from PySide6.QtCore import QUrl, QUrlQuery
+    from PySide6.QtGui import QDesktopServices
+
+    opened: list[tuple[object, ...]] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", records(opened))
+    window.advanced_controls.report_button.widget.click()
+    url = opened[0][0]
+    assert isinstance(url, QUrl)
+    assert url.toString().startswith(config.ISSUES_URL)
+    body = QUrlQuery(url).queryItemValue(
+        "body", QUrl.ComponentFormattingOption.FullyDecoded
+    )
+    assert "Python" in body and "camera: none" in body
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
@@ -403,7 +422,7 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     first.show()
     run_events_for(0.2)
     first.display_controls.grid_lines_selector.set(3)
-    first.display_controls.marker_snap["x"].set("Peak")
+    first.display_controls.crosshair_checkboxes["centroid"].set(True)
     first.fit_controls.fit_guides[0].set_and_trigger(True)
     first.metrics_controls.normalize_d80.set_and_trigger(True)
     first.workspace.removeDockWidget(first.docks["profile_max"])
@@ -470,7 +489,8 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     second.show()
     run_events_for(0.2)
     assert second.display_controls.grid_lines_selector.get() == 3
-    assert second.display_controls.marker_snap["x"].get() == "Peak"
+    assert second.display_controls.crosshair_checkboxes["centroid"].get()
+    assert second.settings.crosshair_centroid
     assert second.settings.show_fit_minor
     assert second.metrics_controls.normalize_d80.get()
     assert (
@@ -1444,24 +1464,15 @@ def test_height_map_view_buttons_survive_surface_refresh(window: "MainWindow"):
         assert sum(panel.axis_visible.values()) == 2
 
 
-def test_unmovable_markers_ignore_mouse_and_arrow_keys(window: "MainWindow"):
+def test_markers_always_move_with_the_arrow_keys(window: "MainWindow"):
     from PySide6.QtGui import QKeyEvent
 
     view = window.image_view
     window.display_controls.show_x_checkbox.set_and_trigger(True)
     view.x_marker.set_center(100, 120, user_positioned=True)
-    window.display_controls.marker_snap["x"].set_and_trigger("Unmovable")
     right = QKeyEvent(
         QEvent.Type.KeyPress, Qt.Key.Key_Right, Qt.KeyboardModifier.NoModifier
     )
-    view.x_marker.keyPressEvent(right)
-    start = view.mapFromScene(view.x_marker.scenePos())
-    end = start + QPoint(30, 0)
-    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=start)
-    QTest.mouseMove(view.viewport(), end)
-    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=end)
-    assert view.x_marker.center_in_image() == QPointF(100, 120)
-    window.display_controls.marker_snap["x"].set_and_trigger("Manual")
     view.x_marker.keyPressEvent(right)
     assert view.x_marker.center_in_image() == QPointF(101, 120)
 
@@ -1640,6 +1651,13 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     assert len(copies) == 5 and not window.recent_settings.empty_label.isVisible()
     ruler_copy = copies[0]
     assert isinstance(ruler_copy, Checkbox)
+    # each copy says which section it comes from
+    captions = [
+        {label.text() for label in present(copy.parentWidget()).findChildren(QLabel)}
+        for copy in copies
+    ]
+    assert "Display" in captions[0]  # Show Ruler
+    assert any("Camera" in texts for texts in captions)  # Mirror
     assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
     ruler_copy.widget.click()  # changing the copy changes the setting
     assert window.display_controls.ruler_checkbox.get() == ruler_copy.get()
@@ -1853,25 +1871,47 @@ def test_unrelated_json_is_not_queued_as_gui_settings(
     assert not window.gui_state.contains("profile/pending")
 
 
-def test_marker_follow_modes_use_full_image_coordinates(window: "MainWindow"):
-    window.display_controls.show_x_checkbox.set_and_trigger(True)
-    window.display_controls.show_circle_checkbox.set_and_trigger(True)
-    window.display_controls.marker_snap["x"].set_and_trigger("Peak")
-    assert (
-        window.display_controls.marker_snap["circle"].widget.findText("Snap to fit")
-        == -1
+def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindow"):
+    from src import config
+
+    display = window.display_controls
+    assert display.highlight_saturated_checkbox.get()  # on by default, others off
+    assert not display.beam_contours_checkbox.get()
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    display.beam_contours_checkbox.set_and_trigger(True)
+    for checkbox in display.crosshair_checkboxes.values():
+        checkbox.set_and_trigger(True)
+    assert window.settings.fit_enabled  # the fit crosshair needs the fit
+    window.docks["roi"].raise_()
+    deadline = time.monotonic() + 10
+    points: dict[str, tuple[float, float]] = {}
+    while time.monotonic() < deadline:
+        run_events_for(0.1)
+        annotations = window.shared.annotations.get()
+        points = annotations.crosshairs(
+            window.settings,
+            window.shared.beam_sizes.get(),
+            window.shared.fit_result.get(),
+        )
+        if len(points) == 3 and all(annotations.contours):
+            break
+    assert set(points) == {"peak", "centroid", "fit"}
+    fwhm, wide = window.shared.annotations.get().contours
+    assert fwhm and wide  # 50 % and 13.5 % outlines of the simulated beam
+    assert cv2.contourArea(max(wide, key=cv2.contourArea)) > cv2.contourArea(
+        max(fwhm, key=cv2.contourArea)
     )
-    window.display_controls.marker_snap["circle"].set_and_trigger("Peak")
-    window._last_status = Status(peak_xy_px=(25, 22))
-    window._snap_markers()
-    x, circle = window.image_view.markers
-    assert (x.pos().x(), x.pos().y()) == (25.5, 22.5)
-    assert (circle.pos().x(), circle.pos().y()) == (25.5, 22.5)
-    window.display_controls.marker_snap["x"].set_and_trigger("Manual")
-    window._last_status = Status(peak_xy_px=(25, 32))
-    window._snap_markers()
-    assert (x.pos().x(), x.pos().y()) == (25.5, 22.5)
-    assert (circle.pos().x(), circle.pos().y()) == (25.5, 32.5)
+
+    camera = present(window._camera)
+    camera.full_scale = camera.zero_level + 1  # nearly everything saturates
+    run_events_for(0.5)
+    rgb = present(window.shared.display_rgb.get())
+    saturated = np.all(rgb == config.SATURATED_COLOR, axis=-1)
+    assert saturated.mean() > 0.5
+    display.highlight_saturated_checkbox.set_and_trigger(False)
+    run_events_for(0.5)
+    rgb = present(window.shared.display_rgb.get())
+    assert np.all(rgb == config.SATURATED_COLOR, axis=-1).mean() < 0.05
 
 
 def test_fit_width_inputs_default_blank_and_can_be_cleared(window: "MainWindow"):

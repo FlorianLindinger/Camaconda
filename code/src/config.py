@@ -7,6 +7,8 @@ Change values here and restart. Everything you set in the GUI (widgets, pixel si
 from pathlib import Path
 
 APP_NAME = "Camaconda"
+# "Report a Problem or Request a Feature" opens a new issue here
+ISSUES_URL = "https://github.com/FlorianLindinger/Camaconda/issues/new"
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -61,6 +63,16 @@ FIT_ELLIPSE_ALPHA = 0.9
 # model-free size overlays (RGB), drawn over a black outline
 D4S_OVERLAY_COLOR = (0, 220, 255)  # D4σ ellipse and centroid
 D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
+# pixels at or above 100 % of the camera's full scale (Display → Highlight saturated)
+SATURATED_COLOR = (255, 0, 160)
+# measured beam contours: (fraction of the peak above the baseline, RGB)
+BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
+# crosshairs across the image: RGB and dash length in px (0 = solid)
+CROSSHAIR_STYLES = {
+    "peak": ((255, 60, 60), 0),
+    "centroid": (D4S_OVERLAY_COLOR, 12),
+    "fit": ((255, 255, 255), 3),
+}
 # fit error text color: (from this error in %, color)
 FIT_ERROR_THRESHOLDS = (5.0, 10.0, 15.0)  # yellow, orange, red [%]
 FIT_ERROR_COLORS = ("white", "#ffdf38", "#ff9b42", "#ff4b4b")

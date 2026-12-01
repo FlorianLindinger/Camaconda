@@ -12,8 +12,10 @@ from src.analysis.processing import (
     PowerScale,
     RollingAverage,
     apply_colormap,
+    beam_contours,
     colormap_limits,
     downscaled_to_full_px,
+    draw_crosshairs,
     draw_fit_guides,
     full_to_downscaled_px,
     log_color_levels,
@@ -185,6 +187,37 @@ def test_log_colors_give_each_decade_an_equal_share_of_the_colors():
     log = apply_colormap(image, (0, 1000), "Gray", log_scale=True)
     assert linear[0, 1, 0] < log[0, 1, 0]  # faint values brighter
     assert (log[0, 0] == linear[0, 0]).all() and (log[0, 2] == linear[0, 2]).all()
+
+
+def test_beam_contours_follow_the_fwhm_and_1_over_e2_of_a_gaussian():
+    yy, xx = np.mgrid[0:101, 0:121]
+    sigma = 10.0
+    beam = 100 + 1000 * np.exp(-((xx - 60) ** 2 + (yy - 50) ** 2) / (2 * sigma**2))
+    beam[5, 5] = 2000  # a hot pixel far away: smoothed below 50 %, gone
+    fwhm, wide = beam_contours(beam, (0.5, 0.135))  # baseline from the border: 100
+    radius_fwhm = np.sqrt(cv2.contourArea(max(fwhm, key=cv2.contourArea)) / np.pi)
+    radius_wide = np.sqrt(cv2.contourArea(max(wide, key=cv2.contourArea)) / np.pi)
+    # FWHM radius = 1.177 σ, 1/e² radius = 2 σ (pixel-boundary outline: about ±1 px)
+    assert radius_fwhm == pytest.approx(1.177 * sigma, abs=1.2)
+    assert radius_wide == pytest.approx(2 * sigma, abs=1.2)
+    assert beam_contours(np.full((10, 10), 5.0), (0.5,)) == ((),)
+    noise = np.random.default_rng(0).normal(100, 5, (60, 60))
+    assert beam_contours(noise, (0.5, 0.135)) == ((), ())  # no beam: no outlines
+    shifted = beam_contours(beam + 300, (0.135,))[0]  # a dark level: same outline
+    assert np.sqrt(cv2.contourArea(max(shifted, key=cv2.contourArea)) / np.pi) == (
+        pytest.approx(radius_wide, abs=0.5)
+    )
+
+
+def test_crosshairs_span_the_image_with_their_own_dash_pattern():
+    image = np.zeros((40, 50, 3), dtype=np.uint8)
+    styles = {"peak": ((255, 0, 0), 0), "fit": ((0, 0, 255), 3)}
+    draw_crosshairs(image, {"peak": (10, 20), "fit": (30, 5)}, styles)
+    # solid row, except where the other crosshair's outlined column crosses it
+    assert (image[20, :, 0] == 255).sum() >= 46
+    fit_row = image[5, :, 2] == 255
+    assert 15 < fit_row.sum() < 35  # dotted: about half the width
+    assert (image[:, 10, 0] == 255).sum() >= 39  # solid column
 
 
 def test_colormap_limits_custom_mode():

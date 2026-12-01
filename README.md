@@ -186,9 +186,13 @@ shortcuts and mouse controls.
   image and the ROI View. Rulers show µm (and the length in pixels), or image pixels
   while the pixel size is unset. The distance is measured
   from the center of one end tick to the center of the other. Right-click the image for
-  display options, *Measure distance*, snapshot and screenshot. Under each *Show* checkbox,
-  *Manual* lets you drag the marker, *Peak* makes it follow the brightest pixel in the
-  active region, and *Unmovable* keeps it where it is.
+  display options, *Measure distance*, snapshot and screenshot.
+* **Image annotations** (*Display*): *Highlight saturated pixels* (on by default) paints
+  pixels at or above 100 % of the camera's full scale pink. *Beam contours* outline the
+  measured beam in the analyzed region at 50 % (FWHM, white) and 13.5 % (1/e², orange) of
+  its peak above the baseline (the median of the region's edge; nothing is drawn while
+  no beam stands out of the noise). Three crosshairs span the image: *at peak* (red,
+  solid), *at centroid* (D4σ, cyan, dashed) and *at fit center* (white, dotted).
 * **Averaging:** *Camera → Average frames* applies a moving average before display,
   analysis and saving. Fit, Metrics, Profile Mean and Profile Max each have their own
   additional frame-average setting. Fit-derived Metrics use the fit result. ROI power,

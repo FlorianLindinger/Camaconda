@@ -28,10 +28,13 @@ from src.analysis.processing import (
     RollingAverage,
     apply_colormap,
     average_frames,
+    beam_contours,
     blend_cached_two_tone_fit_ellipse_inplace,
     build_two_tone_fit_ellipse_overlay,
     colormap_limits,
     downscaled_to_full_px,
+    draw_beam_contours,
+    draw_crosshairs,
     draw_fit_guides,
     draw_size_overlays,
     draw_text_box_multiline,
@@ -60,6 +63,7 @@ from src.core.state import (
     FitIntensityBounds,
     FitJob,
     FitResult,
+    ImageAnnotations,
     MetricSample,
     MetricSeries,
     Settings,
@@ -536,6 +540,17 @@ class AcquisitionLoop:
         colormap = settings.colormap
         rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
         self.recorder.add(oriented_raw, rgb)
+        annotations = ImageAnnotations(
+            peak_xy=self._crosshair_peak(power_roi, bounds, settings),
+            contours=self._beam_contours(display_frame, bounds),
+            saturated=(
+                orient(raw >= camera.full_scale, rotation, mirror)
+                if settings.highlight_saturated and raw_max >= camera.full_scale
+                else None
+            ),
+        )
+        self.shared.annotations.set(annotations)
+        self._draw_annotations(rgb, annotations)
         if settings.show_d4s_ellipse or settings.show_d80_circle:
             draw_size_overlays(
                 rgb,
@@ -1070,6 +1085,55 @@ class AcquisitionLoop:
                 user_max_width_axes=(max_x == maximum, max_y == maximum),
             )
         )
+
+    def _crosshair_peak(
+        self,
+        power_roi: np.ndarray,
+        bounds: tuple[int, int, int, int] | None,
+        settings: Settings,
+    ) -> tuple[int, int] | None:
+        """Brightest pixel of the analyzed region (frame x, y) for its crosshair."""
+        if not settings.crosshair_peak:
+            return None
+        x, y = find_peak(power_roi, settings.peak_blur_px)
+        if bounds is not None:
+            x, y = x + bounds[0], y + bounds[1]
+        return x, y
+
+    def _beam_contours(
+        self, display_frame: np.ndarray, bounds: tuple[int, int, int, int] | None
+    ) -> tuple[tuple[np.ndarray, ...], ...]:
+        """Measured beam outlines in the analyzed region (frame pixel coordinates)."""
+        if not self.settings.show_beam_contours:
+            return ()
+        x1, y1 = (bounds[0], bounds[1]) if bounds is not None else (0, 0)
+        region = (
+            display_frame[y1 : bounds[3], x1 : bounds[2]]
+            if bounds is not None
+            else display_frame
+        )
+        offset = np.array([[[x1, y1]]], dtype=np.int32)
+        levels = beam_contours(
+            region, [fraction for fraction, _color in config.BEAM_CONTOURS]
+        )
+        return tuple(tuple(c + offset for c in level) for level in levels)
+
+    def _draw_annotations(self, rgb: np.ndarray, annotations: ImageAnnotations) -> None:
+        """Saturated pixels, beam contours and crosshairs on the full image."""
+        settings = self.settings
+        if annotations.saturated is not None:
+            rgb[annotations.saturated] = config.SATURATED_COLOR
+        if annotations.contours:
+            draw_beam_contours(
+                rgb,
+                annotations.contours,
+                [color for _fraction, color in config.BEAM_CONTOURS],
+            )
+        points = annotations.crosshairs(
+            settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
+        )
+        if points:
+            draw_crosshairs(rgb, points, config.CROSSHAIR_STYLES)
 
     def _draw_fit_overlay(self, rgb: np.ndarray) -> None:
         settings = self.settings

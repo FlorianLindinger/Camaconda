@@ -319,6 +319,118 @@ def parse_color_to_rgb(
     return r, g, b
 
 
+def beam_contours(
+    image: ArrayLike, fractions: Sequence[float], baseline: float | None = None
+) -> tuple[tuple[np.ndarray, ...], ...]:
+    """Outlines where the beam crosses each fraction of its peak above the baseline.
+
+    Parameters
+    ----------
+    image
+        The analyzed region (camera values, as shown).
+    fractions
+        E.g. 0.5 (FWHM) and 0.135 (1/e²) of the peak above the baseline.
+    baseline
+        The level of "no beam"; None: the median of the region's border pixels, which
+        also covers a dark level above the camera's zero (the region should be larger
+        than the beam, as for D4σ).
+
+    Returns
+    -------
+    tuple
+        Per fraction, OpenCV contours (N x 1 x 2 int32 arrays of x, y pixel centers);
+        islands smaller than 1 % of the largest outline are left out (noise). Empty
+        when the peak is within 8 noise σ (of the border) of the baseline: no beam.
+    """
+    data = np.nan_to_num(np.asarray(image, dtype=np.float32))
+    if min(data.shape[:2], default=0) < 3:
+        return tuple(() for _ in fractions)
+    smooth = cv2.GaussianBlur(data, (0, 0), 1.0)  # one-pixel noise makes ragged lines
+    border = np.concatenate((smooth[0], smooth[-1], smooth[1:-1, 0], smooth[1:-1, -1]))
+    if baseline is None:
+        baseline = float(np.median(border))
+    peak = float(smooth.max())
+    # no beam: the peak must stand clear of the edge's noise (robust σ from the MAD);
+    # float32 blurring also leaves a flat image a few ulps above its value
+    noise = 1.4826 * float(np.median(np.abs(border - np.median(border))))
+    if peak - baseline <= max(8 * noise, 1e-5 * max(1.0, abs(peak))):
+        return tuple(() for _ in fractions)
+    result = []
+    for fraction in fractions:
+        mask = (smooth >= baseline + fraction * (peak - baseline)).astype(np.uint8)
+        found, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+        areas = [cv2.contourArea(contour) + len(contour) for contour in found]
+        largest = max(areas, default=0)
+        result.append(
+            tuple(c for c, area in zip(found, areas) if area >= 0.01 * largest)
+        )
+    return tuple(result)
+
+
+def draw_beam_contours(
+    image: np.ndarray,
+    contours: Sequence[Sequence[np.ndarray]],
+    colors: Sequence[tuple[int, int, int]],
+    *,
+    origin: tuple[float, float] = (0.0, 0.0),
+    scale: tuple[float, float] = (1.0, 1.0),
+    thickness: int = 1,
+) -> None:
+    """Draw ``contours`` (per level, from ``beam_contours``) in ``colors``.
+
+    ``origin`` and ``scale`` as in ``draw_size_overlays``.
+    """
+    offset = np.array(origin, dtype=np.float64)
+    factor = np.array(scale, dtype=np.float64)
+    for level, color in zip(contours, colors):
+        if not level:
+            continue
+        shown = [
+            np.round((c.reshape(-1, 2) - offset + 0.5) * factor - 0.5).astype(np.int32)
+            for c in level
+        ]
+        for line_color, width in (((0, 0, 0), thickness + 2), (color, thickness)):
+            cv2.polylines(image, shown, True, line_color, width, cv2.LINE_AA)
+
+
+def draw_crosshairs(
+    image: np.ndarray,
+    points: Mapping[str, tuple[float, float]],
+    styles: Mapping[str, tuple[tuple[int, int, int], int]],
+    *,
+    origin: tuple[float, float] = (0.0, 0.0),
+    scale: tuple[float, float] = (1.0, 1.0),
+    thickness: int = 1,
+) -> None:
+    """Lines across the whole ``image`` through each of ``points`` (frame x, y).
+
+    ``styles`` gives each point's (RGB, dash length in px; 0 = solid). Lines get a
+    black outline; ``origin`` and ``scale`` as in ``draw_size_overlays``.
+    """
+    height, width = image.shape[:2]
+    for key, (x, y) in points.items():
+        color, dash = styles[key]
+        column = round((x - origin[0] + 0.5) * scale[0] - 0.5)
+        row = round((y - origin[1] + 0.5) * scale[1] - 0.5)
+        dash = dash * thickness
+        for line_color, half in (((0, 0, 0), thickness), (color, (thickness - 1) // 2)):
+            for horizontal, position, length in (
+                (True, row, width),
+                (False, column, height),
+            ):
+                along = np.arange(length)
+                if dash:
+                    along = along[(along // dash) % 2 == 0]
+                low = max(0, position - half)
+                high = min(height if horizontal else width, position + half + 1)
+                if low >= high:
+                    continue
+                if horizontal:
+                    image[low:high, along] = line_color
+                else:
+                    image[along, low:high] = line_color
+
+
 def find_peak(image: np.ndarray, blur_px: float = 0.0) -> tuple[int, int]:
     """(x, y) of the brightest pixel, after a Gaussian blur of ``blur_px`` (σ) if > 0.
 

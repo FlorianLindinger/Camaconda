@@ -2,13 +2,17 @@
 ================= CAMACONDA ================
 ============================================
 
-Pos of x and o
+Bolt on snapshot to screenshot and mention 
 
-ask if every setting works as expected. in particual expection wioth menaing of % of power. shoild i soemhow claerly differentiat between reala % and processed %?
+Diff tab to loaded bg subbed image that it remembers from path
 
-add a request feature or report but button soemhwere
+Ability to set current to diff. Not sure where to save. Maybe also avg there
 
-under recently used settings it must indicate somehwo which group the setting belongs to
+i guess i might aswell have a single color for exactly 100%? what are options? for defuatl
+but i guess it must be a hardcode colro for 100% and not peak of colror range. but thats bacisllay a clip awrning anyway. whihc i should have deafuatl on. maybe i should allow for no banner for 100%. but i can camera could have a setting to have no warning deep in file and not in UI. but saver to jave under advanced? probalsby better
+
+
+
 
 --- High: does it work correctly? ---
 
@@ -50,8 +54,4 @@ check if right-click and double-click menus are useful
 
 check that scrolling/zooming is nowhere annoying
 
-maybe a message on the bottom right if the sidebar is not visible
 
-add more fit lines in image?
-enable/disable D4sigma...
-more fit results in main image?

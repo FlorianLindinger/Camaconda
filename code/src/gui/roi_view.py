@@ -1,7 +1,5 @@
 """The ROI View panel: the analyzed region enlarged, with markers, fit and grid."""
 
-from collections.abc import Callable
-
 import numpy as np
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QImage, QMouseEvent, QPainter, QPixmap
@@ -12,6 +10,8 @@ from src.analysis.processing import (
     apply_colormap,
     blend_two_tone_fit_ellipse_inplace,
     colormap_limits,
+    draw_beam_contours,
+    draw_crosshairs,
     draw_fit_guides,
     draw_size_overlays,
     invert_marker_inplace,
@@ -28,7 +28,7 @@ from src.gui.image_view import (
 
 
 class RoiView(QLabel):
-    """The ROI of the shown image, scaled to the panel; movable markers can be dragged.
+    """The ROI of the shown image, scaled to the panel; the markers can be dragged.
 
     Parameters
     ----------
@@ -36,22 +36,15 @@ class RoiView(QLabel):
         The app's settings and the data from the camera and fit threads.
     image_view
         The main image (its ROI and markers).
-    movable_markers
-        The markers the user may drag (the others follow the peak or are locked).
     """
 
     def __init__(
-        self,
-        settings: Settings,
-        shared: SharedData,
-        image_view: ImageView,
-        movable_markers: Callable[[], list[XMarkerItem]],
+        self, settings: Settings, shared: SharedData, image_view: ImageView
     ) -> None:
         super().__init__()
         self.settings = settings
         self.shared = shared
         self.image_view = image_view
-        self._movable_markers = movable_markers
         self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.setStyleSheet("border: 1px solid gray;")
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
@@ -108,7 +101,17 @@ class RoiView(QLabel):
         settings = self.settings
         frame = self.shared.display_frame.get()
         sizes_shown = settings.show_d4s_ellipse or settings.show_d80_circle
-        baked = settings.fit_enabled or sizes_shown  # overlays in the full image
+        annotations = self.shared.annotations.get()
+        crosshairs = annotations.crosshairs(
+            settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
+        )
+        # overlays drawn into the full image (the saturation color can stay)
+        baked = (
+            settings.fit_enabled
+            or sizes_shown
+            or bool(crosshairs)
+            or bool(annotations.contours)
+        )
         if same_colors and (not baked or frame is None):
             # copy: the overlays below draw in place and must not touch the main image
             roi_rgb = rgb[y : y + rh, x : x + rw].copy()
@@ -132,6 +135,9 @@ class RoiView(QLabel):
                 self.settings.colormap,
                 self.settings.colormap_log,
             )
+            saturated = annotations.saturated
+            if saturated is not None and saturated.shape == (h, w):
+                roi_rgb[saturated[y : y + rh, x : x + rw]] = config.SATURATED_COLOR
         factor = _SUPERSAMPLE_FACTOR if min(rw, rh) < _SUPERSAMPLE_BELOW_PX else 1
         if factor > 1:
             roi_rgb = np.repeat(np.repeat(roi_rgb, factor, axis=0), factor, axis=1)
@@ -174,6 +180,10 @@ class RoiView(QLabel):
             pixmap = self._draw_fit(pixmap, fit, x, y, rw, rh)
         if sizes_shown and not pixmap.isNull():
             pixmap = self._draw_sizes(pixmap, x, y, rw, rh)
+        if (annotations.contours or crosshairs) and not pixmap.isNull():
+            pixmap = self._draw_annotations(
+                pixmap, annotations.contours, crosshairs, x, y, rw, rh
+            )
         if grid_lines > 0 and not pixmap.isNull():
             # Nearest-neighbor scaling can skip or duplicate a one-pixel line.
             painter = QPainter(pixmap)
@@ -210,12 +220,12 @@ class RoiView(QLabel):
         )
 
     def _marker_at(self, point: QPointF) -> XMarkerItem | None:
-        """The movable (Manual) marker under ``point``; the X has priority."""
+        """The marker under ``point``; the X has priority."""
         pixmap = self.pixmap()
         if self.region is None:
             return None
         reach = 8 * self.region[2] / max(pixmap.width(), 1)  # 8 screen px
-        for marker in self._movable_markers():
+        for marker in self.image_view.markers:
             if not marker.isVisible():
                 continue
             offset = point - marker.center_in_image()
@@ -270,6 +280,41 @@ class RoiView(QLabel):
             scale=(width / rw, height / rh),
             thickness=max(1, round(min(width, height) / 240)),
         )
+        return QPixmap.fromImage(image)
+
+    def _draw_annotations(
+        self,
+        pixmap: QPixmap,
+        contours: tuple[tuple[np.ndarray, ...], ...],
+        crosshairs: dict[str, tuple[float, float]],
+        x: int,
+        y: int,
+        rw: int,
+        rh: int,
+    ) -> QPixmap:
+        """Measured beam contours and crosshairs on the scaled ROI."""
+        image = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB888)
+        width, height = image.width(), image.height()
+        pixels = np.ndarray(
+            (height, width, 3),
+            dtype=np.uint8,
+            buffer=image.bits(),
+            strides=(image.bytesPerLine(), 3, 1),
+        )
+        placement = {
+            "origin": (float(x), float(y)),
+            "scale": (width / rw, height / rh),
+            "thickness": max(1, round(min(width, height) / 240)),
+        }
+        if contours:
+            draw_beam_contours(
+                pixels,
+                contours,
+                [color for _fraction, color in config.BEAM_CONTOURS],
+                **placement,
+            )
+        if crosshairs:
+            draw_crosshairs(pixels, crosshairs, config.CROSSHAIR_STYLES, **placement)
         return QPixmap.fromImage(image)
 
     def _draw_fit(

@@ -95,11 +95,11 @@ from src.gui.bottom_bar import (
 )
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.docks import DockWorkspace
+from src.gui.feedback import open_issue_page
 from src.gui.file_naming import output_target
 from src.gui.image_view import (
     THEME_REFRESH_EVENT_TYPES,
     ImageView,
-    XMarkerItem,
     distance_text,
 )
 from src.gui.panels import HeightMapPanel, M2Panel, StabilityPanel
@@ -159,7 +159,8 @@ Left drag rotates, right drag zooms. Front, Back, Left, Right, and Top set the v
 <b>Panels</b><br>
 Drag a tab out of its strip or drag a panel by its title bar to rearrange the layout.
 Drag along the strip to reorder tabs. The minus button on a split panel returns it to the tab strip.
-In Metrics, drag plot title bars to rearrange plots and dividers to resize them."""
+In Metrics, drag plot title bars to rearrange plots and dividers to resize them.<br><br>
+<b>Problem or idea?</b> Advanced → Report a Problem or Request a Feature."""
 )
 
 
@@ -389,9 +390,7 @@ class MainWindow(ImageWindow):
                 self.gui_state.setValue("sidebar/section_order", self._sidebar_order)
 
     def _build_docks(self):
-        self.roi_view_image = RoiView(
-            self.settings, self.shared, self.image_view, self._movable_markers
-        )
+        self.roi_view_image = RoiView(self.settings, self.shared, self.image_view)
 
         self._visible_docks = set()
         self.profile_panels = {
@@ -717,7 +716,6 @@ class MainWindow(ImageWindow):
         self._set_roi_mode(self.display_controls.roi_mode_radio.get())
         self._on_stability_quantities()
         self._toggle_x_marker(self.display_controls.show_x_checkbox.get())
-        self._on_marker_snap_change(None)
         self.fit_controls.sync_width_controls()
         self._on_metrics_history_change(
             self.metrics_controls.metrics_seconds_selector.get()
@@ -866,6 +864,7 @@ class MainWindow(ImageWindow):
             or settings.show_fit_minor
             or settings.show_fit_major
             or settings.show_fit_center
+            or settings.crosshair_fit
         )
         profile_overlay = any(
             key in visible and panel.show_fit.get()
@@ -974,13 +973,6 @@ class MainWindow(ImageWindow):
         if self._ui_built:
             self.roi_metrics_plot_widget.set_history_window(seconds)
 
-    def _on_marker_snap_change(self, _mode):
-        for selector, marker in zip(
-            self.display_controls.marker_snap.values(), self.image_view.markers
-        ):
-            marker.set_locked(selector.get() != "Manual")  # no dragging against "Peak"
-        self._snap_markers()
-
     def _on_metrics_background_change(self, active: bool) -> None:
         was_collecting = self.settings.metrics_history_active
         self.settings.metrics_in_background = active
@@ -1022,6 +1014,12 @@ class MainWindow(ImageWindow):
 
     def _show_shortcuts(self):
         QMessageBox.information(self, "Shortcuts and Mouse", SHORTCUT_HELP)
+
+    def _report_problem(self) -> None:
+        """New GitHub issue in the browser, with the versions and camera type."""
+        camera = self._camera
+        if not open_issue_page(camera.type_name if camera is not None else None):
+            log.log(PROBLEM, f"Could not open a browser. Report at {config.ISSUES_URL}")
 
     def _update_activity(self):
         parts = []
@@ -1694,7 +1692,6 @@ class MainWindow(ImageWindow):
                 QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
             )
         )
-        self._snap_markers()
         mode = self.display_controls.roi_mode_radio.get()
         if mode == RoiMode.ROI:
             roi = self.image_view.current_roi()
@@ -1823,29 +1820,6 @@ class MainWindow(ImageWindow):
             edge_numbers=self.display_controls.edge_numbers_checkbox.get(),
             ruler=self.display_controls.ruler_checkbox.get(),
         )
-
-    def _movable_markers(self) -> list[XMarkerItem]:
-        """Markers set to "Manual" (the others follow the peak or are locked)."""
-        return [
-            marker
-            for selector, marker in zip(
-                self.display_controls.marker_snap.values(), self.image_view.markers
-            )
-            if selector.get() == "Manual"
-        ]
-
-    def _snap_markers(self):
-        point = self._last_status.peak_xy_px
-        if point is None:
-            return
-        for selector, marker in zip(
-            self.display_controls.marker_snap.values(), self.image_view.markers
-        ):
-            if not marker.isVisible() or marker.is_interacting():
-                continue
-            if selector.get() == "Peak":
-                # Camera coordinates refer to pixel centers; the scene uses pixel edges.
-                marker.set_center(point[0] + 0.5, point[1] + 0.5)
 
     def _update_profile_plots(self, profiles: Collection[str]):
         sample = self.shared.profiles.get()
@@ -2175,6 +2149,11 @@ class MainWindow(ImageWindow):
             self.display_controls.cmap_min_selector.set(image_range[0])
             self.display_controls.cmap_max_selector.set(image_range[1])
         self.display_controls.cmap_radio.set_and_trigger(ColormapMode.CUSTOM)
+
+    def _set_image_overlay(self, key: str, visible: bool) -> None:
+        """Switch an image annotation (a ``Settings`` flag) on or off."""
+        setattr(self.settings, key, visible)
+        self._sync_fit_demand()  # the fit crosshair needs the fit
 
     def _toggle_x_marker(self, state: bool) -> None:
         self.image_view.set_x_marker_visible(state)
