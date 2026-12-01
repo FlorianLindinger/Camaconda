@@ -154,6 +154,28 @@ def test_camera_calibration_is_isolated_for_two_units(
     assert background_path(first).parent != background_path(second).parent
 
 
+def test_camera_limits_can_override_the_backend_power_warning_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import Camera
+    from src import config
+    from src.core.saving import camera_data_path, load_camera_limits
+
+    class CameraWithWarningsDisabled(Camera):
+        power_warning_enabled = False
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    camera = CameraWithWarningsDisabled()
+    load_camera_limits(camera)
+    assert not camera.power_warning_enabled
+
+    path = camera_data_path(camera) / "limits.json"
+    path.parent.mkdir(parents=True)
+    path.write_text('{"power_warning_enabled": true}', encoding="utf-8")
+    load_camera_limits(camera)
+    assert camera.power_warning_enabled
+
+
 def test_stop_without_waiting_returns_while_the_queue_is_full(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

@@ -34,6 +34,7 @@ class PointGreyCamera(Camera):
         "has the details."
     )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
+    power_warning_enabled = settings.POWER_WARNING_ENABLED
     exposure_unit = "µs"
     gain_unit = "dB"
     device_name_hints = settings.DEVICE_NAME_HINTS

@@ -321,7 +321,6 @@ class MainWindow(ImageWindow):
         banner.setStyleSheet(
             "background: #7b2ff7; color: #ffffff; font-weight: 700; padding: 2px;"
         )
-        banner.setToolTip("Switch the modes off under Active modes, atop the sidebar")
         banner.hide()
         # below the power warning banner, above the panels
         self.main_area_layout.insertWidget(1, banner)
@@ -1121,6 +1120,7 @@ class MainWindow(ImageWindow):
         if not self._ui_built:
             return  # _finish_build calls it once the widgets exist
         self.active_modes.sync()
+        warning_disabled = not self._power_warning_enabled()
         modes = [
             text
             for on, text in (
@@ -1129,10 +1129,16 @@ class MainWindow(ImageWindow):
                     "TWO-PHOTON CORRECTION ON: values show √signal",
                 ),
                 (self.settings.colormap_log, "LOG COLORS ON: 1000:1 color range"),
+                (warning_disabled, "POWER WARNING DISABLED"),
             )
             if on
         ]
         self.mode_banner.setText("     ·     ".join(modes))
+        self.mode_banner.setToolTip(
+            "Re-enable the power warning under Advanced."
+            if warning_disabled
+            else "Switch the modes off under Active modes, atop the sidebar."
+        )
         self.mode_banner.setVisible(bool(modes))
 
     def _on_power_level_dragged(self, fraction: float) -> None:
@@ -1356,7 +1362,7 @@ class MainWindow(ImageWindow):
 
     @Slot(float)
     def _notify_saturation(self, value: float) -> None:
-        if QApplication.platformName() == "windows":
+        if self._power_warning_enabled() and QApplication.platformName() == "windows":
             QApplication.alert(self, 6000)
             self._show_tray_message(
                 "Camaconda power warning",
@@ -1863,7 +1869,13 @@ class MainWindow(ImageWindow):
         return updated
 
     def _load_camera_limits(self, camera: Camera | None) -> None:
-        self.advanced_controls.max_power_selector.setEnabled(camera is not None)
+        warning_checkbox = self.advanced_controls.disable_power_warning_checkbox
+        warning_checkbox.setEnabled(camera is not None)
+        warning_checkbox.set(camera is not None and not camera.power_warning_enabled)
+        self.advanced_controls.max_power_selector.setEnabled(
+            camera is not None and camera.power_warning_enabled
+        )
+        self._sync_display_modes()
         self._load_power_scale(camera)
         self._update_connect_button()
         self._sync_power_level()
@@ -1896,6 +1908,38 @@ class MainWindow(ImageWindow):
             log.error(f"Could not save camera limits: {error}")
         self._sync_power_level()
         self._update_warning_banner()
+
+    def _power_warning_enabled(self) -> bool:
+        return self._camera is None or self._camera.power_warning_enabled
+
+    def _set_power_warning_disabled(self, disabled: bool) -> None:
+        camera = self._camera
+        enabled = not disabled
+        if camera is None or enabled == camera.power_warning_enabled:
+            return
+        warning_checkbox = self.advanced_controls.disable_power_warning_checkbox
+        if disabled:
+            answer = QMessageBox.question(
+                self,
+                "Disable power warning?",
+                "Disable the power warning for this camera? Camaconda will remember "
+                "this choice and stop alerting you about high power.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if self._camera is not camera:
+                return
+            if answer != QMessageBox.StandardButton.Yes:
+                warning_checkbox.set(False)
+                return
+        camera.power_warning_enabled = enabled
+        try:
+            save_camera_limits(camera)
+        except OSError as error:
+            camera.power_warning_enabled = disabled
+            log.error(f"Could not save camera limits: {error}")
+        self._load_camera_limits(camera)
+        self._update_warning_banner(immediate=True)
 
     def _load_camera_settings(self, camera: Camera | None) -> None:
         """Pixel size, exposure and gain are remembered per camera type."""
@@ -2354,8 +2398,12 @@ class MainWindow(ImageWindow):
             if self._camera
             else Camera.max_power_allowed_percent
         )
+        warning_enabled = self._power_warning_enabled()
         saturated = (
-            self._disconnected_source is None and value is not None and value >= 100
+            warning_enabled
+            and self._disconnected_source is None
+            and value is not None
+            and value >= 100
         )
         if saturated != self._saturation_tint:
             self._saturation_tint = saturated
@@ -2369,7 +2417,7 @@ class MainWindow(ImageWindow):
         if self._disconnected_source is not None:
             self.set_banner_colors("#e8a100", "#151515")
             self.set_banner_text("CAMERA DISCONNECTED")
-        elif (
+        elif warning_enabled and (
             saturated
             or self.advanced_controls.simulate_warning_checkbox.get()
             or (value is not None and value > limit)
@@ -2383,7 +2431,7 @@ class MainWindow(ImageWindow):
             if self._banner_clear_since is None:
                 self._banner_clear_since = now
             waited = now - self._banner_clear_since
-            if immediate or waited >= config.BANNER_HOLD_S:
+            if immediate or not warning_enabled or waited >= config.BANNER_HOLD_S:
                 self.set_banner_showing_state(False)
             elif self.get_banner_showing_state():
                 self._banner_timer.start(

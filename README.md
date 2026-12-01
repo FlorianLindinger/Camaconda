@@ -370,6 +370,13 @@ shortcuts and mouse controls.
   Each camera backend defines the raw values assigned to 0% and 100%. Camaconda
   requires finite, increasing endpoints. The percentage is a camera-signal scale.
   The terminal prints how long and how high the power was above the limit, with date and time.
+  In *Advanced*, select *Disable power warning for this camera* and confirm to turn
+  off the high-power banner, red tint, notifications and warning logs. The strip
+  above the image displays **POWER WARNING DISABLED** until you re-enable the warning
+  or switch cameras. The choice is saved in the camera's `limits.json` as `"power_warning_enabled": false`.
+  Open the file's folder with *Camera → Open Camera Folder*. Set
+  `POWER_WARNING_ENABLED = False` in the backend's `settings.py` to change the default
+  for that camera type. A Boolean in `limits.json` overrides the backend default.
   An amber banner in the same position indicates that a previously connected camera has
   stopped responding. It clears on reconnection or when you choose another source.
   A banner stays until its cause has been gone for 0.5 s (`BANNER_HOLD_S`), so it doesn't

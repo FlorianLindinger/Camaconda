@@ -36,6 +36,7 @@ class BosonCamera(Camera):
 
     type_name = "FLIR Boson"
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
+    power_warning_enabled = settings.POWER_WARNING_ENABLED
     run_self_correction_every_s = settings.RUN_SELF_CORRECTION_EVERY_S
     pixel_size_um = settings.PIXEL_SIZE_UM
     device_name_hints = settings.DEVICE_NAME_HINTS

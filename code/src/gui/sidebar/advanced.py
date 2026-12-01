@@ -39,6 +39,15 @@ class AdvancedControls:
         self.max_power_note = QLabel("Not remembered: resets to the camera's level.")
         self.max_power_note.setWordWrap(True)
         self.max_power_note.setEnabled(False)  # grey: a note, not a control
+        self.disable_power_warning_checkbox = Checkbox(
+            window._set_power_warning_disabled,
+            "Disable power warning for this camera",
+            restore_closed_state=False,
+        )
+        self.disable_power_warning_checkbox.setEnabled(False)
+        self.disable_power_warning_checkbox.setToolTip(
+            "Remember this choice for the connected camera."
+        )
         self.hide_integrated_camera = Checkbox(
             label="Hide integrated cameras", start_value=True
         )
@@ -84,6 +93,7 @@ class AdvancedControls:
             "Advanced",
             self.max_power_selector,
             self.max_power_note,
+            self.disable_power_warning_checkbox,
             self.hide_integrated_camera,
             self.offer_package_installs,
             self.simulated_beam_checkbox,

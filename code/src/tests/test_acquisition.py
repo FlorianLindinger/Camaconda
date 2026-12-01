@@ -242,6 +242,24 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     loop.shutdown()
 
 
+def test_disabled_power_warning_suppresses_saturation_alerts_and_logs(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    qapp: QApplication,
+):
+    loop, _settings, _shared = make_loop(monkeypatch, [])
+    alerts: list[float] = []
+    loop.signals.power_saturated.connect(alerts.append)
+    loop._track_power(101, 99, enabled=False)
+    assert not alerts
+    assert "Power above" not in capsys.readouterr().out
+
+    loop._track_power(101, 99, enabled=True)
+    assert alerts == [101]
+    assert "Power above 99 %" in capsys.readouterr().out
+    loop.shutdown()
+
+
 def test_background_missing_switches_subtraction_off(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
 ):

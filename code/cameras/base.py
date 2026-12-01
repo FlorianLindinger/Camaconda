@@ -100,6 +100,7 @@ class Camera:
     warn_after_no_frames_s: ClassVar[float] = 1.0
     reconnect_after_no_frames_s: ClassVar[float] = 5.0
     max_power_allowed_percent: float = 99.0
+    power_warning_enabled: bool = True
     run_self_correction_every_s: float = 0.0
     source_identity: str = ""
     serial_number: int | str | None = None

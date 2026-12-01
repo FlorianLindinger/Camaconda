@@ -459,7 +459,11 @@ class AcquisitionLoop:
             if raw_max >= camera.full_scale
             else 0
         )
-        self._track_power(max_percent, camera.max_power_allowed_percent)
+        self._track_power(
+            max_percent,
+            camera.max_power_allowed_percent,
+            enabled=camera.power_warning_enabled,
+        )
         raw = self._correct_dead_pixels(raw)
 
         camera_average_frames = settings.camera_average_frames
@@ -1256,8 +1260,15 @@ class AcquisitionLoop:
             config.FIT_ELLIPSE_ALPHA,
         )
 
-    def _track_power(self, max_percent: float, limit: float) -> None:
-        """Print when the power goes above the allowed maximum and how high it got."""
+    def _track_power(
+        self, max_percent: float, limit: float, *, enabled: bool = True
+    ) -> None:
+        """Report power above the allowed maximum when warnings are enabled."""
+        if not enabled:
+            self._saturation_notified = False
+            if self._power_episode is not None:
+                self._end_power_episode(time.time())
+            return
         if max_percent >= 100 and not self._saturation_notified:
             self._saturation_notified = True
             self.signals.power_saturated.emit(max_percent)

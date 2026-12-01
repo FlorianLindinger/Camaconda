@@ -223,6 +223,57 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     assert not window.get_banner_showing_state()
 
 
+def test_power_warning_toggle_confirms_and_restores_per_camera(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import Camera
+    from src.core.saving import load_camera_limits
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    camera, other, reconnected = Camera(), Camera(), Camera()
+    camera.serial_number = reconnected.serial_number = "first"
+    other.serial_number = "second"
+    window._on_source_changed(camera)
+    checkbox = window.advanced_controls.disable_power_warning_checkbox
+    window._on_status(Status(max_percent=110.0))
+    assert window.get_banner_showing_state()
+
+    monkeypatch.setattr(QMessageBox, "question", returns(QMessageBox.StandardButton.No))
+    checkbox.widget.click()
+    assert not checkbox.get() and window.get_banner_showing_state()
+    assert not list(tmp_path.rglob("limits.json"))
+
+    monkeypatch.setattr(
+        QMessageBox, "question", returns(QMessageBox.StandardButton.Yes)
+    )
+    checkbox.widget.click()
+    assert checkbox.get() and not window.get_banner_showing_state()
+    assert not present(window.centralWidget()).autoFillBackground()
+    assert window.mode_banner.isVisible()
+    assert "POWER WARNING DISABLED" in window.mode_banner.text()
+    assert window.power_label.text() == "110.0"
+    window.settings.source = "first"
+    window._on_connection_lost("first")
+    assert window.get_banner_showing_state()
+    assert "CAMERA DISCONNECTED" in window.top_banner.text()
+
+    load_camera_limits(other)
+    window._on_source_changed(other)
+    assert not checkbox.get() and window.mode_banner.isHidden()
+    load_camera_limits(reconnected)
+    window._on_source_changed(reconnected)
+    assert checkbox.get() and window.mode_banner.isVisible()
+    window._on_status(Status(max_percent=110.0))
+    assert not window.get_banner_showing_state()
+    checkbox.widget.click()
+    assert not checkbox.get() and window.mode_banner.isHidden()
+    assert window.get_banner_showing_state()
+    restored = Camera()
+    restored.serial_number = camera.serial_number
+    load_camera_limits(restored)
+    assert restored.power_warning_enabled
+
+
 def test_power_saturation_requests_windows_attention_and_tray_message(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):

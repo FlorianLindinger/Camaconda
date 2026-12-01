@@ -2,11 +2,6 @@
 ================= CAMACONDA ================
 ============================================
 
-add a normal snapshot also to the screenshots if not alredy. mention that behaviro somewhere
-
-have way to disable warning under advanced. this should be saver per camera and prompt if one is shure and a guess a smaller banner ontop that warning is disable.d same banner size as 2 photon.
-also in files of cmaera abitiy to turn warnoing off explicitly.
-
 --- High: does it work correctly? ---
 
 does disconnecting the Boson work?

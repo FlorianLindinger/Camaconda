@@ -19,3 +19,4 @@ FIX_DEAD_PIXELS = True  # replace the dead pixels the camera shows in its first 
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
+POWER_WARNING_ENABLED = True

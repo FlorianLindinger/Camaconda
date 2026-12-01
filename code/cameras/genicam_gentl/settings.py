@@ -14,3 +14,4 @@ PIXEL_SIZE_UM = None  # None = set it in the GUI
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
+POWER_WARNING_ENABLED = True

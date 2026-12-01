@@ -13,3 +13,4 @@ BACKEND = None  # None = DirectShow on Windows, else automatic; or e.g. cv2.CAP_
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
+POWER_WARNING_ENABLED = True

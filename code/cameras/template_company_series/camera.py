@@ -14,6 +14,7 @@ class YourCompanyYourSeriesCamera(GenericCamera):
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
+    power_warning_enabled = settings.POWER_WARNING_ENABLED
 
     @classmethod
     def from_video_device(cls, index: int, name: str) -> Camera | None:

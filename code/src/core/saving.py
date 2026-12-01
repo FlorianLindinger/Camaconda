@@ -165,6 +165,9 @@ def load_camera_limits(camera: Camera) -> None:
         return
     if not isinstance(data, dict):
         return
+    warning_enabled = data.get("power_warning_enabled")
+    if isinstance(warning_enabled, bool):
+        camera.power_warning_enabled = warning_enabled
     # the power warning level is not remembered: each connection starts at the
     # camera's own (see settings.py), so an accidental change can't stick
     for name in ("run_self_correction_every_s",):
@@ -183,14 +186,15 @@ def load_camera_limits(camera: Camera) -> None:
 
 
 def save_camera_limits(camera: Camera) -> None:
-    """Correction interval and a power scale that differs from the camera's own
-    (``limits.json`` in the camera's data folder)."""
-    data: dict[str, float] = {
+    """Save per-camera overrides in the camera data folder's limits.json."""
+    data: dict[str, float | bool] = {
         "run_self_correction_every_s": camera.run_self_correction_every_s,
     }
     if (camera.zero_level, camera.full_scale) != camera.default_power_scale:
         data["zero_level"] = camera.zero_level
         data["full_scale"] = camera.full_scale
+    if camera.power_warning_enabled != type(camera).power_warning_enabled:
+        data["power_warning_enabled"] = camera.power_warning_enabled
     _write_calibration_json(camera_data_path(camera) / "limits.json", data)
 
 
@@ -534,7 +538,7 @@ def _xp_tag(code: int, text: str) -> tuple[int, int, int, bytes, bool]:
 
 
 def _write_calibration_json(
-    path: Path, data: dict[str, float] | tuple[tuple[int, int], ...]
+    path: Path, data: dict[str, float | bool] | tuple[tuple[int, int], ...]
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(

@@ -47,6 +47,7 @@ from cameras.simulated.settings import (  # re-exported
     MOVING_DIAMETER_RANGE_PX,
     MOVING_MAX_ELLIPTICITY,
     MOVING_PATH_FRACTION,
+    POWER_WARNING_ENABLED,
     RAMP_PEAK_PERCENT,
     SCENARIO_LENGTH_S,
     SEED,
@@ -120,6 +121,7 @@ class SimulatedBeamCamera(Camera):
 
     type_name = "simulated beam"
     max_power_allowed_percent = MAX_POWER_ALLOWED_PERCENT
+    power_warning_enabled = POWER_WARNING_ENABLED
     is_simulated = True
     pixel_size_um = 12.0
     gain_unit = "x"  # multiplies the beam, to try the gain control
