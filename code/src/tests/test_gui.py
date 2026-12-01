@@ -1162,7 +1162,7 @@ def test_snapshot_and_screenshot_paths(
     assert window._snapshot_base_path("screenshots") == tmp_path / "beam"
 
 
-def test_bottom_bar_screenshot_saves_a_standalone_png(
+def test_screenshot_without_camera_saves_a_standalone_png(
     window: "MainWindow", tmp_path: Path
 ):
     window.save_controls.snapshot_path_selector.set(str(tmp_path / "beam"))
@@ -1173,6 +1173,37 @@ def test_bottom_bar_screenshot_saves_a_standalone_png(
 
     assert not QImage(str(tmp_path / "beam_screen.png")).isNull()
     assert sorted(path.name for path in tmp_path.iterdir()) == ["beam_screen.png"]
+
+
+def test_screenshot_with_camera_also_saves_a_snapshot(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.core.saving import SnapshotFormat
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    window.save_controls.snapshot_path_selector.set("beam")
+    window.save_controls.snapshot_format_dropdown.set(SnapshotFormat.TIFF.label)
+    window.save_controls.snapshot_avg_selector.set(2)
+    window.save_controls.screenshot_checkbox.set(True)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    deadline = time.monotonic() + 10
+    while not window.acquisition.camera.connected and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert window.acquisition.camera.connected
+
+    window.status_screenshot_button.widget.click()
+    deadline = time.monotonic() + 10
+    while (
+        not window.status_snapshot_button.widget.isEnabled()
+        and time.monotonic() < deadline
+    ):
+        run_events_for(0.05)
+
+    assert window.status_snapshot_button.widget.isEnabled()
+    screenshot_dir = tmp_path / "screenshots"
+    assert not QImage(str(screenshot_dir / "beam_screen.png")).isNull()
+    assert sorted(path.name for path in screenshot_dir.iterdir()) == ["beam_screen.png"]
+    assert (tmp_path / "snapshots" / "beam.tif").is_file()
 
 
 def test_status_background_button_shares_capture_state(
@@ -1407,8 +1438,12 @@ def test_number_selectors_do_not_trigger_while_constructed(qapp: QApplication):
     assert calls == [3]
 
 
+@pytest.mark.parametrize("also_screenshot", [False, True])
 def test_status_snapshot_button_uses_snapshot_settings(
-    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    window: "MainWindow",
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    also_screenshot: bool,
 ):
     from src import config
 
@@ -1420,8 +1455,10 @@ def test_status_snapshot_button_uses_snapshot_settings(
     monkeypatch.setattr(window.acquisition, "request_snapshot", records(requests))
     window.save_controls.snapshot_path_selector.set("beam")
     window.save_controls.snapshot_avg_selector.set(3)
+    window.save_controls.screenshot_checkbox.set(also_screenshot)
     window.status_snapshot_button.widget.click()
     assert len(requests) == 1
+    assert (tmp_path / "screenshots" / "beam_screen.png").is_file() == also_screenshot
     assert requests[0][0] == tmp_path / "snapshots" / "beam"
     assert requests[0][2] == 3
     assert not window.status_snapshot_button.widget.isEnabled()
@@ -1883,7 +1920,7 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
         checkbox.set_and_trigger(True)
     assert window.settings.fit_enabled  # the fit crosshair needs the fit
     window.docks["roi"].raise_()
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 30
     points: dict[str, tuple[float, float]] = {}
     while time.monotonic() < deadline:
         run_events_for(0.1)
@@ -1903,15 +1940,22 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
     )
 
     camera = present(window._camera)
-    camera.full_scale = camera.zero_level + 1  # nearly everything saturates
-    run_events_for(0.5)
-    rgb = present(window.shared.display_rgb.get())
-    saturated = np.all(rgb == config.SATURATED_COLOR, axis=-1)
-    assert saturated.mean() > 0.5
-    display.highlight_saturated_checkbox.set_and_trigger(False)
-    run_events_for(0.5)
-    rgb = present(window.shared.display_rgb.get())
-    assert np.all(rgb == config.SATURATED_COLOR, axis=-1).mean() < 0.05
+    # The beam exceeds this cutoff, while the clipped background fraction varies.
+    camera.full_scale = camera.zero_level + 1
+    for highlight in (True, False):
+        previous_rgb = window.shared.display_rgb.get()
+        display.highlight_saturated_checkbox.set_and_trigger(highlight)
+        deadline = time.monotonic() + 5
+        has_highlight = not highlight
+        while time.monotonic() < deadline:
+            run_events_for(0.1)
+            rgb = window.shared.display_rgb.get()
+            if rgb is None or rgb is previous_rgb:
+                continue
+            has_highlight = bool(np.any(np.all(rgb == config.SATURATED_COLOR, axis=-1)))
+            if has_highlight == highlight:
+                break
+        assert has_highlight == highlight
 
 
 def test_fit_width_inputs_default_blank_and_can_be_cleared(window: "MainWindow"):

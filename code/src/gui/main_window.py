@@ -94,6 +94,7 @@ from src.gui.bottom_bar import (
     readout_values,
 )
 from src.gui.camera_preferences import CameraPreferences
+from src.gui.diff_panel import DiffPanel
 from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
 from src.gui.file_naming import output_target
@@ -270,7 +271,7 @@ class MainWindow(ImageWindow):
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
         self.mode_banner = self._build_mode_banner()
         self._build_sidebar()
-        self._build_docks()
+        self._build_docks(Path(state_file_path).with_suffix(".diff.tiff"))
         self._build_shortcuts()
         self._build_status_bar()
         self._finish_build()
@@ -389,8 +390,14 @@ class MainWindow(ImageWindow):
             if not self.gui_state.do_not_save_on_next_close:
                 self.gui_state.setValue("sidebar/section_order", self._sidebar_order)
 
-    def _build_docks(self):
+    def _build_docks(self, diff_cache: Path):
         self.roi_view_image = RoiView(self.settings, self.shared, self.image_view)
+        self.diff_panel = DiffPanel(
+            self.acquisition,
+            diff_cache,
+            self.save_controls.snapshot_avg_selector.get,
+            partial(self._set_operation_active, "diff_reference"),
+        )
 
         self._visible_docks = set()
         self.profile_panels = {
@@ -438,6 +445,7 @@ class MainWindow(ImageWindow):
             ("stability", "Stability", self.stability_panel),
             ("m2", "M²", self.m2_panel),
             ("height_map", "3D Height Map", self.height_map_panel),
+            ("diff", "Diff", self.diff_panel),
         ):
             dock = self.workspace.add_panel(f"view_{key}", title, widget)
             dock.setTitleBarWidget(self._make_dock_title(dock))
@@ -485,6 +493,8 @@ class MainWindow(ImageWindow):
             self._visible_docks.add(key)
         else:
             self._visible_docks.discard(key)
+        if key == "diff":
+            self.diff_panel.set_active(visible)
         if key == "metrics":
             self._last_metrics_plot_draw_t = 0.0
             self._metrics_fps = None
@@ -551,7 +561,9 @@ class MainWindow(ImageWindow):
             self._on_snapshot_click, "", tooltip="Save snapshot (Ctrl+S)"
         )
         self.status_screenshot_button = Button(
-            self._on_screenshot_click, "Screen", tooltip="Save annotated screenshot"
+            self._on_screenshot_click,
+            "Screen",
+            tooltip="Save annotated screenshot and camera snapshot",
         )
         self.status_screenshot_button.widget.setAccessibleName(
             "Save annotated screenshot"
@@ -1651,6 +1663,7 @@ class MainWindow(ImageWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         try:
+            self.diff_panel.stop()
             self.data_log_controls.stop()
             try:
                 self.stability_panel.stop()
@@ -1786,12 +1799,10 @@ class MainWindow(ImageWindow):
     # --- Helpers ---
 
     def _on_screenshot_click(self):
-        try:
-            self._save_annotated_screenshot(self._snapshot_base_path("screenshots"))
-        except OSError as error:
-            log.error(f"Could not save screenshot: {error}")
+        if self._save_annotated_screenshot() and self.acquisition.camera.connected:
+            self._start_snapshot(also_screenshot=False)
 
-    def _save_annotated_screenshot(self, base_path: Path):
+    def _save_annotated_screenshot(self) -> bool:
         """PNG of the visible panels with the title text and settings written below."""
         shot = self.main_widget.grab().toImage()
         self.height_map_panel.paint_3d_into(shot, self.main_widget)
@@ -1801,16 +1812,24 @@ class MainWindow(ImageWindow):
             self._camera.description if self._camera else "no camera",
         )
         image = annotate(shot, lines, self.font())
-        target = self._output_target(
-            base_path.with_name(base_path.name + "_screen"), ".png", "Screenshot file"
-        )
-        if target is None:
-            return
-        path = unique_path(target[0], ".png", target[1])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not image.save(str(path)):
-            raise OSError(f"Could not write {path}")
+        try:
+            base_path = self._snapshot_base_path("screenshots")
+            target = self._output_target(
+                base_path.with_name(base_path.name + "_screen"),
+                ".png",
+                "Screenshot file",
+            )
+            if target is None:
+                return False
+            path = unique_path(target[0], ".png", target[1])
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not image.save(str(path)):
+                raise OSError(f"Could not write {path}")
+        except OSError as error:
+            log.error(f"Could not save screenshot: {error}")
+            return False
         log.info(f"Saved screenshot {path.name}")
+        return True
 
     def _update_roi_view(self, rgb: np.ndarray) -> None:
         self.roi_view_image.update_view(
@@ -2172,6 +2191,11 @@ class MainWindow(ImageWindow):
         )
 
     def _on_snapshot_click(self):
+        self._start_snapshot(
+            also_screenshot=self.save_controls.screenshot_checkbox.get()
+        )
+
+    def _start_snapshot(self, *, also_screenshot: bool) -> None:
         if not self.acquisition.camera.connected:
             log.log(PROBLEM, "Connect a camera first")
             return
@@ -2191,8 +2215,8 @@ class MainWindow(ImageWindow):
         self._set_operation_active("snapshot", True)
         started = False
         try:
-            if self.save_controls.screenshot_checkbox.get():
-                self._on_screenshot_click()
+            if also_screenshot:
+                self._save_annotated_screenshot()
             self.acquisition.request_snapshot(
                 base,
                 fmt,

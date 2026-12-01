@@ -2,17 +2,10 @@
 ================= CAMACONDA ================
 ============================================
 
-Bolt on snapshot to screenshot and mention 
+add a normal snapshot also to the screenshots if not alredy. mention that behaviro somewhere
 
-Diff tab to loaded bg subbed image that it remembers from path
-
-Ability to set current to diff. Not sure where to save. Maybe also avg there
-
-i guess i might aswell have a single color for exactly 100%? what are options? for defuatl
-but i guess it must be a hardcode colro for 100% and not peak of colror range. but thats bacisllay a clip awrning anyway. whihc i should have deafuatl on. maybe i should allow for no banner for 100%. but i can camera could have a setting to have no warning deep in file and not in UI. but saver to jave under advanced? probalsby better
-
-
-
+have way to disable warning under advanced. this should be saver per camera and prompt if one is shure and a guess a smaller banner ontop that warning is disable.d same banner size as 2 photon.
+also in files of cmaera abitiy to turn warnoing off explicitly.
 
 --- High: does it work correctly? ---
 

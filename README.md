@@ -289,7 +289,7 @@ shortcuts and mouse controls.
   *Exp.* is an exposure slider on supported cameras. *Measure* (or M) measures a
   distance: click two points; it shows the length, Δx and Δy (µm with a pixel size).
   *Screen* saves an annotated
-  PNG independently of a camera snapshot. Recording is an optional
+  PNG and also saves a snapshot when a camera is connected. Recording is an optional
   shortcut. The default layout puts fit values on the left and general readings,
   including optional X and circle marker coordinates, on the right.
   Use **Readout order…** to change the order across the bottom bar.
@@ -321,6 +321,18 @@ shortcuts and mouse controls.
   views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.
   Check *Fix min* or *Fix max* to hold that height-axis limit. Edit its value for a
   custom limit or uncheck it to resume automatic scaling.
+* **Diff:** Compare the full live frame with a reference in camera counts. **Use Live**
+  captures the next frames using *Save → Snapshot → Avgs. for Snapshot*. **Load TIFF**
+  accepts a Camaconda snapshot or a single grayscale TIFF. For a grayscale TIFF that
+  already had its background removed, check *TIFF already background-subtracted*.
+  Diff uses background-subtracted pixels when both images have them and raw pixels
+  when both have raw data. It matches the orientation of Camaconda snapshots to the
+  live frame. For a grayscale TIFF, use the same orientation as the live frame.
+  *Signed* shows increases in red and decreases in blue. *Absolute* shows the magnitude
+  in grayscale. Set a fixed *Color span* to compare changes over time.
+  The local TIFF copy restores the reference on restart and updates when the original
+  TIFF changes. **Reload** forces a reread. If the original
+  is missing or unreadable, Diff warns and keeps using the last readable copy.
 * **Camera:** *Disconnect*/*Connect* releases the camera and takes it back.
   *Advanced → Camera power scale* changes the raw values shown as 0 % and 100 % for this
   camera and opens its folder (background, dead pixels, limits).
@@ -336,7 +348,10 @@ shortcuts and mouse controls.
   for a name (snapshots, screenshots, recordings and logs).
   PNG stores the color image and writes metadata to a separate JSON file. *Also Save
   Annotated Screenshot* saves an extra PNG of the visible main panel and power bar with
-  measurement details below. Relative paths use `captures/snapshots/` and
+  measurement details below. The **Screen** button saves that PNG and starts a
+  normal snapshot using the configured format and frame averaging when a camera
+  is connected and no snapshot is in progress. With no camera, **Screen** saves
+  the annotated PNG on its own. Relative paths use `captures/snapshots/` and
   `captures/screenshots/`. An absolute snapshot path saves the screenshot beside it.
 * **Recording** (Ctrl+R): raw TIFF (all bits) or color MP4, with a maximum length and "keep
   every n-th frame". Relative paths use `captures/recordings/`. A raw TIFF's first page

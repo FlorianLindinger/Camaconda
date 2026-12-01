@@ -14,6 +14,7 @@ import numpy as np
 from PySide6.QtCore import QObject, Signal
 from src import config
 from src.analysis.processing import ColormapMode, FitSummary, PowerScale
+from src.core.diff_reference import DiffFrame
 from src.core.utils import LockedValue
 
 FitIntensityBounds = tuple[
@@ -229,6 +230,7 @@ class SharedData:
     display_rgb: LockedValue[np.ndarray | None] = field(
         default_factory=_box
     )  # main view
+    diff_frame: LockedValue[DiffFrame | None] = field(default_factory=_box)
     background_subtracted: LockedValue[bool] = field(
         default_factory=lambda: LockedValue(False)
     )
@@ -272,3 +274,4 @@ class AppSignals(QObject):
     background_switched_off = Signal()
     print_html = Signal(str)  # colored message for the terminal
     frame_capture_finished = Signal(object)  # FrameCaptureResult
+    diff_reference_finished = Signal(object, str)  # DiffFrame or None, error

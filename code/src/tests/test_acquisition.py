@@ -295,6 +295,41 @@ def test_snapshot_is_saved_with_info(
     loop.shutdown()
 
 
+def test_diff_reference_averages_raw_and_signed_background_subtracted_frames(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    from src.core.diff_reference import DiffFrame
+    from src.core.saving import save_background_image
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    frames = [np.full((4, 4), value, np.uint16) for value in (10, 11, 12, 14)]
+    loop, settings, shared = make_loop(monkeypatch, frames)
+    captured: list[DiffFrame] = []
+
+    def record_frame(frame: DiffFrame | None, error: str) -> None:
+        assert not error
+        captured.append(present(frame))
+
+    loop.signals.diff_reference_finished.connect(record_frame)
+    try:
+        loop.step()
+        save_background_image(np.full((4, 4), 13.25), present(loop.camera.camera))
+        settings.subtract_background = True
+        settings.two_photon_correction = True
+        assert loop.request_diff_reference(3)
+        loop.step()
+        loop.step()
+        assert not captured
+        loop.step()
+        (reference,) = captured
+        assert reference.info["averaged_frames"] == 3
+        np.testing.assert_allclose(present(reference.raw), 37 / 3)
+        np.testing.assert_allclose(present(reference.corrected), 37 / 3 - 13.25)
+        np.testing.assert_array_equal(present(shared.diff_frame.get()).corrected, 0.75)
+    finally:
+        loop.shutdown()
+
+
 def test_dead_pixels_are_corrected(monkeypatch: pytest.MonkeyPatch, qapp: QApplication):
     monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
     frame = np.full((6, 6), 15, np.uint16)

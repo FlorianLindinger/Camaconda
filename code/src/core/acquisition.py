@@ -45,6 +45,7 @@ from src.analysis.processing import (
     parse_color_to_rgb,
 )
 from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
+from src.core.diff_reference import DiffFrame
 from src.core.log import PROBLEM
 from src.core.saving import (
     SnapshotFormat,
@@ -319,6 +320,7 @@ class AcquisitionLoop:
         self._snapshot_raw: list[np.ndarray] = []
         self._snapshot_minus_bg: list[np.ndarray] = []
         self._frame_capture: FrameCapture | None = None
+        self._diff_capture: _DiffCapture | None = None
         self._saturation_notified = False
         # start time, peak %, limit, below the limit since (None: still above)
         self._power_episode: tuple[float, float, float, float | None] | None = None
@@ -370,6 +372,13 @@ class AcquisitionLoop:
 
     def cancel_frame_capture(self) -> None:
         self._frame_capture = None
+
+    def request_diff_reference(self, frames: int) -> bool:
+        """Start averaging a reference if a camera is supplying frames."""
+        if self.shared.diff_frame.get() is None or self._diff_capture is not None:
+            return False
+        self._diff_capture = _DiffCapture(max(1, frames))
+        return True
 
     def request_background(self, seconds: float) -> BackgroundRequest | None:
         """Start collecting a background for the current camera."""
@@ -480,6 +489,23 @@ class AcquisitionLoop:
             if subtracted
             else oriented_raw
         )
+        diff_frame = DiffFrame(
+            oriented_raw,
+            display_frame if subtracted else None,
+            {
+                "camera": camera.description,
+                "rotation_deg": rotation,
+                "mirror": mirror,
+                "power_zero_level": scale.zero_level,
+                "power_full_scale": scale.full_scale,
+                **self._control_conditions(camera),
+            },
+        )
+        self.shared.diff_frame.set(diff_frame)
+        if self._diff_capture is not None:
+            self._collect_diff_reference(
+                self._diff_capture, diff_frame, id(background), camera_average_frames
+            )
         self._collect_snapshot_frame(
             oriented_raw, display_frame if subtracted else None, settings
         )
@@ -603,6 +629,7 @@ class AcquisitionLoop:
         self.shared.analysis_frame.set(None)
         self.shared.beam_sizes.set(None)
         self.shared.display_frame.set(None)
+        self.shared.diff_frame.set(None)
         self.shared.profiles.set(None)
         self._profile_averages.clear()
         self.shared.fit_job.set(None)
@@ -631,6 +658,9 @@ class AcquisitionLoop:
                     error="the camera changed",
                 )
             )  # fmt: skip
+        if self._diff_capture is not None:
+            self._diff_capture = None
+            self.signals.diff_reference_finished.emit(None, "The camera changed.")
 
     # --- helpers ---
 
@@ -852,6 +882,46 @@ class AcquisitionLoop:
             self.signals.frame_capture_finished.emit(result)
 
         self._save_executor.submit(job)
+
+    def _collect_diff_reference(
+        self,
+        capture: "_DiffCapture",
+        frame: DiffFrame,
+        background_id: int,
+        camera_average_frames: int,
+    ) -> None:
+        raw = frame.raw
+        assert raw is not None
+        scope = (raw.shape, background_id, camera_average_frames, frame.info)
+        if capture.raw_sum is None:
+            capture.scope = scope
+            capture.raw_sum = raw.astype(np.float64)
+            if frame.corrected is not None:
+                capture.corrected_sum = frame.corrected.astype(np.float64)
+        elif capture.scope == scope:
+            capture.raw_sum += raw
+            if capture.corrected_sum is not None and frame.corrected is not None:
+                capture.corrected_sum += frame.corrected
+        else:
+            self._diff_capture = None
+            self.signals.diff_reference_finished.emit(
+                None, "Camera or background settings changed during averaging."
+            )
+            return
+        capture.count += 1
+        if capture.count < capture.frames:
+            return
+        self._diff_capture = None
+        self.signals.diff_reference_finished.emit(
+            DiffFrame(
+                (capture.raw_sum / capture.count).astype(np.float32),
+                (capture.corrected_sum / capture.count).astype(np.float32)
+                if capture.corrected_sum is not None
+                else None,
+                {**frame.info, "averaged_frames": capture.count},
+            ),
+            "",
+        )
 
     def snapshot_info(self) -> dict[str, object]:
         """What is stored next to the image data: camera, fit, settings, time."""
@@ -1810,6 +1880,16 @@ def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.n
 
 
 # --- Private helpers ---
+
+
+@dataclass
+class _DiffCapture:
+    frames: int
+    scope: tuple[object, ...] | None = None
+    count: int = 0
+    raw_sum: np.ndarray | None = None
+    corrected_sum: np.ndarray | None = None
+
 
 _CONNECTING = ("Connecting...", "")
 # a fit this close to a center limit [px] or a width limit [fraction] is "near" it
