@@ -175,7 +175,6 @@ DEFAULT_COLORMAP_STOPS = (
     (0.78, "#ff8800"),
     (0.88, "#ef1717"),
     (0.96, "#bd32dd"),
-    (1.00, "#ffffff"),
 )
 
 COLORMAPS = {
@@ -253,6 +252,9 @@ def colormap_lut(name: str) -> np.ndarray:
             lut = np.rint(np.stack(channels, axis=-1)[:, None, :] * 255).astype(
                 np.uint8
             )
+            if name == "Default":
+                # Reserve white for the top display bin, outside the gradient.
+                lut[-1] = 255
         elif palette is None:
             levels = {"Gray 64": 64, "Gray 8": 8, "Green Scale": 128}.get(name)
             if levels is not None:

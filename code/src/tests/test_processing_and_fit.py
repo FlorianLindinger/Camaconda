@@ -391,7 +391,8 @@ def test_colormap_luts():
     default = colormap_lut("Default")[:, 0, :]
     assert next(iter(COLORMAPS)) == "Default"
     np.testing.assert_array_equal(default[0], [0, 0, 0])
-    np.testing.assert_array_equal(default[-1], [255, 255, 255])
+    np.testing.assert_array_equal(np.all(default == 255, axis=1).nonzero()[0], [255])
+    np.testing.assert_array_equal(default[245:255], np.tile([189, 50, 221], (10, 1)))
     assert np.all(default[:9] == default[:9, :1])
     assert default[23, 2] > default[23, 0]
 
