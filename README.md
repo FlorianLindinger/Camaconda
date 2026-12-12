@@ -11,7 +11,18 @@ Windows sees. A simulated beam can be switched on for testing without a camera.
 
 ## Start
 
-Needs Python 3.10 or newer and these packages:
+**With the launcher (Windows, nothing to install):** double-click
+`Setup - run first and after moving folder.cmd` once, then start Camaconda with the
+*Camaconda (No-Terminal)* shortcut. The first start installs uv, Python 3.12 and the
+packages for the current Windows user (no admin rights); later starts take about a second.
+Run Setup again after moving the folder. The launcher is
+[PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template) (`code/pyapp`): Python
+version and packages are set in `code/pyapp/developer_settings.py` and locked in
+`code/pyapp/generated/uv.lock`. Camera SDK bindings installed from Camaconda's own install
+entries stay until the developer tool *sync* (`code/pyapp/Open Developer Tools Menu.cmd`)
+makes the environment match the lock file again.
+
+**With your own Python:** needs Python 3.10 or newer and these packages:
 
 ```
 pip install PySide6 pyqtgraph PyOpenGL numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
@@ -71,8 +82,9 @@ prints a warning. Please report what works.
 Missing Python packages are installed from the app. When a camera of a supported make is
 plugged in over USB (recognized by its USB vendor ID) and its package is missing, the camera
 dropdown ends with an *Install support: ...* entry (e.g. `pypylon`). Picking it asks, then
-runs `pip install` (or `uv pip install` in an environment made by uv) into the running
-Python in the background; afterwards the camera shows up in the dropdown. If the camera
+installs it into Camaconda's environment in the background (started through the launcher:
+with the launcher's uv; otherwise `pip install`, or `uv pip install` in an environment made
+by uv); afterwards the camera shows up in the dropdown. If the camera
 needs vendor software pip can't install (ThorCam, Vimba X, IDS peak, DCAM, ...), a *Set up
 ...* entry shows the steps, opens the download page and the camera's settings folder (for
 paths such as `DLL_DIR`). Network (GigE) cameras can't be recognized this way:
@@ -105,11 +117,15 @@ itself over the Boson's COM port (`pyserial`); FLIR's Boson SDK is not needed.
   1. Install Spinnaker from Teledyne
      (<https://www.teledynevisionsolutions.com/products/spinnaker-sdk/>, free account).
   2. From the same download page get the *Python* package for your Python version
-     (`spinnaker_python-<version>-cp3XX-cp3XX-win_amd64.zip`), unzip it and install the
-     wheel inside: `pip install spinnaker_python-<version>-cp3XX-cp3XX-win_amd64.whl`.
-     It must match the Spinnaker version and your Python version (PySpin lags a few
-     Python versions behind). Don't `pip install pyspin` (an unrelated package) or
-     `pip install spinnaker-python` (PyPI only has an old build for Python 3.8).
+     (`spinnaker_python-<version>-cp3XX-cp3XX-win_amd64.zip`; the *Set up* dialog says
+     which Python Camaconda runs). It must match the Spinnaker version and your Python
+     version (PySpin lags a few Python versions behind).
+  3. Unzip it and put the `.whl` file (or the whole unzipped folder) into
+     `code/cameras/flir_pointgrey/not_synced_sdk/` (the *Set up* dialog's *Open SDK
+     Folder* button creates and opens it; Git ignores it). The camera dropdown then shows
+     *Install support: FLIR / Point Grey*, which installs the wheel.
+     Don't `pip install pyspin` (an unrelated package) or `pip install spinnaker-python`
+     (PyPI only has an old build for Python 3.8).
 
 Each SDK installs its own driver and a camera works with the SDK whose driver it uses, so
 install only one of them for a camera (uninstall FlyCapture2 before switching to
@@ -131,6 +147,9 @@ would be needed, as msl-loadlib or the nanosquared project do; not built in yet.
 Spinnaker and PySpin are FLIR's proprietary software under FLIR's licence: free to use, but users install them themselves.
 
 ### Adding a camera
+
+How the camera folders fit together (discovery, packages, vendor software) is in
+[code/cameras/README.md](code/cameras/README.md).
 
 1. Copy [the camera template](code/cameras/template_company_series/) to
    `code/cameras/<company>_<series>/` and adapt its `settings.py` and `camera.py`.
@@ -483,6 +502,10 @@ code/
                        qt_helpers.py (reusable widgets), icon.png
     tests/
     local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)
+  pyapp/               the PyApp-Template launcher: developer_settings.py (name, Python,
+                       packages), icons/, generated/uv.lock; DONT_CHANGE/ is replaced as a
+                       whole on launcher updates and has its own checks (Ruff and Pyrefly skip it)
+  pyapp_api.py         the launcher's optional app API (unused by Camaconda)
 ```
 
 ## Tests
@@ -496,32 +519,19 @@ The tests use the simulated beam (known ground truth), so no camera is needed.
 
 ## Development
 
-**Checks before a commit** (`.pre-commit-config.yaml`). Once per clone, with the
-Python that runs Camaconda:
+**Checks before a commit and a push** (Git hooks). Setup turns them on; nothing to install.
+`git_hooks` in `code/pyapp/developer_settings.py` picks the launcher's checks:
 
-```
-py -3.12 code/tools/install_hooks.py         # add --run to also check all files now
-```
+* each commit: secrets and personal data in the staged changes (*leaks*), Ruff lint and
+  format check of the staged files (*ruff*), and Pyrefly type errors (*pyrefly*: strict preset
+  from `pyproject.toml`, with the app's environment, so it works from an editor's Git too;
+  a `pyrefly-baseline.json` in the project folder would list accepted errors);
+* each push: the app's tests (*tests*, like `run-tests` in the developer tools).
 
-It installs `pre-commit` if needed (pip, or uv) and registers the commit and push hooks
-(the same as `pip install pre-commit` and `pre-commit install -t pre-commit -t pre-push`).
+Skip them once with `git commit --no-verify` or `git push --no-verify`.
 
-Each commit then checks the staged files for secrets (gitleaks, private keys), files
-over 1 MB, merge-conflict leftovers, broken YAML/TOML/JSON, Python files that don't parse,
-leftover `breakpoint()`/`pdb`, file names that differ only in case, Ruff lint errors
-and formatting (it reformats the files; stage them again), new Pyrefly type errors
-(strict preset), and per-PC files (`local_data`, `captures`). Each push also runs the fast tests (cameras, analysis,
-saving). The type check and the tests use the Python the hooks were installed with
-(`code/tools/run_check.py`; set `CAMACONDA_PYTHON` to pick another), so they work
-from an editor's git too. Run everything on
-all files with `pre-commit run --all-files`; skip one check once with e.g.
-`SKIP=pytest-fast git push`.
-
-**Type checking**: Pyrefly runs with the *strict* preset (`pyproject.toml`). The errors
-that existed when it was switched on are listed in `pyrefly-baseline.json` and don't
-fail the check; any new one does. The hook needs `pyrefly` in the Python environment
-(`pip install -e .[dev]` installs it with Ruff and pre-commit). After fixing old errors, shrink the list with
-`pyrefly check --baseline=pyrefly-baseline.json --update-baseline`.
+**Type checking**: Pyrefly runs with the *strict* preset (`pyproject.toml`); errors fail the
+check, warnings only show in the editor.
 
 **GitHub workflows** (`.github/`):
 
@@ -535,6 +545,8 @@ and the *tests* and *secrets* checks) and work on feature branches.
 
 ## License
 
-MIT, see [LICENSE.md](LICENSE.md) for Camaconda and the libseek-thermal notice.
+MIT, see [LICENSE.md](LICENSE.md) for Camaconda and the libseek-thermal notice. The
+launcher in `code/pyapp/DONT_CHANGE` is PyApp-Template's, under the MIT License in
+`code/pyapp/DONT_CHANGE/LICENSE.md`.
 Users install FLIR's Spinnaker/PySpin and DataRay's software separately under the
 manufacturers' licences.

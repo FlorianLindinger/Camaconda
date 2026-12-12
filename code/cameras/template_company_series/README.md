@@ -35,6 +35,7 @@ The template is disabled until those registration steps are done.
 | `missing_software()` | `None` | Something else must be installed (vendor driver, DLL); return what. |
 | `usb_vendor_ids` | none | The cameras connect over USB: a plugged-in one then makes the dropdown offer the missing package or the setup steps. |
 | `setup_url`, `setup_steps` | none | Vendor software pip can't install: its download page and what goes where (shown by the *Set up* entry). |
+| `not_synced_wheels` | none | (module, wheel pattern) pairs for wheels only the vendor's download has: the user puts the wheel into `not_synced_sdk/`, the dropdown installs it ([cameras README](../README.md#vendor-software)). |
 | `pixel_size_um` | unset | The pixel pitch is known (users can still change it). |
 | `exposure_unit` + `set_exposure()` + `exposure_limits()` + `minimum_exposure()` | no control | The camera has an exposure time. Needed for the exposure slider and for *Auto exposure*. |
 | `gain_unit` + `set_gain()` + `gain_limits()` | no control | The camera has an analog gain. |

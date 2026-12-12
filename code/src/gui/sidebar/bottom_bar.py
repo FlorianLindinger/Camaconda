@@ -19,7 +19,6 @@ from src.gui.qt_helpers import (
     ChoiceRow,
     CollapsibleSection,
     FloatSelector,
-    GuiStateStore,
     IntSelector,
 )
 
@@ -38,7 +37,6 @@ class BarControls:
     def __init__(self, window: MainWindow) -> None:
         self._window = window
         on_change = window._on_bottom_settings_change
-        gui_state = window.gui_state
         self.rate = FloatSelector(
             None, start_value=2.0, min_float=0.1,
             max_float=20.0, step=0.5, decimals=1, label="Max updates [Hz]",
@@ -53,7 +51,7 @@ class BarControls:
             on_change,
             BAR_PLACEMENTS,
             "Messages",
-            _saved_placement(gui_state, "bottom_bar_messages", BarPlacement.BOTTOM),
+            BarPlacement.BOTTOM,
         )
         self.messages.setObjectName("bar_messages")
         self.messages.setToolTip(
@@ -66,7 +64,7 @@ class BarControls:
                 on_change,
                 BAR_PLACEMENTS,
                 title,
-                _saved_placement(gui_state, f"bottom_button_{key}", default),
+                default,
             )
             row.setObjectName(f"bar_button_{key}")
             self.button_places[key] = row
@@ -77,7 +75,7 @@ class BarControls:
                 on_change,
                 BAR_PLACEMENTS,
                 label,
-                _saved_placement(gui_state, f"bottom_bar_{key}", default),
+                default,
             )
             row.setObjectName(f"bar_readout_{key}")
             self.readout_places[key] = row
@@ -121,22 +119,3 @@ class BarControls:
             "Text size of this bar; its buttons and fields grow with it."
         )
         return selector
-
-
-# --- Private helpers ---
-
-
-def _saved_placement(
-    gui_state: GuiStateStore, old_name: str, default: BarPlacement
-) -> int:
-    """Start placement, following the on/off checkbox of earlier versions if saved.
-
-    An item that was on goes to its default bar (the bottom one if it is off by
-    default); an item that was off stays off.
-    """
-    value = gui_state.value(f"value/{old_name}")
-    if value is None:
-        return default
-    if str(value).lower() not in ("true", "1"):
-        return BarPlacement.OFF
-    return BarPlacement.BOTTOM if default == BarPlacement.OFF else default

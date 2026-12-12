@@ -1,0 +1,178 @@
+"""Turning a launcher-only download into a project: "Create missing project files.cmd", its Python
+tool, and data/project_files, the copy of the template's files it uses (pyapp_tools/src/project_copy.py)."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Dict, Tuple
+from unittest import mock
+
+import support  # noqa: F401 - first: makes the template importable
+
+# isort: split
+
+from project_location import DONT_CHANGE
+from pyapp.DONT_CHANGE.scripts.actions import create_project_files as tool
+
+with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
+    import project_copy
+
+BATCH = DONT_CHANGE / "Create missing project files.cmd"
+
+
+def write_files(folder: Path, files: Dict[str, bytes]) -> Path:
+    for name, data in files.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_bytes(data)
+    return folder
+
+
+class CreateMissingFilesTests(unittest.TestCase):
+    def test_missing_files_are_created_and_existing_ones_are_kept(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = write_files(Path(folder) / "project", {"code/main.py": b"mine"})
+            source = write_files(
+                Path(folder) / "project_files",
+                {"code/main.py": b"template", "code/tests/test_example.py": b"test", "Setup.cmd": b"@echo off\r\n"},
+            )
+            result = tool.create_missing_files(source, root)
+            self.assertEqual(result.created, ["code/tests/test_example.py", "Setup.cmd"])  # same order on any OS
+            self.assertEqual(result.skipped, ["code/main.py"])
+            self.assertEqual((root / "code" / "main.py").read_bytes(), b"mine")
+            self.assertEqual((root / "Setup.cmd").read_bytes(), b"@echo off\r\n")  # the same bytes
+
+    def test_an_existing_rule_file_reports_only_the_rules_it_lacks(self):
+        template = b"# comment\n* text=auto\n*.cmd text eol=crlf\n\n"
+        with tempfile.TemporaryDirectory() as folder:
+            source = write_files(Path(folder) / "files", {".gitattributes": template, "a/.gitignore": b".venv/\n"})
+            root = write_files(
+                Path(folder) / "project", {".gitattributes": b"*  text=auto\n", "a/.gitignore": b".venv/\n"}
+            )
+            result = tool.create_missing_files(source, root)
+            self.assertEqual(result.skipped, [".gitattributes", "a/.gitignore"])
+            self.assertEqual(result.missing_rules, {".gitattributes": ["*.cmd text eol=crlf"]})
+            self.assertEqual((root / ".gitattributes").read_bytes(), b"*  text=auto\n")  # still not changed
+
+
+@unittest.skipUnless(shutil.which("git"), "needs Git")
+class IgnoredByGitTests(unittest.TestCase):
+    """Outside a repository: tempfile folders are assumed not to be inside one."""
+
+    def test_rules_that_drop_a_kept_file_are_reported_with_their_line(self):
+        rules = b"/generated/*\n!/generated/uv.lock\n*.lock\n"  # the developer's *.lock comes last
+        with tempfile.TemporaryDirectory() as folder:
+            root = write_files(Path(folder), {"code/pyapp/.gitignore": rules})
+            names = ["code/pyapp/generated/uv.lock", "code/main.py"]
+            self.assertEqual(
+                tool.ignored_by_git(root, names),
+                [tool.IgnoredFile("code/pyapp/generated/uv.lock", "code/pyapp/.gitignore:3: *.lock")],
+            )
+
+    def test_an_exception_before_its_rule_does_not_keep_the_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = write_files(Path(folder), {".gitignore": b"!/generated/uv.lock\n/generated/*\n"})
+            self.assertEqual(
+                [item.name for item in tool.ignored_by_git(root, ["generated/uv.lock"]) or []], ["generated/uv.lock"]
+            )
+
+    def test_the_template_ignores_none_of_its_own_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "project"
+            shutil.copytree(tool.PROJECT_FILES, root)
+            names = [path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()]
+            icons = [Path(name).relative_to(tool.PROJECT_ROOT).as_posix() for name in tool.ICON_FILES]
+            self.assertEqual(tool.ignored_by_git(root, [*names, *icons, *tool.KEPT_IN_GIT]), [])
+
+
+class ProjectCopyTests(unittest.TestCase):
+    def test_update_adds_replaces_and_removes_until_nothing_differs(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = write_files(Path(folder) / "root", {"README.md": b"new", "code/main.py": b"main"})
+            copy = write_files(Path(folder) / "copy", {"README.md": b"old", "gone/old.txt": b"x"})
+            with mock.patch.object(project_copy, "wanted_files", return_value=["README.md", "code/main.py"]):
+                self.assertEqual(project_copy.update(root, copy), (["code/main.py"], ["README.md"], ["gone/old.txt"]))
+                self.assertEqual(project_copy.differences(root, copy), ([], [], []))
+            self.assertEqual((copy / "README.md").read_bytes(), b"new")
+            self.assertFalse((copy / "gone").exists())  # no empty folder is left behind
+
+    def test_the_icons_are_left_out(self):
+        self.assertTrue(project_copy._left_out("code/pyapp/icons/stop.ico"))
+        self.assertFalse(project_copy._left_out("code/pyapp/icons/icon.png"))
+
+    @unittest.skipUnless(project_copy.is_template(), "an app: its files differ from the template's copy")
+    @unittest.skipUnless((DONT_CHANGE.parents[2] / ".git").exists(), "not a Git checkout")
+    def test_the_copy_matches_the_files_outside_dont_change(self):
+        self.assertEqual(
+            project_copy.differences(),
+            ([], [], []),
+            "data/project_files is out of date: run pyapp_tools/maintain/update_project_files.bat",
+        )
+
+
+@unittest.skipUnless(os.name == "nt", "Windows batch file")
+class MovingTests(unittest.TestCase):
+    """Only the move: without data/project_files the batch file stops before starting Python."""
+
+    def run_batch(self, launcher: Path) -> Tuple[int, str]:
+        launcher.mkdir(parents=True)
+        shutil.copyfile(BATCH, launcher / BATCH.name)
+        # cmd.exe with a batch file the test copied into its own temporary folder.
+        completed = subprocess.run(  # noqa: S603
+            ["cmd.exe", "/d", "/c", str(launcher / BATCH.name)],  # noqa: S607
+            cwd=str(launcher),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            env={**os.environ, "PYAPP_ENTRYPOINT_NO_PAUSE": "1"},
+            timeout=60,
+            check=False,
+        )
+        return completed.returncode, completed.stdout + completed.stderr
+
+    def assert_moved(self, start: str, expected: str) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "My (App)"  # parentheses: batch blocks must not break on them
+            code, output = self.run_batch(root / start)
+            self.assertFalse((root / start).exists(), output)
+            self.assertTrue((root / expected / BATCH.name).is_file(), output)
+            self.assertIn("project_files", output)  # the moved copy ran and found no project files
+            self.assertEqual(code, 1, output)
+
+    def test_a_loose_folder_moves_into_a_new_code_pyapp(self):
+        self.assert_moved("DONT_CHANGE", "code/pyapp/DONT_CHANGE")
+
+    def test_inside_code_only_pyapp_is_added(self):
+        self.assert_moved("code/DONT_CHANGE", "code/pyapp/DONT_CHANGE")
+
+    def test_a_renamed_folder_gets_its_name_back(self):
+        self.assert_moved("code/pyapp/DONT_CHANGE-1.0.0", "code/pyapp/DONT_CHANGE")
+
+    def test_in_place_nothing_moves(self):
+        with tempfile.TemporaryDirectory() as folder:
+            launcher = Path(folder) / "code" / "pyapp" / "DONT_CHANGE"
+            code, output = self.run_batch(launcher)
+            self.assertTrue((launcher / BATCH.name).is_file(), output)
+            self.assertNotIn("Moving", output)
+            self.assertIn("project_files", output)
+            self.assertEqual(code, 1, output)
+
+    def test_an_existing_launcher_is_not_replaced(self):
+        with tempfile.TemporaryDirectory() as folder:
+            existing = Path(folder) / "code" / "pyapp" / "DONT_CHANGE"
+            existing.mkdir(parents=True)
+            code, output = self.run_batch(Path(folder) / "DONT_CHANGE")
+            self.assertTrue((Path(folder) / "DONT_CHANGE" / BATCH.name).is_file(), output)
+            self.assertEqual(list(existing.iterdir()), [])
+            self.assertIn("already exists", output)
+            self.assertEqual(code, 1, output)
+
+
+if __name__ == "__main__":
+    unittest.main()

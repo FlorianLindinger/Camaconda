@@ -13,8 +13,6 @@ from collections.abc import Sequence
 import numpy as np
 from numba import njit
 from numpy.typing import ArrayLike, NDArray
-from scipy.ndimage import uniform_filter
-from scipy.optimize import least_squares
 
 #: errors of an ill-conditioned fit: try the fallback, then give up
 _FIT_ERRORS = (np.linalg.LinAlgError, ValueError, RuntimeError, FloatingPointError)
@@ -85,6 +83,10 @@ def fit_2d_gaussian(
     vrange = vmax - vmin
     if vrange == 0:
         return None
+
+    # scipy takes about 0.5 s to import: not before the first fit, after start-up
+    from scipy.ndimage import uniform_filter
+    from scipy.optimize import least_squares
 
     # Smooth before taking the maximum so single hot pixels don't win.
     smoothed = uniform_filter(image, size=3, mode="nearest")

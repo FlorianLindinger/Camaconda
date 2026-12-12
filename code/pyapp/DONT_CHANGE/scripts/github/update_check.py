@@ -1,0 +1,184 @@
+"""Tell the developer when a newer launcher (PyApp-Template release) exists; never updates anything.
+
+Opt-in with check_for_launcher_updates in developer_settings.py, because it contacts GitHub. Runs
+in Setup and when the developer menu opens, at most once a day:
+
+1. DONT_CHANGE/tmp/update_check.json remembers the last check, its answer and the developer's
+   choices ("skip this version", "don't check again"). The settings file is never written.
+2. Less than a day since the last check: the remembered answer is used, nothing is downloaded.
+3. Otherwise one small request to GitHub's "latest release" address, with a short timeout. No
+   connection, a proxy or any other problem: nothing is shown, and the next day tries again.
+
+Updating stays a deliberate step: the dev tool update-launcher, or replacing code/pyapp/DONT_CHANGE
+by hand (see the README section "Updating the template").
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Optional, Tuple
+
+from pyapp.DONT_CHANGE import pyapp_settings as paths
+from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+
+STATE_PATH = Path(paths.TEMPORARY_DIR) / "update_check.json"
+LATEST_RELEASE_URL = "https://api.github.com/repos/{repository}/releases/latest"
+CHECK_INTERVAL_SECONDS = 24 * 3600
+TIMEOUT_SECONDS = 4
+# version_key: "v1.2.3", then an optional pre-release such as "rc1", "-beta.2" or "a"; the rest is ignored.
+_VERSION = re.compile(
+    r"v?(\d+(?:\.\d+)*)(?:[-._]?(alpha|beta|preview|pre|rc|a|b|c)(?![a-z])[-._]?(\d*))?", re.IGNORECASE
+)
+_PRE_RELEASE_RANK = {"a": -4, "alpha": -4, "b": -3, "beta": -3, "c": -2, "rc": -2, "pre": -2, "preview": -2}
+
+
+def version_key(text: str) -> Tuple[int, ...]:
+    """A sortable key for "v1.2.3", "1.2" or "2.0rc1"; () when it is not a version number.
+
+    The first item is the major version. Trailing zeros do not count ("1.0.0" equals "1.0"), and
+    a pre-release (a, b, rc, also alpha, beta, c, pre, preview) sorts before its final release.
+    Any other suffix ("1.2.3-hotfix", "+build") is ignored.
+    """
+    match = _VERSION.match((text or "").strip())
+    if not match:
+        return ()
+    release = [int(part) for part in match.group(1).split(".")]
+    while len(release) > 1 and release[-1] == 0:
+        release.pop()
+    # Release parts are >= 0, so the negative marker sorts a release before any longer one
+    # ("2.0" < "2.0.1"), and a pre-release marker (-4 to -2) before the final release (-1).
+    kind = (match.group(2) or "").lower()
+    if not kind:
+        return (*release, -1)
+    return (*release, _PRE_RELEASE_RANK[kind], int(match.group(3) or 0))
+
+
+def read_state() -> Dict[str, Any]:
+    try:
+        state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def write_state(state: Dict[str, Any]) -> None:
+    try:
+        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+        STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    except OSError:
+        note_ignored("write the update check state")
+
+
+def fetch_latest(repository: str = paths.TEMPLATE_REPOSITORY) -> Optional[Dict[str, str]]:
+    """The newest release of a GitHub repository ("owner/name") as {"version", "date", "url"}; None on any problem.
+
+    Also behind pyapp_api.check_for_update(), for the app's own releases.
+    """
+    import urllib.request
+
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
+        return None  # not "owner/name": the address must stay a GitHub API URL
+    # A fixed https address; only the validated repository part varies.
+    request = urllib.request.Request(  # noqa: S310
+        LATEST_RELEASE_URL.format(repository=repository),
+        headers={"Accept": "application/vnd.github+json", "User-Agent": "PyApp-Template-update-check"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
+            data = json.loads(response.read().decode("utf-8"))
+    except Exception:
+        return None  # offline, blocked, rate-limited, no release yet: try again tomorrow
+    version = str(data.get("tag_name") or "")
+    if not version_key(version):
+        return None
+    # The release's own .zip (release.py's DONT_CHANGE zip), else GitHub's archive of the tagged repository.
+    assets = [item for item in data.get("assets") or [] if isinstance(item, dict)]
+    zips = [str(item.get("browser_download_url")) for item in assets if str(item.get("name", "")).endswith(".zip")]
+    return {
+        "version": version.lstrip("v"),
+        "date": str(data.get("published_at") or "")[:10],
+        "url": str(data.get("html_url") or f"https://github.com/{repository}/releases"),
+        "zip": zips[0] if zips else str(data.get("zipball_url") or ""),
+    }
+
+
+def current_release_date() -> str:
+    """The date of the installed launcher version from CHANGELOG.md ("## 1.2.3 - 2026-11-20"), else ""."""
+    try:
+        text = (Path(paths.DONT_CHANGE_DIR) / "CHANGELOG.md").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(rf"(?m)^## {re.escape(paths.LAUNCHER_VERSION)} - (\d{{4}}-\d{{2}}-\d{{2}})", text)
+    return match.group(1) if match else ""
+
+
+def available_update(
+    enabled: bool, now: Optional[float] = None, fetch: Callable[[], Optional[Dict[str, str]]] = fetch_latest
+) -> Optional[Dict[str, str]]:
+    """The newer release to tell about, or None. Downloads at most once per CHECK_INTERVAL_SECONDS."""
+    if not enabled:
+        return None
+    state = read_state()
+    if state.get("never"):
+        return None
+    now = time.time() if now is None else now
+    latest = state.get("latest")
+    checked = state.get("checked")
+    if not isinstance(checked, (int, float)) or now - checked >= CHECK_INTERVAL_SECONDS:
+        latest = fetch()
+        # Stored even after a failed request: an offline PC does not wait for the timeout on every start.
+        state.update(checked=now, latest=latest)
+        write_state(state)
+    if not isinstance(latest, dict) or not version_key(latest.get("version", "")):
+        return None
+    if version_key(latest["version"]) <= version_key(paths.LAUNCHER_VERSION):
+        return None
+    if state.get("skip_version") == latest["version"]:
+        return None
+    return latest
+
+
+def remember_choice(answer: str, version: str) -> Optional[str]:
+    """Store "s" (skip this version) or "n" (don't check again); returns what was stored, if anything."""
+    state = read_state()
+    if answer == "s":
+        state["skip_version"] = version
+    elif answer == "n":
+        state["never"] = True
+    else:
+        return None
+    write_state(state)
+    return "skip_version" if answer == "s" else "never"
+
+
+def tell_about_update(enabled: bool, interactive: bool = True) -> None:
+    """Show a newer launcher release, if any, and ask what to do about the reminder. Never raises."""
+    try:
+        update = available_update(enabled)
+        if update is None:
+            return
+        from pyapp.DONT_CHANGE.scripts.console_tools import ANSI_DIM, ask, print_heading, print_info, styled
+
+        print_heading("Launcher update available")
+        installed = paths.LAUNCHER_VERSION + (f" ({current_release_date()})" if current_release_date() else "")
+        newest = update["version"] + (f" ({update['date']})" if update.get("date") else "")
+        print(f"  Installed  {installed}")
+        print(f"  Newest     {newest}")
+        print(f"  Changes    {styled(update['url'], ANSI_DIM)}")
+        print_info('To update, run the dev tool update-launcher (README: "Updating the template").')
+        if not interactive:
+            return
+        try:
+            answer = ask("Enter = remind me later, s = skip this version, n = don't check again:").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            return
+        stored = remember_choice(answer, update["version"])
+        if stored == "skip_version":
+            print_info(f"Version {update['version']} will not be shown again.")
+        elif stored == "never":
+            print_info("No more update checks. Delete DONT_CHANGE/tmp/update_check.json to undo.")
+    except Exception:
+        note_ignored("launcher update check")

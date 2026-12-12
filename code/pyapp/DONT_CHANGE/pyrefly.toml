@@ -1,0 +1,27 @@
+# Pyrefly settings for the launcher (this DONT_CHANGE folder only). Pyrefly uses the closest
+# configuration file, so the app's own code keeps the developer's settings. Needs Pyrefly 1.4.0
+# or newer (MINIMUM_VERSIONS in pyapp_tools/src/verify_launcher.py).
+
+preset = "strict"
+project-includes = ["**/*.py"]
+# A copy of the app's files outside DONT_CHANGE (code/main.py, ...): checked as those, with the app's settings.
+# Setting this replaces Pyrefly's default excludes, so they are repeated first.
+project-excludes = ["**/node_modules", "**/__pycache__", "**/venv/**", "**/.[!/.]*/**", "data/project_files/**"]
+# The launcher imports itself as "pyapp.DONT_CHANGE...", from the code folder.
+# runtime: script_wrapper.py imports "_pyapp" from its own folder; bootstrap: resolve_runtime.py,
+# which its tests import by plain name; pyapp_tools/tests/src and pyapp_tools/src: their shared helper modules;
+# browser_terminal: its modules import each other by plain name when the folder runs on its own.
+search-path = ["../..", "scripts/bootstrap", "scripts/runtime", "pyapp_tools/tests/src", "pyapp_tools/src", "browser_terminal"]
+# It runs on every Python uv can install on Windows, from 3.8 on, with the standard library only
+# (no packages of the app's environment), so check against 3.8 without querying an interpreter.
+python-version = "3.8"
+python-platform = "windows"
+skip-interpreter-query = true
+
+# On top of "strict": the checks of the "all" preset that find real problems in this code.
+# The rest of "all" mostly flags deliberate patterns (if items:, ignored call results, Any
+# for JSON and Windows API values) and would add noise, not safety.
+[errors]
+unused-type-ignore = "error"       # a suppression comment that no longer suppresses anything
+untyped-namedtuple = "error"       # namedtuple fields without types (use typing.NamedTuple)
+not-required-key-access = "error"  # reading an optional TypedDict key without checking it

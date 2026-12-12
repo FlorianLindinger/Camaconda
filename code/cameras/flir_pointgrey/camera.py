@@ -28,10 +28,16 @@ class PointGreyCamera(Camera):
     type_name = "FLIR / Point Grey"
     usb_vendor_ids = (0x1E10,)
     setup_url = "https://www.teledynevisionsolutions.com/products/spinnaker-sdk/"
+    # PySpin's wheel is only in the Spinnaker download (PyPI's is for Python 3.8)
+    not_synced_wheels = (("PySpin", "spinnaker_python-*.whl"),)
+    install_hint = "the Spinnaker SDK (PySpin needs it)"
     setup_steps = (
-        "Install FlyCapture2 (older cameras) or Spinnaker plus its PySpin wheel for "
-        "your Python version (newer cameras). The README section 'SDKs and drivers' "
-        "has the details."
+        "Newer cameras: install the Spinnaker SDK. From the same download page get the "
+        "Python package for your Python version (spinnaker_python-...-cp3XX-....zip), "
+        "unzip it and put the .whl file into the not_synced_sdk folder (Open SDK "
+        "Folder). The camera dropdown then offers to install it.\n"
+        "Older cameras: install FlyCapture2 instead and restart Camaconda.\n"
+        "The README section 'SDKs and drivers' has the details."
     )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED

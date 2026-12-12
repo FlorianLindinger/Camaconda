@@ -1,0 +1,22 @@
+name: Problem or idea
+description: Not sure whether it is a problem or a wish? Use this.
+body:
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Is it a problem or an idea?
+      options:
+        - A problem
+        - An idea
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: App information
+      description: The app fills this in (system and its last output, cleaned of personal data).
+      render: text

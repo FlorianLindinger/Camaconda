@@ -1,0 +1,81 @@
+# Ruff settings for the launcher (this DONT_CHANGE folder only). Ruff uses the closest
+# configuration file, so the app's own code (code/main.py, ...) keeps the developer's settings.
+
+# The launcher runs on every Python uv can install on Windows, from 3.8 on (see README.md).
+target-version = "py38"
+# Older Ruff versions know fewer rules and format slightly differently, so they would report
+# other problems than the ones this code base is checked against. Same minimum as
+# MINIMUM_VERSIONS in pyapp_tools/src/verify_launcher.py.
+required-version = ">=0.17.0"
+line-length = 120
+# A copy of the app's files outside DONT_CHANGE (code/main.py, ...): checked as those, with the app's settings.
+extend-exclude = ["data/project_files"]
+
+[lint]
+# Ruff's defaults plus rule groups that find bugs or simplify code. Not "ALL": its docstring,
+# pytest, copyright, print and exception-message rules contradict this code base on purpose
+# (unittest from the standard library, a console app that prints, short messages at the raise).
+extend-select = [
+    "PTH",  # pathlib instead of os.path
+    "S",    # security
+    "B",    # likely bugs
+    "SIM",  # simpler code
+    "C4",   # comprehensions
+    "PIE",  # unnecessary code
+    "RET",  # return statements
+    "PERF", # performance
+    "ARG",  # unused arguments
+    "UP",   # newer syntax that still runs on Python 3.8
+    "RUF",  # Ruff's own checks, e.g. unused noqa comments
+    "PL",   # Pylint
+    "ANN",  # type annotations on functions
+    "I",    # sorted imports
+    "PGH",  # noqa and type: ignore comments must name the rule
+    "FURB", # modern standard-library idioms
+    "FLY",  # f-strings instead of joining strings
+]
+# Deliberate patterns of this code base:
+ignore = [
+    # Catch-all excepts are intentional: cosmetic steps (window icon, colors, focus, ...) must
+    # never stop the app. They are recorded with diagnostics.note_ignored() instead.
+    "BLE001", # blind-except
+    # Imports inside functions keep the start of the app fast: only what a path needs is loaded.
+    "PLC0415", # import-outside-top-level
+    # Fixed limits on arguments, branches, returns and statements would split readable step-by-step
+    # functions (Setup, the watchdog) without making them clearer.
+    "PLR0911", # too-many-return-statements
+    "PLR0912", # too-many-branches
+    "PLR0913", # too-many-arguments
+    "PLR0915", # too-many-statements
+    "PLR0917", # too-many-positional-arguments
+    # Numbers such as exit codes and Windows constants are named where they are used.
+    "PLR2004", # magic-value-comparison
+    # A few modules keep process-wide state (the log file, the job handle) in module globals.
+    "PLW0603", # global-statement
+    # A try inside a loop handles each item on its own: one locked file must not stop the rest.
+    "PERF203", # try-except-in-loop
+    # Any stands for JSON values and Windows API results, which have no better type here.
+    "ANN401", # any-type
+    # The rules below are not selected above. They are listed so that editor setups which add
+    # them from a shared configuration do not ask for changes that break Python 3.8.
+    # typing.Self needs Python 3.11 (or the typing_extensions package); a bound TypeVar works on 3.8.
+    "PYI019", # custom-type-var-for-self
+    # Annotations must resolve at run time (typing.get_type_hints, see
+    # pyapp_tools/tests/src/test_python38.py), so imports used only in annotations stay real imports.
+    "TC001", # typing-only-first-party-import
+    "TC002", # typing-only-third-party-import
+    "TC003", # typing-only-standard-library-import
+]
+
+[lint.pyupgrade]
+# Keep typing.List, Optional, ... : annotations must be evaluable by typing.get_type_hints() on
+# Python 3.8, where list[str] and str | None fail at run time.
+keep-runtime-typing = true
+
+[lint.per-file-ignores]
+# Test methods and fakes: annotating every test returning None or every unused fake argument
+# adds noise, not safety. Pyrefly still checks the tests.
+"pyapp_tools/tests/**" = ["ANN", "ARG"]
+"browser_terminal/tests/**" = ["ANN", "ARG"]
+# The banner test uses typographic characters on purpose.
+"pyapp_tools/tests/src/test_banner.py" = ["RUF001"]

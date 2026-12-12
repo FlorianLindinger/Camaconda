@@ -4,6 +4,8 @@
 
 --- High: does it work correctly? ---
 
+add screenshot to readme
+
 does disconnecting the Boson work?
 
 test Boson

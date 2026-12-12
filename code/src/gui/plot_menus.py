@@ -38,7 +38,7 @@ class PlotMenus:
                     lambda menu=menu, panel=panel: self._populate(menu, panel)
                 )
                 plot.add_settings_menu(menu)
-        menu = QMenu(window.height_map_panel.canvas)
+        menu = QMenu(window.height_map_panel)  # its canvas is replaced on first show
         menu.aboutToShow.connect(lambda: self._populate(menu, "height_map"))
         window.height_map_panel.set_plot_popup(menu)
 

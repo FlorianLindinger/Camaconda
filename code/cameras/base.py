@@ -22,6 +22,8 @@ VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
 UNTESTED_NOTE = "untested"  # dropdown mark of camera types not yet tried on hardware
 INSTALL_PREFIX = "install:"  # source key of an "install the Python packages" entry
 SETUP_PREFIX = "setup:"  # source key of a "how to install the vendor software" entry
+# A type's folder for vendor files that stay on this PC (git-ignored), e.g. a downloaded wheel.
+NOT_SYNCED_SDK_FOLDER = "not_synced_sdk"
 
 
 @dataclass(frozen=True)
@@ -75,6 +77,10 @@ class Camera:
     #: (Python module the type imports, pip package that provides it) pairs. Missing
     #: ones get an "Install ..." entry in the dropdown.
     pip_requirements: ClassVar[tuple[tuple[str, str], ...]] = ()
+    #: (Python module, wheel file pattern) pairs for wheels only the vendor's download has
+    #: (e.g. PySpin): the user puts the wheel into the type's not_synced_sdk folder, then
+    #: the dropdown's "Install ..." entry installs it from there.
+    not_synced_wheels: ClassVar[tuple[tuple[str, str], ...]] = ()
     #: USB vendor IDs of this type's cameras: a connected one makes the dropdown offer
     #: the missing packages or the setup steps.
     usb_vendor_ids: ClassVar[tuple[int, ...]] = ()
@@ -125,14 +131,27 @@ class Camera:
 
     @classmethod
     def missing_packages(cls) -> tuple[str, ...]:
-        """pip packages from ``pip_requirements`` that are not installed."""
-        return tuple(
-            dict.fromkeys(
-                package
-                for module, package in cls.pip_requirements
-                if not module_available(module)
-            )
-        )
+        """Packages from ``pip_requirements`` and found ``not_synced_wheels`` that are not installed.
+
+        A wheel is given as its file path; a missing wheel file is not listed.
+        """
+        packages = [
+            package
+            for module, package in cls.pip_requirements
+            if not module_available(module)
+        ]
+        for module, pattern in cls.not_synced_wheels:
+            if not module_available(module):
+                wheel = _compatible_wheel(cls.not_synced_sdk_folder(), pattern)
+                if wheel is not None:
+                    packages.append(str(wheel))
+        return tuple(dict.fromkeys(packages))
+
+    @classmethod
+    def not_synced_sdk_folder(cls) -> Path:
+        """This type's folder for vendor files that stay on this PC (git-ignored)."""
+        module_file = sys.modules[cls.__module__].__file__ or ""
+        return Path(module_file).parent / NOT_SYNCED_SDK_FOLDER
 
     @classmethod
     def missing_software(cls) -> str | None:
@@ -376,8 +395,31 @@ def _install_sources(all_installs: bool) -> list[Source]:
         sources.append(
             Source(
                 INSTALL_PREFIX + "+".join(packages),
-                f"Install support: {names} (pip install {' '.join(packages)}){untested}",
+                f"Install support: {names} (pip install {' '.join(_shown_package(p) for p in packages)}){untested}",
                 install_packages=packages,
             )
         )
     return sources + setups
+
+
+def _compatible_wheel(folder: Path, pattern: str) -> Path | None:
+    """The newest wheel below ``folder`` matching ``pattern`` that fits this Python, else None."""
+    python = {
+        f"cp{sys.version_info.major}{sys.version_info.minor}",
+        f"py{sys.version_info.major}{sys.version_info.minor}",
+        f"py{sys.version_info.major}",
+    }
+    # Wheel names end with -<python tag>-<abi tag>-<platform tag>.whl; a vendor zip
+    # often holds wheels for several Python versions.
+    wheels = [
+        path
+        for path in folder.rglob(pattern)
+        if path.suffix == ".whl"
+        and python.intersection(path.stem.split("-")[-3].split("."))
+    ]
+    return max(wheels, key=lambda path: path.name, default=None)
+
+
+def _shown_package(package: str) -> str:
+    """A package as the dropdown shows it: a wheel by its file name, not its full path."""
+    return Path(package).name if package.endswith(".whl") else package

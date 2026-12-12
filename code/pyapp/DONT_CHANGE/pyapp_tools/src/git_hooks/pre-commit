@@ -1,0 +1,37 @@
+#!/bin/sh
+# Stops a commit when the staged changes contain secrets or personal data, so nothing has to be
+# taken out of a commit later (git_hooks/pre-push checks again before publishing), or when the
+# staged launcher files fail Ruff's lint or format check, staged template settings do not match
+# staged fallback defaults, or when what existing projects rely on
+# (pyapp_settings PROTECTED_*) would break.
+# To use it in a clone: git config core.hooksPath code/pyapp/DONT_CHANGE/pyapp_tools/src/git_hooks
+# To commit anyway, once: git commit --no-verify
+
+root="$(git rev-parse --show-toplevel)" || exit 1
+launcher="$root/code/pyapp/DONT_CHANGE"
+
+python=""
+if [ -f "$launcher/tmp/runtime.cmd" ]; then
+    python="$(sed -n 's/^set "PYAPP_PYTHON=\(.*\)"[[:space:]]*$/\1/p' "$launcher/tmp/runtime.cmd")"
+fi
+if [ -z "$python" ] || [ ! -x "$python" ]; then
+    python="$(command -v python3 || command -v python || command -v py)"
+fi
+if [ -z "$python" ]; then
+    echo 'Commit blocked: Git hooks cannot find Python. Run Setup, restart your Git client, and retry.' >&2
+    echo "Run Setup, then restart VS Code and try again." >&2
+    echo "To bypass all commit checks once: git commit --no-verify" >&2
+    exit 1
+fi
+
+started=$(date +%s%N 2>/dev/null)
+# Keep diagnostics on the stream Git clients display when a command fails.
+# The staged checker code, configuration and files run together in a disposable Git checkout.
+"$python" -B "$launcher/pyapp_tools/src/git_snapshot.py" --committing >&2 || exit 1
+
+# Silent in editors; in a terminal one line, so a passing commit is visibly checked.
+if [ -t 2 ]; then
+    seconds=$(awk -v a="$started" -v b="$(date +%s%N 2>/dev/null)" 'BEGIN { if (a && b) printf "%.1f", (b - a) / 1e9 }')
+    if [ -n "$NO_COLOR" ]; then green=""; reset=""; else green=$(printf '\033[32m'); reset=$(printf '\033[0m'); fi
+    printf '%s✓ pre-commit: no leaks, Ruff clean, settings match, protected intact%s%s\n' "$green" "${seconds:+ ($seconds s)}" "$reset" >&2
+fi

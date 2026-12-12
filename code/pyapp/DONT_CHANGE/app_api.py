@@ -1,0 +1,736 @@
+r"""pyapp_api: things main.py can use from the launcher. Import it with ``import pyapp_api``.
+
+Only the standard library, Python 3.8+. Every function is safe to call when the app runs without
+the launcher (``python main.py``): launcher features then do nothing and return a neutral value,
+so the same code runs both ways. The dialogs need no launcher and always work on Windows.
+
+Function overview (see each function's docstring for details)
+
+    App lifecycle and settings
+        launched()                          Check whether the app started through the launcher.
+        instance_count()                    Count running instances of this app.
+        on_new_start(callback)              Handle the arguments and folder of later starts.
+        on_stop(callback)                   Run cleanup on external stop, sign-out or shutdown.
+        on_settings_changed(callback)       React when the user saves code/settings.py.
+        restart()                           End this run and relaunch the app.
+        keep_awake(display=False)           Prevent sleep within a with block.
+        add_packages(*names, permanent=True)
+                                            Install packages while the app runs.
+        remove_packages(*names, permanent=True)
+                                            Uninstall packages while the app runs.
+
+    Windows and the taskbar
+        bring_to_front()                    Bring the app window forward or flash its button.
+        flash()                             Flash the taskbar button until the user switches to it.
+        set_title(text)                     Set the console window or browser terminal tab title.
+        set_progress(fraction, state="normal")
+                                            Set taskbar progress. None clears it.
+        set_overlay(icon_path, description="")
+                                            Set a taskbar icon badge. None clears it.
+        highlight(color="normal")           Colour the taskbar button. None clears it.
+        minimize_to_tray(notify=True)       Hide the window in the tray when minimized.
+        close_to_tray(notify=True)          Hide the window in the tray when closed.
+        confirm_close(question="Do you really want to close {app}?")
+                                            Ask before closing. None stops asking.
+        on_close(callback)                  Let a callback decide whether the window may close.
+        close_behavior()                    Read the current window and terminal closing settings.
+        reset_window_placement()            Forget the remembered window position for the next start.
+
+    Notifications and dialogs
+        notify(title, message="", *, open_path=None, via="toast")
+                                            Show a Windows toast or tray notification.
+        message_box(text, title=None, *, kind="info")
+                                            Show an OK dialog.
+        ask_yes_no(question, title=None)    Show a Yes/No dialog and return True for Yes.
+
+    Logs, issue reports and updates
+        report_error(error=None, note="")   Write a crash report for a caught error.
+        open_log()                          Open this run's log in Explorer.
+        open_crash_logs()                   Open the crash log folder in Explorer.
+        report_issue(kind="either", *, title="", description="", include_log=True,
+                     attach="clipboard", extra=None)
+                                            Open a prefilled bug report or feature request.
+        check_for_update(repository, current_version)
+                                            Return the GitHub release if newer, otherwise None.
+
+Example:
+
+    import pyapp_api
+
+    pyapp_api.notify("Export finished", "12 files written", open_path=r"C:\out\report.txt")
+    pyapp_api.on_stop(save_everything)          # runs when the app is ended from outside
+    with pyapp_api.keep_awake():                # the PC does not go to sleep meanwhile
+        for done in range(100):
+            pyapp_api.set_progress(done / 100)  # progress on the taskbar button
+    pyapp_api.set_progress(None)
+
+The names in ``__all__`` are a stable contract (PROTECTED_APP_API_NAMES in pyapp_settings.py):
+they are never removed or renamed within a major version. The machinery behind them is in
+scripts/app_api_support.py.
+
+How it gets there: scripts/runtime/script_wrapper.py registers this module as ``pyapp_api`` before it
+runs main.py, and code/pyapp_api.py forwards to it when main.py runs without the launcher.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sys
+import traceback
+from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
+
+from pyapp.DONT_CHANGE.scripts import app_api_support as support
+
+__all__ = [
+    "add_packages",
+    "ask_yes_no",
+    "bring_to_front",
+    "check_for_update",
+    "close_behavior",
+    "close_to_tray",
+    "confirm_close",
+    "flash",
+    "highlight",
+    "instance_count",
+    "keep_awake",
+    "launched",
+    "message_box",
+    "minimize_to_tray",
+    "notify",
+    "on_close",
+    "on_new_start",
+    "on_settings_changed",
+    "on_stop",
+    "open_crash_logs",
+    "open_log",
+    "remove_packages",
+    "report_error",
+    "report_issue",
+    "reset_window_placement",
+    "restart",
+    "set_overlay",
+    "set_progress",
+    "set_title",
+]
+
+
+def launched() -> bool:
+    """True when the app was started by the launcher (a shortcut), False for ``python main.py``."""
+    return _launched
+
+
+def notify(title: str, message: str = "", *, open_path: Optional[str] = None, via: str = "toast") -> bool:
+    """Show a Windows notification under the app's name and icon; whether Windows accepted it.
+
+    Parameters
+    ----------
+    title, message
+        The notification's text.
+    open_path
+        A file, folder or https:// address that a click opens with its default program; None: a
+        click does nothing.
+    via
+        "toast" (default) or "tray", see below.
+
+    Notes
+    -----
+    "toast": a regular Windows notification. It stays in the notification center until the user
+    clears it, so use it for results worth finding later ("Export finished", a failure). Where
+    Setup has not registered the app with Windows on this PC, the first call does so itself. It
+    takes about a second, so call it from a background thread in a GUI.
+
+    "tray": a notification from a small icon the app shows in the notification area for as long
+    as the notification is on screen. Instant and needs no registration; but it disappears with
+    the icon instead of staying in the notification center. Use it for short-lived news
+    ("Connected", "Copied to clipboard").
+
+    Windows settings and Do not disturb can hide either. Without the launcher: False.
+    """
+    if via not in ("toast", "tray"):
+        raise ValueError('via must be "toast" or "tray"')
+    if not _launched or os.name != "nt":
+        return False
+    try:
+        if via == "tray":
+            from pyapp.DONT_CHANGE import pyapp_settings as paths
+            from pyapp.DONT_CHANGE.scripts.standalone.system_tray import show_balloon
+
+            def open_it() -> None:
+                if open_path:
+                    os.startfile(open_path)  # noqa: S606 - the app's own file, opened as the user clicked it
+
+            return show_balloon(support.program_name(), title, message, paths.ICON_PATH, open_it if open_path else None)
+        from pyapp.DONT_CHANGE.scripts.desktop import win_notifications
+
+        app_id = os.environ.get("APP_ID", "")
+        problem = win_notifications.show(
+            title, message, app_id, open_path=open_path, display_name=support.program_name()
+        )
+        return problem is None
+    except Exception:
+        return False
+
+
+def on_stop(callback: Callable[[], None]) -> None:
+    """Run ``callback()`` when the app is ended from outside: save data, release hardware.
+
+    Covers the Stop shortcut and a replacing start (a console app gets a KeyboardInterrupt, a GUI a
+    request to close its windows), Ctrl+C, closing the window with X, and Windows signing out or
+    shutting down. The callbacks run once, in the order registered, after main.py has ended (for X
+    and sign-out/shutdown: right away, on another thread). Keep them short: Stop ends the app by
+    force after stop_timeout_seconds, and Windows ends the process about five seconds after the X
+    or the end of the session. A normal end runs nothing.
+    """
+    _stop_callbacks.append(callback)
+
+
+def set_progress(fraction: Optional[float], state: str = "normal") -> bool:
+    """Show progress on the app's taskbar button: ``fraction`` from 0.0 to 1.0, None to remove it.
+
+    ``state``: "normal" (green), "paused" (yellow), "error" (red) or "indeterminate" (moving, no
+    value). Works for the app's own window (Tkinter, Qt, ...) and the classic console; Windows
+    Terminal shows its own indicator instead. Returns False when there is no window or no launcher.
+    """
+    if not _launched:
+        return False
+    if state not in support.PROGRESS_STATES or state == "none":
+        raise ValueError('state must be "normal", "paused", "error" or "indeterminate"')
+
+    def apply(taskbar: Any, interface: Any, hwnd: int) -> None:
+        if fraction is None:
+            interface.SetProgressState(taskbar, hwnd, support.PROGRESS_STATES["none"])
+            return
+        if state != "indeterminate":
+            done = int(max(0.0, min(1.0, float(fraction))) * 1000)
+            interface.SetProgressValue(taskbar, hwnd, done, 1000)
+        interface.SetProgressState(taskbar, hwnd, support.PROGRESS_STATES[state])
+
+    return support.with_taskbar(apply)
+
+
+def set_overlay(icon_path: Optional[str], description: str = "") -> bool:
+    """Show a small badge (an .ico file) on the app's taskbar button; None removes it.
+
+    ``description`` is read out by screen readers. Same windows as set_progress.
+    """
+    if not _launched:
+        return False
+
+    def apply(taskbar: Any, interface: Any, hwnd: int) -> None:
+        interface.SetOverlayIcon(taskbar, hwnd, support.load_icon(icon_path) if icon_path else 0, description)
+
+    return support.with_taskbar(apply)
+
+
+def highlight(color: Optional[str] = "normal") -> bool:
+    """Colour the app's whole taskbar button: "normal" (green), "error" (red), "paused" (yellow).
+
+    None removes the colour. A full progress bar is what Windows draws, so this replaces any
+    set_progress value. Same windows as set_progress; without the launcher: False.
+    """
+    if color is None:
+        return set_progress(None)
+    if color not in ("normal", "error", "paused"):
+        raise ValueError('color must be "normal", "error", "paused" or None')
+    return set_progress(1.0, state=color)
+
+
+def flash() -> bool:
+    """Flash the app's taskbar button until the user switches to the app (without taking focus).
+
+    Good for "your attention is needed" moments, e.g. a long job is done or a question waits.
+    Without the launcher or a window: False.
+    """
+    hwnd = support.own_window() if _launched else 0
+    if not hwnd:
+        return False
+    try:
+        from pyapp.DONT_CHANGE.scripts.standalone.taskbar import flash as flash_window
+
+        flash_window(hwnd)
+        return True
+    except Exception:
+        return False
+
+
+def bring_to_front() -> bool:
+    """Restore the app's window if minimized and bring it to the front.
+
+    Windows lets a program take the focus only in certain situations (e.g. right after the user
+    clicked it); otherwise it flashes the taskbar button instead. True when the window is in front.
+    """
+    hwnd = support.own_window() if _launched else 0
+    if not hwnd:
+        return False
+    try:
+        from pyapp.DONT_CHANGE.scripts.desktop.windows_focus import focus_window
+
+        return focus_window(hwnd)
+    except Exception:
+        return False
+
+
+def minimize_to_tray(notify: bool = True) -> bool:
+    """Hide the app's window into the system tray (beside the clock); clicking its icon restores it.
+
+    From then on, minimizing the window also moves it to the tray. Right-click on the icon offers
+    Restore and Stop (Stop closes the window as its X would). Works for the app's own window and the
+    classic console. ``notify=False`` hides it without the Windows notification that explains the
+    tray icon. Without the launcher or a window: False.
+    """
+    hwnd = support.own_window() if _launched else 0
+    if not hwnd:
+        return False
+    try:
+        import ctypes
+
+        from pyapp.DONT_CHANGE import pyapp_settings as paths
+
+        support.tray_controller(hwnd, support.program_name(), paths.ICON_PATH, notify)
+        ctypes.windll.user32.ShowWindow(hwnd, 6)  # SW_MINIMIZE: the controller then moves it to the tray
+        return True
+    except Exception:
+        return False
+
+
+def close_to_tray(notify: bool = True) -> bool:
+    """From now on, the window's X (and Alt+F4) hide it into the system tray instead of closing it.
+
+    For the app's own GUI window, any framework (call it once the window is shown). The tray icon
+    restores it; its Stop, and the Stop shortcut, still close the app. ``notify=False`` hides it
+    without the Windows notification that explains the tray icon. The setting
+    close_app_window_to_tray does the same without code. Without the launcher or a window: False.
+    """
+    hwnd = support.own_gui_window() if _launched else 0
+    if not hwnd:
+        return False
+    try:
+        from pyapp.DONT_CHANGE import pyapp_settings as paths
+
+        support.close_to_tray(
+            hwnd, support.program_name(), paths.ICON_PATH, str(_launch.get("stop_request", "")), notify
+        )
+        return True
+    except Exception:
+        return False
+
+
+def confirm_close(question: Optional[str] = "Do you really want to close {app}?") -> bool:
+    """Ask before the app's window closes with its X (or Alt+F4); ``None`` asks no more.
+
+    E.g. while there is unsaved work: confirm_close() after a change, confirm_close(None) after
+    saving. ``{app}`` in the question becomes the program name. For the app's own GUI window, any
+    framework; the Stop shortcut never asks. With close_to_tray on, the X hides the window and
+    nothing is asked. Without the launcher or a window: False.
+    """
+    hwnd = support.own_gui_window() if _launched else 0
+    if not hwnd:
+        return False
+    name = support.program_name()
+    text = question.replace("{app}", name) if question else None
+    try:
+        support.confirm_close(hwnd, text, name, str(_launch.get("stop_request", "")))
+        return True
+    except Exception:
+        return False
+
+
+def on_close(callback: Optional[Callable[[], bool]]) -> bool:
+    """Let ``callback()`` decide whether the app's window may close with its X (or Alt+F4).
+
+    Return False from it to keep the window open, e.g. after showing your own "Save changes?"
+    dialog; anything else lets it close. ``None`` removes the callback. It runs on the window's
+    own thread before confirm_close's question; a failing callback lets the window close. Any GUI
+    framework; the Stop shortcut never asks. Without the launcher or a window: False.
+    """
+    hwnd = support.own_gui_window() if _launched else 0
+    if not hwnd:
+        return False
+    try:
+        support.on_close(hwnd, callback, str(_launch.get("stop_request", "")))
+        return True
+    except Exception:
+        return False
+
+
+def open_log() -> bool:
+    """Open the log folder in Explorer with this run's log file selected, like the Logs shortcut.
+
+    E.g. behind a "Show log" button. False when logging is off for this run or without the launcher.
+    """
+    if not _launched:
+        return False
+    try:
+        return support.show_in_explorer(os.environ.get("LOG_DIR", ""), os.environ.get("LOG_PATH", ""))
+    except Exception:
+        return False
+
+
+def open_crash_logs() -> bool:
+    """Open the crash log folder in Explorer, like the Crash-Logs shortcut (created if missing).
+
+    False when crash logs are off (enable_crash_log) or without the launcher.
+    """
+    if not _launched:
+        return False
+    try:
+        return support.show_in_explorer(os.environ.get("CRASH_LOG_DIR", ""))
+    except Exception:
+        return False
+
+
+def report_issue(
+    kind: str = "either",
+    *,
+    title: str = "",
+    description: str = "",
+    include_log: bool = True,
+    attach: Optional[str] = "clipboard",
+    extra: Optional[Dict[str, str]] = None,
+) -> bool:
+    """Open a prefilled problem report or feature request for the app in the browser.
+
+    E.g. behind a "Report a problem" or "Request a feature" menu entry. Goes to github_repository
+    (by default the GitHub repository of the project's git remote); the user sees and can edit
+    everything there before submitting. Nothing is sent by itself.
+
+    Parameters
+    ----------
+    kind
+        "bug" (report a problem), "feature" (request a feature) or "either" (the user says which).
+    title, description
+        Prefill the issue's title and the user's own description; "" leaves them empty.
+    include_log
+        Add the app's last printed lines (issue_log_lines, also when logs are off), cleaned of
+        secrets and personal data; not for "feature".
+    attach
+        The full cleaned report, for problems: "clipboard" (paste it into the issue), "folder"
+        (a file shown in Explorer, to drag into the issue) or None.
+    extra
+        App-specific lines for the system section, e.g. {"Version": "1.2.0", "Camera": "XY-1"}.
+
+    Returns False when there is nowhere to report (no repository found), no browser, or without
+    the launcher.
+    """
+    if kind not in ("bug", "feature", "either"):
+        raise ValueError('kind must be "bug", "feature" or "either"')
+    if attach not in ("clipboard", "folder", None):
+        raise ValueError('attach must be "clipboard", "folder" or None')
+    if not _launched:
+        return False
+    try:
+        return support.report_issue(
+            kind, title, description, include_log, attach, dict(extra or {}), str(_launch.get("launch_mode", ""))
+        )
+    except Exception:
+        return False
+
+
+def instance_count() -> int:
+    """How many copies of this app are running now, this one included (0 without the launcher).
+
+    Counts the runs the launcher started from this project folder, whatever their window kind;
+    useful e.g. to open a read-only view in a second copy. instance_policy decides whether a second
+    start runs at all.
+    """
+    if not _launched:
+        return 0
+    try:
+        return support.instance_count()
+    except Exception:
+        return 0
+
+
+def close_behavior() -> Dict[str, Any]:
+    """What closing does now: ``{"question", "on_close", "to_tray", "confirm_on_close"}``.
+
+    question: what confirm_close() asks (None: nothing); on_close: whether an on_close() callback
+    decides; to_tray: whether the X hides the window into the tray (close_to_tray,
+    close_app_window_to_tray); confirm_on_close: the launcher setting for the terminal or browser
+    tab ("close", "block", "prompt", "hide"; "" without the launcher).
+    """
+    behavior = support.close_behavior()
+    behavior["confirm_on_close"] = str(_launch.get("confirm_on_close", "")) if _launched else ""
+    return behavior
+
+
+def reset_window_placement() -> bool:
+    """Forget where the app's window was: the next start opens it where the app or Windows places it.
+
+    For remember_app_window_placement, e.g. behind a "Reset window position" menu entry. The
+    window of this run stays where it is, and its position is not saved when the app ends.
+    Returns True when the reset is stored; without the launcher: False.
+    """
+    if not _launched:
+        return False
+    import json
+    from pathlib import Path
+
+    from pyapp.DONT_CHANGE.pyapp_settings import APP_WINDOW_PLACEMENT_PATH
+
+    # The watchdog saves the placement when the app ends; this marker tells it to delete the file instead.
+    try:
+        path = Path(APP_WINDOW_PLACEMENT_PATH)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"reset": True}), encoding="utf-8")
+    except OSError:
+        return False
+    return True
+
+
+def check_for_update(repository: str, current_version: str) -> Optional[Dict[str, str]]:
+    """The newest release of a GitHub repository, if it is newer than ``current_version``; else None.
+
+    Parameters
+    ----------
+    repository
+        "owner/name" of the app's GitHub repository, e.g. "you/your-app".
+    current_version
+        The running version, e.g. "1.2.0" (a leading "v" is fine).
+
+    Returns {"version", "date", "url", "zip"} (url: the release page to open; zip: a download of
+    the release's first .zip file, else of its source code). Asks GitHub on each call,
+    with a 4 s timeout, so call it in a background thread; None also when offline or the
+    repository has no release. Works without the launcher.
+    """
+    from pyapp.DONT_CHANGE.scripts.github.update_check import fetch_latest, version_key
+
+    latest = fetch_latest(repository)
+    current = version_key(current_version)
+    if latest and current and version_key(latest["version"]) > current:
+        return latest
+    return None
+
+
+def set_title(text: str) -> bool:
+    """Set the title of the app's console window, or of the browser terminal's tab.
+
+    For your own GUI window, set its title with the GUI toolkit (Tkinter: root.title(...)). Useful
+    for progress in a console app, e.g. set_title("Processing 3 of 10"). Without the launcher: False.
+    """
+    if not _launched:
+        return False
+    from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_title
+
+    set_terminal_title(text)
+    return True
+
+
+def message_box(text: str, title: Optional[str] = None, *, kind: str = "info") -> None:
+    """A Windows message box with an OK button; useful for apps without a terminal or GUI.
+
+    ``kind``: "info", "warning" or "error" (the icon). Works with and without the launcher;
+    elsewhere than Windows it prints the text instead.
+    """
+    icons = {"info": 0x40, "warning": 0x30, "error": 0x10}
+    if kind not in icons:
+        raise ValueError('kind must be "info", "warning" or "error"')
+    if os.name != "nt":
+        print(f"{title or support.program_name()}: {text}")
+        return
+    import ctypes
+
+    ctypes.windll.user32.MessageBoxW(None, text, title or support.program_name(), icons[kind] | 0x10000)
+
+
+def ask_yes_no(question: str, title: Optional[str] = None) -> bool:
+    """A Windows Yes/No question; True for Yes. Works with and without the launcher.
+
+    Elsewhere than Windows it asks in the terminal.
+    """
+    if os.name != "nt":
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    import ctypes
+
+    answer = ctypes.windll.user32.MessageBoxW(None, question, title or support.program_name(), 0x04 | 0x20 | 0x10000)
+    return answer == 6  # IDYES
+
+
+@contextlib.contextmanager
+def keep_awake(display: bool = False) -> Generator[None, None, None]:
+    """While the ``with`` block runs, the PC does not go to sleep (``display=True``: nor the screen).
+
+    Windows ends the request when the block ends or the app ends. Without the launcher: no effect.
+    """
+    if not _launched or os.name != "nt":
+        yield
+        return
+    from pyapp.DONT_CHANGE.scripts.standalone.power import set_awake
+
+    set_awake(True, display)
+    try:
+        yield
+    finally:
+        set_awake(False, False)
+
+
+def on_settings_changed(callback: Callable[[], None]) -> bool:
+    """Run ``callback()`` (on a background thread) after the user saved the app's settings file.
+
+    The file is code/settings.py, or user_settings_path in developer_settings.py. If main.py did
+    "import settings", that module is reloaded first, so ``settings.x`` already has the new value. A
+    file saved with a mistake prints the error and skips the callback. A GUI should hand the work to
+    its own thread (Tkinter: root.after, Qt: a signal). Without the launcher or a settings file: False.
+    """
+    path = os.environ.get("USER_SETTINGS_PATH", "") if _launched else ""
+    if not path:
+        return False
+    from pathlib import Path
+
+    def changed() -> None:
+        try:
+            support.reload_settings_module(Path(path))
+        except Exception:
+            traceback.print_exc()  # e.g. a syntax error while the file is being edited
+            return
+        callback()
+
+    support.watch_file(Path(path), changed)
+    return True
+
+
+def report_error(error: Optional[BaseException] = None, note: str = "") -> Optional[str]:
+    """Write a crash log for an error the app caught, and keep running; returns the file's path.
+
+    Call it in an ``except`` block (``error`` defaults to the error being handled). The crash log
+    looks like the launcher's own, with source lines and values, and lands in the crash log folder.
+    Without the launcher (or with crash logs turned off): None, nothing is written.
+    """
+    if not _launched:
+        return None
+    if error is None:
+        error = sys.exc_info()[1]
+        if error is None:
+            raise ValueError("report_error() needs an error, or must be called in an except block")
+    try:
+        from pyapp.DONT_CHANGE.scripts.runtime import _pyapp as protocol
+        from pyapp.DONT_CHANGE.scripts.runtime import process_exit
+
+        report_file = support.FORWARD_DIR.parent / f"handled-{os.urandom(6).hex()}.json"
+        report_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            protocol.save_report(
+                error,
+                str(_launch.get("script") or sys.argv[0]),
+                str(report_file),
+                _launch.get("app_root"),
+                _context_lines(),
+            )
+            report = json.loads(report_file.read_text(encoding="utf-8"))
+        finally:
+            with contextlib.suppress(OSError):
+                report_file.unlink()
+        message = "Handled error (the app kept running)" + (f": {note}" if note else "")
+        path = process_exit.write_crash_log(report, message, os.environ.get("LOG_PATH") or None)
+        if path:
+            print(f"Crash log written: {path}", file=sys.stderr)
+        return path
+    except Exception:
+        return None
+
+
+def restart() -> None:
+    """End this run and start the app again the same way (same shortcut, same kind of window).
+
+    Raises SystemExit(0), so call it from the main thread; the new start follows once this run has
+    ended. Without the launcher: does nothing and returns.
+    """
+    if not _launched or os.name != "nt":
+        return
+    support.start_after_exit(str(_launch.get("launch_mode", "")), str(_launch.get("app_id", "")))
+    raise SystemExit(0)
+
+
+def add_packages(*names: str, permanent: bool = True) -> bool:
+    """Install packages into the app's environment while it runs; True when they can be imported now.
+
+    E.g. an optional feature that needs a large package: ``add_packages("torch")`` on first use.
+    ``names`` are requirements like for the add dev tool: "requests", "numpy>=2".
+
+    permanent=True (default): recorded like the add dev tool does it, in developer_settings.py
+    ("packages") and uv.lock, so every later start and sync keeps them. This changes the project's
+    files, also on the PCs of the people using the app. If installing fails while recording worked
+    (e.g. a dependency in use would need an upgrade), the next start installs them.
+
+    permanent=False: installed into the environment only (uv pip install), not recorded. The next
+    exact sync (the "sync" dev tool, a Python change, a rebuilt environment) removes them again.
+
+    Runs uv, which can take a while and downloads from the package index: call it from a
+    background thread in a GUI. uv's messages go to the log. Without the launcher: False.
+    """
+    return _change_packages(names, add=True, permanent=permanent)
+
+
+def remove_packages(*names: str, permanent: bool = True) -> bool:
+    """Uninstall packages from the app's environment while it runs; True when it worked.
+
+    permanent=True (default): also removed from developer_settings.py and uv.lock, like the remove
+    dev tool. A package this run has imported stays installed (Windows keeps its files open) until
+    the "sync" dev tool runs; the removal is still recorded and True is returned.
+
+    permanent=False: only uninstalled (uv pip uninstall). A package recorded in uv.lock comes back
+    with the next start. Refused (False) for a package this run has imported.
+
+    Dependencies of a removed package stay installed until the next exact sync. Call it from a
+    background thread in a GUI. Without the launcher: False.
+    """
+    return _change_packages(names, add=False, permanent=permanent)
+
+
+def on_new_start(callback: Callable[[List[str], str], None]) -> bool:
+    """Receive later starts of the app while it runs: ``callback(arguments, start_folder)``.
+
+    With instance_policy = "focus" or "prevent", starting the app again (a shortcut, a batch entry
+    point, a file opened with it) does not start a second copy: its arguments are passed to this
+    one instead, e.g. a file to open. The callback runs on a background thread; a GUI should hand
+    the work to its own thread (Tkinter: root.after, Qt: a signal). Without the launcher: False.
+    """
+    if not _launched:
+        return False
+    support.listen_for_starts(callback)
+    return True
+
+
+# ------------------------------------------------------------------ internal (used by the launcher)
+
+# Set by scripts/runtime/script_wrapper.py before main.py runs; stays False/empty for ``python main.py``.
+_launched = False
+_launch: Dict[str, Any] = {}
+_stop_callbacks: List[Callable[[], None]] = []
+
+
+def _context_lines() -> Tuple[int, int]:
+    """Source lines shown before and after the failing line in a crash report (from the launcher)."""
+    before, after = [*list(_launch.get("context_lines") or []), 3, 3][:2]
+    return int(before), int(after)
+
+
+def _change_packages(names: Tuple[str, ...], *, add: bool, permanent: bool) -> bool:
+    """add_packages / remove_packages: check the names, then let the support module run uv."""
+    if not names or not all(isinstance(name, str) and name.strip() for name in names):
+        raise ValueError("pass one or more package names, e.g. add_packages('requests')")
+    if any(name.strip().startswith("-") for name in names):
+        raise ValueError("package names cannot start with '-' (uv options are not accepted)")
+    if not _launched:
+        return False
+    try:
+        done = support.change_packages([name.strip() for name in names], add, permanent)
+    except Exception as error:
+        print(f"pyapp_api: changing packages failed: {error}", file=sys.stderr)
+        return False
+    import importlib
+
+    importlib.invalidate_caches()  # new packages can be imported right away
+    return done
+
+
+def _run_stop_callbacks() -> None:
+    """Called by the wrapper when the app was ended from outside; one failing callback does not skip the rest."""
+    while _stop_callbacks:
+        callback = _stop_callbacks.pop(0)
+        try:
+            callback()
+        except Exception:
+            traceback.print_exc()

@@ -1,0 +1,81 @@
+# Managed by Setup when "compile" is selected in github_actions.
+# Builds the app with the preset in code/pyapp/compilation/settings.json on GitHub's Windows runner
+# and signs a build provenance attestation: anyone can check that a downloaded file was built from
+# this repository's commit by this workflow, with
+#   gh attestation verify <file> --repo <owner>/<repository>
+# A pushed tag such as v1.2.0 also publishes the build as an asset of that tag's GitHub release
+# (created when missing). Attestations need a public repository, or GitHub Enterprise Cloud for
+# private ones. They prove where the file came from, not that its code is harmless.
+name: Compile app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # the release assets
+  id-token: write # signing the attestation
+  attestations: write
+
+jobs:
+  compile:
+    name: PyApp compile
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: false
+      - name: Sync the app environment
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
+      - name: Compile with the preset in compilation/settings.json
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev compile-app < NUL
+      - name: Package the build
+        shell: pwsh
+        run: |
+          $build = @(Get-ChildItem code/pyapp/compilation/output/windows -Directory)
+          if ($build.Count -ne 1) { throw "Expected one build folder, found $($build.Count)." }
+          $stage = Join-Path $env:RUNNER_TEMP "app"
+          Copy-Item $build[0].FullName $stage -Recurse
+          # The compilers' work files and the build's bookkeeping are not part of the program.
+          Get-ChildItem $stage -Directory | Where-Object { $_.Name -eq "build" -or $_.Name -like "*.build" } | Remove-Item -Recurse -Force
+          Get-ChildItem $stage -File | Where-Object { $_.Name -like "*.spec" -or $_.Name -in "compilation-report.xml", ".pyapp-compilation" } | Remove-Item -Force
+          $name = "$($env:GITHUB_REPOSITORY.Split('/')[1])-$($env:GITHUB_REF_NAME)-windows" -replace '[^\w.-]', '-'
+          New-Item -ItemType Directory dist | Out-Null
+          $top = @(Get-ChildItem $stage)
+          if ($top.Count -eq 1 -and $top[0].Extension -eq ".exe") {
+            Copy-Item $top[0].FullName "dist/$name.exe"  # a single-file build
+          } else {
+            Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip"
+          }
+          Get-ChildItem dist | ForEach-Object { "$($_.Name)  $((Get-FileHash $_.FullName).Hash)" }
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-build
+          path: dist/
+      - name: Publish on the tag's release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          gh release upload $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --repo $env:GITHUB_REPOSITORY --clobber

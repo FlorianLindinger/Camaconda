@@ -1,0 +1,300 @@
+"""scripts/github/update_check.py: telling the developer about a newer launcher, at most once a day."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from typing import Dict, List, Optional
+from unittest import mock
+
+from project_location import DONT_CHANGE  # noqa: F401 - puts the code folder on sys.path
+
+# isort: split
+
+from pyapp.DONT_CHANGE.scripts.dev_tools import update_launcher
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.github import update_check
+from pyapp.DONT_CHANGE.scripts.standalone import launcher_swap
+
+DAY = update_check.CHECK_INTERVAL_SECONDS
+NEWER = {"version": "99.0.0", "date": "2026-12-01", "url": "https://example.org/release"}
+
+
+class UpdateCheckTests(unittest.TestCase):
+    def setUp(self):  # pyrefly: ignore[missing-override-decorator]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.object(update_check, "STATE_PATH", Path(folder.name) / "update_check.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.fetches: List[int] = []
+
+    def fetch(self, answer: Optional[Dict[str, str]]):
+        def fetch() -> Optional[Dict[str, str]]:
+            self.fetches.append(1)
+            return answer
+
+        return fetch
+
+    def test_versions_compare_as_numbers(self):
+        self.assertGreater(update_check.version_key("v1.10.0"), update_check.version_key("1.9.3"))
+        self.assertEqual(update_check.version_key("not a version"), ())
+
+    def test_a_release_candidate_is_older_than_its_release_and_trailing_zeros_do_not_count(self):
+        key = update_check.version_key
+        self.assertLess(key("2.0rc1"), key("2.0"))
+        self.assertLess(key("v2.0.0-beta.2"), key("2.0.0rc1"))
+        self.assertLess(key("1.9"), key("2.0a1"))
+        self.assertLess(key("2.0"), key("2.0.1"))
+        self.assertEqual(key("1.0.0"), key("v1.0"))
+        self.assertEqual(key("1.2.3-hotfix"), key("1.2.3"))  # an unknown suffix is ignored
+        self.assertEqual(key("3.0.0")[0], 3)  # update-launcher reads the major version from it
+
+    def test_off_by_default_means_no_request_at_all(self):
+        self.assertIsNone(update_check.available_update(False, now=0, fetch=self.fetch(NEWER)))
+        self.assertEqual(self.fetches, [])
+
+    def test_github_is_asked_at_most_once_a_day(self):
+        fetch = self.fetch(NEWER)
+        self.assertEqual(update_check.available_update(True, now=1000, fetch=fetch), NEWER)
+        self.assertEqual(update_check.available_update(True, now=1000 + DAY - 1, fetch=fetch), NEWER)
+        self.assertEqual(len(self.fetches), 1, "the remembered answer is used within a day")
+        update_check.available_update(True, now=1000 + DAY, fetch=fetch)
+        self.assertEqual(len(self.fetches), 2)
+
+    def test_offline_shows_nothing_and_waits_a_day(self):
+        self.assertIsNone(update_check.available_update(True, now=1000, fetch=self.fetch(None)))
+        self.assertIsNone(update_check.available_update(True, now=2000, fetch=self.fetch(None)))
+        self.assertEqual(len(self.fetches), 1, "an offline PC does not wait for the timeout on every start")
+
+    def test_same_or_older_releases_are_not_shown(self):
+        with mock.patch.object(update_check.paths, "LAUNCHER_VERSION", "2.0.0"):
+            for version in ("2.0.0", "1.9.9"):
+                update_check.write_state({})
+                found = update_check.available_update(
+                    True, now=0, fetch=self.fetch({"version": version, "date": "", "url": ""})
+                )
+                self.assertIsNone(found, version)
+
+    def test_skip_this_version_and_dont_check_again_are_remembered_outside_the_settings(self):
+        update_check.available_update(True, now=0, fetch=self.fetch(NEWER))
+        update_check.remember_choice("s", "99.0.0")
+        self.assertIsNone(update_check.available_update(True, now=1, fetch=self.fetch(NEWER)))
+        newer_still = {**NEWER, "version": "100.0.0"}
+        self.assertEqual(update_check.available_update(True, now=DAY + 1, fetch=self.fetch(newer_still)), newer_still)
+        update_check.remember_choice("n", "100.0.0")
+        requests = len(self.fetches)
+        self.assertIsNone(update_check.available_update(True, now=10 * DAY, fetch=self.fetch(NEWER)))
+        self.assertEqual(len(self.fetches), requests, "after 'don't check again' GitHub is not contacted")
+        self.assertTrue(json.loads(update_check.STATE_PATH.read_text(encoding="utf-8"))["never"])
+
+    def test_the_message_shows_both_versions_and_the_link(self):
+        output = io.StringIO()
+        with mock.patch.object(update_check, "available_update", return_value=NEWER), mock.patch(
+            "sys.stdout", output
+        ), mock.patch("pyapp.DONT_CHANGE.scripts.console_tools.ask", return_value="s"):
+            update_check.tell_about_update(True)
+        text = output.getvalue()
+        for key in (update_check.paths.LAUNCHER_VERSION, "99.0.0", "2026-12-01", "https://example.org/release"):
+            self.assertIn(key, text)
+        self.assertEqual(json.loads(update_check.STATE_PATH.read_text(encoding="utf-8"))["skip_version"], "99.0.0")
+
+
+class AppUpdateTests(unittest.TestCase):
+    """check_for_app_updates: the people using the app hear about each newer release once."""
+
+    def setUp(self):  # pyrefly: ignore[missing-override-decorator]
+        from pyapp.DONT_CHANGE.scripts.github import app_update
+
+        self.app_update = app_update
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        patcher = mock.patch.object(app_update, "STATE_PATH", Path(folder.name) / "app_update_check.json")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.asked: List[str] = []
+
+    def fetch(self, answer: Optional[Dict[str, str]]):
+        def fetch(repository: str) -> Optional[Dict[str, str]]:
+            self.asked.append(repository)
+            return answer
+
+        return fetch
+
+    def test_a_newer_release_is_announced_once_and_github_asked_once_a_day(self):
+        check = self.app_update.release_to_announce
+        fetch = self.fetch(NEWER)
+        self.assertEqual(check("you/app", "1.0.0", now=1000, fetch=fetch), NEWER)
+        self.assertEqual(check("you/app", "1.0.0", now=1000 + DAY - 1, fetch=fetch), NEWER)
+        self.assertEqual(self.asked, ["you/app"])
+        self.app_update.mark_announced(NEWER["version"])
+        self.assertIsNone(check("you/app", "1.0.0", now=1000 + DAY, fetch=fetch))
+        self.assertEqual(len(self.asked), 2)
+        # Another repository starts over, without the remembered answer.
+        self.assertEqual(check("you/other", "1.0.0", now=1000 + DAY, fetch=fetch), NEWER)
+        self.assertEqual(self.asked[-1], "you/other")
+
+    def test_same_or_older_releases_offline_and_no_version_show_nothing(self):
+        check = self.app_update.release_to_announce
+        self.assertIsNone(check("you/app", "v99.0.0", now=0, fetch=self.fetch(NEWER)))
+        self.assertIsNone(check("you/b", "1.0.0", now=0, fetch=self.fetch(None)))
+        self.assertIsNone(check("you/c", "", now=0, fetch=self.fetch(NEWER)))
+        self.assertEqual(self.asked, ["you/app", "you/b"])  # no version: GitHub is not asked
+
+    def test_announce_notifies_with_the_release_page_and_remembers_it(self):
+        from pyapp.DONT_CHANGE import app_api
+
+        with mock.patch.object(self.app_update, "fetch_latest", self.fetch(NEWER)), mock.patch.object(
+            app_api, "notify", return_value=True
+        ) as notify, mock.patch("builtins.print"):
+            self.app_update.announce("you/app", "1.0.0", "My App")
+            self.app_update.announce("you/app", "1.0.0", "My App")
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.args[0], "My App 99.0.0 is available")
+        self.assertEqual(notify.call_args.kwargs["open_path"], NEWER["url"])
+
+    def test_a_toast_can_open_a_web_address(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import win_notifications
+
+        xml = win_notifications.toast_xml("t", "m", open_path="https://example.org/release")
+        self.assertIn('launch="https://example.org/release"', xml)
+
+
+class UpdateLauncherTests(unittest.TestCase):
+    """update-launcher: which updates may go ahead, what it shows, and the folder swap."""
+
+    def folder(self) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        return Path(temporary.name)
+
+    def launcher(self, root: Path, version: str, files: Dict[str, str]) -> Path:
+        launcher = root / "DONT_CHANGE"
+        for name, text in {"pyapp_settings.py": f'LAUNCHER_VERSION = "{version}"\n', **files}.items():
+            (launcher / name).parent.mkdir(parents=True, exist_ok=True)
+            (launcher / name).write_text(text, encoding="utf-8")
+        return launcher
+
+    def test_only_newer_versions_and_majors_only_when_allowed(self):
+        self.assertEqual(update_launcher.update_problem("1.2.3", "1.3.0", False), "")
+        self.assertIn("up to date", update_launcher.update_problem("1.2.3", "1.2.3", False))
+        self.assertIn("up to date", update_launcher.update_problem("1.2.3", "1.0.0", False))
+        self.assertIn("--allow-major", update_launcher.update_problem("1.2.3", "2.0.0", False))
+        self.assertEqual(update_launcher.update_problem("1.2.3", "2.0.0", True), "")
+        self.assertIn("not a version", update_launcher.update_problem("1.2.3", "main", True))
+
+    def test_only_the_launcher_of_a_release_zip_or_a_repository_archive_is_unpacked(self):
+        root = self.folder()
+        for layout in ("DONT_CHANGE/", "Owner-PyApp-Template-1a2b3c4/code/pyapp/DONT_CHANGE/"):
+            with self.subTest(layout):
+                archive = root / "release.zip"
+                with zipfile.ZipFile(archive, "w") as bundle:
+                    bundle.writestr(layout + "pyapp_settings.py", 'LAUNCHER_VERSION = "1.3.0"\n')
+                    bundle.writestr(layout + "B/run.bat", "rem")
+                    bundle.writestr(layout + "tests/DONT_CHANGE/pyapp_settings.py", "")  # deeper: not the launcher
+                    bundle.writestr("README.md", "outside the launcher")
+                target = root / ("out-" + str(len(layout)))
+                launcher = update_launcher.extract_launcher(archive, target)
+                # The archive's folders above DONT_CHANGE are left out: no longer paths than in the project.
+                self.assertEqual(launcher, target)
+                self.assertEqual(update_launcher.launcher_version(launcher), "1.3.0")
+                self.assertTrue((launcher / "B" / "run.bat").is_file())
+                self.assertFalse((launcher / "README.md").exists())
+
+    def test_an_archive_with_paths_outside_its_folder_is_refused(self):
+        root = self.folder()
+        archive = root / "bad.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("DONT_CHANGE/pyapp_settings.py", "")
+            bundle.writestr("../outside.txt", "x")
+        with self.assertRaises(SetupError):
+            update_launcher.extract_launcher(archive, root / "out")
+        self.assertFalse((root / "outside.txt").exists())
+
+    def test_backups_have_short_dated_names(self):
+        when = 1798757999.0  # local time differs per PC; only the shape is checked
+        backup = update_launcher.backup_folder(when)
+        self.assertRegex(backup.name, r"^\d{12}$")
+        self.assertEqual(backup.parent, update_launcher.UPDATE_DIR.with_name("backups"))
+
+    def test_files_settings_and_changelog_that_are_shown(self):
+        old = self.launcher(self.folder(), "1.2.3", {"a.py": "a", "gone.py": "x", "tmp/cache.txt": "local"})
+        new = self.launcher(self.folder(), "1.4.0", {"a.py": "changed", "new.py": "n"})
+        (old / "data").mkdir()
+        (old / "data" / "developer_settings_default.py").write_text("kept = 1\nold_one = 2\n", encoding="utf-8")
+        (new / "data").mkdir()
+        (new / "data" / "developer_settings_default.py").write_text("kept = 1\nfresh: int = 3\n", encoding="utf-8")
+        sections = ("## 1.4.0 - 2027-01-02\n\n- four\n", "## 1.3.0 - 2027-01-01\n\n- three\n", "## 1.2.3\n\n- old\n")
+        (new / "CHANGELOG.md").write_text("# Changelog\n\n" + "\n".join(sections), encoding="utf-8")
+        changes = update_launcher.file_changes(old, new)
+        self.assertEqual(changes.added, ["CHANGELOG.md", "new.py"])
+        self.assertEqual(changes.removed, ["gone.py"])  # tmp/ is local and never compared
+        self.assertEqual(changes.changed, ["a.py", "data/developer_settings_default.py", "pyapp_settings.py"])
+        before = update_launcher.setting_names(old / "data" / "developer_settings_default.py")
+        after = update_launcher.setting_names(new / "data" / "developer_settings_default.py")
+        self.assertEqual((after - before, before - after), ({"fresh"}, {"old_one"}))
+        # Older launchers name the file dev_settings_default.py.
+        (old / "data" / "developer_settings_default.py").rename(old / "data" / "dev_settings_default.py")
+        self.assertEqual(update_launcher.setting_names(old / "data" / "developer_settings_default.py"), before)
+        notes = "\n".join(update_launcher.changelog_since(new / "CHANGELOG.md", "1.2.3"))
+        self.assertIn("- four", notes)
+        self.assertIn("- three", notes)
+        self.assertNotIn("- old", notes)
+
+    def test_the_swap_keeps_a_backup_and_local_caches(self):
+        root = self.folder()
+        current = self.launcher(root, "1.2.3", {"tmp/cache.txt": "local"})
+        new = self.launcher(root / "update", "1.3.0", {})
+        backup = root / "backups" / "DONT_CHANGE-1.2.3"
+        launcher_swap.swap(current, new, backup)
+        self.assertEqual(update_launcher.launcher_version(current), "1.3.0")
+        self.assertEqual(update_launcher.launcher_version(backup), "1.2.3")
+        self.assertEqual((current / "tmp" / "cache.txt").read_text(encoding="utf-8"), "local")
+        self.assertFalse(new.exists())
+
+    def test_a_failed_swap_puts_the_old_folder_back(self):
+        root = self.folder()
+        current = self.launcher(root, "1.2.3", {})
+        new = self.launcher(root / "update", "1.3.0", {})
+        backup = root / "backups" / "DONT_CHANGE-1.2.3"
+        real_rename = Path.rename
+
+        def rename(path: Path, target: Path) -> Path:
+            if path == new:
+                raise PermissionError("in use")
+            return real_rename(path, target)
+
+        with mock.patch.object(Path, "rename", rename), self.assertRaises(PermissionError):
+            launcher_swap.swap(current, new, backup, attempts=1)
+        self.assertEqual(update_launcher.launcher_version(current), "1.2.3")
+        self.assertFalse(backup.exists())
+
+    def test_a_failed_cache_copy_still_reports_the_new_version_as_active(self):
+        root = self.folder()
+        current = self.launcher(root, "1.2.3", {"tmp/cache.txt": "local"})
+        new = self.launcher(root / "update", "1.3.0", {})
+        backup = root / "backups" / "DONT_CHANGE-1.2.3"
+        arguments = [str(current), str(new), str(backup), "0", "setup"]
+        with mock.patch.object(launcher_swap.shutil, "copytree", side_effect=PermissionError("locked")), mock.patch(
+            "builtins.input", return_value=""
+        ), mock.patch("builtins.print") as printed, mock.patch.object(
+            launcher_swap.ctypes, "windll", create=True
+        ) as windows, mock.patch.object(launcher_swap.subprocess, "run") as setup:
+            self.assertEqual(launcher_swap.main(arguments), 0)
+        if os.name == "nt":
+            windows.kernel32.SetConsoleTitleW.assert_called_once_with("Update PyApp launcher")
+        self.assertEqual(setup.call_args.kwargs["env"]["PYAPP_TERMINAL_TITLE"], "Update PyApp launcher")
+        output = "\n".join(str(call.args[0]) for call in printed.call_args_list if call.args)
+        self.assertIn("Updated", output)
+        self.assertIn("locked", output)
+        self.assertNotIn("unchanged", output)
+        self.assertEqual(update_launcher.launcher_version(current), "1.3.0")
+
+
+if __name__ == "__main__":
+    unittest.main()

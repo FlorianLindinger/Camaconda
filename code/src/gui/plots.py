@@ -577,15 +577,6 @@ class MetricsTimePlots(QWidget):
             visible = plot in self._shown_plots
             if visible == dock.isHidden():
                 dock.setVisible(visible)
-        area = self.plot_area
-        for dock in self.plot_docks.values():  # older layouts could stack them as tabs
-            for other in area.tabifiedDockWidgets(dock):
-                shown = not other.isHidden()
-                area.removeDockWidget(other)  # split next to a tab: Qt tabs it again
-                area.addDockWidget(
-                    area.dockWidgetArea(dock), other, Qt.Orientation.Vertical
-                )
-                other.setVisible(shown)
         self._sync_visible_plots()
 
     def set_metric_visible(self, key: str, visible: bool) -> None:

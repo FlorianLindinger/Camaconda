@@ -6,7 +6,7 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.10"
 dependencies = [
-    "PySide6",
+    "PySide6-Essentials",  # no Qt add-on module is used (WebEngine, Charts, ...)
     "pyqtgraph",
     "PyOpenGL",  # 3D height map
     "numpy",
@@ -21,14 +21,13 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
-# checks before a commit (see README, "Development"); versions as in CI
-dev = ["pytest", "pre-commit", "ruff==0.17.6", "pyrefly==1.4.1"]
-seek = ["pyusb", "libusb"]  # Seek Thermal CompactPRO
-# PointGrey cameras: FLIR's PySpin ("spinnaker-python"). PyPI only has an old version
-# (2.4, Python 3.8), so install the wheel from the Spinnaker download instead, e.g.
-#   pip install "spinnaker_python-<version>-cp3XX-cp3XX-win_amd64.whl"
-# (see README, "SDKs and drivers"); this extra then just names it:
-pointgrey = ["spinnaker-python"]
+# the checkers (see README, "Development"); versions as in CI and code/git_hooks/pre-commit
+dev = ["pytest", "ruff==0.17.6", "pyrefly==1.4.1"]
+
+[tool.ruff]
+# PyApp-Template's launcher files: checked by its own tools (code/pyapp/DONT_CHANGE)
+extend-exclude = ["code/pyapp", "code/pyapp_api.py", "code/cameras/*/not_synced_sdk"]
+force-exclude = true  # also when a hook or an editor passes those files by name
 
 [tool.ruff.lint]
 # Ruff's defaults plus BLE: a catch-all `except Exception` needs a `noqa: BLE001`
@@ -41,6 +40,16 @@ pythonpath = ["code"]
 
 [tool.pyrefly]
 search-path = ["code"]
+# Pyrefly's default excludes, plus PyApp-Template's launcher files (checked by its own tools)
+project-excludes = [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/venv/**",
+    "**/.[!/.]*/**",
+    "code/pyapp/**",
+    "code/pyapp_api.py",
+    "code/cameras/*/not_synced_sdk/**",  # vendor downloads (git-ignored)
+]
 preset = "strict"
 # optional camera SDKs and the 3D view's OpenGL: imported only where available
 ignore-missing-imports = [

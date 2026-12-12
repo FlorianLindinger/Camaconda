@@ -1,16 +1,65 @@
+# Entries in this file will not be synchronized in git. 
+# "*" represents any number of wildcard symbols.
+# Use "/" to separate folder names in paths.
+# Starting with "/" means the path is relative to this file.
+# Use "**" to match any number of folders in a path.
+# "!" before a line whitelists synchronization. Must come after rule that stops sync.
+# Lines with "#" will be ignored.
+
+# ============================
+# ==== General gitignores ====
+# ============================
+
+# Spyder and Rope:
+.spyderproject
+.spyproject
+.ropeproject
+# Virtual environments and package environments.
+.venv/
+venv/
+venv.bak/
+.conda/
+.direnv/
+__pypackages__/
+# Linters, formatters, type checkers and test runners:
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.pyre/
+.pytype/
+.dmypy.json
+dmypy.json
+cython_debug/
+# cache from Python anywhere:
+__pycache__/
+*.py[codz]
+*$py.class
+.Python
+# Keep generated files with local machine paths out of Git.
+nuitka-crash-report.xml
+# Profiling results
+*.lprof
+*.prof
+*.pstats
+*.trace
+
+# =================================
+# ==== App specific gitignores ====
+# =================================
+
+
 # snapshots and recordings with relative paths land here:
 captures/
-# python caches:
-__pycache__/
-.pytest_cache/
-.ruff_cache/
+# vendor files a camera type needs on this PC only, e.g. a downloaded wheel
+/code/cameras/*/not_synced_sdk/
 
-# local data left in place by older checkouts
-/code/local_data/
 
-# exported test videos (python -m cameras.simulated.camera ...)
-/code/**/test_video.tif
-/code/**/test_video.mp4
+# shortcuts in this folder:
+/*.lnk
+# contents of "logs" folder in this folder:
+/logs/*
+# contents of "crash logs" folder in this folder:
+/crash logs/*
 
-# local FLIR SDK files
-/code/cameras/flir_boson/flir_sdk/
+# Optional Setup-generated command-line entry points.
+/batch_shortcuts/

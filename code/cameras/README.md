@@ -1,0 +1,99 @@
+# Camera back ends
+
+Each camera type Camaconda supports lives in its own folder here. Importing the package
+(`import cameras`) registers all of them; the GUI then only talks to the `Camera` interface.
+Which cameras need what from the user (drivers, vendor software) is in the main
+[README](../../README.md#cameras), section *Cameras* and *SDKs and drivers*.
+
+## What is where
+
+| Path | Purpose |
+| --- | --- |
+| `base.py` | The `Camera` base class, the dropdown entries (`Source`), the registry (`@register_camera`, `list_sources()`, `create_camera()`). |
+| `sdk_camera.py` | `SdkCamera`: shared base for cameras reached through a vendor SDK. One dropdown entry per camera, keyed by serial number, and the "SDK missing" message. |
+| `discovery.py` | Finding devices: video device names and paths (Windows DirectShow), USB vendor IDs and arrival order, FLIR COM ports. |
+| `__init__.py` | Imports every type folder. A new folder must be added to its list. |
+| `template_company_series/` | The folder to copy for a new camera, with the full list of what to implement ([its README](template_company_series/README.md)). |
+| `<company>_<series>/` | One camera type: `camera.py` (the class) and `settings.py` (its fixed values: pixel values for 0/100 %, resolution, timeouts, SDK paths). |
+
+## The camera types
+
+| Folder | Type name | Reached through | Python packages (`pip_requirements`) |
+| --- | --- | --- | --- |
+| `flir_boson/` | FLIR Boson | Video device + its COM port (own serial protocol, [README](flir_boson/README.md)) | none (`pyserial` is in the app's packages) |
+| `flir_pointgrey/` | FLIR / Point Grey | FlyCapture2 (C library) or Spinnaker/PySpin | PySpin: a wheel from FLIR's Spinnaker download, put into `not_synced_sdk/` (`not_synced_wheels`) |
+| `hikmicro_mini2/` | HIKMICRO Mini2 | Video device (raw sensor counts in the UVC stream) | none |
+| `seek_thermal_compactpro/` | Seek Thermal CompactPRO | USB with the WinUSB driver | `pyusb`, `libusb` |
+| `dataray_wincam/` | DataRay WinCam | DataRay's ActiveX control | none (`comtypes` is in the app's packages) |
+| `basler/` | Basler | `SdkCamera` | `pypylon` |
+| `allied_vision/` | Allied Vision | `SdkCamera` + Vimba X | `vmbpy` |
+| `ids_industrial/` | IDS peak | `SdkCamera` + IDS peak | `ids-peak`, `ids-peak-ipl` |
+| `thorlabs_scientific/` | Thorlabs scientific | ThorCam's SDK (`DLL_DIR` in its settings) | ThorCam's `thorlabs_tsi_sdk` |
+| `genicam_gentl/` | GenICam | A vendor's GenTL producer (`.cti`) | `harvesters` |
+| `pylablib_scientific/` | Thorlabs DCx / IDS uEye (and DCAM, PCO, Andor) | pylablib + the vendor driver | `pylablib` |
+| `generic/` | generic camera | OpenCV, for every video device no other type claims (`is_fallback`) | none |
+| `simulated/` | simulated beam | A generated test image (`is_simulated`: the GUI marks it as not real) | none |
+
+Types with `tested_on_hardware = False` (every `SdkCamera` type unless it says otherwise, the
+DataRay, HIKMICRO and Seek types) were written from the vendors' documentation and show as
+*untested* in the dropdown.
+
+## How a camera gets into the dropdown
+
+1. **Video devices** (webcams, UVC, thermal cameras with a video stream): each type lists
+   lower-case parts of device names in `device_name_hints`; the first matching type gets the
+   device through `from_video_device()`. `generic` takes whatever is left.
+2. **Own entries**: types with their own discovery (SDKs, COM ports, USB) return entries from
+   `list_sources()` and open them again with `from_key()`.
+3. **Install and set-up entries**: when a camera with one of a type's `usb_vendor_ids` is
+   plugged in and its packages or vendor software are missing, the dropdown ends with
+   *Install support: ...* or *Set up ...*. *Advanced → List installs for all camera types*
+   shows them for every type (network cameras have no USB ID).
+
+## Python packages of a camera type
+
+A type's packages are declared once, in its `camera.py`:
+
+```python
+# (module to import, package to install)
+pip_requirements = (("usb", "pyusb"), ("libusb", "libusb"))
+```
+
+They are not in `code/pyapp/developer_settings.py`, so users only get the packages of the
+cameras they have. *Install support: ...* installs the missing ones into Camaconda's
+environment: started through the launcher with `pyapp_api.add_packages` (not recorded in
+`uv.lock`; the dev tool *sync* removes them again), otherwise with pip or `uv pip`
+(`src/core/packages.py`). Put a package into `packages` in `developer_settings.py` only when
+every user needs it. Import a camera's packages inside its methods, never at module level:
+`import cameras` must work without any of them.
+
+## Vendor software
+
+Drivers, SDK installers and DLLs never go into the repository: their licences don't allow
+passing them on, and each user installs them once. A type describes them with
+`missing_software()` (what is missing, shown in the dropdown), `setup_url` and `setup_steps`
+(the *Set up* entry). Paths that differ per PC (DLL folders, `.cti` files) are settings in
+the type's `settings.py`.
+
+A Python wheel that only the vendor's download has (PySpin) goes into the type's
+`not_synced_sdk/` folder, which Git ignores (`/code/cameras/*/not_synced_sdk/`) and Ruff and
+Pyrefly skip. The type names it in `camera.py`:
+
+```python
+# (module to import, wheel file name pattern)
+not_synced_wheels = (("PySpin", "spinnaker_python-*.whl"),)
+```
+
+While the module is missing and no wheel is there, the *Set up* entry shows `setup_steps` and
+an *Open SDK Folder* button. Once a wheel for Camaconda's Python version is in the folder (also
+in a subfolder, e.g. the unzipped download), the entry becomes *Install support: ...* and
+installs the wheel like any other package.
+
+## Adding or changing a camera
+
+- New type: copy `template_company_series/` and follow [its README](template_company_series/README.md):
+  required and optional members, registration and how to test with and without hardware.
+- A vendor SDK with serial numbers: subclass `SdkCamera` (see `basler/`).
+- Tests are in `code/src/tests/test_cameras.py`; a fake SDK module or device is enough (see
+  the Basler, pylablib and Seek tests). Set `tested_on_hardware = True` only after a real
+  camera ran through the checks in the template's README.

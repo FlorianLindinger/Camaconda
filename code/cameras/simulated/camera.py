@@ -16,7 +16,7 @@ On top: a background gradient, large warm/cold spots, vignetting, fixed-pattern 
 temporal noise, hot pixels and a slow drift. Pixel values use the FLIR Boson scale, so the
 % values in the GUI match the numbers below.
 
-Export it as a file: ``python -m cameras.simulated.camera test_video.tif`` (16 bit with calibration) or ``... test_video.mp4`` (color preview).
+Export it as a file: ``python -m cameras.simulated.camera test_video.tif`` (16 bit with calibration) or ``... test_video.mp4`` (color preview); relative paths go into the captures folder.
 """
 
 import argparse
@@ -27,6 +27,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 import tifffile
+from src.config import CAPTURES_DIR
 from src.core.saving import video_description
 
 from cameras import flir_boson
@@ -311,7 +312,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--seconds", type=float, default=SCENARIO_LENGTH_S)
     parser.add_argument("--fps", type=float, default=10.0)
     args = parser.parse_args(argv)
-    path = write_test_video(args.path, seconds=args.seconds, fps=args.fps)
+    path = CAPTURES_DIR / args.path  # an absolute path stays as it is
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = write_test_video(path, seconds=args.seconds, fps=args.fps)
     print(f'Wrote "{path.resolve()}" ({path.stat().st_size / 1e6:.1f} MB)')
 
 

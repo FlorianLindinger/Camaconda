@@ -1,0 +1,29 @@
+#!/bin/sh
+# Before a push: the leak check over the commits being pushed, the repository check, then
+# verify_launcher (Ruff and Pyrefly) and the launcher's regression tests. check_all exports
+# each submitted commit to an isolated checkout: all checks use its code and configuration.
+# Local working files and the index are untouched.
+# To use it in a clone: git config core.hooksPath code/pyapp/DONT_CHANGE/pyapp_tools/src/git_hooks
+# To push anyway, once: git push --no-verify
+
+root="$(git rev-parse --show-toplevel)" || exit 1
+launcher="$root/code/pyapp/DONT_CHANGE"
+
+python=""
+if [ -f "$launcher/tmp/runtime.cmd" ]; then
+    python="$(sed -n 's/^set "PYAPP_PYTHON=\(.*\)"[[:space:]]*$/\1/p' "$launcher/tmp/runtime.cmd")"
+fi
+if [ -z "$python" ] || [ ! -x "$python" ]; then
+    python="$(command -v python3 || command -v python || command -v py)"
+fi
+if [ -z "$python" ]; then
+    echo 'Push blocked: Git hooks cannot find Python. Run Setup, restart your Git client, and retry.' >&2
+    echo "Run Setup, then restart VS Code and try again." >&2
+    echo "To bypass all push checks once: git push --no-verify" >&2
+    exit 1
+fi
+
+# The same steps as checks/check_quick.bat (leak check, repository check, verify_launcher, tests),
+# stopping at the first failure. The refs being pushed arrive on stdin, as Git gives them.
+# Git clients use stderr for failed-push diagnostics; stdout can be omitted from their error dialog.
+exec "$python" -B "$launcher/pyapp_tools/src/check_all.py" --pushing >&2

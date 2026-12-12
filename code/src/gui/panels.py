@@ -1,13 +1,14 @@
 """Analysis panels: stability measurement, M² caustic and 3-D height map (OpenGL)."""
 
 import logging
-import math
 import time
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from types import ModuleType
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
@@ -30,13 +31,12 @@ from PySide6.QtGui import (
     QCursor,
     QFont,
     QImage,
-    QMatrix4x4,
     QMouseEvent,
     QOpenGLContext,
     QPainter,
     QPalette,
-    QSurfaceFormat,
-    QVector3D,
+    QShowEvent,
+    QWindow,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -56,7 +56,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from scipy.ndimage import map_coordinates
 from src import config
 from src.analysis import m2, stability
 from src.analysis.processing import colormap_lut
@@ -79,29 +78,14 @@ from src.gui.qt_helpers import (
     ScrollingRow,
 )
 
+if TYPE_CHECKING:
+    from src.gui.height_map_gl import GLItems, HeightMapView
+
 log = logging.getLogger(__name__)
 
 #: a point of the 3D view (scene units) and an axis label at one
 _Point3 = tuple[ArrayLike, ArrayLike, ArrayLike]
 _Label = tuple[_Point3, str]
-
-try:  # the 3D height map draws with OpenGL; the rest works without it
-    import OpenGL
-
-    # PyOpenGL checks every GL call for errors by default, which costs about a third
-    # of the frame time; pyqtgraph's calls are known-good.
-    OpenGL.ERROR_CHECKING = False
-    import pyqtgraph.opengl as gl
-    from OpenGL import GL
-    from pyqtgraph.opengl.GLGraphicsItem import GLOptions
-    from pyqtgraph.opengl.GLViewWidget import GLViewMixin
-    from PySide6.QtOpenGL import QOpenGLWindow
-
-    # translucent, but drawn over everything: lines below the surface stay visible
-    _ALWAYS_ON_TOP = {**GLOptions["translucent"], GL.GL_DEPTH_TEST: False}
-except ImportError:
-    gl = None
-    _ALWAYS_ON_TOP: dict[object, object] = {}
 
 
 class StabilityPanel(QWidget):
@@ -315,28 +299,19 @@ class HeightMapPanel(QWidget):
         self.view_angles = self.DEFAULT_VIEW
         self.axis_visible = {"x": True, "y": True, "z": True}
 
-        usable = gl is not None and _opengl_works()
-        self._gl_view = _make_gl_view(self) if usable else None
-        if self._gl_view is not None:
-            self.canvas: QWidget = QWidget.createWindowContainer(self._gl_view, self)
-        elif gl is None:
-            self.canvas = _missing_gl_widget(self.install_requested.emit)
-        else:  # e.g. Remote Desktop without a graphics driver, or offscreen tests
-            self.canvas = _missing_gl_widget(None)
-        self.canvas.setToolTip(self.CANVAS_TIP)
-        self.canvas.setSizePolicy(
-            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-        )
-        self.canvas.setMinimumSize(100, 100)
-        # mouse events go to the GL window itself, not to its container widget
-        self._input = self._gl_view if self._gl_view is not None else self.canvas
+        # The 3D view itself is built when the panel is first shown (load_3d_view):
+        # OpenGL costs start-up time and memory that most sessions never need.
+        self._gl: ModuleType | None = None  # src.gui.height_map_gl, once loaded
+        self._gl_view: HeightMapView | None = None
+        self._items: GLItems | None = None
+        self._3d_view_loaded = False
+        self.canvas = QWidget()
+        self._prepare_canvas(self.canvas)
+        self._input: QWidget | QWindow = self.canvas
         self._input.installEventFilter(self)
-        self._items = _GLItems(self._gl_view) if self._gl_view is not None else None
         # Some drivers (e.g. laptops on battery) cap OpenGL at 30 FPS and block the GUI
         # while they wait: never queue a new surface before the last one is on screen.
         self._frame_pending_since: float | None = None
-        if self._gl_view is not None:
-            self._gl_view.frameSwapped.connect(self._on_frame_swapped)
         self.rate_selector = FloatSelector(
             start_value=round(1 / config.HEIGHT_MAP_REFRESH_S, 1),
             min_float=0,
@@ -432,6 +407,48 @@ class HeightMapPanel(QWidget):
         layout.addWidget(self.canvas, 1)
         self._set_view(*self.DEFAULT_VIEW)
         self.apply_theme()
+
+    def load_3d_view(self) -> None:
+        """Build the 3D view in place of the empty canvas; later calls do nothing.
+
+        Imports OpenGL (about 0.6 s). Without PyOpenGL or a usable OpenGL display, the
+        canvas explains that instead.
+        """
+        if self._3d_view_loaded:
+            return
+        self._3d_view_loaded = True
+        module = _gl_module()
+        if module is not None and _opengl_works():
+            view = module.make_view(self.BOX_HEIGHT)
+            canvas = QWidget.createWindowContainer(view, self)
+        else:  # no driver: e.g. Remote Desktop without a graphics driver, offscreen
+            view = None
+            canvas = _missing_gl_widget(
+                self.install_requested.emit if module is None else None
+            )
+        self._prepare_canvas(canvas)
+        layout = self.layout()
+        if layout is not None:
+            layout.replaceWidget(self.canvas, canvas)
+        self._input.removeEventFilter(self)
+        self.canvas.deleteLater()
+        self.canvas = canvas
+        # mouse events go to the GL window itself, not to its container widget
+        self._input = view if view is not None else canvas
+        self._input.installEventFilter(self)
+        if module is not None and view is not None:
+            self._gl = module
+            self._gl_view = view
+            self._items = module.GLItems(view)
+            view.frameSwapped.connect(self._on_frame_swapped)
+        self._set_view(*self.view_angles)
+        self.apply_theme()
+        self._draw_surface()
+        self._draw_fit_wire()
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.load_3d_view()
 
     def set_plot_popup(self, menu: QMenu) -> None:
         self._plot_popup = menu
@@ -677,7 +694,9 @@ class HeightMapPanel(QWidget):
             item.setData(pos=np.column_stack(self._to_world(*points.T)))
         # without the distinction, every line stays visible through the surface
         self._items.wire.setGLOptions(
-            "opaque" if self.depth_colors.get() else _ALWAYS_ON_TOP
+            "opaque"
+            if self.depth_colors.get() or self._gl is None
+            else self._gl.ALWAYS_ON_TOP
         )
 
     def _draw_axes(self):
@@ -771,6 +790,11 @@ class HeightMapPanel(QWidget):
 
     def _on_frame_swapped(self):
         self._frame_pending_since = None
+
+    def _prepare_canvas(self, canvas: QWidget) -> None:
+        canvas.setToolTip(self.CANVAS_TIP)
+        canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
+        canvas.setMinimumSize(100, 100)
 
     def _show_canvas_tip(self):
         inside = self.canvas.rect().contains(self.canvas.mapFromGlobal(QCursor.pos()))
@@ -1359,6 +1383,8 @@ def _gaussian_fit_wire(
     xlim: tuple[float, float],
     ylim: tuple[float, float],
 ) -> tuple[np.ndarray, np.ndarray]:
+    from scipy.ndimage import map_coordinates  # slow to import: only when drawn
+
     if fit is None or not np.isfinite(fit[:7]).all() or min(fit[3:5]) <= 0:
         return np.empty((0, 2, 3)), np.empty(0, dtype=bool)
     amplitude, center_x, center_y, width_x, width_y, angle, offset = fit[:7]
@@ -1497,164 +1523,15 @@ def _missing_gl_widget(on_install: Callable[[], object] | None) -> QWidget:
     return widget
 
 
+def _gl_module() -> ModuleType | None:
+    """src.gui.height_map_gl (the OpenGL part of the 3D view), or None without PyOpenGL."""
+    try:
+        from src.gui import height_map_gl
+    except ImportError:
+        return None
+    return height_map_gl
+
+
 def _opengl_works():
     """True if this display can create an OpenGL context."""
     return QOpenGLContext().create()
-
-
-def _make_gl_view(panel: "HeightMapPanel") -> "_HeightMapView":
-    view = _HeightMapView()
-    view.setCameraPosition(
-        pos=QVector3D(0, 0, panel.BOX_HEIGHT / 3),
-        distance=2.6,
-        elevation=30,
-        azimuth=-60,
-    )
-    view.setCameraParams(fov=40)
-    return view
-
-
-if gl is not None:
-
-    class _HeightMapView(GLViewMixin, QOpenGLWindow):
-        """pyqtgraph 3D view in its own window, where a right drag zooms.
-
-        A QOpenGLWidget would switch the whole main window to OpenGL compositing,
-        even while the 3D tab is hidden; that made dragging the window lag the PC.
-        Draws its axis labels itself with one QPainter per frame: a GLTextItem per
-        label opens its own painter and cost more than the whole surface.
-        """
-
-        #: shortest time between redraws [s]: every mouse move asks for one, and
-        #: drawing them all left the GUI thread no time for anything else
-        MIN_FRAME_S = 1 / 60
-        _last_paint = 0.0
-
-        def __init__(self):
-            super().__init__()
-            self._deferred_update = QTimer(self, singleShot=True)
-            self._deferred_update.timeout.connect(self.update)
-            surface = QSurfaceFormat.defaultFormat()
-            surface.setDepthBufferSize(24)  # a QOpenGLWidget's buffer had one built in
-            surface.setStencilBufferSize(8)
-            # No vsync: once the driver's queue of pending frames fills (a few
-            # seconds into a drag), swapBuffers waits for the screen and blocks the
-            # GUI thread, so the whole window lags. ``event`` limits the rate.
-            surface.setSwapInterval(0)
-            self.setFormat(surface)
-            self.labels: list[tuple[QVector3D, str]] = []
-            self.label_color = QColor("white")
-            self.label_font = QFont("Segoe UI", 8)
-
-        def devicePixelRatioF(self):  # GLViewMixin expects the QWidget name
-            return self.devicePixelRatio()
-
-        def event(self, ev: QEvent) -> bool:
-            if ev.type() == QEvent.Type.UpdateRequest:
-                wait = self.MIN_FRAME_S - (time.perf_counter() - self._last_paint)
-                if wait > 0:  # too soon: draw once, a little later
-                    if not self._deferred_update.isActive():
-                        self._deferred_update.start(max(1, math.ceil(wait * 1000)))
-                    return True
-            return super().event(ev)
-
-        def paintGL(self):
-            self._last_paint = time.perf_counter()
-            super().paintGL()
-            if not self.labels:
-                return
-            rect = QRectF(0, 0, self.width(), self.height())
-            to_widget = QMatrix4x4()
-            to_widget.viewport(rect.left(), rect.bottom(), rect.width(), -rect.height())
-            viewport = self.getViewport()
-            project = (
-                to_widget
-                * self.projectionMatrix(viewport, viewport)
-                * self.viewMatrix()
-            )
-            painter = QPainter(self)
-            painter.setPen(self.label_color)
-            painter.setFont(self.label_font)
-            painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-            box = QRectF(0, 0, 200, 20)
-            for position, text in self.labels:
-                box.moveCenter(project.map(position).toPointF())
-                painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
-            painter.end()
-
-        def mousePressEvent(self, ev: QMouseEvent) -> None:
-            self._zoom_origin = ev.position()
-            super().mousePressEvent(ev)
-
-        def mouseMoveEvent(self, ev: QMouseEvent) -> None:
-            if ev.buttons() == Qt.MouseButton.RightButton:
-                position = ev.position()
-                dy = position.y() - self._zoom_origin.y()
-                self._zoom_origin = position
-                self.opts["distance"] *= 1.01**dy
-                self.update()
-                return
-            super().mouseMoveEvent(ev)
-
-    class _GLItems:
-        """The OpenGL items of the height map."""
-
-        def __init__(self, view: "_HeightMapView") -> None:
-            self.surface = gl.GLSurfacePlotItem(
-                smooth=False, shader=None, glOptions="opaque"
-            )
-            self.surface.setVisible(False)  # an empty surface can't be drawn
-            self.grid_lines = gl.GLLinePlotItem(mode="lines", glOptions="translucent")
-            self.axis_lines = gl.GLLinePlotItem(
-                mode="lines", width=1.5, antialias=True, glOptions="translucent"
-            )
-            self.wire = gl.GLLinePlotItem(
-                mode="lines", color=(1, 1, 1, 1), width=1.5, antialias=True
-            )
-            self.hidden_wire = gl.GLLinePlotItem(
-                mode="lines", color=(0, 0, 0, 1), width=1.5, antialias=True,
-                glOptions=_ALWAYS_ON_TOP,
-            )  # fmt: skip
-            for depth, item in enumerate(
-                (
-                    self.grid_lines,
-                    self.surface,
-                    self.axis_lines,
-                    self.wire,
-                    self.hidden_wire,
-                )
-            ):
-                item.setDepthValue(depth)  # drawn in this order
-                view.addItem(item)
-            self._view = view
-            self._labels: dict[str, list[tuple[QVector3D, str]]] = {}
-            self._visible = {"x": True, "y": True, "z": True}
-
-        def set_labels(
-            self,
-            labels: dict[str, list[_Label]],
-            color: QColor,
-        ) -> None:
-            self._labels = {
-                axis: [
-                    (QVector3D(*(float(np.asarray(v)) for v in pos)), text)
-                    for pos, text in entries
-                ]
-                for axis, entries in labels.items()
-            }
-            self._view.label_color = QColor(color)
-            self._push_labels()
-
-        def show_labels(self, visible: dict[str, bool]) -> None:
-            if visible != self._visible:
-                self._visible = dict(visible)
-                self._push_labels()
-
-        def _push_labels(self):
-            self._view.labels = [
-                label
-                for axis, entries in self._labels.items()
-                if self._visible.get(axis, True)
-                for label in entries
-            ]
-            self._view.update()

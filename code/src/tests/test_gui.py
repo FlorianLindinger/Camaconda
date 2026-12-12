@@ -1,5 +1,6 @@
 """Runs the real window with the simulated test video (no camera needed)."""
 
+import sys
 import time
 from collections.abc import Callable
 from functools import partial
@@ -440,29 +441,6 @@ def test_top_bar_shows_what_is_placed_there_and_hides_when_empty(
     controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
     run_events_for(0.05)
     assert window.top_bar.isHidden()
-
-
-def test_bar_placements_start_from_the_old_bottom_bar_checkboxes(
-    qapp: QApplication, tmp_path: Path
-):
-    from src.gui.main_window import MainWindow
-
-    path = tmp_path / "state.ini"
-    first = MainWindow(state_file_path=path)
-    first.gui_state.do_not_save_on_next_close = True
-    first.gui_state.setValue("value/bottom_button_record", True)
-    first.gui_state.setValue("value/bottom_bar_fps", "false")
-    first.gui_state.sync()
-    first.close()
-    second = MainWindow(state_file_path=path)
-    try:
-        places = second.bar_controls
-        # on before: in its default bar now
-        assert places.button_places["record"].get() == BarPlacement.TOP
-        assert places.readout_places["fps"].get() == BarPlacement.OFF
-        assert places.readout_places["fit_fps"].get() == BarPlacement.BOTTOM  # default
-    finally:
-        second.close()
 
 
 def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
@@ -2143,11 +2121,6 @@ def test_metrics_arrange_keeps_the_screen_order_in_equal_sizes(window: "MainWind
     window.docks["metrics"].raise_()
     run_events_for(0.2)
     area = metrics.plot_area
-    peak = metrics.plot_docks[metrics.position_plots["peak_x"]]
-    maximum = metrics.plot_docks[metrics.max_plot]
-    area.tabifyDockWidget(maximum, peak)  # tabs from an older layout ...
-    metrics.restore_saved_state(metrics.get_saved_state())
-    assert not area.tabifiedDockWidgets(peak)  # ... are split apart again
     metrics.arrange_plots()
     run_events_for(0.2)
     docks = [d for p, d in metrics.plot_docks.items() if p in metrics._shown_plots]
@@ -3544,6 +3517,7 @@ def test_install_entries_ask_and_install_instead_of_connecting(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
     from cameras.base import Source
+    from src.core.packages import install_description
 
     source = Source(
         "install:pypylon", "Install support: Basler", install_packages=("pypylon",)
@@ -3561,7 +3535,9 @@ def test_install_entries_ask_and_install_instead_of_connecting(
     monkeypatch.setattr(QMessageBox, "question", answer)
     window._on_source_selected(source.key)
     assert window.settings.source == previous and not started
-    assert "pip install pypylon" in questions[0] and "Basler" in questions[0]
+    # the command depends on the environment (pip, uv or the PyApp launcher)
+    assert install_description(("pypylon",)) in questions[0]
+    assert "Basler" in questions[0]
     monkeypatch.setattr(
         QMessageBox, "question", returns(QMessageBox.StandardButton.Yes)
     )
@@ -3592,13 +3568,49 @@ def test_setup_entries_explain_vendor_software_instead_of_connecting(
     assert "Thorlabs scientific" in text and "DLL_DIR" in steps
 
 
+@pytest.mark.parametrize(
+    ("button", "opened"),
+    [("Open Download Page", "teledyne"), ("Open SDK Folder", "not_synced_sdk")],
+)
+def test_setup_dialog_buttons_open_the_download_page_and_the_sdk_folder(
+    window: "MainWindow",
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    button: str,
+    opened: str,
+):
+    from cameras.flir_pointgrey import PointGreyCamera
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+
+    sdk_folder = tmp_path / "not_synced_sdk"
+    monkeypatch.setattr(
+        PointGreyCamera, "not_synced_sdk_folder", classmethod(returns(sdk_folder))
+    )
+    urls: list[QUrl] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", urls.append)
+    texts = []
+
+    def click(box: QMessageBox) -> int:
+        texts.append(box.informativeText())
+        next(b for b in box.buttons() if b.text() == button).click()
+        return 0
+
+    monkeypatch.setattr(QMessageBox, "exec", click)
+    window._show_camera_setup(PointGreyCamera.type_name)
+    assert len(urls) == 1 and opened in urls[0].toString().lower()
+    assert sdk_folder.is_dir() == (button == "Open SDK Folder")
+    assert f"Python {sys.version_info.major}.{sys.version_info.minor}" in texts[0]
+
+
 def test_3d_view_without_opengl_offers_the_install(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ):
     from src.gui import panels
 
-    monkeypatch.setattr(panels, "gl", None)
+    monkeypatch.setattr(panels, "_gl_module", lambda: None)
     panel = panels.HeightMapPanel()
+    panel.load_3d_view()  # done by the first show
     requests = []
     panel.install_requested.connect(lambda: requests.append(True))
     button = panel.canvas.findChild(QPushButton)
@@ -3615,9 +3627,11 @@ def test_3d_view_without_an_opengl_display_says_so_instead_of_crashing(
 ):
     from src.gui import panels
 
-    monkeypatch.setattr(panels, "gl", object())  # PyOpenGL installed ...
+    monkeypatch.setattr(panels, "_gl_module", object)  # PyOpenGL installed ...
     monkeypatch.setattr(panels, "_opengl_works", lambda: False)  # ... but no driver
     panel = panels.HeightMapPanel()
+    panel.show()  # builds the 3D view
+    assert panel.canvas.objectName() == "missing_opengl"
     assert panel.canvas.findChild(QPushButton) is None
     message = panel.canvas.findChild(QLabel)
     assert message is not None
@@ -3640,6 +3654,39 @@ def test_package_installer_reports_a_python_that_cannot_start(
     while not results and time.monotonic() < deadline:
         run_events_for(0.05)
     assert results and results[0][:2] == (("nothing",), False)
+    assert not installer.running
+
+
+def test_package_installer_uses_the_launchers_add_packages_when_launched(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    # Under the PyApp launcher its API installs (its uv, its environment lock); a
+    # failure points to the launcher's log, where uv's messages went.
+    import pyapp_api
+    from src.core.packages import PackageInstaller, install_description
+
+    calls = []
+
+    def add_packages(*names: str, permanent: bool = True) -> bool:
+        calls.append((names, permanent))
+        return False
+
+    monkeypatch.setattr(pyapp_api, "launched", lambda: True)
+    monkeypatch.setattr(pyapp_api, "add_packages", add_packages)
+    monkeypatch.setenv("LOG_PATH", "C:/logs/run.txt")
+    assert "launcher's uv" in install_description(("pypylon",))
+    installer = PackageInstaller()
+    results = []
+    installer.finished.connect(records(results))
+    assert installer.install(("pypylon",))
+    assert not installer.install(("other",)), "one install at a time"
+    deadline = time.monotonic() + 5
+    while not results and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert calls == [(("pypylon",), False)]
+    assert results == [
+        (("pypylon",), False, "uv's messages are in the log: C:/logs/run.txt")
+    ]
     assert not installer.running
 
 

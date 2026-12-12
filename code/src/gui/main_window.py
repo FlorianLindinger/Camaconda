@@ -70,7 +70,7 @@ from src.core.acquisition import (
     MetricsLoop,
 )
 from src.core.log import PROBLEM
-from src.core.packages import PackageInstaller, install_command
+from src.core.packages import PackageInstaller, install_description
 from src.core.power import set_windows_awake
 from src.core.saving import (
     RecordingFormat,
@@ -2118,13 +2118,23 @@ class MainWindow(ImageWindow):
             f"A {type_name} camera seems to be connected, but it needs software "
             f"that can't be installed from here: {cls.missing_software()}."
         )
+        python = f"{sys.version_info.major}.{sys.version_info.minor}"
         box.setInformativeText(
             (cls.setup_steps or "Install it from the manufacturer's website.")
-            + "\n\nThen restart Camaconda; the camera appears in the dropdown."
+            + (
+                f"\n\nCamaconda runs Python {python} (cp{python.replace('.', '')})."
+                if cls.not_synced_wheels
+                else "\n\nThen restart Camaconda; the camera appears in the dropdown."
+            )
         )
         download = (
             box.addButton("Open Download Page", QMessageBox.ButtonRole.ActionRole)
             if cls.setup_url
+            else None
+        )
+        sdk_button = (
+            box.addButton("Open SDK Folder", QMessageBox.ButtonRole.ActionRole)
+            if cls.not_synced_wheels
             else None
         )
         settings_button = box.addButton(
@@ -2132,9 +2142,15 @@ class MainWindow(ImageWindow):
         )
         box.addButton(QMessageBox.StandardButton.Close)
         box.exec()
-        if download is not None and box.clickedButton() is download:
+        clicked = box.clickedButton()
+        if download is not None and clicked is download:
             QDesktopServices.openUrl(QUrl(cls.setup_url))
-        elif box.clickedButton() is settings_button:
+        elif sdk_button is not None and clicked is sdk_button:
+            sdk_folder = cls.not_synced_sdk_folder()
+            # git-ignored, so a fresh checkout doesn't have it
+            sdk_folder.mkdir(exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(sdk_folder)))
+        elif clicked is settings_button:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _install_packages(self, packages: Iterable[str], note: str) -> None:
@@ -2142,7 +2158,7 @@ class MainWindow(ImageWindow):
         if self.package_installer.running:
             log.log(PROBLEM, "Another package installation is still running")
             return
-        command = " ".join(install_command(tuple(packages)))
+        command = install_description(tuple(packages))
         answer = QMessageBox.question(
             self,
             "Install Python packages",
@@ -2467,7 +2483,10 @@ def _camera_install_note(source: Source) -> str:
     types = [
         cls
         for cls in camera_types()
-        if packages & {package for _module, package in cls.pip_requirements}
+        if packages
+        & {package for _module, package in cls.pip_requirements}.union(
+            cls.missing_packages()  # includes wheels from not_synced_sdk
+        )
     ]
     note = ", ".join(cls.type_name for cls in types) or "cameras"
     vendor = [

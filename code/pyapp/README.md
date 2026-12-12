@@ -1,0 +1,270 @@
+# code/pyapp
+
+Everything that makes your Python code a Windows app: its settings, the launcher, the
+environment it runs in, its icons and tools. Your own code lives one folder up, in `code/`
+(`main.py`, `settings.py` and your modules); here you mostly edit `developer_settings.py`.
+
+- [What is in this folder](#what-is-in-this-folder)
+- [developer_settings.py](#developer_settingspy)
+- [Developer tools](#developer-tools)
+- [The app's tests: code/tests](#the-apps-tests-codetests)
+- [icons/](#icons)
+- [generated/](#generated)
+- [fallback_start/ and Linux](#fallback_start-and-linux)
+- [Git](#git)
+- [What you can delete](#what-you-can-delete)
+- [DONT_CHANGE/](#dont_change)
+
+## What is in this folder
+
+| Item | What it is | You | Git |
+| --- | --- | --- | --- |
+| [developer_settings.py](developer_settings.py) | All settings of the app: name, version, Python, packages, shortcuts, logs, windows | edit | commit |
+| [Open Developer Tools Menu.cmd](Open%20Developer%20Tools%20Menu.cmd) | Menu of all developer tools | use | commit |
+| [compilation/](compilation/README.md) | Settings for building an .exe (or a Linux version) of the app; `Compilation Tools.cmd` | edit if you build | commit |
+| `compilation/output/` | The builds, made by the compilation tools | leave alone | ignored |
+| [icons/](icons/README.md) | The app's icons, all made from `icon.png` | replace `icon.png` | commit |
+| [generated/](#generated) | What the launcher creates: the locked packages, the Python version, the environment | leave alone | partly |
+| [fallback_start/](fallback_start/README.md) | Starts the app when the launcher itself is broken, or on Linux | use if needed | commit |
+| `report/` | Opens a new problem report or feature request in the browser, for the app (`github_repository`) or for PyApp-Template; bug reports get the versions | use | commit |
+| [DONT_CHANGE/](DONT_CHANGE/README.md) | The launcher; replaced as a whole to update it | don't edit | commit |
+| `.gitignore` | Keeps the environment, caches and per-PC files out of Git | rarely | commit |
+
+## developer_settings.py
+
+The one file to configure the app, read by the launcher at every start; each setting is explained
+in a comment above it. Among them:
+
+- `program_name`, `app_version`, `main_script_path` (default `../main.py`), and arguments and
+  environment variables for it;
+- `python_version`, and `packages` (one requirement per line, like a requirements.txt) or
+  `requirements_path`; `package_indexes` for packages from other indexes than PyPI;
+- which shortcuts Setup makes and where (`start_menu_shortcuts`, `desktop_shortcuts`, the
+  `*_shortcut_name` settings);
+- logs and crash logs, and what happens when the program ends (close, stay open, a sound, open the log);
+- the window: classic console or Windows Terminal (`use_classic_terminal`), colors, one instance
+  or several (`instance_policy`), the startup splash;
+- where uv and Python come from (`python_source`, `uv_*`);
+- GitHub and Git: the Actions an app can switch on (`github_actions`), the Git hooks (`git_hooks`),
+  update notices for the people using the app (`check_for_app_updates`).
+
+A mistake in the file is reported with its line at the next start. A setting missing in an older
+file gets its default from `DONT_CHANGE/data/developer_settings_default.py`.
+
+**Startup splash.** `show_splash_screen_for_no_terminal_start = True` (the default) shows a card
+with the app's name, `app_version` and `icons/icon.png` while a no-terminal start prepares the
+environment. `splash_screen_messages` lists lines for under the name; each start shows the next
+one. The card closes when the launcher starts `main.py`, stays at least 0.5 seconds without
+delaying the app, and does not wait for the app's GUI. Minimized starts skip it, and it needs no
+packages. Limits: [startup splash details](DONT_CHANGE/docs/RUNTIME_SETTINGS.md#startup-splash).
+
+## Developer tools
+
+Double-click [`Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Menu.cmd) for a numbered
+menu of every tool, or give it a command in a terminal opened in `code/pyapp`:
+
+```bat
+"Open Developer Tools Menu.cmd" add requests "numpy>=2"
+"Open Developer Tools Menu.cmd" sync
+"Open Developer Tools Menu.cmd" change-python 3.13
+```
+
+Quote requirements with `<`, `>` or `|`, which the command prompt would otherwise treat as
+redirection. Every tool checks `developer_settings.py` first and brings the environment up to
+date if needed. Close running app instances before changing packages or Python: Windows locks
+the files they use. From another folder, or for scripts and AI agents, the same commands run as
+`code\pyapp\DONT_CHANGE\B\run.bat dev <command>`; set `PYAPP_ENTRYPOINT_NO_PAUSE=1` so they do
+not wait for Enter at the end.
+
+### Packages
+
+| Command | What it does |
+| --- | --- |
+| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. |
+| `add [names]` | `uv add`: installs the packages, adds them to `packages` in `developer_settings.py` and updates `generated/uv.lock`. Asks for names when none are given. |
+| `remove [names]` | Lists `packages` and removes the chosen ones. |
+| `clear-packages` | Lists `packages`, asks, then empties it and syncs (back to 0 packages). The `requirements_path` file is kept. |
+| `upgrade [names]` | Upgrades all (or the named) packages within their limits, then syncs. Test the app and commit `uv.lock`. |
+| `sync` | Makes `generated/.venv` match `uv.lock` exactly and lists what it added or removed. |
+| `find-imports` | Scans the code folder offline for imports, maps them to packages and adds the ones you keep checked. Optional imports start unchecked. |
+| `reset-imports` | Replaces `packages` with what the code imports, after review. Keeps existing version limits. Static analysis misses plugins and dynamic imports: review removals. |
+| `install-requirements [path]` | `uv add -r`: adds the packages of a requirements file to `packages`. For a file that should stay the source of truth, use `requirements_path` instead. |
+| `package-files` | Looks for `requirements*.txt`, `requirements.in`, `pyproject.toml`, `Pipfile`, `setup.cfg` or `environment.yml` in the code and project folders and offers what to do with the packages `packages` lacks (see below). Setup asks the same at its end. |
+| `terminal` | A command prompt with the environment active and uv on PATH. `uv add`/`uv remove` there are copied into `packages` on the next start; `uv pip install` is not recorded. |
+| `export` | Writes `pyapp/requirements.txt` (pinned) from `uv.lock` for tools that need that format. |
+
+**Packages from other tools.** When you bring existing code with its own package list,
+`package-files` (and Setup) shows the packages `packages` lacks and offers to:
+
+1. add them with the exact versions of a `uv.lock`, `poetry.lock` or `Pipfile.lock` next to the
+   file, as tested (offered first when there is one);
+2. add them and install the newest allowed versions;
+3. install them only, without recording them (the next exact sync removes them);
+4. replace `packages`, after a preview of what is added, changed, removed and kept;
+5. use a plain requirements file as `requirements_path`, so the launcher reads that file;
+6. ask again next time, or not until the files change.
+
+Package indexes in the files (`[[tool.uv.index]]`, `--extra-index-url`, Pipfile `[[source]]`) go
+into `package_indexes`, and git or URL sources become direct references. From a `pyproject.toml`
+it also offers, one question each, `requires-python` as `python_version` (only when the current
+Python does not meet it), `name` as `program_name`, `version` as `app_version`, and the missing
+packages of its optional and dev dependency groups.
+
+### Python, checks and the project
+
+| Command | What it does |
+| --- | --- |
+| `change-python [version]` | Sets a new `python_version` and migrates: keep package versions, upgrade them, start with no packages, or undo. Before a switch to PyPy it lists the packages without a PyPy wheel and asks. |
+| `update-python` | Installs the newest patch release of the project's Python (with a loose `python_version` also a newer minor version) and rebuilds the environment if needed. |
+| `compilation` | Opens the compilation menu: `.exe` builds, and Linux builds and `test-linux` in WSL; see [compilation/](compilation/README.md). |
+| `check-ruff [--ruff-level LEVEL]` | Checks the app's lint and formatting. |
+| `check-pyrefly [--pyrefly-preset PRESET] [--allow-warnings]` | Type-checks the app with its Python environment. Pyrefly warnings fail by default. Pass `--allow-warnings` to show them and pass a warnings-only run. |
+| `check-ruff-pyrefly [...]` | Both checks. |
+| `run-tests [arguments]` | Runs the app's tests in `code/tests`; arguments go to pytest or unittest. |
+| `status` | Settings, uv, Python, environment, lock file, shortcuts and errors the launcher ignored on purpose. Works without uv. |
+| `clean` | Deletes logs, crash logs or per-run diagnostics. |
+| `remove-shortcuts` | Removes every shortcut Setup created. Run Setup to create them again. |
+| `make-self-contained` | Copies uv and Python into `generated/` and switches the settings to them, so the folder runs on other PCs without internet. Shows what it changes and asks first. |
+| `test` | The launcher's own tests (`DONT_CHANGE/pyapp_tools/tests`), for template development. |
+| `update-launcher [--check] [--zip PATH] [--allow-major]` | Updates `DONT_CHANGE` to the newest PyApp-Template release (or a downloaded `.zip`). Shows the versions, the changelog, new and removed settings and the changed files, and asks first. Refuses a new major version without `--allow-major`. The swap happens in a new window after this one closes; the previous version stays in `generated/backups`. |
+
+### GitHub
+
+| Command | What it does |
+| --- | --- |
+| `report-problem` | Opens the app's configured problem report form with version details. |
+| `request-feature` | Opens the app's configured feature request form. |
+| `check-for-updates` | Checks GitHub for a newer release of the app and prints the result. |
+
+**App checks.** The menu asks for the levels on each run; Enter uses `project`. On the command
+line `project` is the default too:
+
+- Ruff levels: `project` (project configuration or Ruff defaults), `basic` (`E4,E7,E9,F`) and
+  `strict` (`E,F,I,B,UP`). The last two set Ruff's rule selection for this run. Formatting is
+  checked at every level.
+- Pyrefly presets: `project` (project configuration or the `default` preset), `basic`,
+  `default`, `strict` and `all`.
+
+The checks read the saved files, skip `app_check_exclude_folders` and change nothing.
+
+### Typical workflows
+
+- **New dependency:** add it to `packages` and start the app, or run `add requests` → test →
+  commit `developer_settings.py` and `generated/uv.lock`.
+- **Existing code with imports:** `find-imports` → review → add.
+- **Existing code with a requirements.txt or pyproject.toml:** put it into `code`; Setup (or
+  `package-files`) offers to take over its packages.
+- **New Python version:** `change-python 3.13` → keep versions → test → commit
+  `developer_settings.py`, `generated/.python-version` and `generated/uv.lock`.
+- **A folder that runs offline on another PC:** `make-self-contained` → copy the whole folder
+  (a Git clone lacks the local uv, Python and packages) → run Setup there once.
+
+## The app's tests: code/tests
+
+The app's own tests live next to its code, in `code/tests`: files named `test_*.py` with
+`unittest.TestCase` classes (or pytest functions, once pytest is in `packages`).
+`code/tests/run_all_tests.cmd` (or `run-tests` in the developer tools) runs them with the app's
+environment. `test_example.py` explains how a test works with a few small examples to replace,
+and checks that every Python file of the app compiles. What only the tests import (pytest, ...) is not suggested by `find-imports`.
+
+The tests also run in the `"checks"` GitHub Action (`github_actions`) and, with `"tests"` in
+`git_hooks`, before each push.
+
+## icons/
+
+`icon.png` is the picture; `regenerate icons.cmd` makes the window and shortcut icons from it,
+each with a small symbol (Settings, STOP, Logs, ...), at every size Windows needs. Replace
+`icon.png`, regenerate, then run Setup so the shortcuts show the new icons. A single `.ico` can
+also be replaced by your own: the generator asks before replacing it. Details, including which
+icon is shown where: [icons/README.md](icons/README.md).
+
+## generated/
+
+The launcher creates and maintains this folder. Change packages and the Python version in
+[developer_settings.py](developer_settings.py) or through the [developer tools](#developer-tools).
+
+| Item | What it is | Git |
+| --- | --- | --- |
+| `uv.lock` | Exact package versions, with hashes | Commit |
+| `.python-version` | The Python version the project uses | Commit |
+| `auto_generated_icons.json` | Records which icons in `icons/` the launcher generated from your own `icon.png`, so it can update them and ask before replacing other icons; absent while the default picture is used | Commit |
+| `pyproject.toml` | Generated from `developer_settings.py`. Packages added here with `uv add` are copied back into `packages`. | Ignored |
+| `.venv/` | The app's Python environment | Ignored |
+| `uv/` | Local copy of uv when configured, for example after `make-self-contained` | Ignored |
+| `pythons/` | Python installed for this project when `python_source = "local"` | Ignored |
+| `uv-cache/` | Local download cache when `uv_cache = "local"` | Ignored |
+| `backups/` | The previous launcher after `update-launcher` | Ignored |
+| `update/` | Temporary: the new launcher unpacked by `update-launcher` before the swap; safe to delete when no update is running | Ignored |
+| `shortcuts_created_by_setup.json` | Shortcuts Setup created on this PC, so it can remove old ones | Ignored |
+| `package_files_seen.json` | Package files you answered "don't ask again" for, on this PC | Ignored |
+| `browser_terminal_key.txt` | The secret part of the browser terminal address on this PC. Keeping it preserves bookmarks. | Ignored |
+| `registered_app_ids.json` | The taskbar identities Setup registered with Windows for notifications on this PC, so it can remove old ones | Ignored |
+| `app_window_placement.json` | Where and how large the app's window was when it last closed (`remember_app_window_placement`), on this PC | Ignored |
+| `splash_message_index.txt` | Which line of `splash_screen_messages` the next start shows, on this PC | Ignored |
+
+Launcher updates keep the paths listed in `PROTECTED_PROJECT_FILES` in
+[DONT_CHANGE/pyapp_settings.py](DONT_CHANGE/pyapp_settings.py). The next start rebuilds a
+deleted `.venv/`. It also recreates a deleted `uv.lock`, which can select different package
+versions.
+
+## fallback_start/ and Linux
+
+If the launcher itself is broken, `Start without launcher.cmd` still starts the app: with the
+app's environment (`generated/.venv`), or with the default Python when that is missing or broken.
+It first shows the main script, Python, the packages (installed or missing) and their folders.
+There is no setup, no package installation, no log, no crash log and no STOP shortcut; run Setup
+to repair the launcher.
+
+On Linux, where the launcher does not run, `sh "Start without launcher --LINUX.sh"` starts the
+app with a Python you choose at the top of the file; it installs nothing. To see the app run on
+Linux from Windows, use `test-linux` in the compilation menu (WSL).
+[fallback_start/README.md](fallback_start/README.md) has the details of both.
+
+## Git
+
+This folder's `.gitignore` starts with `!/**/*`, keeping source, settings, tools, icons and
+tests eligible for Git even when a parent file ignores their extensions or subfolder names.
+Later rules exclude Python bytecode, virtual environments and tool caches again. More deeply
+nested ignore files still control launcher temporary files, test temporary files and release zips.
+`generated/` is ignored except for `uv.lock`, `.python-version` and `auto_generated_icons.json`:
+commit them together with the change that produced them.
+
+If an ancestor rule ignores `code/` or `code/pyapp/` itself, Git never reaches this file.
+Re-include those folders in the root `.gitignore`, after the conflicting rule:
+
+```gitignore
+!/code/
+!/code/pyapp/
+```
+
+These rules make untracked files eligible for `git add`; they do not stage, commit or push
+anything, and they do not remove files that are already tracked. To explain why a path is
+ignored, run `pyapp_tools/checks/single/check_repository.bat --why PATH` inside `DONT_CHANGE`.
+
+## What you can delete
+
+None of these is needed to run your app (paths from the project folder):
+
+| Delete | What it is |
+| --- | --- |
+| `.github/workflows/pyapp-template-*.yml` | The template's own test workflows; they do nothing in your app. Setup removes them if unchanged. |
+| `AGENTS.md` | Instructions for AI coding agents. Keep it if you use one. |
+| `code/pyapp_api.py` | Only needed if your code uses `import pyapp_api` and also runs without the launcher. |
+| `code/main.py`, `code/settings.py` | The example app and its settings. Point `main_script_path` at your main file; set `user_settings_path = ""` without a settings file. |
+| `code/pyapp/compilation` | Only needed to build an `.exe`. The compilation tools then use the shipped presets. |
+| `code/pyapp/icons/*.cmd` | Icon helpers. To regenerate without them: `code\pyapp\DONT_CHANGE\B\run.bat icons`. |
+| `code/pyapp/report` | Shortcuts to the issue forms; the jump list and `pyapp_api.report_issue()` do not need them. |
+| `code/pyapp/DONT_CHANGE/browser_terminal/tests` | The browser terminal's own tests. |
+| `code/pyapp/DONT_CHANGE/pyapp_tools` | Tools for maintaining the template (release, tests on all Pythons, leak check, Git hooks). It also holds the launcher's tests. Keep it for the Developer Tools app checks, `git_hooks`, or if `github_actions` contains `"leaks"` or `"checks"`. |
+
+Anything deleted inside `DONT_CHANGE` returns when you update the launcher; delete it again then.
+Keep `LICENSE.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
+
+## DONT_CHANGE/
+
+The launcher: the batch files the shortcuts start, the Python code that prepares the environment
+and runs the app, its data and its own tests. To update it, run `update-launcher` (or replace the
+whole folder with the one of a newer template version); everything else in your project stays.
+What it keeps the same between versions (file names, commands, settings) is listed in
+`pyapp_settings.py` (`PROTECTED_*`). How it works: [DONT_CHANGE/README.md](DONT_CHANGE/README.md);
+changes: [DONT_CHANGE/CHANGELOG.md](DONT_CHANGE/CHANGELOG.md).

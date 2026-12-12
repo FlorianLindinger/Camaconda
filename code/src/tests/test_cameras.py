@@ -4,6 +4,7 @@ import types
 from collections.abc import Callable, Iterable
 from functools import partial
 from importlib.machinery import ModuleSpec
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -638,6 +639,37 @@ def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(
     assert thorlabs.setup_for == "Thorlabs scientific"
     assert "ThorCam" in thorlabs.description
     assert not any(s.install_packages == ("pylablib",) for s in sources.values())
+
+
+def test_a_wheel_in_not_synced_sdk_turns_the_setup_entry_into_an_install(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from cameras import base
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(base, "module_available", returns(False))
+    monkeypatch.setattr(PointGreyCamera, "missing_software", classmethod(returns("x")))
+    monkeypatch.setattr(
+        PointGreyCamera, "not_synced_sdk_folder", classmethod(returns(tmp_path))
+    )
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", lambda: {0x1E10})
+    assert "setup:FLIR / Point Grey" in {s.key for s in list_sources()}
+
+    python = f"cp{sys.version_info.major}{sys.version_info.minor}"
+    (tmp_path / "unzipped").mkdir()
+    wheel = (
+        tmp_path
+        / "unzipped"
+        / f"spinnaker_python-4.2.0.88-{python}-{python}-win_amd64.whl"
+    )
+    for path in (wheel, tmp_path / "spinnaker_python-4.2.0.88-cp38-cp38-win_amd64.whl"):
+        path.touch()  # the other Python version's wheel is not offered
+    install = next(s for s in list_sources() if s.install_packages)
+    assert install.install_packages == (str(wheel),)
+    assert (
+        wheel.name in install.description and str(tmp_path) not in install.description
+    )
+    assert "setup:FLIR / Point Grey" not in {s.key for s in list_sources()}
 
 
 def test_install_command_uses_uv_when_the_environment_has_no_pip(
