@@ -1,4 +1,4 @@
-# Managed by Setup when "compile" is selected in github_actions.
+# Managed by Setup when a compile workflow is selected in github_actions.
 # Builds the app with the preset in code/pyapp/compilation/settings.json on GitHub's Windows runner
 # and signs a build provenance attestation: anyone can check that a downloaded file was built from
 # this repository's commit by this workflow, with

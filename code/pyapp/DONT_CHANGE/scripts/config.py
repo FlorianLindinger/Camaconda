@@ -70,8 +70,15 @@ JUMP_LIST_EXTRAS = (
     "check_for_updates",
     "restart",
 )
-# GitHub Actions an app can choose in github_actions; one data/workflows/<name>.yml each.
-APP_WORKFLOWS = ("leaks", "checks", "compile")
+# GitHub Actions an app can choose in github_actions; each kind has one workflow template.
+APP_WORKFLOWS = (
+    "leaks-main",
+    "leaks-all",
+    "checks-main",
+    "checks-all",
+    "compile-main",
+    "compile-all",
+)
 # Checks an app can choose in git_hooks (scripts/github/app_hooks.py).
 GIT_HOOKS = ("leaks", "ruff", "pyrefly", "tests")
 APP_CHECK_EXCLUDES_HELP = "use a list of repository-relative folder paths without wildcards, commas or '..'"
@@ -493,6 +500,13 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         lambda v: isinstance(v, (list, tuple)) and all(name in APP_WORKFLOWS for name in v),
         "use a list of " + ", ".join(repr(name) for name in APP_WORKFLOWS),
     )
+    workflows = get("github_actions")
+    if (
+        isinstance(workflows, (list, tuple))
+        and all(name in APP_WORKFLOWS for name in workflows)
+        and len(set(workflows)) != len({name.partition("-")[0] for name in workflows})
+    ):
+        problems.append("github_actions: choose one variant per workflow (leaks, checks, compile).")
     need(
         "git_hooks",
         lambda v: isinstance(v, (list, tuple)) and all(name in GIT_HOOKS for name in v),

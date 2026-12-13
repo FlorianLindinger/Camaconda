@@ -22,8 +22,9 @@ def sync_app_workflows(
     changed: List[str] = []
     expected = set()
     for name in wanted:
-        content = (Path(source_dir) / f"{name}.yml").read_bytes()
-        path = target / f"{FILE_PREFIX}{name}.yml"
+        workflow, scope = name.rsplit("-", 1)
+        content = _workflow_content(Path(source_dir) / f"{workflow}.yml", scope)
+        path = target / f"{FILE_PREFIX}{workflow}.yml"
         expected.add(path.name)
         if not path.is_file() or path.read_bytes() != content:
             target.mkdir(parents=True, exist_ok=True)
@@ -35,3 +36,43 @@ def sync_app_workflows(
             path.unlink()
             removed.append(path.stem[len(FILE_PREFIX) :])
     return changed, removed
+
+
+# --- Private helpers ---
+
+
+def _workflow_content(source: Path, scope: str) -> bytes:
+    content = source.read_bytes()
+    if source.stem != "compile":
+        if scope == "all":
+            # Queue refs also receive push events. Scan those refs once, on merge_group.
+            newline = b"\r\n" if b"\r\n" in content else b"\n"
+            push_filter = b"  push:" + newline + b"    branches: [main]"
+            all_pushes = b"  push:" + newline + b"    branches: ['**', '!gh-readonly-queue/**']"
+            return content.replace(push_filter, all_pushes).replace(b"    branches: [main]", b"    branches: ['**']")
+        return content
+    if scope != "main":
+        return content
+
+    newline = b"\r\n" if b"\r\n" in content else b"\n"
+    job = newline.join(
+        (
+            b"  compile:",
+            b"    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')",
+            b"",
+        )
+    )
+    guard = newline.join(
+        (
+            b"          persist-credentials: false",
+            b"          fetch-depth: 0",
+            b"      - name: Require the release tag to point to a commit on main",
+            b"        if: startsWith(github.ref, 'refs/tags/')",
+            b"        shell: bash",
+            b"        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main",
+            b"",
+        )
+    )
+    return content.replace(b"  compile:" + newline, job).replace(
+        b"          persist-credentials: false" + newline, guard
+    )

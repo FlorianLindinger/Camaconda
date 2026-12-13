@@ -1,4 +1,4 @@
-# Managed by Setup when "checks" is selected in github_actions.
+# Managed by Setup when app checks are selected in github_actions.
 name: App checks
 
 on:

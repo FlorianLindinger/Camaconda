@@ -173,7 +173,7 @@ Tests elsewhere, e.g. an existing app's `code/src/tests`: configure pytest in th
 `run-tests` then runs pytest from the project folder with that configuration instead of `code/tests`.
 If pytest is not in `packages`, uv adds it for that run only; the app's environment stays as it is.
 
-The tests also run in the `"checks"` GitHub Action (`github_actions`) and, with `"tests"` in
+The tests also run with `"checks-main"` or `"checks-all"` in `github_actions` and with `"tests"` in
 `git_hooks`, before each push.
 
 ## icons/
@@ -260,7 +260,7 @@ None of these is needed to run your app (paths from the project folder):
 | `code/pyapp/icons/*.cmd` | Icon helpers. To regenerate without them: `code\pyapp\DONT_CHANGE\B\run.bat icons`. |
 | `code/pyapp/report` | Shortcuts to the issue forms; the jump list and `pyapp_api.report_issue()` do not need them. |
 | `code/pyapp/DONT_CHANGE/browser_terminal/tests` | The browser terminal's own tests. |
-| `code/pyapp/DONT_CHANGE/pyapp_tools` | Tools for maintaining the template (release, tests on all Pythons, leak check, Git hooks). It also holds the launcher's tests. Keep it for the Developer Tools app checks, `git_hooks`, or if `github_actions` contains `"leaks"` or `"checks"`. |
+| `code/pyapp/DONT_CHANGE/pyapp_tools` | Tools for maintaining the template (release, tests on all Pythons, leak check, Git hooks). It also holds the launcher's tests. Keep it for the Developer Tools app checks, `git_hooks`, or if a leak or app-check workflow is enabled in `github_actions`. |
 
 Anything deleted inside `DONT_CHANGE` returns when you update the launcher; delete it again then.
 Keep `LICENSE.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.

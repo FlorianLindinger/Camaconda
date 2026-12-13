@@ -139,11 +139,14 @@ provide the required runtime arguments/environment when starting the executable.
 
 ## Building on GitHub, with proof of origin
 
-With `"compile"` in `github_actions` (`developer_settings.py`), Setup adds a workflow that builds
+With `"compile-all"` in `github_actions` (`developer_settings.py`), Setup adds a workflow that builds
 the app on GitHub's Windows runner with the preset in `settings.json`, on every pushed tag such as
 `v1.2.0` and whenever you start it by hand (Actions tab → *Compile app* → *Run workflow*):
 
-1. Add `"compile"` to `github_actions`, run Setup, commit `.github/workflows/pyapp-app-compile.yml`
+Use `"compile-main"` to build tags whose commits are in `main`'s history and allow manual branch
+runs only on `main`.
+
+1. Add your chosen compile option to `github_actions`, run Setup, commit `.github/workflows/pyapp-app-compile.yml`
    and push.
 2. Tag a release and push the tag: `git tag v1.2.0` and `git push origin v1.2.0`.
 3. The workflow builds, packs a folder build into `<repository>-v1.2.0-windows.zip` (a single-file

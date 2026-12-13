@@ -368,13 +368,13 @@ check_for_launcher_updates = False
 # updates anything. Also the jump list's "check_for_updates". Only with a GitHub repository and app_version.
 check_for_app_updates = True
 # GitHub Actions for this app; Setup creates or removes their files in .github/workflows:
-#   "leaks"    on every push and PR to main: look for secrets and personal data
-#   "checks"   on pushes and PRs to main and in its merge queue: app Ruff and Pyrefly checks,
-#              then the app's tests in code/tests (on Windows, like the dev tool run-tests)
-#   "compile"  on each pushed tag v*, or started by hand: build the app on GitHub's Windows runner
-#              with the preset in compilation/settings.json, sign where it came from (build
-#              provenance; check with: gh attestation verify <file> --repo <owner>/<repository>)
-#              and add it to the tag's GitHub release
+#   "leaks-main" / "leaks-all": check for secrets and personal data on pushes and PRs
+#   "checks-main" / "checks-all": run Ruff, Pyrefly and app tests on pushes, PRs and merge queues
+#     Use -main to target main, or -all for any branch. Both can also run by hand.
+#   "compile-main" / "compile-all": build and attest the Windows app on pushed v* tags,
+#     publish it on the tag's release, or run the build by hand. With -main, tagged commits
+#     must be in main's history, and manual branch runs are allowed only on main.
+# Choose one option per workflow.
 github_actions: List[str] = []
 
 # Git hooks for this app's repository; Setup points Git at them (core.hooksPath), when this folder

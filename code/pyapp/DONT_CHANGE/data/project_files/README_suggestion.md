@@ -224,7 +224,7 @@ as a zip. Nothing is downloaded on the other PC. The folder then contains Python
 so [their licenses apply too](LICENSE.md).
 
 **As an `.exe`.** *compilation* builds one with Nuitka or PyInstaller, if you need it. With
-`"compile"` in `github_actions`, GitHub builds it for every release tag and signs where it came
+`"compile-all"` in `github_actions`, GitHub builds it for every release tag and signs where it came
 from, so anyone can verify that the file was built from your code. See
 [the compilation guide](code/pyapp/compilation/README.md).
 
@@ -315,10 +315,10 @@ repository:
 Your own hooks go in `code/git_hooks` and run after these. To skip the hooks once, use
 `--no-verify`.
 
-`github_actions` adds workflows: `"leaks"` scans pushes and pull requests to `main` for secrets,
-`"checks"` runs Ruff, Pyrefly and the app's tests on Windows, and `"compile"` builds the `.exe` for
-each release tag with a signed proof of origin. Setup keeps their files up to date; to customize
-one, rename it and take it off the list.
+`github_actions` adds workflows. Choose `"leaks-main"` or `"leaks-all"` for secrets and personal
+data, `"checks-main"` or `"checks-all"` for Ruff, Pyrefly and tests, and `"compile-main"` or
+`"compile-all"` for tagged Windows builds with a signed proof of origin. Setup keeps their files up
+to date. To customize one, rename it and take it off the list.
 
 ### What it changes on your PC
 

@@ -1,11 +1,14 @@
-# Created by Setup because "leaks" is in github_actions in developer_settings.py. Setup also updates
-# and removes this file; to customize it, rename it and take "leaks" off that list.
+# Setup manages this workflow when a leak check is selected in github_actions.
+# To customize it, rename the generated file and remove that choice from the setting.
 name: Leak check
 
 on:
   push:
     branches: [main]
   pull_request:
+    branches: [main]
+  merge_group:
+    types: [checks_requested]
     branches: [main]
   workflow_dispatch:
 
@@ -18,8 +21,40 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
+        id: checkout
         with:
           fetch-depth: 0  # the whole history: something deleted later is still readable there
           persist-credentials: false
-      - name: Look for secrets and personal data
+      - name: Scan tracked files and history with PyApp
         run: python3 code/pyapp/DONT_CHANGE/pyapp_tools/src/check_git_leaks.py
+      - name: Scan credentials with Gitleaks
+        id: gitleaks
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          archive="$RUNNER_TEMP/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          printf '%s  %s\n' 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+
+          args=(git --redact=100 --report-format=sarif --report-path="$RUNNER_TEMP/gitleaks.sarif")
+          if [[ -f .github/.gitleaksignore ]]; then
+            args+=(--gitleaks-ignore-path=.github/.gitleaksignore)
+          fi
+          # Manual runs and pushes without an available base scan the checked-out history.
+          if [[ -n "$BASE_SHA" ]] && git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            args+=(--log-opts="$BASE_SHA..HEAD")
+          else
+            args+=(--log-opts=HEAD)
+          fi
+          "$RUNNER_TEMP/gitleaks" "${args[@]}"
+      - name: Upload Gitleaks SARIF
+        if: ${{ !cancelled() && (steps.gitleaks.outcome == 'success' || steps.gitleaks.outcome == 'failure') }}
+        uses: actions/upload-artifact@v6
+        with:
+          name: gitleaks-results
+          path: ${{ runner.temp }}/gitleaks.sarif

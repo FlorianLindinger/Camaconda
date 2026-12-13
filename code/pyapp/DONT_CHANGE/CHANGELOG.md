@@ -9,6 +9,12 @@ The first versioned release; it contains every change below.
 
 ### 2026-12-08
 
+- Generated leak workflows report on merge groups. All-branch workflows skip queue-created push
+  events so each group runs once per workflow.
+- Generated leak workflows run PyApp and Gitleaks. Gitleaks uploads redacted SARIF and reads an
+  optional per-app `.github/.gitleaksignore`.
+- Camaconda supports explicit `-main` and `-all` choices for `leaks`, `checks`, and `compile`
+  in `github_actions`. Generated workflow filenames stay the same between variants.
 - The launcher's own tests pass inside an app made from the template: the settings tests use a copy of the default settings, the example-app test runs the template's copy of the example, and the multiprocessing test no longer depends on how the processes' output interleaves.
 - The answers to the package-file offers are kept in `code/pyapp/package_files_seen.json` (committed, kept by launcher updates) instead of per PC in `generated/`, with project-relative file names and line-ending-independent hashes: other PCs and checkouts are not asked again. Answers saved in `generated/` before are asked once more.
 - The dev tool `test` (the launcher's own tests) is no longer in the developer menu; `pyapp_tools/tests/run_all.bat` still runs it (`COMMAND_LINE_ONLY`).

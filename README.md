@@ -537,7 +537,10 @@ check, warnings only show in the editor.
 
 * *tests*: Ruff lint and format check (Linux), Pyrefly against the baseline (Windows)
   and the full test suite (Windows, offscreen Qt) on every push and pull request. A newer push cancels the older run.
-* *secrets*: gitleaks scans the whole history for passwords and keys.
+* *Leak check*: PyApp scans current tracked files and Git history for secrets and personal data.
+  Gitleaks also scans for credentials and uploads a redacted SARIF report as `gitleaks-results`.
+  Reviewed Gitleaks fingerprints live in `.github/.gitleaksignore`. With `github_actions = ["leaks-all"]`,
+  the workflow runs on pushes, pull requests and merge queues across all branches.
 * Dependabot opens a pull request when a used GitHub Action has a new version.
 
 For `main`, protect the branch on GitHub (*Settings → Branches*: require a pull request
