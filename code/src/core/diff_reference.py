@@ -46,18 +46,25 @@ def compare_frames(live: DiffFrame, reference: DiffFrame) -> tuple[np.ndarray, s
     return np.subtract(current, saved, dtype=np.float64), basis
 
 
+def tiff_metadata(tif: tifffile.TiffFile) -> dict[str, object]:
+    """Read the first page description without decoding any pixels."""
+    if not len(tif.pages):
+        raise ValueError("The TIFF has no image page.")
+    first = tif.pages[0]
+    if not isinstance(first, tifffile.TiffPage):
+        raise TypeError("The TIFF has no image page.")
+    try:
+        description = json.loads(first.description or "{}")
+    except ValueError:
+        return {}
+    return description if isinstance(description, dict) else {}
+
+
 def read_diff_tiff(path: Path) -> DiffReference:
     """Read a local reference copy, Camaconda snapshot, or single grayscale image."""
     with tifffile.TiffFile(path) as tif:
-        first = tif.pages[0]
-        if not isinstance(first, tifffile.TiffPage):
-            raise TypeError("The TIFF has no image page.")
-        description: object
-        try:
-            description = json.loads(first.description or "{}")
-        except ValueError:
-            description = None
-        if isinstance(description, dict):
+        description = tiff_metadata(tif)
+        if description:
             local = description.get("camaconda_diff_reference")
             if isinstance(local, dict):
                 info = local.get("info")
@@ -67,10 +74,10 @@ def read_diff_tiff(path: Path) -> DiffReference:
                 raw = None
                 corrected = None
                 if local["raw"]:
-                    raw = _plane(tif.pages[index])
+                    raw = read_plane(tif.pages[index])
                     index += 1
                 if local["corrected"]:
-                    corrected = _plane(tif.pages[index])
+                    corrected = read_plane(tif.pages[index])
                 if raw is None and corrected is None:
                     raise ValueError("The saved reference has no image data.")
                 source = local.get("source")
@@ -84,13 +91,15 @@ def read_diff_tiff(path: Path) -> DiffReference:
             if isinstance(snapshot, dict):
                 return DiffReference(
                     DiffFrame(
-                        _plane(tif.pages[1]),
-                        _plane(tif.pages[2]) if len(tif.pages) >= 3 else None,
+                        read_plane(tif.pages[1]),
+                        read_plane(tif.pages[2]) if len(tif.pages) >= 3 else None,
                         snapshot,
                     )
                 )
         if len(tif.pages) == 1:
-            return DiffReference(DiffFrame(_plane(first), None), plain_tiff=True)
+            return DiffReference(
+                DiffFrame(read_plane(tif.pages[0]), None), plain_tiff=True
+            )
     raise ValueError("Choose a Camaconda snapshot or a single grayscale TIFF.")
 
 
@@ -134,16 +143,16 @@ def tiff_signature(path: Path) -> tuple[int, ...]:
     return stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino
 
 
-# --- Private helpers ---
-
-
-def _plane(page: tifffile.TiffPage | tifffile.TiffFrame) -> np.ndarray:
+def read_plane(page: tifffile.TiffPage | tifffile.TiffFrame) -> np.ndarray:
     image = page.asarray()
     if image.ndim != 2 or not image.size or image.dtype.kind not in "uif":
         raise ValueError("The TIFF must contain numeric grayscale pixels.")
     if not np.isfinite(image).all():
         raise ValueError("The TIFF contains non-finite pixel values.")
     return image
+
+
+# --- Private helpers ---
 
 
 def _align(

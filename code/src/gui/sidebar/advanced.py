@@ -10,6 +10,7 @@ import pyapp_api
 from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QLabel, QMessageBox
 from src.gui.qt_helpers import Button, Checkbox, CollapsibleSection, FloatSelector
+from src.gui.sidebar.diagnostics import Diagnostics
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -22,6 +23,7 @@ class AdvancedControls:
 
     def __init__(self, window: MainWindow) -> None:
         self._window = window
+        self.diagnostics = Diagnostics(window.acquisition)
         self.max_power_selector = FloatSelector(
             lambda value: window._set_camera_limit("max_power_allowed_percent", value),
             start_value=Camera.max_power_allowed_percent,
@@ -96,6 +98,10 @@ class AdvancedControls:
     def section(self) -> CollapsibleSection:
         return CollapsibleSection(
             "Advanced",
+            self.diagnostics,
+            self._window.camera_controls.calibration_section(),
+            self._window.dead_pixel_controls.section(),
+            self._window.camera_controls.correction_interval_selector,
             self.max_power_selector,
             self.max_power_note,
             self.disable_power_warning_checkbox,

@@ -298,6 +298,7 @@ class FitControls:
         if valid:
             self.error_thresholds = (yellow, orange, red)
             window = self._window
+            window.settings.fit_warning_percent = yellow
             window.roi_metrics_plot_widget.fit_error_plot.set_thresholds(
                 self.error_thresholds
             )

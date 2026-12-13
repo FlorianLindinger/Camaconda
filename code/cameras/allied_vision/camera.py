@@ -73,6 +73,7 @@ class AlliedVisionCamera(SdkCamera):
         if name and try_call(
             lambda: camera.set_pixel_format(formats[name]) or True, False
         ):
+            self.configured_format = name
             self.full_scale = mono_full_scale(name)
         if settings.SWITCH_OFF_AUTOMATICS:
             try_call(lambda: camera.ExposureAuto.set("Off"))

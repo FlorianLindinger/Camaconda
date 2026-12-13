@@ -89,6 +89,10 @@ class Settings:
     # camera units (see Camera.exposure_unit); None = leave the camera as it is:
     exposure: float | None = None
     gain: float | None = None
+    offline_comparison: bool = False
+    alignment_method: str = ""  # empty when the alignment tab is hidden
+    diagnostics_visible: bool = False
+    fit_warning_percent: float = config.FIT_ERROR_THRESHOLDS[0]
     correct_dead_pixels: bool = True
     metrics_average_frames: int = 1
     stability_enabled: bool = False
@@ -112,7 +116,12 @@ class Settings:
         overlays = {
             key
             for key, shown in (
-                ("d4s_minor", self.show_d4s_ellipse or self.crosshair_centroid),
+                (
+                    "d4s_minor",
+                    self.show_d4s_ellipse
+                    or self.crosshair_centroid
+                    or self.offline_comparison,
+                ),
                 ("d80", self.show_d80_circle),
             )
             if shown
@@ -238,6 +247,9 @@ class SharedData:
         default_factory=lambda: LockedValue(PowerScale(0, 1))
     )
     profiles: LockedValue[ProfileSample | None] = field(default_factory=_box)
+    alignment_center: LockedValue[tuple[float, float, float] | None] = field(
+        default_factory=_box
+    )
     fit_job: LockedValue["FitJob | None"] = field(default_factory=_box)
     fit_result: LockedValue[FitResult | None] = field(
         default_factory=_box
@@ -267,6 +279,7 @@ class AppSignals(QObject):
     camera_run_reminder = Signal(str)
     power_saturated = Signal(float)
     status = Signal(object)  # Status
+    file_error = Signal(str, str)
     source_changed = Signal(object)  # the connected Camera or None
     connection_lost = Signal(str)  # key of the source that dropped
     action_finished = Signal(str)  # "snapshot" or "recording"

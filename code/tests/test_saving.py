@@ -225,7 +225,8 @@ def test_stop_without_waiting_returns_while_the_queue_is_full(
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr(config, "RECORDING_QUEUE_FRAMES", 2)
+    monkeypatch.setattr(config, "RECORDING_QUEUE_FRAMES", 300)
+    monkeypatch.setattr(config, "RECORDING_QUEUE_BYTES", RAW.nbytes * 2)
     monkeypatch.setattr(tifffile, "TiffWriter", SlowWriter)
     recorder = VideoRecorder()
     recorder.start(tmp_path / "rec", RecordingFormat.RAW_TIFF, PowerScale(0, 1), 30)
@@ -233,6 +234,14 @@ def test_stop_without_waiting_returns_while_the_queue_is_full(
         recorder.add(RAW, RGB)
         time.sleep(0.02)
     assert recorder.frames_dropped > 0
+    assert "Buffer 100%" in recorder.health()
+    with monkeypatch.context() as patch:
+
+        def unexpected_copy(*args: object, **kwargs: object) -> None:
+            pytest.fail("copied dropped frame")
+
+        patch.setattr(np, "array", unexpected_copy)
+        recorder.add(RAW, RGB)
     started = time.perf_counter()
     recorder.stop(wait=False)
     assert time.perf_counter() - started < 0.5
@@ -240,7 +249,7 @@ def test_stop_without_waiting_returns_while_the_queue_is_full(
     release.set()
     recorder.stop()  # waits for the writer
     assert not recorder.is_finishing
-    assert recorder.frames_written + recorder.frames_dropped == 5
+    assert recorder.frames_written + recorder.frames_dropped == 6
 
 
 def test_mp4_encoder_failure_is_reported(

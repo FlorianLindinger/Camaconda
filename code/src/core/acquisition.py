@@ -19,7 +19,9 @@ from pathlib import Path
 import cv2
 import numpy as np
 from cameras import Camera, create_camera
+from cameras.file_source import FILE_PREFIX, FileCamera
 from src import config
+from src.analysis.m2 import aperture_notes
 from src.analysis.processing import (
     ColormapMode,
     EllipseOverlay,
@@ -90,6 +92,7 @@ class CameraHandler:
         self.camera: Camera | None = None
         self.source: str | None = None
         self.time_of_last_self_correction = float("-inf")
+        self.read_failures = 0
         self._read_failure_start: float | None = None
         self._warned_read_failure = False
         self._last_failed_source: str | None = None
@@ -133,6 +136,9 @@ class CameraHandler:
                     camera.close()
                 except Exception:  # noqa: BLE001, S110
                     pass
+            if source.startswith(FILE_PREFIX):
+                self.signals.file_error.emit(source, str(e))
+                return False
             if self._last_failed_source != source:  # warn once, the loop retries
                 self._last_failed_source = source
                 if isinstance(
@@ -144,8 +150,9 @@ class CameraHandler:
                 log.info("Try another camera or COM port or replug the cable.")
             return False
 
-        load_camera_limits(camera)
-        camera.dead_pixels = load_dead_pixels(camera)
+        if not isinstance(camera, FileCamera):
+            load_camera_limits(camera)
+            camera.dead_pixels = load_dead_pixels(camera)
         self.camera = camera
         self.source = source
         self.time_of_last_self_correction = float("-inf")
@@ -188,12 +195,17 @@ class CameraHandler:
         try:
             image = self.camera.read()
         except Exception as e:  # noqa: BLE001
+            if isinstance(self.camera, FileCamera):
+                self.signals.file_error.emit(self.source or "", str(e))
+                self.disconnect()
+                return None
             image, error = None, e
         if image is not None:
             self._read_failure_start = None
             self._warned_read_failure = False
             return image
 
+        self.read_failures += 1
         # No frame: warn once after a while and reconnect if it stays like that.
         # (OpenCV keeps reporting "opened" after a USB camera was unplugged.)
         now = time.time()
@@ -263,6 +275,7 @@ class _CaptureAverage:
     raw: np.ndarray | None = None
     corrected: np.ndarray | None = None
     peak: np.ndarray | None = None
+    clipped: bool = False
 
     def add(
         self,
@@ -346,6 +359,24 @@ class BackgroundRequest:
     average: RollingAverage = field(default_factory=RollingAverage)
 
 
+@dataclass(frozen=True)
+class FrameInfo:
+    captured: float
+    sequence: int
+    shape: tuple[int, ...]
+    dtype: str
+    minimum: float | None
+    maximum: float
+    clipped: int
+    rotation: int
+    mirror: bool
+    averaged: int
+    image_shape: tuple[int, ...]
+    clipped_window: bool
+    controls: tuple[tuple[str, float], ...]
+    failed: tuple[str, ...]
+
+
 class AcquisitionLoop:
     """Camera thread: read -> background -> orient -> average -> color map -> hand over."""
 
@@ -381,6 +412,14 @@ class AcquisitionLoop:
         self._measurement_state = 0
         self._settling = 0
         self._sequence = 0
+        self.frame_info: FrameInfo | None = None
+        self.alignment_peak: tuple[int, int] | None = None
+        self.intervals: tuple[float, ...] = ()
+        self._intervals: deque[float] = deque(maxlen=120)
+        self._last_read: float | None = None
+        self._background_problem = ""
+        self._clipped_until = 0
+
         self._overlay_failed = False
         self._frame_capture: FrameCapture | None = None
         self._diff_capture: _DiffCapture | None = None
@@ -432,6 +471,8 @@ class AcquisitionLoop:
         frames: int,
         overwrite: bool,
     ) -> None:
+        if isinstance(self.camera.camera, FileCamera):
+            frames = 1
         self._snapshot_request = SnapshotRequest(
             path_without_ending, fmt, max(1, frames), overwrite
         )
@@ -451,13 +492,15 @@ class AcquisitionLoop:
         """Start averaging a reference if a camera is supplying frames."""
         if self.shared.diff_frame.get() is None or self._diff_capture is not None:
             return False
-        self._diff_capture = _DiffCapture(max(1, frames))
+        self._diff_capture = _DiffCapture(
+            1 if isinstance(self.camera.camera, FileCamera) else max(1, frames)
+        )
         return True
 
     def request_background(self, seconds: float) -> BackgroundRequest | None:
         """Start collecting a background for the current camera."""
         camera = self.camera.camera
-        if camera is None:
+        if camera is None or isinstance(camera, FileCamera):
             return None
         if self._failed_controls:
             log.log(PROBLEM, "Cannot take background: camera controls unconfirmed")
@@ -532,8 +575,11 @@ class AcquisitionLoop:
                 self._stop_camera_recording()
             time.sleep(0.005)  # don't spin at 100 % CPU while a camera sends nothing
             return
-        self.camera.track_run_reminder()
-        self._sequence += 1
+        offline = camera if isinstance(camera, FileCamera) else None
+        if offline is None or offline.fresh:
+            self._sequence += 1
+        if offline is None:
+            self.camera.track_run_reminder()
         scale = PowerScale(camera.zero_level, camera.full_scale)
         raw_max = float(raw.max())
         max_percent = float(scale.to_percent(raw_max))
@@ -548,39 +594,78 @@ class AcquisitionLoop:
             camera.max_power_allowed_percent,
             enabled=camera.power_warning_enabled,
         )
+        if offline is None:
+            if self._last_read is not None:
+                self._intervals.append(captured_at - self._last_read)
+            self._last_read = captured_at
         if self._settling:
             self._settling -= 1
             return
+        minimum = None
+        if settings.diagnostics_visible:
+            minimum = float(raw.min())
+            self.intervals = tuple(self._intervals)
         self.shared.power_scale.set(scale)
-        raw = self._correct_dead_pixels(raw)
-
-        camera_average_frames = settings.camera_average_frames
+        if offline is None:
+            raw = self._correct_dead_pixels(raw)
+        camera_average_frames = 1 if offline else settings.camera_average_frames
         if camera_average_frames != self._camera_average_length:
             self._camera_average.reset()
             self._analysis_average.reset()
             self._metrics_average.reset()
             self._camera_average_length = camera_average_frames
+            self._clipped_until = 0
         averaged = self._camera_average.add(raw, camera_average_frames, fractional=True)
-        background = self._valid_background(averaged)
-        subtracted = background is not None
-        self.shared.background_subtracted.set(subtracted)
-        self._collect_background_frame(raw, camera_average_frames)
-
         rotation, mirror = settings.rotation_deg, settings.mirror
         two_photon = settings.two_photon_correction
-        analysis_scope = (rotation, mirror, id(background), two_photon)
+        if offline is not None:
+            # The stored planes are already oriented and camera-averaged.
+            rotation, mirror = offline.rotation, offline.mirrored
+            oriented_raw = raw
+            corrected = offline.corrected if offline.use_corrected else None
+            background_id = id(corrected)
+            if offline.fresh or self.shared.background_subtracted.get() != (
+                corrected is not None
+            ):
+                self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
+                self.shared.fit_job.set(None)
+                self.shared.fit_result.set(None)
+                self.shared.fit_limit_result.set(None)
+                self.shared.beam_sizes.set(None)
+                self._last_fit_submit = float("-inf")
+        else:
+            background = self._valid_background(averaged)
+            background_id = id(background)
+            self._collect_background_frame(raw, camera_average_frames)
+            oriented_raw = orient(averaged, rotation, mirror)
+            corrected = (
+                orient(
+                    np.subtract(averaged, background, dtype=np.float32),
+                    rotation,
+                    mirror,
+                )
+                if background is not None
+                else None
+            )
+        display_frame = corrected if corrected is not None else oriented_raw
+        subtracted = corrected is not None
+        self.shared.background_subtracted.set(subtracted)
+        analysis_scope = (rotation, mirror, background_id, two_photon)
         if analysis_scope != self._analysis_scope:
+            if (
+                self._analysis_scope is not None
+                and analysis_scope[:2] != self._analysis_scope[:2]
+            ):
+                self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
+                self.shared.fit_job.set(None)
+                self.shared.fit_result.set(None)
+                self.shared.fit_limit_result.set(None)
+                self.shared.beam_sizes.set(None)
+            self.alignment_peak = None
+            self.shared.alignment_center.set(None)
             self._analysis_average.reset()
             self._metrics_average.reset()
             self._analysis_scope = analysis_scope
-        oriented_raw = orient(averaged, rotation, mirror)
-        display_frame = (
-            orient(
-                np.subtract(averaged, background, dtype=np.float32), rotation, mirror
-            )
-            if subtracted
-            else oriented_raw
-        )
         diff_frame = DiffFrame(
             oriented_raw,
             display_frame if subtracted else None,
@@ -593,10 +678,28 @@ class AcquisitionLoop:
                 **self._control_conditions(camera),
             },
         )
+        if clipped:
+            self._clipped_until = self._sequence + camera_average_frames
+        self.frame_info = FrameInfo(
+            captured_at,
+            self._sequence,
+            raw.shape,
+            str(raw.dtype),
+            minimum,
+            raw_max,
+            clipped,
+            rotation,
+            mirror,
+            max(1, self._camera_average.buffered_frames),
+            oriented_raw.shape,
+            self._sequence < self._clipped_until,
+            tuple(self._applied_controls.items()),
+            tuple(self._failed_controls),
+        )
         self.shared.diff_frame.set(diff_frame)
         if self._diff_capture is not None:
             self._collect_diff_reference(
-                self._diff_capture, diff_frame, id(background), camera_average_frames
+                self._diff_capture, diff_frame, background_id, camera_average_frames
             )
         scope = (
             self._measurement_state,
@@ -607,7 +710,6 @@ class AcquisitionLoop:
             scale.zero_level,
             scale.full_scale,
         )
-        corrected = display_frame if subtracted else None
         self._collect_snapshot_frame(oriented_raw, corrected, settings, scope)
         self._collect_capture_frame(
             oriented_raw, corrected, settings, scope, raw, rotation, mirror
@@ -616,7 +718,7 @@ class AcquisitionLoop:
         if two_photon:
             display_frame = linearize_two_photon(display_frame, scale, subtracted)
         analysis_frame = self._analysis_average.add(
-            display_frame, settings.analysis_average_frames
+            display_frame, 1 if offline else settings.analysis_average_frames
         )
         self.shared.analysis_frame.set(analysis_frame)
         if (
@@ -624,8 +726,9 @@ class AcquisitionLoop:
             or settings.logging_enabled
             or settings.stability_enabled
             or settings.visible_size_readouts
+            or settings.alignment_method == "Centroid"
         ):
-            count = settings.metrics_average_frames
+            count = 1 if offline else settings.metrics_average_frames
             if count != self._metrics_average_length:
                 self._metrics_average.reset()
                 self._metrics_average_length = count
@@ -638,13 +741,17 @@ class AcquisitionLoop:
             }
             if self._fps is not None:
                 metadata["fps"] = self._fps
+            if offline:
+                metadata["file_frame"] = offline.index + 1
             metadata["captured_at"] = captured_at
             self.shared.metrics_frame.set((captured_at, metrics_frame, metadata))
         else:
             self._clear_metrics_frame()
         self.shared.display_frame.set(display_frame)
         self._submit_fit_job(analysis_frame)
-        self._collect_profiles(display_frame, analysis_scope)
+        self._collect_profiles(
+            display_frame, analysis_scope, single=offline is not None
+        )
 
         roi_rect = settings.roi_rect if settings.use_roi else None
         self._track_power_peak(max_percent)
@@ -692,7 +799,11 @@ class AcquisitionLoop:
             peak_xy=self._crosshair_peak(power_roi, bounds, settings),
             contours=self._beam_contours(display_frame, bounds),
             saturated=(
-                orient(raw >= camera.full_scale, rotation, mirror)
+                (
+                    raw >= camera.full_scale
+                    if offline
+                    else orient(raw >= camera.full_scale, rotation, mirror)
+                )
                 if settings.highlight_saturated and raw_max >= camera.full_scale
                 else None
             ),
@@ -711,7 +822,17 @@ class AcquisitionLoop:
             draw_text_box_multiline(rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6)
         self.shared.display_rgb.set(rgb)
 
-        self._count_fps()
+        if offline:
+            offline.fresh = False
+            self._fps = offline.fps if offline.recording else None
+            # Re-render for ROI and fit edits, without recording duplicate samples.
+            time.sleep(
+                min(0.01, 0.1 / (offline.fps * offline.speed))
+                if offline.playing
+                else 0.05
+            )
+        else:
+            self._count_fps()
         if status_due and image_range is not None:
             self._emit_status(
                 now,
@@ -742,6 +863,12 @@ class AcquisitionLoop:
         self._background_conditions = {}
         self._background_rejected = False
         self._camera_average.reset()
+        self.frame_info = None
+        self.alignment_peak = None
+        self.intervals = ()
+        self._intervals.clear()
+        self._last_read = None
+        self._background_problem = ""
         self._camera_average_length = None
         self._analysis_average.reset()
         self._analysis_scope = None
@@ -755,6 +882,7 @@ class AcquisitionLoop:
         self.shared.diff_frame.set(None)
         self.shared.profiles.set(None)
         self._profile_averages.clear()
+        self.shared.alignment_center.set(None)
         self.shared.fit_job.set(None)
         self.shared.fit_result.set(None)
         self.shared.fit_limit_result.set(None)
@@ -816,9 +944,11 @@ class AcquisitionLoop:
                 )
         if problem:
             log.log(PROBLEM, f"{problem}")
+            self._background_problem = problem
             self._background_rejected = True
             self.signals.background_switched_off.emit()
             return None
+        self._background_problem = ""
         return self._background
 
     def _load_background(self, camera: Camera) -> str | None:
@@ -870,6 +1000,7 @@ class AcquisitionLoop:
                     self._background = background
                     self._background_conditions = dict(conditions)
                     self._background_rejected = False
+                    self._background_problem = ""
                 saved = True
                 log.info("Saved background")
             except Exception:
@@ -890,6 +1021,8 @@ class AcquisitionLoop:
         if request is None:
             return
         average = request.average
+        if self.frame_info and self.frame_info.clipped_window:
+            average.clipped = True
         if not average.add(oriented_raw, minus_bg, request.frames, scope):
             self._snapshot_request = None
             log.log(PROBLEM, "Snapshot cancelled: measurement settings changed")
@@ -899,7 +1032,7 @@ class AcquisitionLoop:
             return
         self._snapshot_request = None
         scale = self.shared.power_scale.get()
-        info = self.snapshot_info()
+        info = self.snapshot_info(clipped=average.clipped)
         custom = settings.colormap_custom_percent
         digital_gain = settings.digital_gain
         colormap_mode = settings.colormap_mode
@@ -955,6 +1088,8 @@ class AcquisitionLoop:
             return
         scale = self.shared.power_scale.get()
         average = request.average
+        if self.frame_info and self.frame_info.clipped_window:
+            average.clipped = True
         if not average.add(oriented_raw, minus_bg, request.frames, scope):
             self._frame_capture = None
             self.signals.frame_capture_finished.emit(
@@ -987,7 +1122,7 @@ class AcquisitionLoop:
             settings.colormap,
             settings.colormap_log,
         )
-        info = self.snapshot_info()
+        info = self.snapshot_info(clipped=average.clipped)
         info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
 
@@ -1082,7 +1217,84 @@ class AcquisitionLoop:
             "",
         )
 
-    def snapshot_info(self) -> dict[str, object]:
+    def quality_flags(self, *, clipped: bool = False) -> dict[str, list[str]]:
+        """Report observed issues separately for common and method-specific checks."""
+        frame = self.frame_info
+        camera = self.camera.camera
+        if camera is None:
+            return {"General": ["Camera disconnected"]}
+        if frame is None or self._settling or self._camera_average_length is None:
+            return {"General": ["Waiting for a frame after camera changes"]}
+        settings = self.settings
+        general: list[str] = []
+        gaussian: list[str] = []
+        flags: dict[str, list[str]] = {}
+        if time.perf_counter() - frame.captured > camera.warn_after_no_frames_s:
+            general.append("No recent frame — check acquisition")
+        if frame.failed:
+            general.append("Camera write failed: " + ", ".join(frame.failed))
+        if clipped or frame.clipped_window:
+            general.append("Full frame reached 100% — check exposure")
+        if settings.pixel_size_um is None:
+            general.append("Pixel size unset — lengths in pixels")
+        if self._background_problem:
+            general.append(self._background_problem)
+        elif (
+            settings.subtract_background
+            and not self.shared.background_subtracted.get()
+            and not isinstance(camera, FileCamera)
+        ):
+            general.append("Background unavailable — retake background")
+        if frame.averaged < (self._camera_average_length or 1):
+            general.append("Camera average still filling")
+        rect = _roi_bounds_from_shape(
+            frame.image_shape, settings.roi_rect if settings.use_roi else None
+        )
+        if rect is None:
+            general.append("ROI outside image")
+        if settings.fit_enabled:
+            fit = self.shared.fit_result.get()
+            limits = self.shared.fit_limit_result.get()
+            if (
+                fit is None
+                or not all(math.isfinite(v) for v in fit)
+                or time.time() - self.shared.fit_result_time.get()
+                > config.METRICS_FIT_FRESHNESS_S
+            ):
+                gaussian.append("No recent fit — wait or check ROI")
+            else:
+                if fit[7] * 100 >= settings.fit_warning_percent:
+                    gaussian.append(f"Fit error {fit[7] * 100:.2f}% — review fit")
+                if limits and limits[0] is fit and limits[1]:
+                    gaussian.append("Check fit limits: " + ", ".join(limits[1]))
+                if rect is not None:
+                    left, top, right, bottom = rect
+                    _, x, y, dx, dy, angle, *_ = fit
+                    c, s = math.cos(angle), math.sin(angle)
+                    if math.hypot(dx * c, dy * s) / 2 >= min(
+                        x - left + 0.5, right - x - 0.5
+                    ) or math.hypot(dx * s, dy * c) / 2 >= min(
+                        y - top + 0.5, bottom - y - 0.5
+                    ):
+                        gaussian.append("Ellipse reaches the ROI edge — enlarge ROI")
+            if (
+                not isinstance(camera, FileCamera)
+                and max(1, self._analysis_average.buffered_frames)
+                < settings.analysis_average_frames
+            ):
+                gaussian.append("Fit average still filling")
+        if general:
+            flags["General"] = general
+        if gaussian:
+            flags["Gaussian"] = gaussian
+        sizes = self.shared.beam_sizes.get() or {}
+        if sizes.get("d4s_truncated"):
+            flags["D4σ"] = ["Three-diameter window crosses ROI edge — enlarge ROI"]
+        if sizes.get("d80_truncated"):
+            flags["D80"] = ["Power circle reaches ROI edge — enlarge ROI"]
+        return flags
+
+    def snapshot_info(self, *, clipped: bool = False) -> dict[str, object]:
         """What is stored next to the image data: camera, fit, settings, time."""
         settings = self.settings
         camera = self.camera.camera
@@ -1090,6 +1302,7 @@ class AcquisitionLoop:
         scale = self.shared.power_scale.get()
         info: dict[str, object] = {
             "time": timestamp(),
+            "quality_flags": self.quality_flags(clipped=clipped),
             "camera": camera.description if camera else None,
             "pixel_size_um": settings.pixel_size_um,
             "power_zero_level": scale.zero_level,  # raw value = 0 %
@@ -1106,6 +1319,19 @@ class AcquisitionLoop:
             "gain_unit": camera.gain_unit if camera else None,
             "roi_rect": settings.roi_rect if settings.use_roi else None,  # x, y, w, h
         }
+        info["dead_pixel_correction"] = bool(
+            camera and camera.dead_pixels and settings.correct_dead_pixels
+        )
+        if isinstance(camera, FileCamera):
+            info.update(
+                rotation_deg=camera.rotation,
+                mirror=camera.mirrored,
+                source_file=camera.path.name,
+                source_frame=camera.index + 1,
+                camera_average_frames=camera.info.get("camera_average_frames", 1),
+                analysis_average_frames=1,
+                dead_pixel_correction=camera.info.get("dead_pixel_correction"),
+            )
         for name in ("exposure", "gain"):
             requested = getattr(settings, name)
             if requested != info[name]:
@@ -1168,6 +1394,7 @@ class AcquisitionLoop:
 
     def _control_changed(self, camera: Camera) -> None:
         self._measurement_state += 1
+        self.alignment_peak = None
         self._settling = max(0, camera.control_settling_frames)
         self._camera_average_length = None
         self._profile_averages.clear()
@@ -1175,6 +1402,7 @@ class AcquisitionLoop:
         self.shared.latest_metrics.set(None)
         self.shared.beam_sizes.set(None)
         self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
+        self.shared.alignment_center.set(None)
         self.shared.fit_job.set(None)
         self.shared.fit_result.set(None)
         self.shared.fit_limit_result.set(None)
@@ -1219,7 +1447,11 @@ class AcquisitionLoop:
             self.shared.metrics_frame.set(None)
 
     def _collect_profiles(
-        self, frame: np.ndarray, analysis_scope: _AnalysisScope | None
+        self,
+        frame: np.ndarray,
+        analysis_scope: _AnalysisScope | None,
+        *,
+        single: bool = False,
     ) -> None:
         controls = self.settings.profile_averages
         if not controls:
@@ -1243,6 +1475,8 @@ class AcquisitionLoop:
         crop = frame[y0:y1, x0:x1]
         profiles = {}
         for key, count in controls.items():
+            if single:
+                count = 1
             previous = self._profile_averages.get(key)
             if previous is None or previous[0] != count:
                 previous = (count, RollingAverage())
@@ -1565,6 +1799,7 @@ class AcquisitionLoop:
             x, y, *_ = roi_rect
             peak_x += max(0, x)
             peak_y += max(0, y)
+        self.alignment_peak = (peak_x, peak_y)
         color_low, color_high = scale.to_percent(color_limits, background_subtracted)
         status = Status(
             max_percent=max_percent,
@@ -1793,6 +2028,7 @@ class MetricsLoop:
         self._t0: float | None = None
         self._enable_time = float("-inf")
         self._last_sample_time: float | None = None
+        self._file_sequence: float | None = None
         self._last_history_time: float | None = None
         self._history_gap = False
         self._pause_requested = LockedValue(False)
@@ -1824,7 +2060,12 @@ class MetricsLoop:
         log_or_stability = settings.logging_enabled or self.stability.running
         if not collect_history:
             self._history_gap = True
-        if not (collect_history or log_or_stability or settings.visible_size_readouts):
+        if not (
+            collect_history
+            or log_or_stability
+            or settings.visible_size_readouts
+            or settings.alignment_method == "Centroid"
+        ):
             self.shared.beam_sizes.set(None)
             return
         captured = self.shared.metrics_frame.get()
@@ -1836,8 +2077,18 @@ class MetricsLoop:
         captured_at, frame, metadata = captured
         self._last_sample_time = captured_at
         sample = self._sample(frame)
+        if settings.alignment_method == "Centroid":
+            self.shared.alignment_center.set(
+                (captured_at, sample["centroid_x_px"], sample["centroid_y_px"])
+                if sample and "centroid_x_px" in sample
+                else None
+            )
         if sample is None:
             return
+        if "file_frame" in metadata and (collect_history or log_or_stability):
+            if self._file_sequence == metadata["sequence"]:
+                return
+            self._file_sequence = metadata["sequence"]
         sample.update(metadata)
         sample["measured_at"] = time.time()
         if collect_history:
@@ -1910,9 +2161,14 @@ class MetricsLoop:
         um = settings.pixel_size_um
         sample["centroid_x_um"] = sample["centroid_y_um"] = np.nan
         if total > 0:
-            rows, cols = np.indices(weights.shape)
-            sample["centroid_x_px"] = float((cols * weights).sum()) / total + x1
-            sample["centroid_y_px"] = float((rows * weights).sum()) / total + y1
+            x_weights = weights.sum(axis=0, dtype=np.float64)
+            y_weights = weights.sum(axis=1, dtype=np.float64)
+            sample["centroid_x_px"] = (
+                float(np.arange(roi.shape[1]) @ x_weights) / total + x1
+            )
+            sample["centroid_y_px"] = (
+                float(np.arange(roi.shape[0]) @ y_weights) / total + y1
+            )
             if um is not None:
                 sample["centroid_x_um"] = sample["centroid_x_px"] * um
                 sample["centroid_y_um"] = sample["centroid_y_px"] * um
@@ -1971,11 +2227,18 @@ class MetricsLoop:
                 sizes["d80_cx"] = circle[0] + origin[0]
                 sizes["d80_cy"] = circle[1] + origin[1]
                 sizes["d80_px"] = circle[2]
+                cx, cy, diameter = circle
+                if diameter / 2 >= min(
+                    cx + 0.5, cy + 0.5, roi.shape[1] - cx - 0.5, roi.shape[0] - cy - 0.5
+                ):
+                    sizes["d80_truncated"] = 1.0
         if requested.intersection(
             ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle")
         ):
             moments = second_moment_widths(roi) if np.isfinite(roi).all() else None
             if moments is not None:
+                if aperture_notes(moments, roi.shape):
+                    sizes["d4s_truncated"] = 1.0
                 sizes.update(
                     d4s_minor_px=moments.d_minor,
                     d4s_major_px=moments.d_major,
@@ -2189,7 +2452,13 @@ def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:
 
 
 def _roi_bounds(frame: np.ndarray, rect: _RoiBounds | None) -> _RoiBounds | None:
-    height, width = frame.shape[:2]
+    return _roi_bounds_from_shape(frame.shape, rect)
+
+
+def _roi_bounds_from_shape(
+    shape: tuple[int, ...], rect: _RoiBounds | None
+) -> _RoiBounds | None:
+    height, width = shape[:2]
     if rect is None:
         return (0, 0, width, height)
     x, y, w, h = rect

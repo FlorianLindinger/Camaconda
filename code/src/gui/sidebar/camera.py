@@ -2,7 +2,6 @@
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from src.gui.qt_helpers import (
@@ -123,42 +122,39 @@ class CameraControls:
         self._build_background(window)
         self._build_power_scale(window)
 
-    def section(
-        self, dead_pixels: Callable[[], CollapsibleSection]
-    ) -> CollapsibleSection:
-        """The "Camera" sidebar section; ``dead_pixels`` makes its last part."""
+    def section(self) -> CollapsibleSection:
         return CollapsibleSection(
             "Camera",
             self.source_dropdown,
             self.connect_button,
-            self.pixel_size_selector,
             self.exposure_selector,
             self.gain_selector,
-            self.correction_interval_selector,
-            self.rotation_radio,
-            self.mirror_checkbox,
+            self.pixel_size_selector,
             self.camera_avg_selector,
-            self.two_photon_checkbox,
             CollapsibleSection(
                 "Auto exposure",
                 self.auto_exposure_checkbox,
                 self.auto_exposure_level,
                 self.auto_exposure_target,
             ),
-            CollapsibleSection(
-                "Background",
-                self.take_bg_button,
-                self.bg_seconds_selector,
-                self.bg_checkbox,
-            ),
-            CollapsibleSection(
-                "Camera power scale",
-                self.zero_level_selector,
-                self.full_scale_selector,
-                self.power_scale_default_button,
-                self.open_camera_folder_button,
-            ),
-            dead_pixels(),
+        )
+
+    def background_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Background",
+            self.take_bg_button,
+            self.bg_seconds_selector,
+            self.bg_checkbox,
+        )
+
+    def calibration_section(self) -> CollapsibleSection:
+        return CollapsibleSection(
+            "Camera power scale",
+            self.zero_level_selector,
+            self.full_scale_selector,
+            self.power_scale_default_button,
+            self.open_camera_folder_button,
+            expanded=False,
         )
 
     def _build_auto_exposure(self, window: MainWindow) -> None:

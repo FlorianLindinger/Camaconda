@@ -35,9 +35,9 @@ class SaveControls:
         self._build_recording(window)
 
     def section(self, data_log: Callable[[], CollapsibleSection]) -> CollapsibleSection:
-        """The "Save" sidebar section; ``data_log`` makes its last part."""
+        """The "Capture" sidebar section; ``data_log`` makes its last part."""
         return CollapsibleSection(
-            "Save",
+            "Capture",
             CollapsibleSection(
                 "Snapshot",
                 self.snapshot_button,

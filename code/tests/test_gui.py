@@ -1603,12 +1603,17 @@ def test_saved_layout_does_not_bring_back_the_roi_view_outside_roi_mode(
     assert roi_dock.isHidden()
     window.display_controls.roi_mode_radio.set_and_trigger(0)
     assert not roi_dock.isHidden()
+    roi_dock.hide()
+    hidden_layout = window.workspace.get_saved_state()
+    roi_dock.show()
+    window.workspace.restore_saved_state(hidden_layout)
+    assert roi_dock in window.workspace.hidden_docks()
 
 
 def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainWindow"):
     sidebar = window.sidebar
     sections = window._sidebar_sections
-    camera, colors = sections["Camera"], sections["Colors"]
+    camera, colors = sections["Camera"], sections["Image"]
     assert camera.get() and not colors.get()  # few sections open by default
     window.display_controls.cmap_use_current_button.hide()  # hidden by the app: must stay hidden
     sidebar.search.setText("colormap")
@@ -1631,15 +1636,15 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         window.camera_controls.take_bg_button,
         window.camera_controls.two_photon_checkbox,
     ):
-        assert camera.isAncestorOf(control)
-    assert sections["Display"].isAncestorOf(window.display_controls.roi_mode_radio)
+        assert colors.isAncestorOf(control)
+    assert sections["Image"].isAncestorOf(window.display_controls.roi_mode_radio)
     for control in (
         window.dead_pixel_controls.dead_correct_checkbox,
         window.camera_controls.zero_level_selector,
     ):
-        assert camera.isAncestorOf(control)
+        assert sections["Advanced"].isAncestorOf(control)
     assert list(sections) == [
-        "Camera", "Colors", "Display", "Fit", "Metrics", "Save", "Stability",
+        "Camera", "Image", "Measurement", "Capture",
         "Top & bottom bars", "Advanced",
     ]  # fmt: skip
     for control in (
@@ -1647,13 +1652,8 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         window.save_controls.record_button,
         window.data_log_controls.log_button,
     ):
-        assert sections["Save"].isAncestorOf(control)
-    subsections = [
-        child
-        for section in sections.values()
-        for child in section.findChildren(type(camera))
-    ]
-    assert subsections and all(child.get() for child in subsections)
+        assert sections["Capture"].isAncestorOf(control)
+    assert not window.advanced_controls.diagnostics.get()
     assert not window.display_controls.digital_gain_selector.isHidden()
     assert window.display_controls.cmap_use_current_button.isHidden()
     assert sidebar.verticalScrollBar().singleStep() == 16  # 20 % slower than Qt's 20
@@ -1771,8 +1771,8 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
         {label.text() for label in present(copy.parentWidget()).findChildren(QLabel)}
         for copy in copies
     ]
-    assert "Display" in captions[0]  # Show Ruler
-    assert any("Camera" in texts for texts in captions)  # Mirror
+    assert "Image › Display" in captions[0]  # Show Ruler
+    assert any("Image › Orientation" in texts for texts in captions)  # Mirror
     assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
     ruler_copy.widget.click()  # changing the copy changes the setting
     assert window.display_controls.ruler_checkbox.get() == ruler_copy.get()
@@ -1799,7 +1799,13 @@ def test_circle_and_x_markers_can_be_shown_independently(window: "MainWindow"):
 
 
 def test_custom_colormap_range_can_be_replaced_by_typing(window: "MainWindow"):
-    colors = window._sidebar_sections["Colors"]
+    image = window._sidebar_sections["Image"]
+    image.set(True)
+    colors = next(
+        child
+        for child in image.findChildren(type(image))
+        if child.toggle.text() == "Colors"
+    )
     assert colors.isAncestorOf(window.display_controls.cmap_min_selector)
     assert colors.isAncestorOf(window.display_controls.digital_gain_selector)
     colors.set(True)
@@ -1970,7 +1976,7 @@ def test_gui_profile_round_trips_settings_on_next_start(
         assert (
             restored.gui_state.value("camera/HIKMICRO Mini2/gain", type=float) == 3.75
         )
-        assert restored._sidebar_order[:2] == ["Colors", "Camera"]
+        assert restored._sidebar_order[:2] == ["Image", "Camera"]
         assert not restored.gui_state.contains("profile/pending")
     finally:
         restored.close()
@@ -2886,6 +2892,11 @@ def test_saved_subtraction_preference_does_not_capture_on_startup(
 
 
 def test_sidebar_wheel_scrolls_without_changing_controls(window: "MainWindow"):
+    image = window._sidebar_sections["Image"]
+    image.set(True)
+    for section in image.findChildren(type(image)):
+        section.set(True)
+    run_events_for(0.1)
     window.camera_controls.gain_selector.setEnabled(True)
     window.camera_controls.gain_selector.set_slider_range((0, 20))
     controls = (
@@ -3166,19 +3177,19 @@ def test_sidebar_section_order_moves_actual_widgets(
     monkeypatch.setattr(
         main_window,
         "edit_item_order",
-        returns(["Fit", "Camera"]),
+        returns(["Measurement", "Camera"]),
     )
     window._edit_sidebar_order()
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
     assert _widget_at(layout, 0) is window.active_modes.section  # always first
     assert _widget_at(layout, 1) is window.recent_settings.section
-    assert _widget_at(layout, 2).objectName() == "section_Fit"
+    assert _widget_at(layout, 2).objectName() == "section_Measurement"
     assert _widget_at(layout, 3).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
     assert isinstance(saved_order, list)
     assert saved_order[:2] == [
-        "Fit",
+        "Measurement",
         "Camera",
     ]
 
@@ -3266,6 +3277,7 @@ def test_bottom_bar_hides_help_and_rates_before_message(
         and window.statusBar().isAncestorOf(item)
     )
     width_for_message = controls + 40 + window.status_message.sizeHint().width() + 5
+    width_for_message += window.quality_button.sizeHint().width() + 5
     labels = window.status_readouts
     width_for_message += labels.segment_width([("Max: 50.0 %", None, False)])
     monkeypatch.setattr(window, "width", lambda: width_for_message)
@@ -3973,3 +3985,73 @@ def test_camera_pairing_requires_confirmation_and_remembers_serial(
     window._on_source_selected(key)
     window._on_source_selected(key)
     assert question.call_count == 2 and select.call_count == 2
+
+
+def test_alignment_target_and_quality(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from dataclasses import replace
+
+    window.sidebar.set_expanded_state(False)
+    window.quality_button.click()
+    assert window.sidebar.is_expanded()
+    assert window._sidebar_sections["Measurement"].get()
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window._show_alignment()
+    panel = window.alignment_panel
+    panel.method.setCurrentText("Centroid")
+    deadline = time.monotonic() + 10
+    while panel._current() is None and time.monotonic() < deadline:
+        run_events_for(0.1)
+    assert window.settings.alignment_method == "Centroid"
+    panel.refresh()
+    panel.set_button.click()
+    target = present(panel._target())
+    panel.method.setCurrentText("Peak")
+    assert panel._target() is None
+    panel.method.setCurrentText("Centroid")
+    assert panel._target() == target
+    moved = replace(target, x=target.x + 3, y=target.y - 4)
+    monkeypatch.setattr(panel, "_current", returns(moved))
+    panel.tolerance.setValue(4 * (target.pitch or 1))
+    panel.refresh()
+    assert panel.state.text() == "Outside tolerance"
+    assert f"Radial {5 * (target.pitch or 1):.3f}" in panel.readout.text()
+    monkeypatch.setattr(
+        panel, "_current", returns(replace(moved, mirror=not moved.mirror))
+    )
+    panel.refresh()
+    assert panel.canvas.target is None
+    assert "geometry changed" in panel.state.text()
+    panel.clear_button.click()
+    assert panel._target() is None
+    window.docks["full"].raise_()
+    run_events_for(0.1)
+    assert not window.settings.alignment_method
+
+
+def test_camera_diagnostics(window: "MainWindow"):
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    panel = window.advanced_controls.diagnostics
+    window._sidebar_sections["Advanced"].set(True)
+    assert not panel.get()
+    panel.set(True)
+    deadline = time.monotonic() + 10
+    while not panel.run.isEnabled() or "Received:" not in panel.report.toPlainText():
+        assert time.monotonic() < deadline
+        run_events_for(0.1)
+    assert "Serial:" not in panel.report.toPlainText()
+    panel.serial.setChecked(True)
+    assert "Serial:" in panel.report.toPlainText()
+    panel.run.click()
+    run_events_for(3.6)
+    assert "Shape and dtype unchanged" in panel.result.text()
+    panel.refresh()
+    panel.reconnect.click()
+    deadline = time.monotonic() + 10
+    while "Reconnected" not in panel.result.text():
+        assert time.monotonic() < deadline, panel.result.text()
+        run_events_for(0.1)
+    panel.set(False)
+    panel.refresh()
+    assert not window.settings.diagnostics_visible

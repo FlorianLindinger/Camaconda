@@ -304,6 +304,7 @@ def test_snapshot_is_saved_with_info(
 
     with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
         assert "camera" in tif.pages.first.description
+        assert '"quality_flags"' in tif.pages.first.description
         assert '"digital_gain": 4.0' in tif.pages.first.description
         assert (
             f'"two_photon_correction": {str(two_photon).lower()}'
@@ -1232,3 +1233,84 @@ def test_reconnect_refuses_a_replacement_unit(
     patch_camera(monkeypatch, other)
     assert not handler.connect("COM9")
     assert other.closed and not handler.connected
+
+
+def test_quality_flags_are_method_specific(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    import time
+
+    loop, settings, shared = make_loop(
+        monkeypatch, [np.full((8, 10), 20, np.uint16)] * 2
+    )
+    try:
+        loop.step()
+        loop.step()
+        settings.fit_enabled = True
+        settings.pixel_size_um = None
+        assert "No recent fit" in str(loop.quality_flags()["Gaussian"])
+        fit = (1.0, 3.0, 4.0, 10.0, 20.0, 0.0, 0.0, 0.9)
+        shared.fit_result.set(fit)
+        shared.fit_result_time.set(time.time())
+        shared.fit_limit_result.set((fit, ("diameter",)))
+        shared.beam_sizes.set({"d4s_truncated": 1.0})
+        flags = loop.quality_flags()
+        assert "100%" in str(flags["General"]) and "Pixel size" in str(flags["General"])
+        assert "Fit error" in str(flags["Gaussian"]) and "limits" in str(
+            flags["Gaussian"]
+        )
+        assert "ROI edge" in str(flags["Gaussian"])
+        assert "D4σ" in flags and "D80" not in flags
+        assert loop.snapshot_info()["quality_flags"] == flags
+        settings.fit_enabled = False
+        assert "Gaussian" not in loop.quality_flags()
+    finally:
+        loop.shutdown()
+
+
+def test_centroid_projections_preserve_offset_and_noise():
+    metrics = MetricsLoop(Settings(use_roi=True, roi_rect=(7, 5, 64, 43)), SharedData())
+    y, x = np.indices((55, 78))
+    beam = 100 * np.exp(-((x - 29.1) ** 2 + (y - 23.4) ** 2) / 75)
+    for noise in (0, 5):
+        frame = (beam + np.random.default_rng(42).normal(0, noise, beam.shape)).astype(
+            np.float32
+        )
+        sample = present(metrics._sample(frame))
+        roi = frame[5:48, 7:71]
+        weights = np.maximum(roi - np.median(roi), 0)
+        for key, grid in (("centroid_x_px", x), ("centroid_y_px", y)):
+            offset = grid[5, 7]
+            expected = (
+                weights * (grid[5:48, 7:71] - offset)
+            ).sum() / weights.sum() + offset
+            assert sample[key] == pytest.approx(expected, abs=1e-10)
+
+
+def test_snapshot_quality_keeps_early_clipping(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    import json
+
+    import tifffile
+    from src.core.saving import SnapshotFormat
+
+    frames = [np.full((8, 8), value, np.uint16) for value in (12, 20, 12, 12)]
+    loop, settings, _ = make_loop(monkeypatch, frames)
+    settings.camera_average_frames = 2
+    try:
+        loop.step()
+        loop.request_snapshot(
+            tmp_path / "clip", SnapshotFormat.TIFF, frames=3, overwrite=False
+        )
+        loop.step()
+        loop.step()
+        assert "100%" in str(loop.quality_flags())
+        loop.step()
+        assert "100%" not in str(loop.quality_flags())
+    finally:
+        loop.shutdown()
+    with tifffile.TiffFile(tmp_path / "clip.tif") as tif:
+        info = json.loads(tif.pages.first.description)["camaconda_snapshot"]
+        assert "100%" in str(info["quality_flags"]["General"])
+        assert tif.pages[1].asarray().max() < 20

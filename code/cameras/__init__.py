@@ -10,6 +10,7 @@ from cameras import (  # noqa: F401
     allied_vision,
     basler,
     dataray_wincam,
+    file_source,
     flir_boson,
     flir_pointgrey,
     generic,

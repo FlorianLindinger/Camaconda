@@ -190,7 +190,9 @@ The feedback button is disabled when you run Camaconda directly with Python.
   panel by its title bar to split the workspace or tab it with another panel. Drag along
   the strip to reorder tabs. The minus button returns a split panel to the main tab strip.
   Right-click a tab (or a split panel's title bar) to hide it; *Hidden tabs* in the same
-  menu shows it again. The layout is remembered.
+  menu shows it again. One panel stays visible. The layout is remembered.
+  Expand *Camera*, *Image*, *Measurement*, *Capture* or *Advanced* for the
+  corresponding task. *Top & bottom bars* controls shared readouts and shortcuts.
   Drag the divider above Messages to resize the output area. Messages stays on the
   latest lines when it was already at the bottom. Wheel scrolling over sidebar controls
   scrolls the sidebar. Ctrl+H toggles it. The bottom bar includes *BG*, a camera icon, fit widths, and the latest
@@ -238,7 +240,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   Snapshot metadata records applied controls, with separate `requested_exposure` or
   `requested_gain` when different. An unconfirmed value is null.
   The power bar's fill and warning use the brightest pixel in the current full camera frame.
-* **Colors:** open the *Colors* sidebar section for the colormap, display gain,
+* **Colors:** open *Image → Colors* for the colormap, display gain,
   range and power-bar coloring. *Default* goes from black through dark
   gray, blue, cyan, green, yellow, orange, red and purple to white.
   *Gray 64*, *Gray 8*, and *Green Scale* use discrete levels. *White Hot* and *Black Hot*
@@ -303,7 +305,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   Sizes appear in pixels until a pixel size is set.
 * **Panels:** *Profile Mean* and *Profile Max* (horizontal and vertical, dashed: the fitted Gaussian), *Metrics*
   (width, power and position over time, with up to 24 h of history. 📌 pins values, *Max*/*Min* track extremes
-  with labeled reference lines). Use the *Metrics* sidebar group to show or hide each
+  with labeled reference lines). Use the *Measurement → Metrics* sidebar group to show or hide each
   metric independently. Drag plot title bars inside the *Metrics* tab to rearrange or tab
   plots, and drag the dividers to resize them. Scroll vertically if the plots exceed
   the available space. Camaconda remembers the plot layout.
@@ -339,7 +341,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   while decimals are needed, then round to a whole number. The latest
   message sits on the right when *Messages* is enabled, with the full summary on hover.
   *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
-  and saves CSV. The sidebar section *Stability* chooses what is recorded (default: max
+  and saves CSV. The sidebar section *Measurement → Stability* chooses what is recorded (default: max
   power, fit center x/y and fit diameter; also mean/sum power, fit minor/major diameter
   and ellipticity, centroid, peak pixel, D4σ and D80). Lengths are in µm with a pixel
   size, else in pixels. *M²* measures a caustic: enter the camera position, click *Capture Point*
@@ -365,7 +367,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   Check *Fix min* or *Fix max* to hold that height-axis limit. Edit its value for a
   custom limit or uncheck it to resume automatic scaling.
 * **Diff:** Compare the full live frame with a reference in camera counts. **Use Live**
-  captures the next frames using *Save → Snapshot → Avgs. for Snapshot*. **Load TIFF**
+  captures the next frames using *Capture → Snapshot → Avgs. for Snapshot*. **Load TIFF**
   accepts a Camaconda snapshot or a single grayscale TIFF. For a grayscale TIFF that
   already had its background removed, check *TIFF already background-subtracted*.
   Diff uses background-subtracted pixels when both images have them and raw pixels
@@ -396,12 +398,48 @@ The feedback button is disabled when you run Camaconda directly with Python.
   is connected and no snapshot is in progress. With no camera, **Screen** saves
   the annotated PNG on its own. Relative paths use `captures/snapshots/` and
   `captures/screenshots/`. An absolute snapshot path saves the screenshot beside it.
+* **Measurement quality** appears in the bottom bar. Hover for details or click
+  to open *Measurement*. General checks cover acquisition, camera writes, clipping
+  before averaging, background, averaging and calibration. Gaussian checks use
+  the yellow error threshold, fit age, parameter limits and ellipse extent.
+  D4σ and D80 have separate ROI warnings when those measurements are active.
+  “No detected issues” only covers active checks. Snapshot metadata includes
+  `quality_flags` at capture time, including clipping across contributing frames.
+* **Alignment** stores one target per center method. Select *Gaussian*, *Centroid*
+  (above the ROI median) or *Peak* and click *Set current beam as target*.
+  The cyan crosshair marks the target and the yellow circle marks the live center.
+  Positive X points right and positive Y points down. Displacements and radial
+  tolerance use µm with a calibrated pixel size and pixels otherwise. Gaussian
+  alignment also compares mean diameters. Restore the original camera, dimensions,
+  orientation and pixel size before comparing, or set a new target. For a live
+  camera without a serial number, confirm its identity after reconnecting.
+* **Advanced → Camera diagnostics** starts collapsed. Check the received frame
+  format, signal range, timing, write results and recording drops. *Run acquisition
+  check* observes frames for three seconds without writing camera settings.
+  *Disconnect and reconnect* is a separate action. *Copy diagnostics* includes
+  the serial number only when selected.
+* **Offline** → *Open TIFF…* temporarily replaces the live camera with a Camaconda
+  snapshot or raw TIFF recording. *Close file* returns to the previous source.
+  Drag the shared ROI and compare Gaussian and D4σ diameters (short × long), or
+  switch to the usual profiles, metrics and difference views. The saved pixel size
+  and power scale are restored. Live rotation, mirroring, dead pixel correction,
+  background subtraction and rolling averages are bypassed. For snapshots with a
+  signed third page, toggle *Use saved background-subtracted image* to compare it
+  with raw counts. The two-photon display option still applies to the selected plane.
+  Recordings open paused. Step, seek or play at 0.25× to 4×. The time beside the
+  slider comes from the saved frame rate. Playback reads one page at a time and
+  slows down if processing cannot keep up. Metrics and logs use playback wall time.
+  Paused redraws do not add samples. PNG previews and MP4 videos lack raw planes.
 * **Recording** (Ctrl+R): raw TIFF (all bits) or color MP4, with a maximum length and "keep
   every n-th frame". Relative paths use `captures/recordings/`. A raw TIFF's first page
   holds the power scale, frame rate and the camera settings at the start (as snapshots).
   A disconnect or change in camera, exposure, gain, orientation, camera averaging, frame
   format or power scale ends the recording and saves queued frames. Start a new file to
   continue. The time limit also applies when the camera stops delivering frames.
+  The bottom bar shows elapsed time, average written FPS, buffer use and dropped
+  frames. The queue holds up to 300 frames or 256 MiB of image data, whichever
+  comes first, with space for at least one frame. A full queue drops incoming
+  frames. A warning appears after two seconds at or above 90% occupancy.
 * **Data log** (Ctrl+L): tick the metrics, set *Every [s]* and *For [min]* (0 = until
   stopped). Intervals without a new sample are skipped. The CSV records frame arrival
   time, elapsed logging seconds, frame sequence, measurement time, control state number

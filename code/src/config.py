@@ -126,4 +126,5 @@ FPS_AVERAGING_FRAMES = 60
 FIT_FPS_AVERAGING_FITS = 30
 
 # recording
+RECORDING_QUEUE_BYTES = 256 * 1024**2  # queued image buffers, at least one frame
 RECORDING_QUEUE_FRAMES = 300  # frames waiting for the disk before frames get dropped

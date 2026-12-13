@@ -135,6 +135,7 @@ class PySpinBackend(SpinnakerBackend):
         for pixel_format in _pixel_formats(prefer_16_bit):
             value = getattr(PySpin, f"PixelFormat_{pixel_format}")
             if try_call(lambda v=value: cam.PixelFormat.SetValue(v) or True, False):
+                self.configured_format = pixel_format
                 self.full_scale = _full_scale(pixel_format)
                 break
         if disable_auto:

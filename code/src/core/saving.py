@@ -366,6 +366,9 @@ class VideoRecorder:
             maxsize=config.RECORDING_QUEUE_FRAMES
         )
         self._thread: threading.Thread | None = None
+        self._buffer_limit = 1
+        self._high_since: float | None = None
+        self._warned_buffer = False
         self._accepting = False
         self._stopping = threading.Event()
         self._lock = threading.Lock()
@@ -377,6 +380,22 @@ class VideoRecorder:
     @property
     def is_recording(self) -> bool:
         return self._accepting
+
+    @property
+    def buffer_fraction(self) -> float:
+        return self._queue.qsize() / self._buffer_limit
+
+    def health(self) -> str:
+        """Elapsed recording time, average written FPS, buffer use and drops."""
+        if not self._accepting:
+            return ""
+        elapsed = max(0.001, time.perf_counter() - self._start_time)
+        minutes, seconds = divmod(int(elapsed), 60)
+        return (
+            f"REC {minutes // 60:02}:{minutes % 60:02}:{seconds:02}  "
+            f"{self.frames_written / elapsed:.1f} fps  "
+            f"Buffer {self.buffer_fraction:.0%}  Dropped {self.frames_dropped}"
+        )
 
     @property
     def is_finishing(self) -> bool:
@@ -405,6 +424,8 @@ class VideoRecorder:
         self._every_nth = max(1, int(every_nth))
         self._max_seconds = float(max_seconds)
         self._frame_counter = 0
+        self._high_since = None
+        self._warned_buffer = False
         self._start_time = time.perf_counter()
         self.frames_written = 0
         self.frames_dropped = 0
@@ -433,9 +454,17 @@ class VideoRecorder:
         if self._expired():
             self.stop(wait=False)
             return
+        frame = raw if self._fmt is RecordingFormat.RAW_TIFF else rgb
         layout = (self._fmt, raw.shape, raw.dtype, rgb.shape, rgb.dtype)
         if self._layout is None:
             self._layout = layout
+            self._buffer_limit = max(
+                1,
+                min(
+                    config.RECORDING_QUEUE_FRAMES,
+                    config.RECORDING_QUEUE_BYTES // max(1, frame.nbytes),
+                ),
+            )
             if self._signature is None:
                 self._signature = signature
         if layout != self._layout or signature != self._signature:
@@ -445,7 +474,24 @@ class VideoRecorder:
         self._frame_counter += 1
         if (self._frame_counter - 1) % self._every_nth:
             return
-        frame = raw if self._fmt is RecordingFormat.RAW_TIFF else rgb
+        # Only the acquisition thread enqueues, so a space cannot disappear
+        # while we copy. The writer may free more slots.
+        queued = self._queue.qsize()
+        if queued >= 0.9 * self._buffer_limit:
+            now = time.perf_counter()
+            if self._high_since is None:
+                self._high_since = now
+            elif not self._warned_buffer and now - self._high_since >= 2:
+                log.warning(
+                    "Recording buffer at least 90% full for 2 s. Reduce the recording rate or use a faster disk."
+                )
+                self._warned_buffer = True
+        else:
+            self._high_since = None
+            self._warned_buffer = False
+        if queued >= self._buffer_limit:
+            self.frames_dropped += 1
+            return
         try:
             self._queue.put_nowait(np.array(frame, copy=True))
         except queue.Full:

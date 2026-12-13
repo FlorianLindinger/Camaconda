@@ -60,6 +60,11 @@ class RollingAverage:
         self._frames = []
         self._sum: np.ndarray | None = None
 
+    @property
+    def buffered_frames(self) -> int:
+        """Number of inputs retained for a rolling mean longer than one frame."""
+        return len(self._frames)
+
     def maximum(self, current: np.ndarray) -> np.ndarray:
         """Peak over all inputs to the current mean, including its initial history."""
         if not self._frames:

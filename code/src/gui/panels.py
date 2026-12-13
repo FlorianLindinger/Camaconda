@@ -989,7 +989,7 @@ class M2Panel(QWidget):
 
     def capture(self) -> None:
         """Start averaging frames for a point at the entered position."""
-        if self.capturing:
+        if self.capturing or not self.capture_button.isEnabled():
             return
         if not self._acquisition.camera.connected:
             log.log(PROBLEM, "Connect a camera first")

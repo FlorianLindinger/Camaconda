@@ -11,6 +11,7 @@ from pathlib import Path
 
 import numpy as np
 from cameras import Camera, Source, camera_types, list_sources
+from cameras.file_source import FILE_PREFIX, FileCamera
 from cameras.simulated import SIMULATED_KEY
 from numpy.typing import ArrayLike
 from PySide6.QtCore import (
@@ -82,6 +83,7 @@ from src.core.saving import (
     unique_path,
 )
 from src.core.state import AppSignals, Settings, SharedData, Status
+from src.gui.alignment import AlignmentPanel
 from src.gui.bottom_bar import (
     BOTTOM_READOUTS,
     FIT_BOTTOM_VALUES,
@@ -103,6 +105,7 @@ from src.gui.image_view import (
     ImageView,
     distance_text,
 )
+from src.gui.offline import OfflinePanel
 from src.gui.panels import HeightMapPanel, M2Panel, StabilityPanel
 from src.gui.plot_menus import PlotMenus
 from src.gui.plots import (
@@ -116,6 +119,7 @@ from src.gui.profile_panel import ProfilePanel
 from src.gui.qt_helpers import (
     Button,
     Checkbox,
+    CollapsibleSection,
     FloatSelector,
     ImageWindow,
     LoopThread,
@@ -334,19 +338,41 @@ class MainWindow(ImageWindow):
         self.metrics_controls = MetricsControls(self)
         self.bar_controls = BarControls(self)
         self.dead_pixel_controls = DeadPixelControls(
-            self.settings, self.shared, self.image_view, lambda: self._camera
+            self.settings,
+            self.shared,
+            self.image_view,
+            lambda: None if isinstance(self._camera, FileCamera) else self._camera,
         )
         self.save_controls = SaveControls(self)
         self.data_log_controls = DataLogControls(self)
         self.advanced_controls = AdvancedControls(self)
+        self.quality_details = QLabel()
+        self.quality_details.setWordWrap(True)
+        self.quality_details.setTextFormat(Qt.TextFormat.PlainText)
+        camera = self.camera_controls
         sections = [
-            self.camera_controls.section(self.dead_pixel_controls.section),
-            self.display_controls.colors_section(),
-            self.display_controls.display_section(),
-            self.fit_controls.section(),
-            self.metrics_controls.metrics_section(),
+            camera.section(),
+            CollapsibleSection(
+                "Image",
+                self.display_controls.colors_section(),
+                camera.background_section(),
+                CollapsibleSection(
+                    "Orientation", camera.rotation_radio, camera.mirror_checkbox
+                ),
+                camera.two_photon_checkbox,
+                self.display_controls.display_section(),
+                expanded=False,
+            ),
+            CollapsibleSection(
+                "Measurement",
+                self.quality_details,
+                Button(self._show_alignment, "Open Alignment"),
+                self.fit_controls.section(),
+                self.metrics_controls.metrics_section(),
+                self.metrics_controls.stability_section(),
+                expanded=False,
+            ),
             self.save_controls.section(self.data_log_controls.section),
-            self.metrics_controls.stability_section(),
             self.bar_controls.section(),
             self.advanced_controls.section(),
         ]
@@ -370,7 +396,20 @@ class MainWindow(ImageWindow):
         )
 
     def _apply_sidebar_order(self, saved: Iterable[str]) -> None:
-        self._sidebar_order = complete_order(saved, self._sidebar_sections)
+        # Earlier profiles ordered the individual sections. The first member
+        # encountered determines the position of its parent group.
+        groups = {
+            "Colors": "Image",
+            "Display": "Image",
+            "Fit": "Measurement",
+            "Metrics": "Measurement",
+            "Stability": "Measurement",
+            "Save": "Capture",
+        }
+        self._sidebar_order = complete_order(
+            dict.fromkeys(groups.get(name, name) for name in saved),
+            self._sidebar_sections,
+        )
         self.sidebar.set_section_order(
             [
                 self.active_modes.section,  # always on top
@@ -389,7 +428,17 @@ class MainWindow(ImageWindow):
             if not self.gui_state.do_not_save_on_next_close:
                 self.gui_state.setValue("sidebar/section_order", self._sidebar_order)
 
+    def _show_alignment(self) -> None:
+        dock = self.docks["alignment"]
+        if dock.isHidden():
+            self.workspace.return_to_tabs(dock)
+        dock.raise_()
+
     def _build_docks(self, diff_cache: Path):
+        self.alignment_panel = AlignmentPanel(
+            self.image_view, self.acquisition, self.gui_state
+        )
+        self.alignment_panel.demand_changed.connect(self._sync_fit_demand)
         self.roi_view_image = RoiView(self.settings, self.shared, self.image_view)
         self.diff_panel = DiffPanel(
             self.acquisition,
@@ -414,6 +463,11 @@ class MainWindow(ImageWindow):
         )
         # choices made during a run apply once it has finished
         self.stability_panel.activity_changed.connect(self._on_stability_activity)
+        self._before_offline = ""
+        self.offline_panel = OfflinePanel(self.image_view, self.settings, self.shared)
+        self.offline_panel.open_requested.connect(self._open_offline)
+        self.offline_panel.close_requested.connect(self._close_offline)
+        self.signals.file_error.connect(self._offline_error)
         self.m2_panel = M2Panel(self.settings, self.acquisition)
         self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
         self.height_map_panel.install_requested.connect(
@@ -445,6 +499,8 @@ class MainWindow(ImageWindow):
             ("m2", "M²", self.m2_panel),
             ("height_map", "3D Height Map", self.height_map_panel),
             ("diff", "Diff", self.diff_panel),
+            ("offline", "Offline", self.offline_panel),
+            ("alignment", "Alignment", self.alignment_panel),
         ):
             dock = self.workspace.add_panel(f"view_{key}", title, widget)
             dock.setTitleBarWidget(self._make_dock_title(dock))
@@ -492,6 +548,8 @@ class MainWindow(ImageWindow):
             self._visible_docks.add(key)
         else:
             self._visible_docks.discard(key)
+        if key == "alignment":
+            self.alignment_panel.set_active(visible)
         if key == "diff":
             self.diff_panel.set_active(visible)
         if key == "metrics":
@@ -546,6 +604,12 @@ class MainWindow(ImageWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.status_readouts.hide()
+        self.quality_button = QToolButton()
+        self.quality_button.setAutoRaise(True)
+        self.quality_button.clicked.connect(self._show_quality)
+        self.health_timer = QTimer(self)
+        self.health_timer.timeout.connect(self._refresh_health)
+        self.health_timer.start(250)
         self.status_activity = QLabel("")
         self.status_activity.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -632,6 +696,7 @@ class MainWindow(ImageWindow):
             status_bar.addWidget(control)
         status_bar.addWidget(self.status_readouts, 1)
         for label in (
+            self.quality_button,
             self.status_activity,
             self.status_message,
         ):
@@ -764,6 +829,11 @@ class MainWindow(ImageWindow):
                 and source.integrated
             )
         ]
+        selected = self.settings.source
+        if selected.startswith(FILE_PREFIX):
+            entries.insert(
+                0, (selected, "Offline — " + Path(selected[len(FILE_PREFIX) :]).name)
+            )
         if self.advanced_controls.simulated_beam_checkbox.get():
             entries.insert(0, (SIMULATED_KEY, "Debug: Simulated Beam"))
         return entries
@@ -782,6 +852,32 @@ class MainWindow(ImageWindow):
     def _toggle_simulated_beam(self, state: bool) -> None:
         self._on_source_selected(SIMULATED_KEY if state else self._last_camera_source)
 
+    def _open_offline(self, path: str) -> None:
+        if self._active_operations or self.acquisition.averaging_capture:
+            self.offline_panel.details.setText(
+                "Finish the active capture or log before opening a file."
+            )
+            return
+        if not self.settings.source.startswith(FILE_PREFIX):
+            self._before_offline = self.settings.source
+        key = FILE_PREFIX + path
+        self.offline_panel.hint.setText("Opening " + Path(path).name + "…")
+        if key == self.settings.source:
+            self.acquisition.request_reconnect()
+        else:
+            self._apply_camera_selection(key)
+
+    def _close_offline(self) -> None:
+        self.offline_panel.hint.setText(
+            "Open a Camaconda snapshot or raw TIFF recording."
+        )
+        self._apply_camera_selection(self._before_offline)
+
+    def _offline_error(self, key: str, message: str) -> None:
+        if self.settings.source == key:
+            self._close_offline()
+            self.offline_panel.hint.setText("Could not open or read TIFF: " + message)
+
     def _apply_camera_selection(self, key: str) -> None:
         debug_enabled = key == SIMULATED_KEY
         debug_changed = (
@@ -794,6 +890,12 @@ class MainWindow(ImageWindow):
             or self.settings.source != key
         ):
             self.camera_controls.source_dropdown.set(key)
+            if key.startswith(FILE_PREFIX):
+                combo = self.camera_controls.source_dropdown.widget
+                combo.setItemText(
+                    combo.currentIndex(),
+                    "Offline — " + Path(key[len(FILE_PREFIX) :]).name,
+                )
             self.camera_controls.source_dropdown.forget_last_trigger()
         if self.settings.source != key:
             self.settings.exposure = self.settings.gain = None
@@ -876,6 +978,15 @@ class MainWindow(ImageWindow):
             return
         settings = self.settings
         visible = set() if settings.window_minimized else self._visible_docks
+        method = (
+            self.alignment_panel.method.currentText() if "alignment" in visible else ""
+        )
+        if method != settings.alignment_method:
+            self.shared.alignment_center.set(None)
+            settings.alignment_method = method
+        settings.offline_comparison = "offline" in visible and isinstance(
+            self._camera, FileCamera
+        )
         image_overlay = bool(visible.intersection(("full", "roi"))) and (
             settings.show_fit
             or settings.show_fit_minor
@@ -897,6 +1008,8 @@ class MainWindow(ImageWindow):
         )
         demand = (
             image_overlay
+            or method == "Gaussian"
+            or settings.offline_comparison
             or ("height_map" in visible and self.height_map_panel.show_fit.get())
             or profile_overlay
             or fit_plot
@@ -933,12 +1046,14 @@ class MainWindow(ImageWindow):
         roi_dock = self.docks.get("roi")
         if roi_dock is not None:
             if mode == RoiMode.ROI:
-                self.workspace.mode_hidden.discard(roi_dock)
+                if roi_dock in self.workspace.mode_hidden:
+                    self.workspace.mode_hidden.discard(roi_dock)
+                    roi_dock.show()
             else:
                 self.workspace.mode_hidden.add(roi_dock)
-            if roi_dock.isHidden() != (mode != RoiMode.ROI):
-                # Full shows the whole image and Zoomed the region itself: no ROI view
-                roi_dock.setVisible(mode == RoiMode.ROI)
+                roi_dock.hide()
+            if all(dock.isHidden() for dock in self.docks.values()):
+                self.docks["full"].show()
         if self._ui_built:
             self._refresh_bottom_bar()  # the zoom buttons depend on the mode
 
@@ -1041,10 +1156,33 @@ class MainWindow(ImageWindow):
         ):
             log.log(PROBLEM, "PyApp could not open the feedback form.")
 
+    def _show_quality(self) -> None:
+        self.sidebar.search.clear()
+        self.sidebar.set_expanded_state(True)
+        self._sidebar_sections["Measurement"].set(True)
+        self.sidebar.ensureWidgetVisible(self.quality_details)
+
+    def _refresh_health(self) -> None:
+        self._update_activity()
+        issues = self.acquisition.quality_flags()
+        details = "\n".join(
+            f"{method} · {reason}"
+            for method, reasons in issues.items()
+            for reason in reasons
+        )
+        text = "Check conditions" if issues else "No detected issues"
+        if not self.acquisition.camera.connected:
+            text = "Disconnected"
+        self.quality_button.setText(text)
+        self.quality_button.setToolTip(
+            details or "No issues detected by the active checks."
+        )
+        self.quality_details.setText("Measurement quality\n" + (details or text))
+
     def _update_activity(self):
         parts = []
         if self.acquisition.recorder.is_recording:
-            parts.append("● REC")
+            parts.append("● " + self.acquisition.recorder.health())
         if self.data_log_controls.logger.running:
             parts.append("● LOG")
         self.status_activity.setText("  ".join(parts))
@@ -1129,7 +1267,9 @@ class MainWindow(ImageWindow):
         if not self._ui_built:
             return  # _finish_build calls it once the widgets exist
         self.active_modes.sync()
-        warning_disabled = not self._power_warning_enabled()
+        warning_disabled = not self._power_warning_enabled() and not isinstance(
+            self._camera, FileCamera
+        )
         modes = [
             text
             for on, text in (
@@ -1137,6 +1277,7 @@ class MainWindow(ImageWindow):
                     self.settings.two_photon_correction,
                     "TWO-PHOTON CORRECTION ON: values show √signal",
                 ),
+                (isinstance(self._camera, FileCamera), "OFFLINE · Saved TIFF"),
                 (self.settings.colormap_log, "LOG COLORS ON: 1000:1 color range"),
                 (warning_disabled, "POWER WARNING DISABLED"),
             )
@@ -1226,6 +1367,9 @@ class MainWindow(ImageWindow):
 
     def _toggle_connection(self):
         """Disconnect (keeping the choice) or reconnect the last camera."""
+        if self.settings.source.startswith(FILE_PREFIX):
+            self._close_offline()
+            return
         if self.settings.source:
             self._paused_source = self.settings.source
             self._apply_camera_selection("")
@@ -1239,7 +1383,9 @@ class MainWindow(ImageWindow):
     def _update_connect_button(self):
         connected = bool(self.settings.source)
         self.camera_controls.connect_button.widget.setText(
-            "Disconnect" if connected else "Connect"
+            "Close file"
+            if self.settings.source.startswith(FILE_PREFIX)
+            else ("Disconnect" if connected else "Connect")
         )
         self.camera_controls.connect_button.setEnabled(
             connected or bool(self._paused_source)
@@ -1387,6 +1533,7 @@ class MainWindow(ImageWindow):
     def _on_source_changed(self, camera: Camera | None) -> None:
         if (
             camera is not None
+            and not isinstance(camera, FileCamera)
             and camera is self.acquisition.camera.camera
             and self._restore_background_on_connect
         ):
@@ -1401,6 +1548,7 @@ class MainWindow(ImageWindow):
             connected_key = self.acquisition.camera.source
             if (
                 not camera.is_simulated
+                and not isinstance(camera, FileCamera)
                 and connected_key
                 and connected_key == self.settings.source
             ):
@@ -1422,6 +1570,8 @@ class MainWindow(ImageWindow):
         title = config.APP_NAME  # the camera is shown in the sidebar, not here
         if simulated:
             title += "   [NOT A REAL CAMERA]"
+        if isinstance(camera, FileCamera):
+            title += f"   [OFFLINE — {camera.path.name}]"
         self.setWindowTitle(title)
         self.docks["roi"].setWindowTitle(
             f"ROI View ({config.SIMULATED_TEXT})" if simulated else "ROI View",
@@ -1439,7 +1589,50 @@ class MainWindow(ImageWindow):
         self.roi_metrics_plot_widget.reset_history()
         self.metrics_loop.request_reset()
         self._load_camera_settings(camera)
+        self._sync_offline_controls(camera)
         self._refresh_bottom_bar()
+
+    def _sync_offline_controls(self, camera: Camera | None) -> None:
+        file = camera if isinstance(camera, FileCamera) else None
+        changed = (self.offline_panel.camera is None) != (file is None)
+        self.offline_panel.set_camera(file)
+        self._sync_fit_demand()
+        if not changed and file is None:
+            return
+        controls = self.camera_controls
+        dead = self.dead_pixel_controls
+        for widget in (
+            controls.rotation_radio,
+            controls.mirror_checkbox,
+            controls.camera_avg_selector,
+            controls.auto_exposure_checkbox,
+            controls.auto_exposure_level,
+            controls.auto_exposure_target,
+            controls.take_bg_button,
+            controls.bg_seconds_selector,
+            controls.bg_checkbox,
+            self.status_bg_checkbox,
+            dead.dead_correct_checkbox,
+            dead.dead_sigma_selector,
+            dead.detect_dead_button,
+            dead.clear_dead_button,
+            self.save_controls.record_button,
+            self.save_controls.snapshot_avg_selector,
+            self.fit_controls.analysis_avg_selector,
+            self.metrics_controls.metrics_avg_selector,
+            self.m2_panel.capture_button,
+            *(panel.average_frames for panel in self.profile_panels.values()),
+        ):
+            widget.setEnabled(file is None)
+        if file:
+            for widget in (
+                controls.zero_level_selector,
+                controls.full_scale_selector,
+                controls.power_scale_default_button,
+                controls.open_camera_folder_button,
+                self.advanced_controls.disable_power_warning_checkbox,
+            ):
+                widget.setEnabled(False)
 
     def _on_bottom_settings_change(self, *_):
         if not self._ui_built:
@@ -1615,6 +1808,8 @@ class MainWindow(ImageWindow):
             area = bar.parentWidget()
             width = area.width() if area is not None else self.width()
         available = width - controls - activity - 40
+        if place == BarPlacement.BOTTOM:
+            available -= self.quality_button.sizeHint().width() + 5
         if label.segment_width(fit_segments + general_segments) + message > available:
             if "help" in shown:
                 self.status_help_button.hide()
@@ -1682,6 +1877,7 @@ class MainWindow(ImageWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         try:
+            self.offline_panel.set_camera(None)
             self.diff_panel.stop()
             self.data_log_controls.stop()
             try:
@@ -1958,7 +2154,9 @@ class MainWindow(ImageWindow):
         """Pixel size, exposure and gain are remembered per camera unit."""
         self.camera_controls.pixel_size_selector.setEnabled(camera is not None)
         pixel = None
-        if camera is not None:
+        if isinstance(camera, FileCamera):
+            pixel = camera.pixel_size_um
+        elif camera is not None:
             if camera.serial_number is None and not camera.is_simulated:
                 log.warning(
                     "No camera serial number. Preferences depend on the device path or source and may change after reconnecting."
@@ -2015,7 +2213,11 @@ class MainWindow(ImageWindow):
                     limits if unit else None, logarithmic=logarithmic
                 )
                 bottom.setToolTip(f"Camera exposure [{unit}]" if unit else "")
-            stored = self.camera_preferences.get(camera, name)
+            stored = (
+                None
+                if isinstance(camera, FileCamera)
+                else self.camera_preferences.get(camera, name)
+            )
             setattr(self.settings, name, stored)
             if stored is not None:
                 selector.set(stored)
@@ -2042,7 +2244,7 @@ class MainWindow(ImageWindow):
     def _on_pixel_size_change(self, value: float) -> None:
         self._set_pixel_size(float(value) or None)
         self.metrics_loop.request_reset()
-        if self._camera is not None:
+        if self._camera is not None and not isinstance(self._camera, FileCamera):
             self.camera_preferences.set(self._camera, "pixel_size_um", value)
         if self._ui_built:
             self._toggle_ruler(self.display_controls.ruler_checkbox.get())
@@ -2101,6 +2303,8 @@ class MainWindow(ImageWindow):
                 selector.set(value)
 
     def _on_source_selected(self, key: str) -> None:
+        if key.startswith(FILE_PREFIX):
+            return
         source = self._camera_sources.get(key)
         if source is not None and source.confirm_pairing:
             preference = f"camera/pairings/{key}"
@@ -2336,6 +2540,8 @@ class MainWindow(ImageWindow):
         self._start_background_capture()
 
     def _start_background_capture(self):
+        if isinstance(self._camera, FileCamera):
+            return False
         if self._background_request is not None:
             return True
         request = self.acquisition.request_background(
@@ -2372,6 +2578,8 @@ class MainWindow(ImageWindow):
             )
 
     def _on_record_click(self):
+        if isinstance(self._camera, FileCamera):
+            return
         recorder = self.acquisition.recorder
         if recorder.is_recording:
             recorder.stop(wait=False)

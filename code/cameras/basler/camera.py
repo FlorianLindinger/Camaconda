@@ -58,6 +58,7 @@ class BaslerCamera(SdkCamera):
         if pixel_format and try_call(
             lambda: setattr(camera.PixelFormat, "Value", pixel_format) or True, False
         ):
+            self.configured_format = pixel_format
             self.full_scale = mono_full_scale(pixel_format)
         else:
             self.full_scale = mono_full_scale(str(camera.PixelFormat.Value))
