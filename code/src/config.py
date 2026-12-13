@@ -19,6 +19,8 @@ CAMERA_CONTROL_RETRY_S = 1.0
 # connection retries start this often and slow down (doubling) to at most every MAX
 CAMERA_RETRY_START_S = 0.1
 CAMERA_RETRY_MAX_S = 2.0
+# read the next frame on a helper thread while one is processed (cameras may opt out)
+CAMERA_READ_AHEAD = True
 # reconnect when every read raised an error for this long (capped by the camera's
 # reconnect_after_no_frames_s)
 CAMERA_RECONNECT_AFTER_READ_ERRORS_S = 2.0

@@ -12,7 +12,7 @@ import threading
 import time
 from collections import deque
 from collections.abc import Iterable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -98,6 +98,9 @@ class CameraHandler:
         self._warned_read_failure = False
         self._last_failed_source: str | None = None
         self.last_error = ""  # why the last connect() failed, for the no-camera image
+        # the next frame, read on a helper thread while the loop processes this one
+        self._reader: ThreadPoolExecutor | None = None
+        self._read_ahead: Future[np.ndarray | None] | None = None
         self._reconnect_identity: tuple[str, str] | None = None
         self._run_started: float | None = None
         self.reset_run_reminder()
@@ -179,6 +182,10 @@ class CameraHandler:
             if unexpected and self.source is not None:
                 self._reconnect_identity = (self.source, self.camera.calibration_key)
             description = self.camera.description
+            self.stop_read_ahead()
+            if self._reader is not None:
+                self._reader.shutdown()
+                self._reader = None
             try:
                 self.camera.close()
                 if not quiet:
@@ -196,7 +203,7 @@ class CameraHandler:
             return None
         error = None
         try:
-            image = self.camera.read()
+            image = self._next_frame()
         except Exception as e:  # noqa: BLE001
             if isinstance(self.camera, FileCamera):
                 self.signals.file_error.emit(self.source or "", str(e))
@@ -245,6 +252,16 @@ class CameraHandler:
             self.disconnect(unexpected=True)
         return None
 
+    def stop_read_ahead(self) -> None:
+        """Wait for and drop a frame being read ahead.
+
+        Call before any other camera call: the SDK must not be used from two threads at
+        once, and a frame read before a control change must not be used after it.
+        """
+        pending, self._read_ahead = self._read_ahead, None
+        if pending is not None:
+            wait((pending,))
+
     def forget_read_failures(self) -> None:
         """Restart the no-frame timers, e.g. after a pause without reading."""
         self._read_failure_start = None
@@ -284,6 +301,7 @@ class CameraHandler:
         if not period or time.time() < self.time_of_last_self_correction + period:
             return
         self.time_of_last_self_correction = time.time()
+        self.stop_read_ahead()
         try:
             camera.run_self_correction()
         except Exception:
@@ -291,7 +309,21 @@ class CameraHandler:
             if not self._is_connected():
                 self.disconnect(unexpected=True)
 
+    def _next_frame(self) -> np.ndarray | None:
+        """The next frame; after a good one, start reading the following one."""
+        camera = self.camera
+        if camera is None:
+            return None
+        pending, self._read_ahead = self._read_ahead, None
+        image = pending.result() if pending is not None else camera.read()
+        if image is not None and config.CAMERA_READ_AHEAD and camera.read_ahead:
+            if self._reader is None:
+                self._reader = ThreadPoolExecutor(1, thread_name_prefix="camera-read")
+            self._read_ahead = self._reader.submit(camera.read)
+        return image
+
     def _is_connected(self) -> bool:
+        self.stop_read_ahead()
         try:
             return self.camera is not None and self.camera.is_connected()
         except Exception:
@@ -768,48 +800,52 @@ class AcquisitionLoop:
             digital_gain=settings.digital_gain,
         )
         colormap = settings.colormap
-        rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
-        signature = (
-            camera.calibration_key,
-            self._measurement_state,
-            rotation,
-            mirror,
-            scale.zero_level,
-            scale.full_scale,
-            oriented_raw.shape,
-            oriented_raw.dtype,
-            raw.dtype,
-            camera_average_frames,
-        )
-        self.recording_signature = signature
-        self.recorder.add(oriented_raw, rgb, signature=signature)
-        annotations = ImageAnnotations(
-            peak_xy=self._crosshair_peak(power_roi, bounds, settings),
-            contours=self._beam_contours(display_frame, bounds),
-            saturated=(
-                (
-                    raw >= camera.full_scale
-                    if offline
-                    else orient(raw >= camera.full_scale, rotation, mirror)
-                )
-                if settings.highlight_saturated and raw_max >= camera.full_scale
-                else None
-            ),
-        )
-        self.shared.annotations.set(annotations)
-        self._draw_annotations(rgb, annotations)
-        if settings.show_d4s_ellipse or settings.show_d80_circle:
-            draw_size_overlays(
-                rgb,
-                self.shared.beam_sizes.get() or {},
-                d4s=settings.show_d4s_ellipse,
-                d80=settings.show_d80_circle,
-                thickness=overlay_thickness(rgb.shape),
+        # the colored image is only needed on screen and for video recordings
+        if settings.image_shown or self.recorder.is_recording:
+            rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
+            signature = (
+                camera.calibration_key,
+                self._measurement_state,
+                rotation,
+                mirror,
+                scale.zero_level,
+                scale.full_scale,
+                oriented_raw.shape,
+                oriented_raw.dtype,
+                raw.dtype,
+                camera_average_frames,
             )
-        self._draw_fit_overlay(rgb)
-        if camera.is_simulated:
-            draw_text_box_multiline(rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6)
-        self.shared.display_rgb.set(rgb)
+            self.recording_signature = signature
+            self.recorder.add(oriented_raw, rgb, signature=signature)
+            annotations = ImageAnnotations(
+                peak_xy=self._crosshair_peak(power_roi, bounds, settings),
+                contours=self._beam_contours(display_frame, bounds),
+                saturated=(
+                    (
+                        raw >= camera.full_scale
+                        if offline
+                        else orient(raw >= camera.full_scale, rotation, mirror)
+                    )
+                    if settings.highlight_saturated and raw_max >= camera.full_scale
+                    else None
+                ),
+            )
+            self.shared.annotations.set(annotations)
+            self._draw_annotations(rgb, annotations)
+            if settings.show_d4s_ellipse or settings.show_d80_circle:
+                draw_size_overlays(
+                    rgb,
+                    self.shared.beam_sizes.get() or {},
+                    d4s=settings.show_d4s_ellipse,
+                    d80=settings.show_d80_circle,
+                    thickness=overlay_thickness(rgb.shape),
+                )
+            self._draw_fit_overlay(rgb)
+            if camera.is_simulated:
+                draw_text_box_multiline(
+                    rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6
+                )
+            self.shared.display_rgb.set(rgb)
 
         if offline:
             offline.fresh = False
@@ -1360,6 +1396,7 @@ class AcquisitionLoop:
             failed = self._failed_controls.get(name)
             if failed is not None and failed[0] == value and now < failed[1]:
                 continue
+            self.camera.stop_read_ahead()  # frames from before the write: dropped
             try:
                 getattr(camera, f"set_{name}")(value)
             except Exception as e:  # noqa: BLE001

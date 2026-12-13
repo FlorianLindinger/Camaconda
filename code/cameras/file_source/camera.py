@@ -20,6 +20,7 @@ class FileCamera(Camera):
 
     type_name = "Offline"
     wait_after_open_s = 0.0
+    read_ahead = False  # playback position and "fresh" follow each read
     power_warning_enabled = False
 
     def __init__(self, path: Path):

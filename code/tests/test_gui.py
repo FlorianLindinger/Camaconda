@@ -719,6 +719,7 @@ def test_tabs_messages_and_status_bar(
         plot = window.roi_metrics_plot_widget.position_plots[key]
         _, peaks = plot.curve.getData()
         assert len(present(peaks))
+    assert not window.settings.image_shown  # Metrics in front: no coloring
     assert "FPS:" in window.status_readouts.text()
     window.sidebar.verticalScrollBar().setValue(
         window.sidebar.verticalScrollBar().maximum()

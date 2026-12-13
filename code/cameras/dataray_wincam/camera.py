@@ -17,6 +17,7 @@ DATARAY_KEY = "dataray"
 class DataRayCamera(Camera):
     type_name = "DataRay WinCam"
     tested_on_hardware = False
+    read_ahead = False  # ActiveX control: only its own thread may call it
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
     pixel_size_um = settings.PIXEL_SIZE_UM

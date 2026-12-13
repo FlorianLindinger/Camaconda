@@ -93,6 +93,9 @@ class Camera:
     #: Pixel pitch in µm if known (the GUI remembers a value per camera unit).
     pixel_size_um: float | None = None
     control_settling_frames: ClassVar[int] = 0  # discard after exposure/gain writes
+    #: Read the next frame on a helper thread while the current one is processed.
+    #: Turn off for SDKs that must be called from the thread that opened the camera.
+    read_ahead: ClassVar[bool] = True
     #: Unit of ``set_exposure``/``set_gain`` values, e.g. "µs" / "dB"; None = no control.
     exposure_unit: ClassVar[str | None] = None
     gain_unit: ClassVar[str | None] = None

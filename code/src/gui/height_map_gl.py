@@ -4,6 +4,7 @@ Importing pyqtgraph.opengl and PyOpenGL takes about 0.6 s and memory the rest of
 doesn't need. Raises ImportError without PyOpenGL.
 """
 
+import logging
 import math
 import time
 
@@ -24,6 +25,8 @@ from PySide6.QtGui import (
 # PyOpenGL checks every GL call for errors by default, which costs about a third of the
 # frame time; pyqtgraph's calls are known-good. Must be set before OpenGL.GL is imported.
 OpenGL.ERROR_CHECKING = False
+# its optional speed-up module is not needed: don't announce that it is missing
+logging.getLogger("OpenGL.acceleratesupport").setLevel(logging.WARNING)
 
 import pyqtgraph.opengl as gl
 from OpenGL import GL

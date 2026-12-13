@@ -28,6 +28,7 @@ class FakeCamera(Camera):
     zero_level = 10.0
     full_scale = 20.0
     wait_after_open_s = 0.0
+    read_ahead = False  # tests count reads step by step
 
     def __init__(
         self, frames: Iterable[np.ndarray] = (), connected: bool = True
@@ -108,6 +109,39 @@ def test_handler_reconnects_when_frames_stop(
     assert lost == ["COM9"]
 
 
+def test_handler_reads_the_next_frame_ahead_on_a_helper_thread(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    import threading
+
+    class AheadCamera(FakeCamera):
+        read_ahead = True
+
+        def __init__(self, frames: Iterable[np.ndarray]) -> None:
+            super().__init__(frames)
+            self.threads: list[str] = []
+
+        def read(self):
+            self.threads.append(threading.current_thread().name)
+            return super().read()
+
+    frames = [np.full((2, 2), value, np.uint16) for value in range(5)]
+    camera = AheadCamera(frames)
+    patch_camera(monkeypatch, camera)
+    handler = CameraHandler(AppSignals())
+    assert handler.connect("COM9")
+    assert present(handler.read())[0, 0] == 0  # read here, then 1 starts ahead
+    assert present(handler.read())[0, 0] == 1  # the frame read ahead
+    handler.stop_read_ahead()  # e.g. before an exposure write: frame 2 is dropped
+    assert present(handler.read())[0, 0] == 3
+    handler.disconnect()  # waits for the read ahead and ends the helper thread
+    assert handler._reader is None and handler._read_ahead is None
+    here = threading.current_thread().name
+    helper = [name.startswith("camera-read") for name in camera.threads]
+    assert helper == [False, True, True, False, True]  # read here after a stop
+    assert camera.threads[0] == here
+
+
 def test_handler_reconnects_soon_when_reads_keep_failing(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -180,6 +214,23 @@ def test_fit_average_covers_only_the_fitted_region(
     loop.shutdown()
 
 
+def test_loop_colors_the_image_only_while_it_is_shown(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    frames = [np.full((8, 10), 15, np.uint16) for _ in range(3)]
+    loop, settings, shared = make_loop(monkeypatch, frames)
+    settings.image_shown = False
+    loop.step()  # connects: shows the no-camera image until frames are colored
+    waiting = shared.display_rgb.get()
+    loop.step()
+    assert shared.display_rgb.get() is waiting
+    assert shared.display_frame.get() is not None  # measurements go on
+    settings.image_shown = True
+    loop.step()
+    assert present(shared.display_rgb.get()).shape == (8, 10, 3)
+    loop.shutdown()
+
+
 def make_loop(
     monkeypatch: pytest.MonkeyPatch, frames: Iterable[np.ndarray]
 ) -> tuple[AcquisitionLoop, Settings, SharedData]:
@@ -240,7 +291,11 @@ def test_digital_gain_changes_colors_but_not_measurements(
     assert status is not None
     changed_limits = status.colormap_limits_percent
     assert changed_limits != original_status.colormap_limits_percent
-    assert status == replace(original_status, colormap_limits_percent=changed_limits)
+    assert status == replace(
+        original_status,
+        colormap_limits_percent=changed_limits,
+        fps_limit=status.fps_limit,  # timing
+    )
     loop.shutdown()
 
 

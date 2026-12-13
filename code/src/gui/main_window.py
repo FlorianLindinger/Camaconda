@@ -166,7 +166,7 @@ Left drag rotates, right drag zooms. Front, Back, Left, Right, and Top set the v
 Drag a tab out of its strip or drag a panel by its title bar to rearrange the layout.
 Drag along the strip to reorder tabs. The minus button on a split panel returns it to the tab strip.
 In Metrics, drag plot title bars to rearrange plots and dividers to resize them.<br><br>
-<b>Problem or idea?</b> Advanced → Report a Problem or Request a Feature."""
+<b>Problem or idea?</b> Advanced → Troubleshooting → Report a Problem or Request a Feature."""
 )
 
 
@@ -191,6 +191,7 @@ class MainWindow(ImageWindow):
         self._camera_sources: dict[str, Source] = {}
         self._disconnected_source: str | None = None
         self._last_status = Status()
+        self._last_frame_id: int | None = None  # the analyzed frame last repainted
         self._last_bottom_update = float("-inf")
         self._last_range_update = float("-inf")
         self._grid_lines = 0
@@ -562,6 +563,8 @@ class MainWindow(ImageWindow):
             self._on_metrics_visibility()
         if key in self.profile_panels:
             self._sync_profile_averages()
+        if key in _SCENE_DOCKS and visible:
+            QTimer.singleShot(0, self._repaint_image)  # skipped while hidden
         QTimer.singleShot(0, self._sync_fit_demand)
 
     def _sync_profile_averages(self, *_):
@@ -991,6 +994,7 @@ class MainWindow(ImageWindow):
         settings.offline_comparison = "offline" in visible and isinstance(
             self._camera, FileCamera
         )
+        settings.image_shown = bool(visible.intersection((*_SCENE_DOCKS, "roi")))
         image_overlay = bool(visible.intersection(("full", "roi"))) and (
             settings.show_fit
             or settings.show_fit_minor
@@ -1479,7 +1483,7 @@ class MainWindow(ImageWindow):
             notes.append(
                 f"The gold arrow only marks a level to remember "
                 f"({100 * self._reminder_level:.1f} %); drag it by its grip. "
-                "The warning level is Advanced → High signal warning [%]."
+                "The warning level is Advanced → Warnings → High signal warning [%]."
             )
         if self._camera is not None and self._auto_exposure_available():
             notes.append(
@@ -1843,6 +1847,15 @@ class MainWindow(ImageWindow):
     def get_image(self):
         return self.shared.display_rgb.get()
 
+    def update_image(self) -> None:
+        # Side panels follow every analyzed frame, also while no panel shows the colored
+        # image (the loop then skips coloring and the image stays the same object).
+        frame_id = id(self.shared.display_frame.get())
+        if frame_id != self._last_frame_id:
+            self._last_frame_id = frame_id
+            self._last_image_id = None
+        super().update_image()
+
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == event.Type.WindowStateChange:
             was_collecting = self.settings.metrics_history_active
@@ -1915,11 +1928,15 @@ class MainWindow(ImageWindow):
         self._last_interaction_display_t = now
         rgb = self.current_image
         h, w, ch = rgb.shape
-        self.image_view.setPixmap(
-            QPixmap.fromImage(
-                QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
+        # a hidden image needs no new pixmap, unless its size (the ROI's frame) changes
+        if self._visible_docks.intersection(
+            _SCENE_DOCKS
+        ) or self.image_view.sceneRect() != QRectF(0.0, 0.0, float(w), float(h)):
+            self.image_view.setPixmap(
+                QPixmap.fromImage(
+                    QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
+                )
             )
-        )
         mode = self.display_controls.roi_mode_radio.get()
         if mode == RoiMode.ROI:
             roi = self.image_view.current_roi()
@@ -2753,6 +2770,9 @@ def _camera_install_note(source: Source) -> str:
 
 
 # --- Private helpers ---
+
+# panels that show the full image's scene (the image view itself and its previews)
+_SCENE_DOCKS = ("full", "offline", "alignment")
 
 
 def _fraction_or_none(percent: object) -> float | None:

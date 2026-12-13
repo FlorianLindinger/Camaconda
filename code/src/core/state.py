@@ -93,6 +93,8 @@ class Settings:
     offline_comparison: bool = False
     alignment_method: str = ""  # empty when the alignment tab is hidden
     diagnostics_visible: bool = False
+    # Full Image or ROI View on screen: the loop colors the image only then (or to record)
+    image_shown: bool = True
     fit_warning_percent: float = config.FIT_ERROR_THRESHOLDS[0]
     correct_dead_pixels: bool = True
     metrics_average_frames: int = 1
