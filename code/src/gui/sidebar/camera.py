@@ -1,4 +1,4 @@
-"""Sidebar "Camera" section: source, exposure, background and power scale."""
+"""Sidebar "Camera" section: source, exposure, background and signal scale."""
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
@@ -104,7 +104,7 @@ class CameraControls:
         self.camera_avg_selector.setObjectName("camera_average_frames")
         self.camera_avg_selector.setToolTip(
             "Moving average for the image, measurements and saves. "
-            "The full-image power fill and warning use the current camera frame."
+            "The signal bar and warning use the current full camera frame."
         )
         self.connect_button = Button(window._toggle_connection, "Disconnect")
         self.connect_button.setToolTip(
@@ -116,7 +116,7 @@ class CameraControls:
         self.two_photon_checkbox.setObjectName("two_photon_correction")
         self.two_photon_checkbox.setToolTip(
             "Use for an unsaturated camera signal proportional to excitation squared. "
-            "The power bar and raw recordings still use camera data."
+            "The signal bar and raw recordings still use camera data."
         )
         self._build_auto_exposure(window)
         self._build_background(window)
@@ -148,14 +148,17 @@ class CameraControls:
         )
 
     def calibration_section(self) -> CollapsibleSection:
-        return CollapsibleSection(
-            "Camera power scale",
+        section = CollapsibleSection(
+            "Camera signal scale",
             self.zero_level_selector,
             self.full_scale_selector,
             self.power_scale_default_button,
             self.open_camera_folder_button,
             expanded=False,
         )
+
+        section.setObjectName("section_Camera power scale")  # saved layout key
+        return section
 
     def _build_auto_exposure(self, window: MainWindow) -> None:
         self.auto_exposure_checkbox = Checkbox(
@@ -165,7 +168,7 @@ class CameraControls:
         )
         self.auto_exposure_checkbox.setObjectName("auto_lower_exposure")
         self.auto_exposure_checkbox.setToolTip(
-            "When the brightest pixel reaches the black arrow on the power bar, shorten "
+            "When the brightest pixel reaches the black arrow on the signal bar, shorten "
             "the camera exposure so the peak drops to the target. A message says each "
             "time it happens. Only for cameras with an exposure control."
         )
@@ -174,7 +177,7 @@ class CameraControls:
             max_float=100.0, step=1, decimals=1, label="Lower above [%]",
         )  # fmt: skip
         self.auto_exposure_level.setObjectName("auto_lower_exposure_above")
-        self.auto_exposure_level.setToolTip("Black arrow on the power bar (drag it)")
+        self.auto_exposure_level.setToolTip("Black arrow on the signal bar (drag it)")
         self.auto_exposure_target = FloatSelector(
             None, start_value=70.0, min_float=1.0, max_float=99.0, step=1, decimals=1,
             label="Lower to [%]",
@@ -222,7 +225,7 @@ class CameraControls:
         for selector in (self.zero_level_selector, self.full_scale_selector):
             selector.setEnabled(False)
             selector.setToolTip(
-                "Camera value shown as 0 % / 100 % on the power bar and in all power "
+                "Camera value shown as 0 % / 100 % on the signal bar and in all signal "
                 "readouts. Saved for this camera (limits.json in its folder)."
             )
         self.power_scale_default_button = Button(

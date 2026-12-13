@@ -294,8 +294,8 @@ def test_gaussian_image_peaks_at_center():
     assert image.max() == pytest.approx(11.0)
 
 
-def test_stability_statistics():
-    from src.analysis.stability import convert, statistics, statistics_text
+def test_stability_statistics(tmp_path: Path):
+    from src.analysis.stability import convert, save_csv, statistics, statistics_text
 
     t = np.arange(100) * 0.1
     samples = {
@@ -308,9 +308,11 @@ def test_stability_statistics():
     assert units == {"max": "%", "fit_x": "µm", "fit_y": "µm"}
     assert series["fit_x"][0] == pytest.approx(2 * (100 + np.cos(0)))
     rows = {r["quantity"]: r for r in statistics(series, units)}
-    assert rows["Max power"]["mean"] == pytest.approx(50, abs=0.2)
+    assert rows["Peak signal"]["mean"] == pytest.approx(50, abs=0.2)
     assert rows["Pointing (radial RMS)"]["unit"] == "µm"
-    assert "Max power [%]" in statistics_text(list(rows.values()))
+    assert "Peak signal [%]" in statistics_text(list(rows.values()))
+    save_csv(tmp_path / "run.csv", series, units, list(rows.values()))
+    assert "Max power" in (tmp_path / "run_stats.csv").read_text(encoding="utf-8")
     # without a pixel size the lengths stay in pixels (the fit plots used to stay empty)
     series, units = convert(samples, ("fit_x",), None)
     assert units == {"fit_x": "px"} and np.isfinite(series["fit_x"]).all()

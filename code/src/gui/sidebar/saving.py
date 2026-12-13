@@ -97,7 +97,7 @@ class SaveControls:
         self.screenshot_checkbox = Checkbox(label="Also Save Annotated Screenshot")
         self.screenshot_checkbox.setObjectName("save_screenshot")
         self.screenshot_checkbox.setToolTip(
-            "Also save a PNG of the visible main panel and power bar with measurement "
+            "Also save a PNG of the visible main panel and signal bar with measurement "
             "details below"
         )
 

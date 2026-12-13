@@ -1,4 +1,4 @@
-"""Statistics of a stability measurement (pointing, power and width over time)."""
+"""Statistics of a stability measurement (pointing, signal and width over time)."""
 
 import csv
 from collections.abc import Iterable, Mapping, Sequence
@@ -11,9 +11,9 @@ LENGTH = "length"  # unit placeholder: µm with a pixel size, else px
 
 #: (key, label, unit) of the quantities a stability run can record
 QUANTITIES = (
-    ("max", "Max power", "%"),
-    ("mean", "Mean power", "%"),
-    ("sum", "Sum power", "%·px/1000"),
+    ("max", "Peak signal", "%"),
+    ("mean", "Mean signal", "%"),
+    ("sum", "Integrated ROI signal", "%·px/1000"),
     ("fit_x", "Fit center x", LENGTH),
     ("fit_y", "Fit center y", LENGTH),
     ("fit_d", "Fit diameter", LENGTH),
@@ -28,7 +28,7 @@ QUANTITIES = (
     ("d80", "D80 width", LENGTH),
 )
 LABELS = {key: label for key, label, _unit in QUANTITIES}
-#: recorded unless chosen otherwise: power and pointing of the fitted beam
+#: recorded unless chosen otherwise: signal and pointing of the fitted beam
 DEFAULT_QUANTITIES = ("max", "fit_x", "fit_y", "fit_d")
 #: positions: plotted as the change from their mean
 RELATIVE = frozenset(("fit_x", "fit_y", "centroid_x", "centroid_y", "peak_x", "peak_y"))
@@ -155,7 +155,16 @@ def save_csv(
         with stats_path.open("w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=list(rows[0]))
             writer.writeheader()
-            writer.writerows(rows)
+            # Preserve quantity names consumed by existing CSV readers.
+            legacy = {
+                "Peak signal": "Max power",
+                "Mean signal": "Mean power",
+                "Integrated ROI signal": "Sum power",
+            }
+            for row in rows:
+                writer.writerow(
+                    {**row, "quantity": legacy.get(row["quantity"], row["quantity"])}
+                )
     return path
 
 

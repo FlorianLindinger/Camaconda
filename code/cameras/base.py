@@ -57,7 +57,7 @@ class Source:
 class Camera:
     """Base class of all camera back ends.
 
-    A back end converts its raw pixel values to the "% power" scale with ``zero_level``
+    A back end converts its raw pixel values to the "% signal" scale with ``zero_level``
     (raw value shown as 0 %) and ``full_scale`` (raw value shown as 100 %).
 
     To add a camera type, subclass this, decorate it with ``@register_camera`` and import its

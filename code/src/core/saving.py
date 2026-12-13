@@ -95,7 +95,7 @@ def save_snapshot(
     info: dict[str, object],
     overwrite: bool = False,
 ) -> Path:
-    """Save one snapshot. ``info`` (fit, power, settings, ...) is stored as JSON."""
+    """Save one snapshot. ``info`` (fit, signal, settings, ...) is stored as JSON."""
     path = unique_path(path_without_ending, fmt.ending, overwrite)
     path.parent.mkdir(parents=True, exist_ok=True)
     description = json.dumps({"camaconda_snapshot": info}, default=str)
@@ -197,7 +197,7 @@ def load_camera_limits(camera: Camera) -> None:
     warning_enabled = data.get("power_warning_enabled")
     if isinstance(warning_enabled, bool):
         camera.power_warning_enabled = warning_enabled
-    # the power warning level is not remembered: each connection starts at the
+    # the high signal warning level is not remembered: each connection starts at the
     # camera's own (see settings.py), so an accidental change can't stick
     for name in ("run_self_correction_every_s",):
         value = data.get(name)
@@ -335,7 +335,7 @@ def video_description(
 ) -> str:
     """JSON stored in the first page of a raw recording.
 
-    Holds the power scale, the frame rate and, if given, ``info``: the camera and
+    Holds the signal scale, the frame rate and, if given, ``info``: the camera and
     analysis settings at the start (as in snapshots), under ``"settings"``.
     """
     values: dict[str, object] = {
@@ -605,7 +605,7 @@ _SNAPSHOT_COMMENT = (
 )
 _RECORDING_COMMENT = (
     "Camaconda raw recording: one page per frame, camera counts (dead pixels "
-    "replaced, averaged, rotated/mirrored as shown). Power scale, frame rate and "
+    "replaced, averaged, rotated/mirrored as shown). Signal scale, frame rate and "
     "settings: JSON in the description of page 1, e.g. in Python: "
     "tifffile.TiffFile(path).pages[0].description"
 )

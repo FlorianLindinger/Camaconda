@@ -43,11 +43,11 @@ BOTTOM_READOUTS = {
     "d4s_average": "D4σ average width",
     "d4s_angle": "D4σ angle",
     "d80": "D80",
-    "frame_max": "Full image max power",
+    "frame_max": "Full image peak signal",
     "clipped": "Clipped pixels (full image, at or above 100 %)",
-    "roi_max": "ROI max power",
-    "roi_mean": "ROI mean power",
-    "roi_sum": "ROI sum power",
+    "roi_max": "ROI peak signal",
+    "roi_mean": "ROI mean signal",
+    "roi_sum": "Integrated ROI signal",
     "peak_x": "Peak pixel horizontal",
     "peak_y": "Peak pixel vertical",
     "fps": "Camera FPS",
@@ -57,7 +57,7 @@ BOTTOM_READOUTS = {
     "circle_marker": "Circle marker position (horizontal, vertical)",
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
-#: start placements (unlisted readouts start "Off"): the beam's power and size on top,
+#: start placements (unlisted readouts start "Off"): the beam's signal and size on top,
 #: the update rates at the bottom; none needs the Gaussian fit, which costs CPU
 DEFAULT_READOUT_PLACES = {
     "frame_max": _TOP,

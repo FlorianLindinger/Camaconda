@@ -111,7 +111,7 @@ class DisplayControls:
         self.cmap_radio.setObjectName("colormap_mode")
         self.cmap_radio.setToolTip(
             "Image maps colors to the current image minimum and maximum. "
-            "100% maps to 0–100% power. Custom uses your limits."
+            "100% maps to 0–100% signal. Custom uses your limits."
         )
         self.log_colors_checkbox = Checkbox(
             window._on_log_colors_change, "Logarithmic colors"
@@ -119,7 +119,7 @@ class DisplayControls:
         self.log_colors_checkbox.setObjectName("colormap_log")
         self.log_colors_checkbox.setToolTip(
             "Spread the colors over three decades below the color maximum (1000:1), "
-            "to see faint wings and side lobes. Image, ROI view, power bar and saved "
+            "to see faint wings and side lobes. Image, ROI view, signal bar and saved "
             "color images; measurements and raw data are unaffected."
         )
         self.cmap_min_selector = FloatSelector(
@@ -136,7 +136,7 @@ class DisplayControls:
         self.cmap_max_selector.setObjectName("colormap_max")
         self.power_bar_colormap = Checkbox(
             lambda _: window._update_power_palette(),
-            "Match power bar to image colors",
+            "Match signal bar to image colors",
             start_value=True,
         )
         self.power_bar_colormap.setObjectName("power_bar_image_colors")
@@ -195,7 +195,7 @@ class DisplayControls:
         self.highlight_saturated_checkbox.setObjectName("highlight_saturated")
         self.highlight_saturated_checkbox.setToolTip(
             "Pixels at or above 100 % of the camera's full scale in pink (the camera "
-            "frame as the power bar sees it). Saved images are unaffected."
+            "frame as the signal bar sees it). Saved images are unaffected."
         )
         self.beam_contours_checkbox = Checkbox(
             lambda v: show("show_beam_contours", v),
@@ -212,8 +212,7 @@ class DisplayControls:
         tips = {
             "peak": "Red solid lines through the brightest pixel of the analyzed "
             "region (after the peak blur).",
-            "centroid": "Cyan dashed lines through the D4σ centroid (the beam's "
-            "center of power).",
+            "centroid": "Cyan dashed lines through the D4σ signal centroid.",
             "fit": "White dotted lines through the Gaussian fit's center (runs the fit).",
         }
         for key, label in (
@@ -281,7 +280,7 @@ class DisplayControls:
         )
         self.d80_circle_checkbox.setObjectName("show_d80_circle")
         self.d80_circle_checkbox.setToolTip(
-            "Circle around the centroid holding 80 % of the power, magenta"
+            "Circle around the centroid holding 80 % of the signal, magenta"
         )
         self.peak_blur_selector = FloatSelector(
             lambda v: setattr(s, "peak_blur_px", float(v)), start_value=0.0,
@@ -290,6 +289,6 @@ class DisplayControls:
         self.peak_blur_selector.setObjectName("peak_blur_px")
         self.peak_blur_selector.setToolTip(
             "Smooth the image (Gaussian σ in pixels) before looking for the brightest "
-            "pixel: for the peak markers and the peak position and power metrics. "
+            "pixel: for the peak markers and the peak position and signal metrics. "
             "0 = the brightest single pixel."
         )

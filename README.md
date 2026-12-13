@@ -2,18 +2,28 @@
 
 Live beam profiler for Windows: shows a camera image with a color map, fits a rotated 2-D
 Gaussian (1/e² diameters, ellipticity, angle, center), measures ISO 11146 second-moment
-widths (D4σ), plots profiles and power over time, warns about too much power, and saves
+widths (D4σ), plots profiles and signal over time, warns about high signal, and saves
 snapshots, videos and CSV logs.
 
-Works with a FLIR Boson thermal camera, PointGrey/FLIR machine vision cameras, HIKMICRO and
-Seek Thermal pocket cameras, DataRay WinCam (experimental) and any webcam or USB camera that
-Windows sees. A simulated beam can be switched on for testing without a camera.
+The project marks FLIR Boson, PointGrey/FLIR machine vision and generic Windows
+video capture as hardware-tested. Individual models and drivers can differ.
+HIKMICRO, Seek Thermal, DataRay WinCam and several vendor SDK integrations were
+implemented from documentation or community work and are marked *untested*.
+See the [camera table](#cameras) for requirements and hardware status.
+
+![Camaconda displaying a simulated beam with a Gaussian fit and four numbered callouts](docs/camaconda.png)
+
+**Simulated beam in the running app.** **1** selects the camera or simulator.
+**2** shows the peak camera signal as a percentage of the configured scale.
+**3** marks the fitted 1/e² beam outline in the zoomed image.
+**4** opens the measurement quality checks.
 
 ## Start
 
 **With the launcher (Windows, nothing to install):** double-click
 `Setup - run first and after moving folder.cmd` once, then start Camaconda with the
-*Camaconda (No-Terminal)* shortcut. The first start installs uv, Python 3.12 and the
+*Camaconda* shortcut. Use *Camaconda (Debug)* to keep a terminal open.
+The first start installs uv, Python 3.12 and the
 packages for the current Windows user (no admin rights); later starts take about a second.
 Run Setup again after moving the folder. The launcher is
 [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template) (`code/pyapp`): Python
@@ -52,7 +62,7 @@ remembered per camera unit. Serial numbers take priority over device paths or so
 Without a serial number, check calibration after switching USB ports. A saved unit value
 takes priority over the camera's pixel pitch. Legacy type values are used as a fallback
 with a warning when no unit value or camera default is available. Supported self-correction intervals can be set for each
-connected camera in Camera, the power warning level in *Advanced → Power warning [%]*
+connected camera in *Advanced*. Set the warning level in *Advanced → High signal warning [%]*
 (not remembered: each connection starts at the camera's own level). Their defaults are
 in each camera type’s settings file. Pixel size uses
 the camera's value when available and otherwise starts unset. Enter 0 to clear it.
@@ -95,12 +105,17 @@ needs vendor software pip can't install (ThorCam, Vimba X, IDS peak, DCAM, ...),
 paths such as `DLL_DIR`). Network (GigE) cameras can't be recognized this way:
 *Advanced → List installs for all camera types* lists the installs for every type. The 3D tab offers *Install PyOpenGL* the same way (restart afterwards).
 
-The "% power" scale: each camera says which raw value is 0 % and which is 100 %. For the Boson
-0 % is about the background and 100 % the maximum allowed power. *Camera exposure/gain* change
+**Camera signal** is the percentage of the configured range, computed as
+`100 × (counts − zero) / (full scale − zero)`. After background subtraction,
+Camaconda divides the signed residual by the same span and multiplies by 100.
+These readings depend on exposure, gain, detector response and beam area.
+They do not measure optical power in watts or establish a safe exposure limit.
+
+*Camera exposure/gain* change
 the camera itself (if it supports it). The color range (*Image*, *100%*, or *Custom*)
 and *Visual gain* control the displayed colors and color captures. The linked Visual
-gain sliders in Camera and the bottom bar multiply brightness above the selected
-color range's lower bound. At 1× the color range is used as set. Measurements, power
+gain sliders in Image → Colors and the bottom bar multiply brightness above the selected
+color range's lower bound. At 1× the color range is used as set. Measurements, signal
 warnings, and raw captures use the original camera values.
 
 ### SDKs and drivers
@@ -208,6 +223,9 @@ The feedback button is disabled when you run Camaconda directly with Python.
   bar. With the beam blocked, you can also tick either checkbox directly to capture a
   missing background and enable subtraction after saving. Each camera has its own
   `background.tiff` and `dead_pixels.json` under `code/src/local_data/cameras/<type>/<device>/`.
+  Background capture starts a new camera averaging window so earlier exposures
+  cannot affect the result. Background, snapshot, M² and Diff reference captures
+  cancel if the frame format or camera averaging setting changes during collection.
   Background files are 32-bit float TIFFs. Camaconda identifies a camera by serial
   number when available, then by device path or source key. Calibration files from earlier versions
   were shared by camera type. Retake backgrounds and mark or detect pixels after upgrading.
@@ -233,15 +251,15 @@ The feedback button is disabled when you run Camaconda directly with Python.
   solid), *at centroid* (D4σ, cyan, dashed) and *at fit center* (white, dotted).
 * **Averaging:** *Camera → Average frames* applies a moving average before display,
   analysis and saving. Fit, Metrics, Profile Mean and Profile Max each have their own
-  additional frame-average setting. Fit-derived Metrics use the fit result. ROI power,
+  additional frame-average setting. Fit-derived Metrics use the fit result. ROI signal,
   peak position, D4σ and D80 in Metrics use its own frame average.
   Exposure and gain writes reset the averages. Auto exposure pauses during snapshot,
   background, reference and M² collection. A control change mid-average cancels the capture.
   Snapshot metadata records applied controls, with separate `requested_exposure` or
   `requested_gain` when different. An unconfirmed value is null.
-  The power bar's fill and warning use the brightest pixel in the current full camera frame.
+  The signal bar's fill and warning use the brightest pixel in the current full camera frame.
 * **Colors:** open *Image → Colors* for the colormap, display gain,
-  range and power-bar coloring. *Default* goes from black through dark
+  range and signal-bar coloring. *Default* goes from black through dark
   gray, blue, cyan, green, yellow, orange, red and purple to white.
   *Gray 64*, *Gray 8*, and *Green Scale* use discrete levels. *White Hot* and *Black Hot*
   use standard and inverted grayscale. *Beam Rainbow*, *Thermal Rainbow*, *Ironbow*,
@@ -252,7 +270,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   values into *Custom* and selects it. *Use current ROI range* copies the active
   ROI's minimum and maximum instead. *Logarithmic colors* spreads the palette over
   three decades below the color maximum (1000:1) to show faint wings; it applies to
-  the image, ROI view, power bar and saved color images, not to measurements or the
+  the image, ROI view, signal bar and saved color images, not to measurements or the
   3D height map.
 * **Two-photon correction:** under *Background*, enable *Two-photon correction
   (square root)* if the unsaturated camera signal is proportional to excitation
@@ -260,18 +278,18 @@ The feedback button is disabled when you run Camaconda directly with Python.
   square root in full-scale-normalized units for the image, profiles, fit and Metrics.
   While it or *Logarithmic colors* is on, a purple strip above the panels says so and
   a copy of the setting appears in *Active modes* at the top of the sidebar.
-  The option starts off. The power bar uses camera signal. Raw recordings and
+  The option starts off. The signal bar uses camera signal. Raw recordings and
   TIFF sensor channels retain sensor values.
-* **Power bar:** the number and bar show the brightest pixel (the number also above 100 %);
+* **Signal bar:** the number and bar show the brightest pixel (the number also above 100 %);
   cyan, white, and yellow mark the 5th, 50th, and 95th percentiles of the averaged ROI.
   Violet marks its mean. Red holds the highest reading shown by the full-frame bar.
   In the *Full* region mode, the other lines use the full averaged image.
   The gold arrow is only a mark to remember a level (drag it by its grip); it changes
-  nothing. The warning threshold is *Advanced → Power warning [%]* (default 99 %).
+  nothing. The warning threshold is *Advanced → High signal warning [%]* (default 99 %).
   The black arrow is where *Camera → Auto exposure* (on by default, for cameras with an
   exposure control) shortens the exposure so the peak drops to the target (default
   90 % → 70 %); a message says each time it happens.
-  *Colors → Match power bar to image colors* (on by default) applies the image palette
+  *Colors → Match signal bar to image colors* (on by default) applies the image palette
   and range along the bar while keeping its fill on the camera signal scale.
   Double-click the bar, use its right-click menu or press Ctrl+P to reset the red MAX line
   (the highest value since the last reset).
@@ -304,7 +322,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   D4σ and the fitted diameters already match the 1/e² convention for a Gaussian.
   Sizes appear in pixels until a pixel size is set.
 * **Panels:** *Profile Mean* and *Profile Max* (horizontal and vertical, dashed: the fitted Gaussian), *Metrics*
-  (width, power and position over time, with up to 24 h of history. 📌 pins values, *Max*/*Min* track extremes
+  (width, signal and position over time, with up to 24 h of history. 📌 pins values, *Max*/*Min* track extremes
   with labeled reference lines). Use the *Measurement → Metrics* sidebar group to show or hide each
   metric independently. Drag plot title bars inside the *Metrics* tab to rearrange or tab
   plots, and drag the dividers to resize them. Scroll vertically if the plots exceed
@@ -342,7 +360,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   message sits on the right when *Messages* is enabled, with the full summary on hover.
   *Stability* records for N minutes, reports mean, std, peak-to-peak, drift and pointing,
   and saves CSV. The sidebar section *Measurement → Stability* chooses what is recorded (default: max
-  power, fit center x/y and fit diameter; also mean/sum power, fit minor/major diameter
+  signal, fit center x/y and fit diameter; also mean/sum signal, fit minor/major diameter
   and ellipticity, centroid, peak pixel, D4σ and D80). Lengths are in µm with a pixel
   size, else in pixels. *M²* measures a caustic: enter the camera position, click *Capture Point*
   or press Enter (averages *Frames* frames, D4σ diameters inside the ROI), wait until the
@@ -378,21 +396,42 @@ The feedback button is disabled when you run Camaconda directly with Python.
   The local TIFF copy restores the reference on restart and updates when the original
   TIFF changes. **Reload** forces a reread. If the original
   is missing or unreadable, Diff warns and keeps using the last readable copy.
+* **Diff → Compare saved TIFFs…** opens a separate comparison window. Select a
+  reference and a current Camaconda snapshot or single grayscale TIFF, then click
+  *Compare*. This leaves the live source and active Diff reference unchanged.
+  The two images must have matching dimensions after orientation. Both use the
+  corrected plane when available in both files. Otherwise both use raw counts.
+  Plain grayscale TIFFs are treated as raw, regardless of the live Diff checkbox.
+  * **Peak-normalized** removes the configured zero from raw counts (defaults to
+    zero) and divides each image by its own positive peak. **Absolute counts**
+    preserves levels. Check the exposure, gain, calibration and magnification
+    warnings before interpreting the shared-scale images or signed difference.
+  * **Align centroids for plots** translates the current image with bilinear
+    interpolation. Only overlapping pixels enter the difference and the overlaid
+    horizontal and vertical mean profiles. No magnification correction is applied.
+  * The table uses full stored frames before translation, ignoring saved ROIs
+    and display transforms. It compares D4σ diameters, minor/major ellipticity
+    and centroids. Matching pixel sizes give µm. Other comparisons use pixels.
+  * **Save HTML…** exports the displayed result with embedded plots, analysis
+    settings, saved metadata and SHA-256 file hashes. Review the report for device
+    identifiers before sharing. Keep the two original TIFFs to repeat the analysis.
 * **Camera:** *Disconnect*/*Connect* releases the camera and takes it back.
-  *Advanced → Camera power scale* changes the raw values shown as 0 % and 100 % for this
+  *Advanced → Camera signal scale* changes the raw values shown as 0 % and 100 % for this
   camera and opens its folder (background, dead pixels, limits).
 * **Display:** *Peak blur* smooths the image before the brightest pixel is searched
   (peak markers and peak metrics); *Pixel numbers on edges* labels the image edges.
   *Fit → Max fit rate* limits how many fits run per second (lower it to save CPU).
 * **Dead pixels:** Under *Advanced → Dead Pixels*, *Detect in Background* finds hot/dead
   pixels. Ctrl+click the image marks or
-  unmarks one. Marked pixels are replaced by the median of their neighbors (per camera type).
+  unmarks one. Camaconda replaces marked pixels with the median of their neighbors.
+  It saves the map in the individual camera’s `dead_pixels.json`, using its serial
+  number when available and otherwise its device path or source key.
 * **Snapshot** (Ctrl+S) saves the averaged camera image. TIFF stores a color preview, raw
   pixel values (averaged if configured), and a background-subtracted page when applicable. Its metadata is embedded.
   *If the name is taken* adds a number or the date and time, replaces the file, or asks
   for a name (snapshots, screenshots, recordings and logs).
   PNG stores the color image and writes metadata to a separate JSON file. *Also Save
-  Annotated Screenshot* saves an extra PNG of the visible main panel and power bar with
+  Annotated Screenshot* saves an extra PNG of the visible main panel and signal bar with
   measurement details below. The **Screen** button saves that PNG and starts a
   normal snapshot using the configured format and frame averaging when a camera
   is connected and no snapshot is in progress. With no camera, **Screen** saves
@@ -422,7 +461,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   snapshot or raw TIFF recording. *Close file* returns to the previous source.
   Drag the shared ROI and compare Gaussian and D4σ diameters (short × long), or
   switch to the usual profiles, metrics and difference views. The saved pixel size
-  and power scale are restored. Live rotation, mirroring, dead pixel correction,
+  and signal scale are restored. Live rotation, mirroring, dead pixel correction,
   background subtraction and rolling averages are bypassed. For snapshots with a
   signed third page, toggle *Use saved background-subtracted image* to compare it
   with raw counts. The two-photon display option still applies to the selected plane.
@@ -432,9 +471,9 @@ The feedback button is disabled when you run Camaconda directly with Python.
   Paused redraws do not add samples. PNG previews and MP4 videos lack raw planes.
 * **Recording** (Ctrl+R): raw TIFF (all bits) or color MP4, with a maximum length and "keep
   every n-th frame". Relative paths use `captures/recordings/`. A raw TIFF's first page
-  holds the power scale, frame rate and the camera settings at the start (as snapshots).
+  holds the signal scale, frame rate and the camera settings at the start (as snapshots).
   A disconnect or change in camera, exposure, gain, orientation, camera averaging, frame
-  format or power scale ends the recording and saves queued frames. Start a new file to
+  format or signal scale ends the recording and saves queued frames. Start a new file to
   continue. The time limit also applies when the camera stops delivering frames.
   The bottom bar shows elapsed time, average written FPS, buffer use and dropped
   frames. The queue holds up to 300 frames or 256 MiB of image data, whichever
@@ -444,6 +483,10 @@ The feedback button is disabled when you run Camaconda directly with Python.
   stopped). Intervals without a new sample are skipped. The CSV records frame arrival
   time, elapsed logging seconds, frame sequence, measurement time, control state number
   and fit completion time when available. A repeated fit timestamp identifies a reused fit.
+  For script compatibility, CSV headings and stability statistics retain the legacy
+  word “power” for camera signal. Integrated ROI signal is the sum of pixel signals
+  in percent divided by 1000 (%·px/1000). Snapshot keys `power_zero_level` and
+  `power_full_scale` still store the camera counts at 0% and 100%.
   Relative paths use `captures/logs/`. Stability runs save data and statistics in
   `captures/stability/`.
   On Windows, recording, data logging, stability runs, snapshots, and background
@@ -451,20 +494,20 @@ The feedback button is disabled when you run Camaconda directly with Python.
 * **Windows notifications** appear when the launcher is used and a recording,
   stability run or timed data log finishes saving data. Click the notification to
   open the saved file. Windows notification settings can suppress these alerts.
-* **Power warning:** a red banner appears above the connected camera’s *Power warning [%]*
+* **High signal warning:** a red banner appears above the connected camera’s *High signal warning [%]*
   threshold. The warning and bar use the peak of each received full frame before
   dead-pixel replacement, averaging, background subtraction or display corrections.
   At 100% of the camera's configured scale the app also tints the background red
   and requests Windows taskbar attention and a desktop notification. The notification
-  re-arms below 99%. The blue line on the power bar marks the current ROI minimum.
+  re-arms below 99%. The blue line on the signal bar marks the current ROI minimum.
   Each camera backend defines the raw values assigned to 0% and 100%. Camaconda
   requires finite, increasing endpoints. The percentage is a camera-signal scale.
-  The terminal prints how long and how high the power was above the limit, with date and time.
-  In *Advanced*, select *Disable power warning for this camera* and confirm to turn
-  off the high-power banner, red tint, notifications and warning logs. The strip
-  above the image displays **POWER WARNING DISABLED** until you re-enable the warning
+  The terminal prints how long and how high the signal was above the limit, with date and time.
+  In *Advanced*, select *Disable high signal warning for this camera* and confirm to turn
+  off the high-signal banner, red tint, notifications and warning logs. The strip
+  above the image displays **HIGH SIGNAL WARNING DISABLED** until you re-enable the warning
   or switch cameras. The choice is saved in the camera's `limits.json` as `"power_warning_enabled": false`.
-  Open the file's folder with *Camera → Open Camera Folder*. Set
+  Open the file's folder with *Advanced → Camera signal scale → Open Camera Folder*. Set
   `POWER_WARNING_ENABLED = False` in the backend's `settings.py` to change the default
   for that camera type. A Boolean in `limits.json` overrides the backend default.
   An amber banner in the same position indicates that a previously connected camera has
@@ -523,7 +566,7 @@ pixel_um = info["pixel_size_um"]  # None if unset
 exposure = (info["exposure"], info["exposure_unit"])
 x, y, w, h = info["roi_rect"] or (0, 0, raw.shape[1], raw.shape[0])
 roi = raw[y : y + h, x : x + w]
-# raw values -> the app's "% power" scale
+# raw values -> the app's "% signal" scale
 percent = (
     (raw - info["power_zero_level"])
     / (info["power_full_scale"] - info["power_zero_level"])
@@ -563,7 +606,8 @@ code/
                        metrics threads), saving.py (snapshots, backgrounds, recordings),
                        data_log.py (CSV log), utils.py
     analysis/            fitting.py (Gaussian fit), second_moments.py (ISO 11146 D4σ),
-                       processing.py (power scale, color maps, overlays), stability.py
+                       processing.py (frame accumulation, signal scale, color maps, overlays),
+                       stability.py
     gui/                 main_window.py, panels.py (stability, M², OpenGL 3D height map), plots.py
                        (pyqtgraph), image_view.py, roi_view.py, docks.py, bottom_bar.py,
                        recent_settings.py, screenshot.py, camera_preferences.py,
@@ -576,7 +620,7 @@ code/
   pyapp/               the PyApp-Template launcher: developer_settings.py (name, Python,
                        packages), icons/, generated/uv.lock; DONT_CHANGE/ is replaced as a
                        whole on launcher updates and has its own checks (Ruff and Pyrefly skip it)
-  pyapp_api.py         the launcher's optional app API (unused by Camaconda)
+  pyapp_api.py         launcher API for package installation, notifications and feedback
 ```
 
 ## Tests
@@ -592,9 +636,8 @@ The tests use the simulated beam (known ground truth), so no camera is needed.
 `git_hooks` in `code/pyapp/developer_settings.py` picks the launcher's checks:
 
 * each commit: secrets and personal data in the staged changes (*leaks*), Ruff lint and
-  format check of the staged files (*ruff*), and Pyrefly type errors (*pyrefly*: strict preset
-  from `pyproject.toml`, with the app's environment, so it works from an editor's Git too;
-  a `pyrefly-baseline.json` in the project folder would list accepted errors);
+  format check of the staged files (*ruff*), and Pyrefly type checking of the working
+  files in the app environment (*pyrefly*).
 * each push: the app's tests (*tests*, like `run-tests` in the developer tools).
 
 Skip them once with `git commit --no-verify` or `git push --no-verify`.
@@ -603,6 +646,11 @@ Skip them once with `git commit --no-verify` or `git push --no-verify`.
 pre-commit hook and GitHub Actions show warnings and continue. Errors and tool failures block
 the check. Use `--fail-on-warnings` with `check-pyrefly` or `check-ruff-pyrefly` to block on warnings too.
 If the app environment lacks pytest, uv supplies it temporarily for Pyrefly and the test suite.
+
+Only the pre-commit hook uses `pyrefly-baseline.json`, and only if that file exists
+in the repository root. No baseline is required. Manual checks and the *App checks*
+workflow run without one. The workflow calls PyApp’s `check_app.py` with `--ci`.
+Setup points Git at `code/pyapp/DONT_CHANGE/data/git_hooks/`.
 
 **GitHub workflows** (`.github/`):
 

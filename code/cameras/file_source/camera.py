@@ -86,7 +86,7 @@ class FileCamera(Camera):
                     "Choose a Camaconda TIFF snapshot or raw TIFF recording."
                 )
             if self.full_scale <= self.zero_level:
-                raise ValueError("Invalid saved power scale.")
+                raise ValueError("Invalid saved signal scale.")
             pitch = self.info.get("pixel_size_um")
             self.pixel_size_um = _number(pitch) if pitch is not None else None
             if self.pixel_size_um is not None and self.pixel_size_um <= 0:

@@ -27,6 +27,7 @@ from src.core.diff_reference import (
     tiff_signature,
     write_diff_reference,
 )
+from src.gui.comparison_dialog import ComparisonDialog
 from src.gui.image_view import ImageView
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
@@ -59,6 +60,9 @@ class DiffPanel(QWidget):
         self.use_live_button.clicked.connect(self._use_live)
         self.load_button = QPushButton("Load TIFF…")
         self.load_button.clicked.connect(self._choose_file)
+        self.comparison: ComparisonDialog | None = None
+        self.compare_button = QPushButton("Compare saved TIFFs…")
+        self.compare_button.clicked.connect(self._compare_saved)
         self.reload_button = QPushButton("Reload")
         self.reload_button.clicked.connect(self.reload)
         self.clear_button = QPushButton("Clear Reference")
@@ -106,6 +110,7 @@ class DiffPanel(QWidget):
         ):
             tools.addWidget(button)
         tools.addStretch()
+        tools.addWidget(self.compare_button)
         layout.addLayout(tools)
         layout.addWidget(self.source_label)
         layout.addWidget(self.plain_corrected)
@@ -160,6 +165,15 @@ class DiffPanel(QWidget):
         """Re-read the original TIFF even if its file information is unchanged."""
         if self._reference is not None and self._reference.source is not None:
             self._refresh_source(self._reference.source, force=True)
+
+    def _compare_saved(self) -> None:
+        if self.comparison is None:
+            self.comparison = ComparisonDialog(self)
+            if self._reference is not None and self._reference.source is not None:
+                self.comparison.select_file(0, self._reference.source)
+        self.comparison.show()
+        self.comparison.raise_()
+        self.comparison.activateWindow()
 
     def _choose_file(self) -> None:
         start = self._reference.source if self._reference is not None else None
@@ -390,8 +404,8 @@ def _changed_conditions(live: DiffFrame, reference: DiffFrame) -> str:
         "camera": "camera",
         "exposure": "exposure",
         "gain": "gain",
-        "power_zero_level": "power zero",
-        "power_full_scale": "power scale",
+        "power_zero_level": "signal zero",
+        "power_full_scale": "signal scale",
     }
     return ", ".join(
         title

@@ -1,4 +1,4 @@
-"""The power column left of the image: the brightest pixel's power as bar and number."""
+"""The signal column left of the image: the brightest pixel's signal as bar and number."""
 
 from collections.abc import Callable
 
@@ -18,7 +18,7 @@ from src.gui.qt_helpers import ColoredProgressBar
 
 
 class PowerColumn(QWidget):
-    """Power bar with its value and statistics marks.
+    """Signal bar with its value and statistics marks.
 
     Double click or right click resets the peak line (``on_reset_peak``).
     """
@@ -63,7 +63,7 @@ class PowerColumn(QWidget):
         layout.addWidget(self.bar, 1)
 
     def show_value(self, percent: float | None) -> None:
-        """The brightest pixel's power [%]; None clears the bar and shows "--"."""
+        """The brightest pixel's signal [%]; None clears the bar and shows "--"."""
         self.bar.set(0.0 if percent is None else percent)
         self.value_label.setText("--" if percent is None else f"{percent:.1f}")
 
@@ -99,6 +99,7 @@ class PowerColumn(QWidget):
         self.bar.set_markers(bar_markers)
         text = [
             "Brightest pixel. Double click, right click or Ctrl+P resets the peak.",
+            "Signal is a percentage of the configured camera range. It does not measure optical power in watts.",
             *notes,
         ]
         if status.max_percent is not None:

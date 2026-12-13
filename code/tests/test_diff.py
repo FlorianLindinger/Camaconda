@@ -126,3 +126,119 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
         assert present(reference.frame.raw).shape == (512, 640)
     finally:
         window.close()
+
+
+def test_comparison_preserves_displacement_when_registering():
+    from src.analysis.comparison import compare_measurements
+
+    y, x = np.indices((120, 160))
+    beam = 100 * np.exp(-2 * ((x - 70) ** 2 / 14**2 + (y - 60) ** 2 / 9**2))
+    moved = np.roll(beam, (-3, 6), axis=(0, 1))
+    info: dict[str, object] = {
+        "pixel_size_um": 2.5,
+        "power_zero_level": 10,
+        "exposure": 1,
+        "rotation_deg": 0,
+        "mirror": False,
+    }
+    a = DiffFrame(beam + 10, None, info)
+    b = DiffFrame(2 * moved + 10, None, {**info, "exposure": 2})
+    result = compare_measurements(a, b, normalized=True, register=True)
+    assert result.translation == pytest.approx((-6, 3), abs=1e-5)
+    assert result.rows[0][1] == pytest.approx(70, rel=1e-4)
+    assert result.rows[1][1] == pytest.approx(45, rel=1e-4)
+    assert result.rows[2][1] == pytest.approx(9 / 14, rel=1e-4)
+    assert result.rows[3][3] == pytest.approx(15)
+    assert result.rows[4][3] == pytest.approx(-7.5)
+    assert np.isnan(result.difference[0]).all()
+    assert np.nanmax(abs(result.difference)) < 1e-10
+    assert "Exposure differs" in str(result.warnings)
+    counts = compare_measurements(a, b, normalized=False, register=False)
+    np.testing.assert_allclose(counts.difference, 2 * moved - beam, atol=1e-12)
+
+
+def test_comparison_matches_orientation_and_rejects_bad_inputs():
+    from src.analysis.comparison import compare_measurements
+
+    y, x = np.indices((90, 124))
+    beam = 100 * np.exp(-2 * ((x - 58) ** 2 / 12**2 + (y - 46) ** 2 / 7**2))
+    a = DiffFrame(
+        beam + 123, beam, {"rotation_deg": 0, "mirror": False, "pixel_size_um": 2}
+    )
+    b = DiffFrame(
+        None,
+        orient(beam, 90, True),
+        {"rotation_deg": 90, "mirror": True, "pixel_size_um": 3},
+    )
+    result = compare_measurements(a, b, normalized=False, register=False)
+    assert result.basis == "Background-subtracted"
+    np.testing.assert_array_equal(result.difference, 0)
+    assert "Pixel size differs" in str(result.warnings)
+    assert result.rows[3][-1] == "px"
+    with pytest.raises(ValueError, match="sizes differ"):
+        compare_measurements(
+            a, DiffFrame(beam[:50], None), normalized=False, register=False
+        )
+    with pytest.raises(ValueError, match="no measurable"):
+        compare_measurements(
+            a, DiffFrame(np.zeros_like(beam), None), normalized=True, register=False
+        )
+
+
+def test_compare_saved_dialog_exports_original_analysis(
+    qapp: "QApplication", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import hashlib
+
+    from PySide6.QtCore import QEventLoop, QTimer
+    from PySide6.QtWidgets import QFileDialog
+    from src.gui.main_window import MainWindow
+
+    from tests.helpers import returns
+
+    y, x = np.indices((100, 140))
+    beam = (3000 * np.exp(-2 * ((x - 60) ** 2 / 11**2 + (y - 50) ** 2 / 8**2))).astype(
+        np.uint16
+    )
+    a = save_snapshot(
+        tmp_path / "first",
+        SnapshotFormat.TIFF,
+        np.zeros((*x.shape, 3), np.uint8),
+        beam,
+        None,
+        {"camera": "<script>test</script>"},
+    )
+    b = tmp_path / "second.tif"
+    tifffile.imwrite(b, beam * 2)
+    window = MainWindow(state_file_path=tmp_path / "test.ini")
+    try:
+        window.show()
+        window.docks["diff"].raise_()
+        panel = window.diff_panel
+        panel.compare_button.click()
+        dialog = present(panel.comparison)
+        dialog.select_file(0, a)
+        dialog.select_file(1, b)
+        loop = QEventLoop()
+        dialog.finished_report.connect(loop.quit)
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(loop.quit)
+        timer.start(20000)
+        dialog.run.click()
+        loop.exec()
+        assert dialog.export.isEnabled(), dialog.status.text()
+        assert "D4σ major [px]" in dialog.preview.toPlainText()
+        digest = hashlib.sha256(b.read_bytes()).hexdigest()
+        b.unlink()
+        out = tmp_path / "report.html"
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", returns((str(out), "")))
+        dialog.export.click()
+        html = out.read_text(encoding="utf-8")
+        assert "data:image/png;base64," in html and digest in html
+        assert "<script>" not in html and "&lt;script&gt;" in html
+        dialog.register.click()
+        assert not dialog.export.isEnabled() and dialog.preview.toPlainText() == ""
+        assert not panel._reference
+    finally:
+        window.close()

@@ -154,7 +154,7 @@ class FitJob:
 
 @dataclass(frozen=True)
 class Status:
-    """Numbers for the title bar and power bar (sent ~20x per second at most)."""
+    """Numbers for the title bar and signal bar (sent ~20x per second at most)."""
 
     max_percent: float | None = None
     fps: float | None = None
@@ -166,7 +166,7 @@ class Status:
     )
     roi_range_percent: tuple[float, float] | None = None
     peak_hold_percent: float | None = (
-        None  # highest full-frame power reading since reset
+        None  # highest full-frame signal reading since reset
     )
     d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
     d80_px: float | None = None
@@ -187,7 +187,7 @@ class Status:
 
     @property
     def clipped_percent(self) -> float | None:
-        """Share of the full camera frame at or above 100 % power."""
+        """Share of the full camera frame at or above 100 % signal."""
         if self.clipped_pixels is None or not self.clipped_pixels[1]:
             return None
         count, total = self.clipped_pixels

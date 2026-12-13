@@ -90,7 +90,7 @@ _Label = tuple[_Point3, str]
 
 
 class StabilityPanel(QWidget):
-    """Records pointing, power and width for a set time and shows statistics."""
+    """Records pointing, signal and width for a set time and shows statistics."""
 
     activity_changed = Signal(bool)
 
@@ -340,10 +340,10 @@ class HeightMapPanel(QWidget):
             (
                 (name, partial(self._set_view, elev, azim), direction)
                 for name, elev, azim, direction in (
-                    ("Front", 0, -90, "Look from negative y at the x–power plane"),
-                    ("Back", 0, 90, "Look from positive y at the x–power plane"),
-                    ("Left", 0, 180, "Look from negative x at the y–power plane"),
-                    ("Right", 0, 0, "Look from positive x at the y–power plane"),
+                    ("Front", 0, -90, "Look from negative y at the x–signal plane"),
+                    ("Back", 0, 90, "Look from positive y at the x–signal plane"),
+                    ("Left", 0, 180, "Look from negative x at the y–signal plane"),
+                    ("Right", 0, 0, "Look from positive x at the y–signal plane"),
                     ("Top", 90, -90, "Look straight down at the x–y image plane"),
                 )
             ),
@@ -765,7 +765,7 @@ class HeightMapPanel(QWidget):
             labels["z"].append(((x0 - margin, y1, z), _format_tick(value)))
         labels["x"].append((((x0 + x1) / 2, y0 - 3 * margin, 0), "Horizontal [px]"))
         labels["y"].append(((x1 + 3 * margin, (y0 + y1) / 2, 0), "Vertical [px]"))
-        labels["z"].append(((x0, y1, z1 + 2 * margin), "Power [%]"))
+        labels["z"].append(((x0, y1, z1 + 2 * margin), "Signal [%]"))
         items.set_labels(labels, text)
         self._update_axis_visibility()
 
@@ -1129,7 +1129,7 @@ class M2Panel(QWidget):
             log.log(
                 PROBLEM,
                 f"M² point not taken: saturated ({peak_percent:.1f} % in the "
-                "ROI). Lower the exposure or the power.",
+                "ROI). Reduce exposure or incident light.",
             )
             return
         z = context.z

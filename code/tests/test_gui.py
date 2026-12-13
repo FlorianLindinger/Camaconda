@@ -204,7 +204,7 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     assert window.power_bar.get_fill_percent() == 100.0
     window._on_status(Status(max_percent=50.0))
     assert not present(window.centralWidget()).autoFillBackground()
-    assert window.get_banner_showing_state()  # kept: the power may come back
+    assert window.get_banner_showing_state()  # kept: the signal may come back
     window._on_status(Status(max_percent=120.0))
     window._on_status(Status(max_percent=50.0))
     run_events_for(config.BANNER_HOLD_S * 0.6)
@@ -240,7 +240,7 @@ def test_power_warning_toggle_confirms_and_restores_per_camera(
     assert checkbox.get() and not window.get_banner_showing_state()
     assert not present(window.centralWidget()).autoFillBackground()
     assert window.mode_banner.isVisible()
-    assert "POWER WARNING DISABLED" in window.mode_banner.text()
+    assert "HIGH SIGNAL WARNING DISABLED" in window.mode_banner.text()
     assert window.power_label.text() == "110.0"
     window.settings.source = "first"
     window._on_connection_lost("first")
@@ -721,7 +721,7 @@ def test_tabs_messages_and_status_bar(
     window.stability_panel._on_start_stop()
     run_events_for(4.5)
     assert not window.stability_panel.run.running
-    assert "Max power" in window.stability_panel.stats_label.text()
+    assert "Peak signal" in window.stability_panel.stats_label.text()
     assert len(list((tmp_path / "stability").glob("*.csv"))) == 2
 
 
@@ -3144,7 +3144,7 @@ def test_disconnect_warning_uses_top_banner_and_clears_on_reconnection(
     window._on_source_changed(camera)
     assert not window.get_banner_showing_state()
     window._on_status(Status(max_percent=125))
-    assert window.get_banner_text().startswith("TOO MUCH POWER")
+    assert window.get_banner_text().startswith("HIGH SIGNAL")
     assert window.top_banner.styleSheet() == red_style
 
 

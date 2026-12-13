@@ -24,7 +24,7 @@ The template is disabled until those registration steps are done.
 | `open()` | Connects; raise `ConnectionError` with a helpful text if it can't. |
 | `read()` | Returns one 2-D NumPy frame (any integer or float type) or `None` when no new frame is ready. Never blocks for long. |
 | `close()` | Releases the camera; must be safe to call twice. |
-| `zero_level`, `full_scale` | Raw values shown as 0 % and 100 % (for example 0 and 4095 for 12 bit). Users can override them under *Advanced → Camera power scale*. |
+| `zero_level`, `full_scale` | Raw values shown as 0 % and 100 % (for example 0 and 4095 for 12 bit). Users can override them under *Advanced → Camera signal scale*. |
 
 ## Optional
 

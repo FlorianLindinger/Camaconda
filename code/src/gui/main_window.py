@@ -1,4 +1,4 @@
-"""The main window: sidebar settings, live image, power bar, and analysis tabs."""
+"""The main window: sidebar settings, live image, signal bar, and analysis tabs."""
 
 import logging
 import sys
@@ -149,7 +149,7 @@ Ctrl+S: save snapshot<br>
 Ctrl+R: start/stop recording<br>
 Ctrl+L: start/stop data log<br>
 Ctrl+B: take background<br>
-Ctrl+P: reset the power bar's peak line<br>
+Ctrl+P: reset the signal bar's peak line<br>
 Ctrl+H: show/hide sidebar<br>
 Arrow keys: move the selected ROI, X, or circle (Shift: faster)<br>
 Shift+Arrow keys: move the focused slider 10 steps<br>
@@ -266,7 +266,7 @@ class MainWindow(ImageWindow):
         self._banner_timer = QTimer(self, singleShot=True)
         self._banner_timer.timeout.connect(self._update_warning_banner)
         self._paused_source = ""  # source to connect again after "Disconnect"
-        # gold power bar arrow: only a mark to remember a level, no effect
+        # gold signal bar arrow: only a mark to remember a level, no effect
         self._reminder_level = _fraction_or_none(
             self.gui_state.value("power_bar/reminder_percent", 100.0)
         )
@@ -326,7 +326,7 @@ class MainWindow(ImageWindow):
             "background: #7b2ff7; color: #ffffff; font-weight: 700; padding: 2px;"
         )
         banner.hide()
-        # below the power warning banner, above the panels
+        # below the high signal warning banner, above the panels
         self.main_area_layout.insertWidget(1, banner)
         return banner
 
@@ -573,7 +573,7 @@ class MainWindow(ImageWindow):
             ("Start/Stop Recording", "Ctrl+R", self._on_record_click),
             ("Start/Stop Data Log", "Ctrl+L", self.data_log_controls.toggle),
             ("Take Background", "Ctrl+B", self._on_take_background_click),
-            ("Reset Power Peak Line", "Ctrl+P", self._reset_peak_hold),
+            ("Reset Signal Peak Line", "Ctrl+P", self._reset_peak_hold),
             ("Show/Hide Sidebar", "Ctrl+H", self.sidebar.toggle_expanded),
             ("Measure Distance", "M", self._toggle_measure),
         ):
@@ -1279,13 +1279,13 @@ class MainWindow(ImageWindow):
                 ),
                 (isinstance(self._camera, FileCamera), "OFFLINE · Saved TIFF"),
                 (self.settings.colormap_log, "LOG COLORS ON: 1000:1 color range"),
-                (warning_disabled, "POWER WARNING DISABLED"),
+                (warning_disabled, "HIGH SIGNAL WARNING DISABLED"),
             )
             if on
         ]
         self.mode_banner.setText("     ·     ".join(modes))
         self.mode_banner.setToolTip(
-            "Re-enable the power warning under Advanced."
+            "Re-enable the high signal warning under Advanced."
             if warning_disabled
             else "Switch the modes off under Active modes, atop the sidebar."
         )
@@ -1353,7 +1353,7 @@ class MainWindow(ImageWindow):
                 self._warned_minimum_exposure = True
                 log.warning(
                     f"Peak at {peak:.0f} %, but the exposure is already at "
-                    f"its minimum ({current:.4g} {unit}). Lower the power."
+                    f"its minimum ({current:.4g} {unit}). Reduce the light reaching the camera."
                 )
             return
         self._warned_minimum_exposure = False
@@ -1363,7 +1363,7 @@ class MainWindow(ImageWindow):
             f"lowered from {current:.4g} to {new:.4g} {unit}."
         )
 
-    # --- connection, power scale, camera folder ---
+    # --- connection, signal scale, camera folder ---
 
     def _toggle_connection(self):
         """Disconnect (keeping the choice) or reconnect the last camera."""
@@ -1411,7 +1411,7 @@ class MainWindow(ImageWindow):
             save_camera_limits(camera)
         except OSError as error:
             camera.zero_level, camera.full_scale = previous
-            log.error(f"Could not save the power scale: {error}")
+            log.error(f"Could not save the signal scale: {error}")
         self._load_power_scale(camera)
 
     def _reset_power_scale(self):
@@ -1481,7 +1481,7 @@ class MainWindow(ImageWindow):
             notes.append(
                 f"The gold arrow only marks a level to remember "
                 f"({100 * self._reminder_level:.1f} %); drag it by its grip. "
-                "The warning level is Advanced → Power warning [%]."
+                "The warning level is Advanced → High signal warning [%]."
             )
         if self._camera is not None and self._auto_exposure_available():
             notes.append(
@@ -1524,8 +1524,8 @@ class MainWindow(ImageWindow):
         if self._power_warning_enabled() and QApplication.platformName() == "windows":
             QApplication.alert(self, 6000)
             self._show_tray_message(
-                "Camaconda power warning",
-                f"Full-frame raw power reached {value:.1f} % of camera full scale.",
+                "Camaconda high signal warning",
+                f"Full-frame raw signal reached {value:.1f} % of camera full scale.",
                 QSystemTrayIcon.MessageIcon.Warning,
             )
 
@@ -2130,9 +2130,9 @@ class MainWindow(ImageWindow):
         if disabled:
             answer = QMessageBox.question(
                 self,
-                "Disable power warning?",
-                "Disable the power warning for this camera? Camaconda will remember "
-                "this choice and stop alerting you about high power.",
+                "Disable high signal warning?",
+                "Disable the high signal warning for this camera? Camaconda will remember "
+                "this choice and stop alerting you about high signal.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -2653,7 +2653,7 @@ class MainWindow(ImageWindow):
             self._update_warning_banner()
 
     def _update_warning_banner(self, immediate: bool = False) -> None:
-        """Show the power/disconnect banner; hide it once the cause is gone a while.
+        """Show the signal/disconnect banner; hide it once the cause is gone a while.
 
         ``immediate``: hide without waiting (a camera was chosen or disconnected).
         """
@@ -2689,7 +2689,7 @@ class MainWindow(ImageWindow):
         ):
             self.set_banner_colors("#ff0000", "#ffffff")
             shown = f"{value:.1f}%" if value is not None else "(simulated)"
-            self.set_banner_text(f"TOO MUCH POWER! {shown}")
+            self.set_banner_text(f"HIGH SIGNAL! {shown}")
         else:
             # brief dips below the limit must not make the banner flicker
             now = time.perf_counter()
@@ -2756,7 +2756,7 @@ def _camera_install_note(source: Source) -> str:
 
 
 def _fraction_or_none(percent: object) -> float | None:
-    """Saved percent (0..100) as a fraction of the power bar; None if invalid."""
+    """Saved percent (0..100) as a fraction of the signal bar; None if invalid."""
     if percent is None:
         return None
     try:

@@ -27,6 +27,14 @@ class DiffReference:
 
 def compare_frames(live: DiffFrame, reference: DiffFrame) -> tuple[np.ndarray, str]:
     """Return signed live minus reference counts and the chosen background basis."""
+    saved, current, basis = comparison_planes(live, reference)
+    return np.subtract(current, saved, dtype=np.float64), basis
+
+
+def comparison_planes(
+    live: DiffFrame, reference: DiffFrame
+) -> tuple[np.ndarray, np.ndarray, str]:
+    """Return reference and current planes in current orientation on a common basis."""
     if live.corrected is not None and reference.corrected is not None:
         current, saved = live.corrected, reference.corrected
         basis = "Background-subtracted"
@@ -43,7 +51,7 @@ def compare_frames(live: DiffFrame, reference: DiffFrame) -> tuple[np.ndarray, s
             f"Image sizes differ: live {current.shape[1]} × {current.shape[0]}, "
             f"reference {saved.shape[1]} × {saved.shape[0]}."
         )
-    return np.subtract(current, saved, dtype=np.float64), basis
+    return saved, current, basis
 
 
 def tiff_metadata(tif: tifffile.TiffFile) -> dict[str, object]:

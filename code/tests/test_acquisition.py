@@ -83,7 +83,7 @@ def test_handler_rejects_invalid_camera_power_scale(
     handler = CameraHandler(AppSignals())
     assert not handler.connect("COM9")
     assert camera.closed
-    assert "Invalid camera power scale" in capsys.readouterr().out
+    assert "Invalid camera signal scale" in capsys.readouterr().out
 
 
 def test_handler_reconnects_when_frames_stop(
@@ -185,7 +185,7 @@ def test_loop_reports_power_peak(
     for _ in range(len(values) + 1):
         loop.step()
     out = capsys.readouterr().out
-    assert "Power above 99 %" in out
+    assert "Signal above 99 %" in out
     assert "highest: 150.0 %" in out
     loop.shutdown()
 
@@ -234,10 +234,10 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     frame(50, 56, 1.0)
     frame(50, 56, 1.0 + config.BANNER_HOLD_S)
     out = capsys.readouterr().out
-    assert out.count("Power above 56 %") == 1
+    assert out.count("Signal above 56 %") == 1
     assert "above 56 % for 1.0 s, highest: 60.0 %" in out
     frame(70, 56, 10.0)
-    frame(70, 88, 11.0)  # the limit moved above the power: report with the old one
+    frame(70, 88, 11.0)  # the limit moved above the signal: report with the old one
     out = capsys.readouterr().out
     assert "above 56 % for 1.0 s, highest: 70.0 %" in out and "88" not in out
     loop.shutdown()
@@ -253,11 +253,11 @@ def test_disabled_power_warning_suppresses_saturation_alerts_and_logs(
     loop.signals.power_saturated.connect(alerts.append)
     loop._track_power(101, 99, enabled=False)
     assert not alerts
-    assert "Power above" not in capsys.readouterr().out
+    assert "Signal above" not in capsys.readouterr().out
 
     loop._track_power(101, 99, enabled=True)
     assert alerts == [101]
-    assert "Power above 99 %" in capsys.readouterr().out
+    assert "Signal above 99 %" in capsys.readouterr().out
     loop.shutdown()
 
 
@@ -1175,10 +1175,10 @@ def test_fit_overlay_contains_drawing_errors(
 def test_capture_average_preserves_dtype_and_signed_background():
     raw = np.arange(20, dtype=np.uint16).reshape(4, 5)
     for count in (1, 1000):
-        average = acquisition._CaptureAverage()
+        average = acquisition.FrameAccumulator(count)
         for i in range(count):
             frame = raw + i
-            assert average.add(frame, frame.astype(np.float32) - 510.25, count, ())
+            assert average.add(frame, (), corrected=frame.astype(np.float32) - 510.25)
         result, corrected = average.finish()
         expected = raw.astype(np.float64) + (count - 1) / 2
         np.testing.assert_array_equal(result, expected)
@@ -1314,3 +1314,80 @@ def test_snapshot_quality_keeps_early_clipping(
         info = json.loads(tif.pages.first.description)["camaconda_snapshot"]
         assert "100%" in str(info["quality_flags"]["General"])
         assert tif.pages[1].asarray().max() < 20
+
+
+@pytest.mark.parametrize("change", ["shape", "state", "correction", "peak"])
+def test_capture_cancels_without_partial_results(change: str):
+    raw = np.ones((3, 4), np.uint16)
+    average = acquisition.FrameAccumulator(2)
+    assert average.add(raw, (1,), corrected=raw, peak_input=raw)
+    assert not average.complete
+    assert not average.add(
+        raw[:1] if change == "shape" else raw,
+        (2,) if change == "state" else (1,),
+        corrected=None if change == "correction" else raw,
+        peak_input=raw[:1] if change == "peak" else raw,
+    )
+    assert average.cancelled and average.peak is None and average.corrected is None
+    with pytest.raises(ValueError):
+        average.finish()
+
+
+def test_background_starts_its_own_rolling_mean(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    loop, settings, _ = make_loop(
+        monkeypatch, [np.full((4, 4), value, np.uint16) for value in (20, 10, 13)]
+    )
+    settings.camera_average_frames = 2
+    loop.step()
+    request = present(loop.request_background(float("inf")))
+    loop.step()
+    request.until = 0
+    loop.step()
+    loop.shutdown()
+    saved = present(acquisition.read_background(request.camera))
+    # Only the two post-request means (10 and 11.5) contribute.
+    np.testing.assert_array_equal(saved[0], np.full((4, 4), 10.75, np.float32))
+
+
+@pytest.mark.parametrize("change", ["shape", "averaging"])
+def test_incompatible_capture_cancels_all_outputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication, change: str
+):
+    from src.core.saving import SnapshotFormat
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    frames = [np.full((8, 8), 12, np.uint16)] * 2
+    frames.append(np.full((8, 9 if change == "shape" else 8), 14, np.uint16))
+    loop, settings, _ = make_loop(monkeypatch, frames)
+    loop.step()
+    backgrounds: list[tuple[object, ...]] = []
+    differences: list[tuple[object, ...]] = []
+    measurements: list[tuple[object, ...]] = []
+    finished: list[tuple[object, ...]] = []
+    loop.signals.background_finished.connect(records(backgrounds))
+    loop.signals.diff_reference_finished.connect(records(differences))
+    loop.signals.frame_capture_finished.connect(records(measurements))
+    loop.signals.action_finished.connect(records(finished))
+    request = present(loop.request_background(float("inf")))
+    loop.request_snapshot(tmp_path / "snap", SnapshotFormat.TIFF, 2, False)
+    loop.request_frame_capture(2, tmp_path / "point")
+    assert loop.request_diff_reference(2)
+    loop.step()
+    if change == "averaging":
+        settings.camera_average_frames = 2
+    request.until = 0
+    loop.step()
+    loop.shutdown()
+    assert backgrounds == [(request, False)]
+    assert differences[0][0] is None and differences[0][1]
+    result = measurements[0][0]
+    assert (
+        isinstance(result, acquisition.FrameCaptureResult)
+        and result.error
+        and result.frame is None
+    )
+    assert ("snapshot",) in finished
+    assert not list(tmp_path.rglob("*.tif*"))

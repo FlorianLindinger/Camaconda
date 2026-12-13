@@ -1,4 +1,4 @@
-"""Image processing for display and analysis (no Qt): power scale, color map, averaging,
+"""Image processing for display and analysis (no Qt): signal scale, color map, averaging,
 orientation and the overlays drawn into images."""
 
 import logging
@@ -31,8 +31,9 @@ class ColormapMode(IntEnum):
 
 @dataclass(frozen=True)
 class PowerScale:
-    """Raw camera values <-> "% power". ``zero_level`` is 0 %, ``full_scale`` 100 %.
+    """Camera counts as a percentage of the configured signal range.
 
+    ``zero_level`` is 0 % and ``full_scale`` is 100 %.
     After background subtraction the zero is already removed, so only the span is used.
     """
 
@@ -104,6 +105,121 @@ class RollingAverage:
         return self._sum / len(self._frames)
 
 
+class FrameAccumulator:
+    """Collect a fixed number of frames or a timed series ending with ``last``.
+
+    Parameters
+    ----------
+    frames
+        Target count. Omit for a timed capture.
+    """
+
+    def __init__(self, frames: int | None = None):
+        if frames is not None and frames < 1:
+            raise ValueError("At least one frame is required")
+        self.frames = frames
+        self.count = 0
+        self.complete = False
+        self.cancelled = False
+        self.clipped = False
+        self.peak: np.ndarray | None = None
+        self.corrected: np.ndarray | None = None
+        self._raw: np.ndarray | None = None
+        self._scope: tuple[object, ...] = ()
+
+    def add(
+        self,
+        raw: np.ndarray,
+        scope: tuple[object, ...],
+        *,
+        corrected: np.ndarray | None = None,
+        peak_input: np.ndarray | None = None,
+        history: RollingAverage | None = None,
+        clipped: bool = False,
+        last: bool = False,
+    ) -> bool:
+        """Accept a compatible frame or cancel the series and return False.
+
+        Parameters
+        ----------
+        raw
+            Image to average.
+        scope
+            Measurement settings that must stay constant.
+        corrected
+            Optional signed image in the same orientation as raw.
+        peak_input
+            Optional unaveraged sensor frame in native orientation.
+        history
+            Rolling inputs contributing to the first peak.
+        clipped
+            Whether any contributing pixel reached full scale.
+        last
+            End a timed series with this frame.
+        """
+        if self.complete or self.cancelled:
+            return False
+        signature = (
+            scope,
+            raw.shape,
+            corrected is not None,
+            None if peak_input is None else peak_input.shape,
+        )
+        if (corrected is not None and corrected.shape != raw.shape) or (
+            self.count and signature != self._scope
+        ):
+            self.cancel()
+            return False
+        if self._raw is None:
+            self._scope = signature
+            self._raw = raw.copy() if self.frames == 1 else raw.astype(np.float64)
+            if corrected is not None:
+                self.corrected = (
+                    corrected.copy()
+                    if self.frames == 1
+                    else corrected.astype(np.float64)
+                )
+        else:
+            self._raw += raw
+            if self.corrected is not None and corrected is not None:
+                self.corrected += corrected
+        if peak_input is not None:
+            if self.peak is None:
+                # The first mean can contain exposures from before this request.
+                self.peak = (
+                    history.maximum(peak_input)
+                    if history is not None
+                    else peak_input.copy()
+                )
+            else:
+                np.maximum(self.peak, peak_input, out=self.peak)
+        self.clipped |= clipped
+        self.count += 1
+        self.complete = self.count == self.frames if self.frames is not None else last
+        return True
+
+    def cancel(self) -> None:
+        """Discard incomplete sums and prevent any further additions."""
+        self.cancelled = True
+        self.complete = False
+        self._raw = self.corrected = self.peak = None
+
+    def finish(self) -> tuple[np.ndarray, np.ndarray | None]:
+        """Consume the sums once, preserving native dtypes for single exposures."""
+        if not self.complete or self._raw is None:
+            raise ValueError("No complete capture available")
+        raw, corrected = self._raw, self.corrected
+        self._raw = self.corrected = None
+        if self.frames == 1:
+            return raw, corrected
+        raw /= self.count
+        if corrected is not None:
+            corrected /= self.count
+        return raw.astype(np.float32), (
+            corrected.astype(np.float32) if corrected is not None else None
+        )
+
+
 def orient(image: np.ndarray, rotation_deg: float | str, mirror: bool) -> np.ndarray:
     """Rotate counter-clockwise by a multiple of 90° and optionally mirror left-right."""
     if mirror:
@@ -164,7 +280,7 @@ def colormap_limits(
         if color_range is None:
             raise TypeError("Custom colormaps require a minimum and maximum")
         if scale is None:
-            raise AttributeError("Absolute and custom colormaps require a power scale")
+            raise AttributeError("Absolute and custom colormaps require a signal scale")
         low, high = color_range
         vmin = float(scale.to_raw(low, background_subtracted))
         vmax = float(scale.to_raw(high, background_subtracted))
@@ -719,13 +835,12 @@ def strip_html(text: object) -> str:
 
 
 def average_frames(frames: Sequence[np.ndarray]):
-    """Mean of ``frames``: one frame stays as it is, several give float32 (no rounding)."""
-    if len(frames) == 1:
-        return np.asarray(frames[0]).copy()
-    total = frames[0].astype(np.float64)
-    for frame in frames[1:]:
-        total += frame
-    return (total / len(frames)).astype(np.float32)
+    """Return a copy for one frame or the float32 mean of several frames."""
+    average = FrameAccumulator(len(frames))
+    for frame in frames:
+        if not average.add(frame, ()):
+            raise ValueError("Frame shapes changed during averaging")
+    return average.finish()[0]
 
 
 def draw_text_box_multiline(

@@ -40,7 +40,7 @@ class MetricsControls:
         )
         self.metrics_avg_selector.setObjectName("metrics_average_frames")
         self.metrics_avg_selector.setToolTip(
-            "Additional frame averaging for ROI power, peak position, D4σ and D80"
+            "Additional frame averaging for ROI signal, peak position, D4σ and D80"
         )
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():

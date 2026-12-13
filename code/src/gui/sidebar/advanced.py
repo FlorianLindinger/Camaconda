@@ -30,11 +30,11 @@ class AdvancedControls:
             min_float=0,
             max_float=1e6,
             decimals=2,
-            label="Power warning [%]",
+            label="High signal warning [%]",
             restore_closed_state=False,
         )
         self.max_power_selector.setToolTip(
-            "Red banner above this peak power. Not remembered: every connection "
+            "Red banner above this peak signal. Not remembered: every connection "
             "starts at the camera's own level (MAX_POWER_ALLOWED_PERCENT in its "
             "settings.py, normally 99 %)."
         )
@@ -44,7 +44,7 @@ class AdvancedControls:
         self.max_power_note.setEnabled(False)  # grey: a note, not a control
         self.disable_power_warning_checkbox = Checkbox(
             window._set_power_warning_disabled,
-            "Disable power warning for this camera",
+            "Disable high signal warning for this camera",
             restore_closed_state=False,
         )
         self.disable_power_warning_checkbox.setEnabled(False)
@@ -65,10 +65,10 @@ class AdvancedControls:
             "on USB (network cameras need this on)."
         )
         self.simulate_warning_checkbox = Checkbox(
-            lambda _v: window._update_warning_banner(), "Simulate Power Warning"
+            lambda _v: window._update_warning_banner(), "Simulate High Signal Warning"
         )
         self.simulate_warning_checkbox.setToolTip(
-            "Show the power warning banner for testing"
+            "Show the high signal warning banner for testing"
         )
         self.simulated_beam_checkbox = Checkbox(
             window._toggle_simulated_beam, "Debug: Simulated Beam Instead of Camera"

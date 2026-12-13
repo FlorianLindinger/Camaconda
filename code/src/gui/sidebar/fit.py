@@ -82,7 +82,7 @@ class FitControls:
         )
         self.fit_intensity_unit.setObjectName("fit_intensity_unit")
         self.fit_intensity_unit.setToolTip(
-            "counts: raw camera values. %: the power scale of the bar (0 % at the "
+            "counts: raw camera values. %: the signal scale of the bar (0 % at the "
             "camera's zero level, or at the background when it is subtracted)."
         )
         self.fit_rate_selector = FloatSelector(

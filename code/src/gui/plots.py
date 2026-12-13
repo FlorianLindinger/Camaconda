@@ -68,9 +68,9 @@ ANGLE_PLOT_LABELS = {
 FIT_ANGLE_DIMMED_PEN = "#808080"  # the angle of a symmetric fit isn't fitted
 METRIC_LABELS = {
     "width": "Average fit width",
-    "max": "Max power",
-    "mean": "Mean power",
-    "sum": "Sum power",
+    "max": "Peak signal",
+    "mean": "Mean signal",
+    "sum": "Integrated ROI signal",
     "fit_x": "Fit center horizontal",
     "peak_x": "Peak pixel horizontal",
     "fit_y": "Fit center vertical",
@@ -370,7 +370,7 @@ class FitErrorPlot(MetricTimePlot):
 
 
 class MetricsTimePlots(QWidget):
-    """ROI power, width, and positions over time with a shared time axis."""
+    """ROI signal, width, and positions over time with a shared time axis."""
 
     def __init__(
         self,
@@ -473,9 +473,9 @@ class MetricsTimePlots(QWidget):
         self.plot_docks: dict[MetricTimePlot, QDockWidget] = {}
         for key, title, plot in (
             ("width", "Avg width [µm]", self.avg_plot),
-            ("max", "Max power [%]", self.max_plot),
-            ("mean", "Mean power [%]", self.mean_plot),
-            ("sum", "Sum power [%·px/1000]", self.int_plot),
+            ("max", "Peak signal [%]", self.max_plot),
+            ("mean", "Mean signal [%]", self.mean_plot),
+            ("sum", "Integrated ROI signal [%·px/1000]", self.int_plot),
             ("x", "Fit center horizontal [px]", self.position_plots["fit_x"]),
             ("y", "Fit center vertical [px]", self.position_plots["fit_y"]),
             ("peak_x", "Peak pixel horizontal [px]", self.position_plots["peak_x"]),
@@ -765,7 +765,7 @@ class MetricsTimePlots(QWidget):
         seconds_back: float | None = None,
         pixel_size_um: float | None = None,
     ) -> None:
-        """``series``: dict of arrays from ``acquisition.MetricsLoop`` (power in %)."""
+        """``series``: dict of arrays from ``acquisition.MetricsLoop`` (signal in %)."""
         t = series["t"]
         if len(t) == 0:
             return
@@ -886,7 +886,7 @@ class ProfilePlot(LivePlot):
 
     def __init__(self) -> None:
         self._max_lines: list[pg.InfiniteLine] = []  # first: the base applies the theme
-        super().__init__(x_label="Relative pixel", y_label="Power [%]")
+        super().__init__(x_label="Relative pixel", y_label="Signal [%]")
         self.setToolTip(PROFILE_PLOT_HELP)
         self.getViewBox().setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
         self.legend = self.addLegend(offset=(5, 5))

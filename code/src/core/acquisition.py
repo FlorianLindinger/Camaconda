@@ -26,6 +26,7 @@ from src.analysis.processing import (
     ColormapMode,
     EllipseOverlay,
     FitSummary,
+    FrameAccumulator,
     PowerScale,
     RollingAverage,
     apply_colormap,
@@ -127,7 +128,7 @@ class CameraHandler:
             zero, full = camera.zero_level, camera.full_scale
             if not np.isfinite((zero, full)).all() or full <= zero:
                 raise ValueError(
-                    f"Invalid camera power scale: 0%={zero}, 100%={full}. "
+                    f"Invalid camera signal scale: 0%={zero}, 100%={full}. "
                     "Use finite endpoints with full scale above zero."
                 )
         except Exception as e:
@@ -269,57 +270,15 @@ class CameraHandler:
 
 
 @dataclass
-class _CaptureAverage:
-    count: int = 0
-    scope: tuple[object, ...] = ()
-    raw: np.ndarray | None = None
-    corrected: np.ndarray | None = None
-    peak: np.ndarray | None = None
-    clipped: bool = False
-
-    def add(
-        self,
-        raw: np.ndarray,
-        corrected: np.ndarray | None,
-        frames: int,
-        scope: tuple[object, ...],
-    ) -> bool:
-        if self.count == 0:
-            self.scope = scope
-            self.raw = raw.copy() if frames == 1 else raw.astype(np.float64)
-            if corrected is not None:
-                self.corrected = (
-                    corrected.copy() if frames == 1 else corrected.astype(np.float64)
-                )
-        elif scope != self.scope:
-            return False
-        else:
-            assert self.raw is not None
-            self.raw += raw
-            if self.corrected is not None and corrected is not None:
-                self.corrected += corrected
-        self.count += 1
-        return True
-
-    def finish(self) -> tuple[np.ndarray, np.ndarray | None]:
-        assert self.raw is not None
-        if self.count == 1:
-            return self.raw, self.corrected
-        self.raw /= self.count
-        if self.corrected is not None:
-            self.corrected /= self.count
-        return self.raw.astype(np.float32), (
-            self.corrected.astype(np.float32) if self.corrected is not None else None
-        )
-
-
-@dataclass
 class SnapshotRequest:
     path_without_ending: Path
     fmt: SnapshotFormat
     frames: int
     overwrite: bool
-    average: _CaptureAverage = field(default_factory=_CaptureAverage)
+    average: FrameAccumulator = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.average = FrameAccumulator(self.frames)
 
 
 @dataclass
@@ -332,7 +291,10 @@ class FrameCapture:
 
     frames: int
     path_without_ending: Path | None = None  # None = don't save an image
-    average: _CaptureAverage = field(default_factory=_CaptureAverage)
+    average: FrameAccumulator = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.average = FrameAccumulator(self.frames)
 
 
 @dataclass(frozen=True)
@@ -353,10 +315,12 @@ class BackgroundRequest:
     until: float
     # camera settings at the start; the capture fails if they change meanwhile
     conditions: dict[str, float | str] = field(default_factory=dict)
-    # running float64 sum of the frames: memory stays one frame however long it runs
-    total: np.ndarray | None = None
-    count: int = 0
-    average: RollingAverage = field(default_factory=RollingAverage)
+    rolling: RollingAverage = field(default_factory=RollingAverage)
+    average: FrameAccumulator = field(default_factory=FrameAccumulator)
+
+    def cancel(self) -> None:
+        self.rolling.reset()
+        self.average.cancel()
 
 
 @dataclass(frozen=True)
@@ -422,7 +386,7 @@ class AcquisitionLoop:
 
         self._overlay_failed = False
         self._frame_capture: FrameCapture | None = None
-        self._diff_capture: _DiffCapture | None = None
+        self._diff_capture: FrameAccumulator | None = None
         self._saturation_notified = False
         # start time, peak %, limit, below the limit since (None: still above)
         self._power_episode: tuple[float, float, float, float | None] | None = None
@@ -444,7 +408,7 @@ class AcquisitionLoop:
     # --- requests from the GUI thread ---
 
     def reset_peak_hold(self) -> None:
-        """Reset the highest power bar reading for this camera session."""
+        """Reset the highest signal bar reading for this camera session."""
         with self._peak_lock:
             self._peak_hold = None
 
@@ -492,7 +456,7 @@ class AcquisitionLoop:
         """Start averaging a reference if a camera is supplying frames."""
         if self.shared.diff_frame.get() is None or self._diff_capture is not None:
             return False
-        self._diff_capture = _DiffCapture(
+        self._diff_capture = FrameAccumulator(
             1 if isinstance(self.camera.camera, FileCamera) else max(1, frames)
         )
         return True
@@ -583,7 +547,7 @@ class AcquisitionLoop:
         scale = PowerScale(camera.zero_level, camera.full_scale)
         raw_max = float(raw.max())
         max_percent = float(scale.to_percent(raw_max))
-        # the same unprocessed frame as the power bar; counting only when needed
+        # the same unprocessed frame as the signal bar; counting only when needed
         clipped = (
             int(np.count_nonzero(raw >= camera.full_scale))
             if raw_max >= camera.full_scale
@@ -697,19 +661,16 @@ class AcquisitionLoop:
             tuple(self._failed_controls),
         )
         self.shared.diff_frame.set(diff_frame)
-        if self._diff_capture is not None:
-            self._collect_diff_reference(
-                self._diff_capture, diff_frame, background_id, camera_average_frames
-            )
         scope = (
             self._measurement_state,
-            oriented_raw.shape,
             raw.dtype,
             camera_average_frames,
             analysis_scope,
             scale.zero_level,
             scale.full_scale,
         )
+        if self._diff_capture is not None:
+            self._collect_diff_reference(self._diff_capture, diff_frame, scope)
         self._collect_snapshot_frame(oriented_raw, corrected, settings, scope)
         self._collect_capture_frame(
             oriented_raw, corrected, settings, scope, raw, rotation, mirror
@@ -899,10 +860,12 @@ class AcquisitionLoop:
             self.signals.action_finished.emit("snapshot")
         if request is not None:
             self._background_request = None
+            request.cancel()
             self.signals.background_finished.emit(request, False)
         capture = self._frame_capture
         if capture is not None:
             self._frame_capture = None
+            capture.average.cancel()
             self.signals.frame_capture_finished.emit(
                 FrameCaptureResult(
                     capture, None, None, PowerScale(0, 1), False,
@@ -968,22 +931,27 @@ class AcquisitionLoop:
         request = self._background_request
         if request is None:
             return
-        frame = request.average.add(raw, camera_average_frames, fractional=True)
-        if request.total is None or request.total.shape != frame.shape:
-            request.total = np.zeros(frame.shape, np.float64)
-            request.count = 0
-        request.total += frame
-        request.count += 1
-        if time.perf_counter() < request.until:
+        # Keep a separate rolling window so pre-request light cannot enter the background.
+        frame = request.rolling.add(raw, camera_average_frames, fractional=True)
+        average = request.average
+        scope = (self._measurement_state, raw.dtype, camera_average_frames)
+        if not average.add(frame, scope, last=time.perf_counter() >= request.until):
+            self._background_request = None
+            request.rolling.reset()
+            log.log(
+                PROBLEM, "Background cancelled: frame format or camera settings changed"
+            )
+            self.signals.background_finished.emit(request, False)
+            return
+        if not average.complete:
             return
         self._background_request = None
-        total, count = request.total, request.count
-        request.total = None
-        request.average.reset()
+        request.rolling.reset()
         camera = request.camera
         conditions = request.conditions
         changed = _conditions_mismatch(conditions, self._control_conditions(camera))
         if changed is not None:
+            request.cancel()
             log.log(
                 PROBLEM,
                 "Background not saved: the camera settings changed "
@@ -995,7 +963,8 @@ class AcquisitionLoop:
         def job():
             saved = False
             try:
-                background = save_background_image(total / count, camera, conditions)
+                mean, _ = average.finish()
+                background = save_background_image(mean, camera, conditions)
                 if self.camera.camera is camera:
                     self._background = background
                     self._background_conditions = dict(conditions)
@@ -1021,18 +990,22 @@ class AcquisitionLoop:
         if request is None:
             return
         average = request.average
-        if self.frame_info and self.frame_info.clipped_window:
-            average.clipped = True
-        if not average.add(oriented_raw, minus_bg, request.frames, scope):
+        if not average.add(
+            oriented_raw,
+            scope,
+            corrected=minus_bg,
+            clipped=self.frame_info is not None and self.frame_info.clipped_window,
+        ):
             self._snapshot_request = None
             log.log(PROBLEM, "Snapshot cancelled: measurement settings changed")
             self.signals.action_finished.emit("snapshot")
             return
-        if average.count < request.frames:
+        if not average.complete:
             return
         self._snapshot_request = None
         scale = self.shared.power_scale.get()
         info = self.snapshot_info(clipped=average.clipped)
+        info["averaged_frames"] = average.count
         custom = settings.colormap_custom_percent
         digital_gain = settings.digital_gain
         colormap_mode = settings.colormap_mode
@@ -1088,9 +1061,14 @@ class AcquisitionLoop:
             return
         scale = self.shared.power_scale.get()
         average = request.average
-        if self.frame_info and self.frame_info.clipped_window:
-            average.clipped = True
-        if not average.add(oriented_raw, minus_bg, request.frames, scope):
+        if not average.add(
+            oriented_raw,
+            scope,
+            corrected=minus_bg,
+            peak_input=raw_input,
+            history=self._camera_average,
+            clipped=self.frame_info is not None and self.frame_info.clipped_window,
+        ):
             self._frame_capture = None
             self.signals.frame_capture_finished.emit(
                 FrameCaptureResult(
@@ -1103,16 +1081,10 @@ class AcquisitionLoop:
                 )
             )
             return
-        if average.peak is None:
-            # Include every input to the first rolling mean. Subsequent means
-            # introduce only one new camera frame each.
-            average.peak = self._camera_average.maximum(raw_input)
-        else:
-            np.maximum(average.peak, raw_input, out=average.peak)
-        if average.count < request.frames:
+        if not average.complete:
             return
         self._frame_capture = None
-        request.average = _CaptureAverage()
+        request.average = FrameAccumulator(request.frames)
         controls = self._applied_controls.copy()
         two_photon = settings.two_photon_correction
         colors = (
@@ -1123,6 +1095,7 @@ class AcquisitionLoop:
             settings.colormap_log,
         )
         info = self.snapshot_info(clipped=average.clipped)
+        info["averaged_frames"] = average.count
         info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
 
@@ -1173,44 +1146,26 @@ class AcquisitionLoop:
 
     def _collect_diff_reference(
         self,
-        capture: "_DiffCapture",
+        capture: FrameAccumulator,
         frame: DiffFrame,
-        background_id: int,
-        camera_average_frames: int,
+        scope: tuple[object, ...],
     ) -> None:
-        raw = frame.raw
-        assert raw is not None
-        scope = (
-            self._measurement_state,
-            raw.shape,
-            background_id,
-            camera_average_frames,
-            frame.info,
-        )
-        if capture.raw_sum is None:
-            capture.scope = scope
-            capture.raw_sum = raw.astype(np.float64)
-            if frame.corrected is not None:
-                capture.corrected_sum = frame.corrected.astype(np.float64)
-        elif capture.scope == scope:
-            capture.raw_sum += raw
-            if capture.corrected_sum is not None and frame.corrected is not None:
-                capture.corrected_sum += frame.corrected
-        else:
+        assert frame.raw is not None
+        if not capture.add(frame.raw, (*scope, frame.info), corrected=frame.corrected):
             self._diff_capture = None
             self.signals.diff_reference_finished.emit(
                 None, "Camera or background settings changed during averaging."
             )
             return
-        capture.count += 1
-        if capture.count < capture.frames:
+        if not capture.complete:
             return
         self._diff_capture = None
+        raw, corrected = capture.finish()
         self.signals.diff_reference_finished.emit(
             DiffFrame(
-                (capture.raw_sum / capture.count).astype(np.float32),
-                (capture.corrected_sum / capture.count).astype(np.float32)
-                if capture.corrected_sum is not None
+                raw.astype(np.float32, copy=False),
+                corrected.astype(np.float32, copy=False)
+                if corrected is not None
                 else None,
                 {**frame.info, "averaged_frames": capture.count},
             ),
@@ -1291,7 +1246,7 @@ class AcquisitionLoop:
         if sizes.get("d4s_truncated"):
             flags["D4σ"] = ["Three-diameter window crosses ROI edge — enlarge ROI"]
         if sizes.get("d80_truncated"):
-            flags["D80"] = ["Power circle reaches ROI edge — enlarge ROI"]
+            flags["D80"] = ["D80 circle reaches ROI edge — enlarge ROI"]
         return flags
 
     def snapshot_info(self, *, clipped: bool = False) -> dict[str, object]:
@@ -1409,6 +1364,7 @@ class AcquisitionLoop:
         request = self._background_request
         if request is not None:
             self._background_request = None
+            request.cancel()
             log.log(PROBLEM, "Background cancelled: camera controls changed")
             self.signals.background_finished.emit(request, False)
 
@@ -1690,7 +1646,7 @@ class AcquisitionLoop:
     def _track_power(
         self, max_percent: float, limit: float, *, enabled: bool = True
     ) -> None:
-        """Report power above the allowed maximum when warnings are enabled."""
+        """Report signal above the allowed maximum when warnings are enabled."""
         if not enabled:
             self._saturation_notified = False
             if self._power_episode is not None:
@@ -1709,7 +1665,7 @@ class AcquisitionLoop:
         if max_percent > limit:
             if episode is None:
                 self._power_episode = (now, max_percent, limit, None)
-                log.warning(f"Power above {limit:g} %: {max_percent:.1f} %")
+                log.warning(f"Signal above {limit:g} %: {max_percent:.1f} %")
             else:
                 start, peak, _limit, _below = episode
                 self._power_episode = (start, max(peak, max_percent), limit, None)
@@ -1729,7 +1685,7 @@ class AcquisitionLoop:
         start, peak, limit, below_since = episode
         end = below_since if below_since is not None else end
         log.warning(
-            f"Power was above {limit:g} % for {end - start:.1f} s, "
+            f"Signal was above {limit:g} % for {end - start:.1f} s, "
             f"highest: {peak:.1f} %"
         )
 
@@ -2006,7 +1962,7 @@ class FitLoop:
 
 
 class MetricsLoop:
-    """Samples ROI width, power and position every ``METRICS_COLLECT_PERIOD_S`` for the
+    """Samples ROI width, signal and position every ``METRICS_COLLECT_PERIOD_S`` for the
     metrics plots and, while one runs, for a stability measurement."""
 
     def __init__(self, settings: Settings, shared: SharedData):
@@ -2135,7 +2091,7 @@ class MetricsLoop:
             self.stability.add(time.time(), sample)
 
     def _sample(self, frame: np.ndarray) -> MetricSample | None:
-        """Sample ROI power, brightest pixel, centroid and any fresh fit."""
+        """Sample ROI signal, brightest pixel, centroid and any fresh fit."""
         settings = self.settings
         bounds = _roi_bounds(frame, settings.roi_rect if settings.use_roi else None)
         if bounds is None:
@@ -2155,7 +2111,7 @@ class MetricsLoop:
             "pixels": float(roi.size),
         }
         sample["sum"] = sample["mean"] * sample["pixels"] / 1000.0
-        # power-weighted centroid above the ROI median (robust start for pointing)
+        # signal-weighted centroid above the ROI median (robust start for pointing)
         weights = np.maximum(roi - np.median(roi), 0)
         total = float(weights.sum())
         um = settings.pixel_size_um
@@ -2288,7 +2244,7 @@ def history_period_s(history_s: float) -> float:
 
 
 class StabilityRun:
-    """Records metrics for a set time, then reports statistics (pointing, power, width)."""
+    """Records metrics for a set time, then reports statistics (pointing, signal, width)."""
 
     def __init__(self):
         self.running = False
@@ -2357,15 +2313,6 @@ def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.n
 
 
 # --- Private helpers ---
-
-
-@dataclass
-class _DiffCapture:
-    frames: int
-    scope: tuple[object, ...] | None = None
-    count: int = 0
-    raw_sum: np.ndarray | None = None
-    corrected_sum: np.ndarray | None = None
 
 
 _CONNECTING = ("Connecting...", "")
