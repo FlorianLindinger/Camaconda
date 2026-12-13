@@ -169,6 +169,34 @@ class TrayLogicTests(unittest.TestCase):
                 end.assert_called_once_with(child)
             self.assertTrue((Path(folder) / bg_watchdog.paths.STOP_REQUEST_FILE_NAME).is_file())
 
+    def test_tray_stop_waits_for_cleanup_before_closing_only_its_child(self):
+        from pyapp.DONT_CHANGE.scripts import runtime_state
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "shutdown-ready").touch()
+            child = mock.Mock(pid=123)
+            child.poll.return_value = None
+
+            def complete(_seconds: float) -> None:
+                close.assert_not_called()
+                self.assertEqual(
+                    (run / bg_watchdog.paths.STOP_REQUEST_FILE_NAME).read_text(encoding="utf-8"), "cleanup"
+                )
+                (run / "shutdown-done").touch()
+
+            with mock.patch.object(runtime_state, "request_close") as close, mock.patch.object(
+                bg_watchdog.time, "sleep", side_effect=complete
+            ), mock.patch.object(bg_watchdog, "end_started_app") as end:
+
+                def exit_child(_record: object) -> None:
+                    child.poll.return_value = 0
+
+                close.side_effect = exit_child
+                bg_watchdog.stop_from_tray(child, run, 3)
+                close.assert_called_once_with({"pid": os.getpid(), "child": {"pid": 123}, "run_dir": folder})
+                end.assert_not_called()
+
     @unittest.skipUnless(os.name == "nt", "Windows named events")
     def test_the_jump_list_helper_reaches_a_listening_watchdog_or_says_nothing_runs(self):
         import threading

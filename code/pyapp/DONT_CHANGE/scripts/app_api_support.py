@@ -15,13 +15,103 @@ import time
 import traceback
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional
+from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
 DONT_CHANGE = Path(__file__).resolve().parents[1]
 # Forwarded starts: a listener file per running app, and one small JSON file per forwarded start.
 FORWARD_DIR = DONT_CHANGE / "tmp" / "forwarded"
 # Taskbar progress states of ITaskbarList3 (TBPF_*).
 PROGRESS_STATES = {"none": 0, "indeterminate": 1, "normal": 2, "error": 4, "paused": 8}
+
+
+_shutdown_thread: Optional[threading.Thread] = None
+_shutdown_folder: Optional[Path] = None
+_shutdown_done = threading.Event()
+
+
+def listen_for_shutdown(stop_request: str, callback: Callable[[], None]) -> None:
+    """Watch this run for a stop request without blocking the main thread."""
+    global _shutdown_thread
+    if _shutdown_thread is not None:
+        raise RuntimeError("Only one shutdown callback can be registered.")
+    request = Path(stop_request)
+    ready = request.with_name("shutdown-ready")
+
+    def listen() -> None:
+        global _shutdown_folder
+        # A forced stop also writes this marker. Only a cooperative request starts work.
+        while True:
+            if request.is_file():
+                with contextlib.suppress(OSError):
+                    reason = request.read_text(encoding="utf-8")
+                    if reason == "cleanup":
+                        break
+                    if reason == "stop":
+                        _shutdown_done.set()
+                        return
+            time.sleep(0.05)
+        try:
+            _shutdown_folder = request.parent
+            (_shutdown_folder / "shutdown-active").touch()
+            callback()
+        except BaseException:
+            traceback.print_exc()
+            finish_shutdown()
+
+    ready.touch()
+    _shutdown_thread = threading.Thread(target=listen, name="PyApp shutdown", daemon=True)
+    _shutdown_thread.start()
+
+
+def shutdown_status(message: str) -> None:
+    """Progress is advisory; losing an update must not interrupt cleanup."""
+    if _shutdown_folder is not None and not _shutdown_done.is_set():
+        with contextlib.suppress(OSError):
+            (_shutdown_folder / "shutdown-status").write_text(message[:500], encoding="utf-8")
+
+
+def finish_shutdown() -> None:
+    """Signal completion even when the callback delegated work to another thread."""
+    if _shutdown_folder is not None and not _shutdown_done.is_set():
+        with contextlib.suppress(OSError):
+            (_shutdown_folder / "shutdown-done").touch()
+        _shutdown_done.set()
+
+
+def wait_for_shutdown() -> None:
+    """Keep the interpreter alive if main returns while cleanup is running."""
+    if _shutdown_thread is not None:
+        from pyapp.DONT_CHANGE.pyapp_settings import SHUTDOWN_CLEANUP_SECONDS
+
+        _shutdown_done.wait(SHUTDOWN_CLEANUP_SECONDS)
+
+
+def direct_app_identity() -> Tuple[str, str]:
+    """Use the project's identity even when it has no installed distribution."""
+    try:
+        from pyapp import developer_settings
+        from pyapp.DONT_CHANGE.scripts.config import app_version_text
+
+        return developer_settings.program_name, app_version_text(developer_settings)
+    except Exception:
+        # A broken settings file must not prevent diagnostics during development.
+        return Path(sys.argv[0] if sys.argv else "").stem or "Python", ""
+
+
+def installed_packages() -> Dict[str, str]:
+    """List distributions visible to this interpreter without importing their modules."""
+    from importlib import metadata
+
+    versions: Dict[str, str] = {}
+    for distribution in metadata.distributions():
+        try:
+            name = distribution.metadata["Name"]
+            version = distribution.version
+            if name and version:
+                versions.setdefault(name, version)
+        except (OSError, ValueError, KeyError):
+            continue
+    return dict(sorted(versions.items()))
 
 
 def program_name() -> str:
@@ -498,7 +588,7 @@ def recent_output() -> List[str]:
 # ------------------------------------------------------------------ packages
 
 
-def change_packages(names: List[str], add: bool, permanent: bool) -> bool:
+def change_packages(names: List[str], add: bool, scope: str) -> bool:
     """pyapp_api.add_packages / remove_packages: change the app's environment while the app runs.
 
     Holds the launcher's environment lock, so a start or dev tool does not change the environment
@@ -512,14 +602,22 @@ def change_packages(names: List[str], add: bool, permanent: bool) -> bool:
     if not Path(python).is_file():
         print(f"pyapp_api: there is no app environment to change ({python}).", file=sys.stderr)
         return False
-    in_use: List[str] = [] if add else imported_distributions(names)
-    if in_use and not permanent:
+    from pyapp.DONT_CHANGE.scripts.env import local_packages
+
+    in_use: List[str] = [] if add or scope == "local" else imported_distributions(names)
+    if in_use and scope == "temporary":
         print(f"pyapp_api: not removed, this run has imported {', '.join(in_use)}.", file=sys.stderr)
         return False
     with FileLock(paths.ENVIRONMENT_LOCK_PATH, timeout=600):
-        if not permanent:
+        if scope == "local":
+            local_packages.change(names, add)
+            return True
+        if scope == "temporary":
             return _uv(["pip", "install" if add else "uninstall", "--python", python, *names])
+        from pyapp.DONT_CHANGE.scripts.config import require_editable_packages, settings
         from pyapp.DONT_CHANGE.scripts.env.pyproject import reconcile_pyproject
+
+        require_editable_packages(settings())
 
         # Like the add and remove dev tools: uv records the change in pyproject.toml and uv.lock,
         # reconcile_pyproject copies it into developer_settings.py. Installing is a separate step,
@@ -530,6 +628,7 @@ def change_packages(names: List[str], add: bool, permanent: bool) -> bool:
         reconcile_pyproject()
         if add:
             if _uv(["sync", "--locked", "--inexact", "--python", python]):
+                local_packages.restore(python)
                 return True
             print("pyapp_api: recorded; the next start installs it.", file=sys.stderr)
             return False
@@ -540,7 +639,9 @@ def change_packages(names: List[str], add: bool, permanent: bool) -> bool:
                 ' The "sync" dev tool uninstalls it.',
                 file=sys.stderr,
             )
-        return _uv(["pip", "uninstall", "--python", python, *removable]) if removable else True
+        done = _uv(["pip", "uninstall", "--python", python, *removable]) if removable else True
+        local_packages.restore(python)
+        return done
 
 
 def imported_distributions(names: List[str]) -> List[str]:
@@ -587,17 +688,25 @@ def _package_versions(s: Any) -> str:
     from importlib import metadata
 
     from pyapp.DONT_CHANGE.scripts.config import all_packages, requirement_key
+    from pyapp.DONT_CHANGE.scripts.env import local_packages
+    from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
     found = []
     try:
         keys = dict.fromkeys(requirement_key(entry) for entry in all_packages(s))
     except Exception:
         return "unknown"  # an unreadable requirements file must not cost the report
-    for key in keys:
+    try:
+        local: Dict[str, str] = local_packages.read()
+    except SetupError:
+        local = {}
+        found.append("local packages unreadable")
+    for key in dict.fromkeys([*keys, *local]):
+        label = f"{key} (local)" if key in local else key
         try:
-            found.append(f"{key} {metadata.version(key)}")
+            found.append(f"{label} {metadata.version(key)}")
         except metadata.PackageNotFoundError:
-            found.append(f"{key} (not installed)")
+            found.append(f"{label} (not installed)")
     return ", ".join(found) or "none"
 
 

@@ -178,22 +178,10 @@ def test_display_modes_show_a_banner_and_copies_on_top_of_the_sidebar(
     assert content.isAncestorOf(active)
 
 
-def test_report_button_opens_a_filled_in_github_issue(
-    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
-):
-    from PySide6.QtCore import QUrl, QUrlQuery
-    from PySide6.QtGui import QDesktopServices
-
-    opened: list[tuple[object, ...]] = []
-    monkeypatch.setattr(QDesktopServices, "openUrl", records(opened))
-    window.advanced_controls.report_button.widget.click()
-    url = opened[0][0]
-    assert isinstance(url, QUrl)
-    assert url.toString().startswith(config.ISSUES_URL)
-    body = QUrlQuery(url).queryItemValue(
-        "body", QUrl.ComponentFormattingOption.FullyDecoded
-    )
-    assert "Python" in body and "camera: none" in body
+def test_report_button_disabled_without_launcher(window: "MainWindow"):
+    button = window.advanced_controls.report_button
+    assert not button.widget.isEnabled()
+    assert "PyApp" in button.toolTip()
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
@@ -745,6 +733,57 @@ def test_peak_hold_and_reset(window: "MainWindow"):
     window._reset_peak_hold()
     assert window.acquisition._peak_hold is None
     assert window.status_message.text() == message
+
+
+def test_feedback_uses_only_launcher_with_camera_context(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from unittest.mock import Mock
+
+    import pyapp_api
+    from PySide6.QtGui import QDesktopServices
+    from src.gui import feedback
+
+    report = Mock(return_value=True)
+    browser = Mock(return_value=True)
+    monkeypatch.setattr(pyapp_api, "report_issue", report)
+    monkeypatch.setattr(pyapp_api, "launched", returns(True))
+    monkeypatch.setattr(QDesktopServices, "openUrl", browser)
+    assert feedback.open_issue_page("USB", "Test Camera")
+    report.assert_called_once_with(
+        kind="either", extra={"Camera": "Test Camera", "Backend": "USB"}, attach=None
+    )
+    browser.assert_not_called()
+    report.return_value = False
+    assert not feedback.open_issue_page(None)
+    browser.assert_not_called()
+
+
+def test_completed_stability_and_timed_log_link_to_saved_data(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    notices: list[tuple[object, ...]] = []
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    monkeypatch.setattr("src.gui.panels.notify_saved", records(notices))
+    monkeypatch.setattr("src.gui.sidebar.data_log.notify_saved", records(notices))
+    panel = window.stability_panel
+    panel._on_start_stop()
+    panel.run.add(panel.run.start_time, {"max": 10.0})
+    panel.run.add(panel.run.start_time + panel.run.duration_s, {"max": 11.0})
+    panel.refresh()
+    assert len(notices) == 1
+    title, message, path = notices[0]
+    assert (title, message) == ("Stability run finished", "2 samples saved")
+    assert isinstance(path, Path) and path.is_file()
+    controls = window.data_log_controls
+    controls.log_duration_selector.set(1)
+    controls.toggle()
+    controls.tick()
+    controls.logger._start -= 61
+    controls.tick()
+    assert not controls.logger.running
+    assert notices[1:] == [("Data log finished", "1 row saved", controls.logger.path)]
+    assert present(controls.logger.path).is_file()
 
 
 def test_keep_awake_until_recording_flush_and_snapshot_finish(

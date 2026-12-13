@@ -17,7 +17,7 @@ import runpy
 import sys
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from types import FrameType
 from typing import Any, Callable, Dict, List, Optional, TextIO, Tuple, TypeVar, Union
@@ -634,6 +634,14 @@ def register_app_api(config: Dict[str, Any], script_path: str, app_root: str, co
     app_api._launched = True
     app_api._launch.update(
         launch_mode=config.get("launch_mode", ""),
+        app_name=config.get("program_name") or os.environ.get("PROGRAM_NAME"),
+        app_version=os.environ.get("APP_VERSION"),
+        project_dir=os.environ.get("PROJECT_DIR"),
+        start_directory=os.environ.get("START_DIR"),
+        log_path=os.environ.get("LOG_PATH"),
+        crash_log_dir=os.environ.get("CRASH_LOG_DIR"),
+        instance_id=config.get("instance_id"),
+        started_at=datetime.now(timezone.utc).isoformat(),
         app_id=config.get("shortcut_app_id", ""),
         script=script_path,
         app_root=app_root,
@@ -789,6 +797,15 @@ def record_recent_output(lines: int) -> None:
             setattr(sys, name, RecordingStream(stream, app_api_support.record_output))
 
 
+def finish_requested_stop(config: Dict[str, Any]) -> None:
+    """Let cleanup finish before normal return or a GUI's successful sys.exit()."""
+    if config.get("stop_request") and Path(config["stop_request"]).is_file():
+        api = sys.modules.get("pyapp_api")
+        if api is not None and hasattr(api, "support"):
+            api.support.wait_for_shutdown()
+        run_stop_callbacks()
+
+
 def run_stop_callbacks() -> None:
     """Run the callbacks main.py registered with pyapp_api.on_stop (after a requested stop)."""
     app_api = sys.modules.get("pyapp_api")
@@ -916,8 +933,7 @@ def main() -> None:
         # --- 4. Run main.py. runpy runs a file as the main program, so its
         # 'if __name__ == "__main__":' block runs too. This line returns when main.py has finished.
         runpy.run_path(script_path, run_name="__main__")
-        if config.get("stop_request") and Path(config["stop_request"]).is_file():
-            run_stop_callbacks()  # a GUI closed its window because Stop asked it to
+        finish_requested_stop(config)
         background_error = pending_background_error()
         if background_error is not None:
             raise background_error
@@ -925,6 +941,7 @@ def main() -> None:
     # --- 5. main.py raised an error (or called sys.exit): save the crash report for process_exit.py.
     except BaseException as error:  # includes SystemExit (also successful ones) and KeyboardInterrupt
         if isinstance(error, SystemExit) and protocol.exit_code_is_success(error.code):
+            finish_requested_stop(config)
             background_error = pending_background_error()
             if background_error is not None:
                 error = background_error

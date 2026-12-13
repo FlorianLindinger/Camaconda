@@ -1,9 +1,7 @@
 """The generated pyapp/generated/pyproject.toml.
 
-developer_settings.py ("packages", python_version) is the only place people edit. pyproject.toml
-is generated from it for uv. Its header records the package list it was generated from, so a
-change made to the file itself (e.g. "uv add" in a terminal) can be told apart from a change in
-developer_settings.py and copied back into the settings.
+Generate uv's project from the configured requirements. A header distinguishes edits made
+by uv from edits to the source. Only projects with editable "packages" copy changes back.
 """
 
 from __future__ import annotations
@@ -15,7 +13,7 @@ from types import ModuleType, SimpleNamespace
 from typing import Iterator, List, Match, Optional, Sequence, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import PYPROJECT_PATH
-from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.config import project_source, require_editable_packages, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import print_info, print_warn
 
 GENERATED_FROM_MARKER = "# generated-from-packages: "
@@ -86,7 +84,7 @@ def _recorded_packages(text: str) -> Optional[List[str]]:
 def reconcile_pyproject(
     s: Optional[Union[ModuleType, SimpleNamespace]] = None, version: Optional[Tuple[int, ...]] = None
 ) -> Union[ModuleType, SimpleNamespace]:
-    """Generate pyproject.toml from developer_settings.py; copy edits made to the file into the settings.
+    """Refresh the generated project and copy uv edits back only for editable lists.
 
     version: the project's Python, used for requires-python (default: keep the file's value, or the
     launcher's own Python on the first run). Returns the settings module, reloaded if it was edited.
@@ -95,6 +93,7 @@ def reconcile_pyproject(
 
     s = s or settings()
     wanted = all_packages(s)
+    source = project_source(s)
     requires = requires_python_for(version) if version else None
     if Path(PYPROJECT_PATH).is_file():
         text = read_pyproject()
@@ -102,7 +101,10 @@ def reconcile_pyproject(
         recorded = _recorded_packages(text)
         if recorded is None:
             recorded = wanted  # no generator marker: treat it as unchanged, the settings win
-        if in_file != recorded and wanted == recorded:
+        if source:
+            if in_file not in (recorded, wanted):
+                print_warn(f"Ignored edits to the generated dependencies. Edit {source} instead.")
+        elif in_file != recorded and wanted == recorded:
             print_info(
                 "Copied package changes made in pyproject.toml (e.g. with uv add) into developer_settings.py: "
                 + _change_summary(wanted, in_file)
@@ -130,6 +132,12 @@ def reconcile_pyproject(
 
         requires = requires_python_for(app_base_version()[:2])
     new_text = render_pyproject(wanted, requires)
+    if source:
+        new_text = (
+            "# GENERATED from the read-only pyproject.toml selected by requirements_path.\n"
+            "# Edit dependencies in the source file. Local edits here are discarded.\n"
+            + new_text[new_text.index(GENERATED_FROM_MARKER) :]
+        )
     if not Path(PYPROJECT_PATH).is_file() or read_pyproject() != new_text:
         _warn_about_dropped_sources(read_pyproject() if Path(PYPROJECT_PATH).is_file() else "")
         write_pyproject(new_text)
@@ -268,6 +276,7 @@ def clear_dependencies() -> None:
     """Empty the package list in developer_settings.py (and pyproject.toml)."""
     from pyapp.DONT_CHANGE.scripts.config import requirements_file_entries, set_list_setting
 
+    require_editable_packages(settings())
     if set_list_setting("packages", []):
         print_info('Emptied "packages" in developer_settings.py.')
     if requirements_file_entries(settings()):

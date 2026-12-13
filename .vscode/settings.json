@@ -1,7 +1,57 @@
 {
+    // The app's Python environment, created by Setup. Until Setup has run, the file does not
+    // exist and VS Code asks for an interpreter; after Setup, reload the window once.
+    "python.defaultInterpreterPath": "${workspaceFolder}/code/pyapp/generated/.venv/Scripts/python.exe",
+    // New terminals in VS Code use that environment.
+    "python.terminal.activateEnvironment": true,
+    "python.testing.pytestEnabled": true,
+    "python.testing.unittestEnabled": false,
+    "python.testing.pytestArgs": ["code/tests"],
+    // Match the import path used by the launcher and pytest.
+    "python.analysis.extraPaths": [
+        "code"
+    ],
+    // Not your code: the environment, the builds and the launcher's own tests.
+    "python.analysis.exclude": [
+        "**/code/pyapp/generated",
+        "**/code/pyapp/compilation/output",
+        "**/code/pyapp/DONT_CHANGE/pyapp_tools/tests",
+        "**/__pycache__"
+    ],
+    // The launcher hides these folders in Explorer, but VS Code ignores the hidden attribute.
+    "files.exclude": {
+        "**/__pycache__": true,
+        "**/.ruff_cache": true,
+        "**/.pytest_cache": true,
+        "**/.mypy_cache": true
+    },
+    // Large folders that are rebuilt by the launcher or the compilation tools.
+    "search.exclude": {
+        "**/code/pyapp/generated": true,
+        "**/code/pyapp/compilation/output": true,
+    },
+    // Not watched for changes either, so VS Code stays fast while they are rebuilt.
+    "files.watcherExclude": {
+        "**/code/pyapp/generated/**": true,
+        "**/code/pyapp/compilation/output/**": true,
+    },
+    // Batch files must keep Windows line endings (CRLF), or cmd.exe can misread them.
+    "[bat]": {
+        "files.eol": "\r\n"
+    },
+    // Two trailing spaces are a line break in Markdown: keep them there.
+    "[markdown]": {
+        "files.trimTrailingWhitespace": false
+    },
+    // Every other file: no spaces at line ends, and a final newline (as Ruff and Git expect).
+    "files.trimTrailingWhitespace": true,
+    "files.insertFinalNewline": true,
+    // For the Code Spell Checker extension, if installed: the launcher's name is not a typo.
     "cSpell.words": [
         "Camaconda",
         "libusb",
-        "pointgrey"
-    ]
+        "pointgrey",
+        "pyapp"
+    ],
+    "cSpell.diagnosticLevel": "Hint",
 }

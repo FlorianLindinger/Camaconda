@@ -125,6 +125,34 @@ def save_snapshot(
     return path
 
 
+def notify_saved(title: str, message: str, path: Path) -> None:
+    """Show a clickable PyApp notification without blocking acquisition or the GUI.
+
+    Parameters
+    ----------
+    title
+        Completed operation.
+    message
+        Summary of the saved data.
+    path
+        Finalized output file to open on click.
+    """
+    import pyapp_api
+
+    if pyapp_api.launched():
+        worker = threading.Thread(
+            target=pyapp_api.notify,
+            args=(title, message),
+            kwargs={"open_path": str(path.absolute())},
+            name="save-notification",
+            daemon=True,
+        )
+        try:
+            worker.start()
+        except RuntimeError as error:
+            log.warning(f"Could not start save notification: {error}")
+
+
 def saved_path_html(path: Path) -> str:
     """Terminal message with clickable file and folder links."""
     path = Path(path).resolve()

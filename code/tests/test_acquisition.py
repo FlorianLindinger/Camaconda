@@ -21,7 +21,7 @@ from src.core.acquisition import (
 )
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
 
-from tests.helpers import present
+from tests.helpers import present, records
 
 
 class FakeCamera(Camera):
@@ -846,12 +846,15 @@ def test_camera_average_applies_to_snapshot_and_recorded_raw_tiff(
     loop.request_snapshot(
         tmp_path / "snap", SnapshotFormat.TIFF, frames=1, overwrite=False
     )
+    notices: list[tuple[object, ...]] = []
+    monkeypatch.setattr(acquisition, "notify_saved", records(notices))
     video = loop.recorder.start(
         tmp_path / "video", RecordingFormat.RAW_TIFF, shared.power_scale.get(), 30
     )
     loop.step()
     loop.shutdown()
 
+    assert notices == [("Recording finished", "1 frame saved", video)]
     np.testing.assert_array_equal(
         tifffile.imread(video), np.full_like(first, 12.5, dtype=np.float32)
     )
@@ -860,6 +863,25 @@ def test_camera_average_applies_to_snapshot_and_recorded_raw_tiff(
         np.testing.assert_array_equal(
             tif.pages[1].asarray(), np.full_like(first, 12.5, dtype=np.float32)
         )
+
+
+def test_recording_notification_skips_empty_missing_and_failed_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    loop, _, _ = make_loop(monkeypatch, [])
+    notices: list[tuple[object, ...]] = []
+    monkeypatch.setattr(acquisition, "notify_saved", records(notices))
+    path = tmp_path / "partial.tif"
+    loop.recorder.frames_written = 1
+    loop._on_recording_finished(path)
+    path.touch()
+    loop.recorder.error = "could not finalize"
+    loop._on_recording_finished(path)
+    loop.recorder.error = None
+    loop.recorder.frames_written = 0
+    loop._on_recording_finished(path)
+    loop.shutdown()
+    assert not notices
 
 
 def test_continuous_camera_reminder_fires_once_and_restarts_after_pause(

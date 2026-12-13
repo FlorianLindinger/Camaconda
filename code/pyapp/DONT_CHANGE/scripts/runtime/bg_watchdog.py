@@ -290,10 +290,22 @@ def stop_this_run(child: Optional[BinaryProcess], run_dir: Path, timeout: float,
     if child is None or child.poll() is not None:
         return
     try:
-        (run_dir / marker).write_text("stop", encoding="utf-8")
+        if timeout <= 0 or marker != paths.STOP_REQUEST_FILE_NAME:
+            (run_dir / marker).write_text("stop", encoding="utf-8")
         if timeout > 0:
-            from pyapp.DONT_CHANGE.scripts.runtime_state import request_close
+            from pyapp.DONT_CHANGE.scripts.runtime_state import ShutdownWait, request_close
 
+            if marker == paths.STOP_REQUEST_FILE_NAME:
+                wait = ShutdownWait(
+                    {"pid": os.getpid(), "child": {"pid": child.pid}, "run_dir": str(run_dir)},
+                    timeout,
+                    print if sys.stdout is not None else None,
+                )
+                while child.poll() is None and wait.waiting():
+                    time.sleep(0.05)
+                if child.poll() is None:
+                    end_started_app(child)
+                return
             request_close({"pid": os.getpid(), "child": {"pid": child.pid}})
             try:
                 child.wait(timeout=timeout)
@@ -774,6 +786,7 @@ def main() -> None:
             "args": [*settings.main_args, *extra_args],
             # For pyapp_api.restart(): how this run was started (the shortcut's app ID and window kind).
             "launch_mode": launch_mode,
+            "instance_id": run_dir.name,
             "shortcut_app_id": app_id,
             "app_id": window_app_id,
             "close_to_tray": settings.close_app_window_to_tray,

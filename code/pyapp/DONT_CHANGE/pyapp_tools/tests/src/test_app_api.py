@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import subprocess
@@ -22,7 +23,9 @@ from project_location import CODE, DONT_CHANGE
 # isort: split
 
 from pyapp.DONT_CHANGE import app_api, pyapp_settings
-from pyapp.DONT_CHANGE.scripts import app_api_support
+from pyapp.DONT_CHANGE.scripts import app_api_support, runtime_state
+from pyapp.DONT_CHANGE.scripts.env import local_packages
+from pyapp.DONT_CHANGE.scripts.standalone import power
 
 WRAPPER = DONT_CHANGE / "scripts" / "runtime" / "script_wrapper.py"
 
@@ -57,8 +60,54 @@ class WithoutLauncherTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
+    def test_direct_runtime_info_uses_developer_settings_and_ignores_inherited_launch_values(self):
+        import platform
+
+        settings = types.SimpleNamespace(program_name="Lab", app_version=" 1.2 ")
+        with mock.patch("pyapp.developer_settings", settings, create=True), mock.patch.dict(
+            os.environ, PROGRAM_NAME="parent", APP_VERSION="parent", LOG_PATH="other.log"
+        ), mock.patch("importlib.metadata.distributions") as scan:
+            info = app_api.runtime_info()
+            scan.assert_not_called()
+        self.assertIsInstance(info, app_api.RuntimeInfo)
+        self.assertEqual((info.app_name, info.app_version, info.launch_mode), ("Lab", "1.2", "direct"))
+        self.assertFalse(info.launched)
+        self.assertEqual((info.python_version, info.python_executable), (platform.python_version(), sys.executable))
+        self.assertEqual(
+            (info.app_dir, info.project_dir, info.environment_dir), (str(CODE), str(CODE.parent), sys.prefix)
+        )
+        data = json.loads(json.dumps(info.as_dict()))
+        for key in (
+            "log_path",
+            "launcher_version",
+            "packages",
+            "instance_id",
+            "started_at",
+            "start_directory",
+            "crash_log_dir",
+        ):
+            self.assertIsNone(data[key])
+
+    def test_runtime_packages_are_optional_and_snapshot_copies_are_independent(self):
+        distributions = [
+            types.SimpleNamespace(metadata={"Name": "camera-sdk"}, version="3.1"),
+            types.SimpleNamespace(metadata={}, version="unknown"),
+        ]
+        with mock.patch("importlib.metadata.distributions", return_value=distributions), mock.patch(
+            "pyapp.developer_settings", types.SimpleNamespace(), create=True
+        ), mock.patch.object(sys, "argv", ["experiment.py"]):
+            info = app_api.runtime_info(include_packages=True)
+        self.assertEqual(info.app_name, "experiment")
+        self.assertIsNone(info.app_version)
+        data = info.as_dict()
+        self.assertEqual(json.loads(json.dumps(data))["packages"], {"camera-sdk": "3.1"})
+        self.assertIsNot(data["packages"], info.packages)
+
     def test_launcher_features_do_nothing(self):
         self.assertFalse(app_api.launched())
+        app_api.on_shutdown_requested(lambda: self.fail("unexpected shutdown"))
+        app_api.set_shutdown_status("unused")
+        app_api.shutdown_complete()
         self.assertFalse(app_api.notify("title", "text"))
         self.assertFalse(app_api.set_progress(0.5))
         self.assertFalse(app_api.set_overlay(None))
@@ -82,8 +131,10 @@ class WithoutLauncherTests(unittest.TestCase):
         self.assertFalse(app_api.on_new_start(lambda arguments, folder: None))
         self.assertFalse(app_api.add_packages("requests"))
         self.assertFalse(app_api.remove_packages("requests", permanent=False))
-        with app_api.keep_awake(display=True):
-            pass
+        with mock.patch.object(power, "set_awake") as request:
+            with app_api.keep_awake(display=True):
+                pass
+            request.assert_not_called()
 
     @unittest.skipUnless(os.name == "nt", "Windows windows")
     def test_on_close_decides_and_its_answer_comes_before_the_question(self):
@@ -343,6 +394,56 @@ class WithoutLauncherTests(unittest.TestCase):
             app_api.highlight("purple")
 
 
+@unittest.skipUnless(os.name == "nt", "Windows power requests")
+@mock.patch.object(app_api, "_launched", True)
+class KeepAwakeTests(unittest.TestCase):
+    def test_inner_exception_restores_the_outer_system_request(self):
+        with mock.patch.object(power, "set_awake") as request:
+            with app_api.keep_awake():
+                request.assert_called_with(True, False)
+                with self.assertRaisesRegex(ValueError, "snapshot"), app_api.keep_awake(display=True):
+                    request.assert_called_with(True, True)
+                    raise ValueError("snapshot")
+                request.assert_called_with(True, False)
+            request.assert_called_with(False, False)
+
+    def test_overlapping_operations_can_finish_out_of_order(self):
+        with mock.patch.object(
+            power, "set_awake"
+        ) as request, contextlib.ExitStack() as first, contextlib.ExitStack() as second:
+            first.enter_context(app_api.keep_awake(display=True))
+            second.enter_context(app_api.keep_awake(display=True))
+            with app_api.keep_awake():
+                request.assert_called_with(True, True)
+                first.close()
+                request.assert_called_with(True, True)
+                second.close()
+                request.assert_called_with(True, False)
+            request.assert_called_with(False, False)
+
+    def test_failed_display_request_does_not_leak_into_later_operations(self):
+        with mock.patch.object(power, "set_awake") as request:
+            with app_api.keep_awake():
+                request.side_effect = OSError("denied")
+                with self.assertRaises(OSError), app_api.keep_awake(display=True):
+                    self.fail("failed request entered the block")
+                request.side_effect = None
+            request.assert_called_with(False, False)
+
+    def test_worker_does_not_inherit_the_main_threads_display_request(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def work() -> None:
+            with app_api.keep_awake():
+                request.assert_called_with(True, False)
+            request.assert_called_with(False, False)
+
+        with mock.patch.object(power, "set_awake") as request, ThreadPoolExecutor(max_workers=1) as pool:
+            with app_api.keep_awake(display=True):
+                pool.submit(work).result(timeout=5)
+            request.assert_called_with(False, False)
+
+
 class PackageTests(unittest.TestCase):
     """add_packages / remove_packages: which uv commands run, and what is refused."""
 
@@ -352,7 +453,7 @@ class PackageTests(unittest.TestCase):
         *names: str,
         imported: Tuple[str, ...] = (),
         codes: Optional[List[int]] = None,
-        **options: bool,
+        **options: object,
     ) -> Tuple[bool, List[List[str]], int]:
         commands: List[List[str]] = []
         results = list(codes or [])
@@ -366,6 +467,8 @@ class PackageTests(unittest.TestCase):
             python.write_text("", encoding="utf-8")
             with mock.patch.object(app_api, "_launched", True), mock.patch.object(
                 pyapp_settings, "VENV_PYTHON_EXE", str(python)
+            ), mock.patch.object(
+                pyapp_settings, "LOCAL_PACKAGES_PATH", str(Path(folder) / "local.json")
             ), mock.patch.object(pyapp_settings, "ENVIRONMENT_LOCK_PATH", str(Path(folder) / "env.lock")), mock.patch(
                 "pyapp.DONT_CHANGE.scripts.env.uv.run_uv_captured", side_effect=fake_uv
             ), mock.patch(
@@ -375,6 +478,55 @@ class PackageTests(unittest.TestCase):
             ), mock.patch("builtins.print"):
                 done = function(*names, **options)
         return done, [command[:2] for command in commands], reconcile.call_count
+
+    def test_local_diagnostics_include_versions_without_vendor_paths(self):
+        with mock.patch("pyapp.DONT_CHANGE.scripts.config.all_packages", return_value=[]), mock.patch.object(
+            local_packages, "read", return_value={"camera": "private/camera-1-py3-none-any.whl"}
+        ), mock.patch("importlib.metadata.version", return_value="1"):
+            report = app_api_support._package_versions(types.SimpleNamespace())
+        self.assertIn("camera (local) 1", report)
+        self.assertNotIn("private", report)
+
+    def test_project_source_blocks_project_changes_but_allows_temporary_installs(self):
+        source = types.SimpleNamespace(requirements_path="../../pyproject.toml")
+        with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=source):
+            for change in (app_api.add_packages, app_api.remove_packages):
+                self.assertEqual(self.run_change(change, "camera"), (False, [], 0))
+            self.assertEqual(
+                self.run_change(app_api.install_packages, "camera", scope="temporary"), (True, [["pip", "install"]], 0)
+            )
+
+    def test_explicit_scopes_keep_the_legacy_commands(self):
+        for scope, commands in (
+            ("temporary", [["pip", "install"]]),
+            ("project", [["add", "--no-sync"], ["sync", "--locked"]]),
+        ):
+            done, actual, _ = self.run_change(app_api.install_packages, "camera", scope=scope)
+            self.assertTrue(done)
+            self.assertEqual(actual, commands)
+        with self.assertRaises(ValueError):
+            app_api.install_packages("camera", scope="unknown")
+        with self.assertRaises(ValueError):
+            app_api.add_packages("camera", scope="local", permanent=False)
+
+    def test_local_changes_commit_only_after_success_and_forget_by_normalized_name(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "local.json"
+            with mock.patch.object(app_api, "_launched", True), mock.patch.multiple(
+                pyapp_settings,
+                LOCAL_PACKAGES_PATH=str(manifest),
+                ENVIRONMENT_LOCK_PATH=str(Path(folder) / "lock"),
+                VENV_PYTHON_EXE=sys.executable,
+            ), mock.patch.object(local_packages, "run_uv_captured") as uv, mock.patch("builtins.print"):
+                uv.return_value = (0, "", "")
+                self.assertTrue(app_api.install_packages("Camera_SDK>=1", scope="local"))
+                self.assertTrue(app_api.add_packages("camera-sdk>=2", scope="local"))
+                self.assertEqual(json.loads(manifest.read_text(encoding="utf-8")), {"packages": ["camera-sdk>=2"]})
+                uv.side_effect = [(0, "core==1", ""), (1, "", "conflict")]
+                self.assertFalse(app_api.install_packages("incompatible", scope="local"))
+                self.assertEqual(local_packages.read(), {"camera-sdk": "camera-sdk>=2"})
+                self.assertTrue(app_api.remove_packages("camera.sdk", scope="local"))
+                self.assertEqual(local_packages.read(), {})
 
     def test_permanent_add_records_then_installs(self):
         done, commands, reconciled = self.run_change(app_api.add_packages, "requests", "numpy>=2")
@@ -497,6 +649,44 @@ class ForwardedStartTests(unittest.TestCase):
         self.assertEqual(received[0], (["open", "file with spaces.txt"], "C:\\start"))
 
 
+class ShutdownTests(unittest.TestCase):
+    def test_progress_does_not_extend_cleanup_or_delay_other_instances(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(runtime_state, "request_close") as close:
+            run = Path(folder)
+            (run / "shutdown-ready").touch()
+            record = {"pid": 123, "run_dir": folder}
+            messages: List[str] = []
+            with mock.patch.object(runtime_state.time, "monotonic") as clock:
+                clock.return_value = 0
+                cleanup = runtime_state.ShutdownWait(record, 3, messages.append)
+                close.assert_not_called()
+                self.assertTrue((run / pyapp_settings.STOP_REQUEST_FILE_NAME).exists())
+                other = runtime_state.ShutdownWait({"pid": 456}, 3, None)
+                (run / "shutdown-active").touch()
+                self.assertTrue(cleanup.waiting())
+                clock.return_value = 4
+                self.assertFalse(other.waiting())
+                (run / "shutdown-status").write_text("Saving", encoding="utf-8")
+                self.assertTrue(cleanup.waiting())
+                self.assertIn("Saving", messages[-1])
+                clock.return_value = 31
+                self.assertFalse(cleanup.waiting())
+                close.assert_called_once_with({"pid": 456})
+
+    def test_completion_sends_one_normal_close_request(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(runtime_state, "request_close") as close:
+            run = Path(folder)
+            (run / "shutdown-ready").touch()
+            record = {"pid": 123, "run_dir": folder}
+            cleanup = runtime_state.ShutdownWait(record, 3, None)
+            self.assertTrue(cleanup.waiting())
+            close.assert_not_called()
+            (run / "shutdown-done").touch()
+            self.assertTrue(cleanup.waiting())
+            self.assertTrue(cleanup.waiting())
+            close.assert_called_once_with(record)
+
+
 class WrapperTests(unittest.TestCase):
     def run_app(self, source: str, **extra: Any) -> Tuple[int, str, Path]:
         folder = Path(tempfile.mkdtemp())
@@ -530,6 +720,36 @@ class WrapperTests(unittest.TestCase):
         )
         return process.returncode, process.stdout + process.stderr, folder
 
+    def test_runtime_info_captures_the_original_run_before_the_app_changes_its_environment(self):
+        from datetime import datetime, timedelta
+
+        source = """
+import json, os, pyapp_api
+from pathlib import Path
+os.environ.update(APP_VERSION="different", LOG_PATH="other.log")
+first = pyapp_api.runtime_info()
+assert first.started_at == pyapp_api.runtime_info().started_at
+Path("info.json").write_text(json.dumps(first.as_dict()), encoding="utf-8")
+"""
+        with mock.patch.dict(
+            os.environ,
+            APP_VERSION="2.1",
+            LOG_PATH="run.log",
+            PROJECT_DIR=str(CODE.parent),
+            CRASH_LOG_DIR="crashes",
+            START_DIR="original",
+        ):
+            code, output, folder = self.run_app(source, program_name="Lab", instance_id="abc123")
+        self.assertEqual(code, 0, output)
+        data = json.loads((folder / "info.json").read_text(encoding="utf-8"))
+        self.assertTrue(data["launched"])
+        self.assertEqual(data["launcher_version"], pyapp_settings.LAUNCHER_VERSION)
+        self.assertEqual((data["app_name"], data["app_version"], data["launch_mode"]), ("Lab", "2.1", "conhost"))
+        self.assertEqual((data["log_path"], data["crash_log_dir"]), ("run.log", "crashes"))
+        self.assertEqual((data["instance_id"], data["start_directory"]), ("abc123", "original"))
+        self.assertEqual((data["app_dir"], data["project_dir"]), (str(CODE), str(CODE.parent)))
+        self.assertEqual(datetime.fromisoformat(data["started_at"]).utcoffset(), timedelta(0))
+
     def test_the_last_printed_lines_are_kept_for_issue_reports(self):
         source = (
             "import sys\n"
@@ -557,6 +777,61 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(code, 1, output)
         self.assertIn("launched True", output)
         self.assertEqual((folder / "saved.txt").read_text(encoding="utf-8"), "saved")
+
+    def test_shutdown_runs_before_main_returns_and_stop_runs_afterwards(self):
+        source = """
+import threading
+from pathlib import Path
+import pyapp_api
+
+def prepare():
+    assert threading.current_thread() is not threading.main_thread()
+    pyapp_api.set_shutdown_status("Saving")
+    started.set()
+
+started = threading.Event()
+pyapp_api.on_shutdown_requested(prepare)
+pyapp_api.on_stop(lambda: print("stopped"))
+Path("stop-requested").write_text("cleanup")
+assert started.wait(5)
+assert Path("shutdown-active").exists()
+assert Path("shutdown-status").read_text() == "Saving"
+assert not Path("shutdown-done").exists()
+pyapp_api.shutdown_complete()
+print("main finished")
+"""
+        code, output, folder = self.run_app(source, stop_request="stop-requested")
+        self.assertEqual(code, 0, output)
+        self.assertTrue((folder / "shutdown-done").exists(), output)
+        self.assertLess(output.index("main finished"), output.index("stopped"))
+
+    def test_force_marker_does_not_start_cleanup(self):
+        source = """
+from pathlib import Path
+import pyapp_api
+
+pyapp_api.on_shutdown_requested(lambda: print("unexpected cleanup"))
+Path("stop-requested").write_text("stop")
+"""
+        code, output, _ = self.run_app(source, stop_request="stop-requested")
+        self.assertEqual(code, 0, output)
+        self.assertNotIn("unexpected cleanup", output)
+
+    def test_shutdown_failure_releases_the_close_request(self):
+        source = """
+from pathlib import Path
+import pyapp_api
+
+def fail():
+    raise RuntimeError("cleanup failed")
+
+pyapp_api.on_shutdown_requested(fail)
+Path("stop-requested").write_text("cleanup")
+"""
+        code, output, folder = self.run_app(source, stop_request="stop-requested")
+        self.assertEqual(code, 0, output)
+        self.assertIn("cleanup failed", output)
+        self.assertTrue((folder / "shutdown-done").exists())
 
     def test_a_normal_end_runs_no_stop_callback(self):
         source = (

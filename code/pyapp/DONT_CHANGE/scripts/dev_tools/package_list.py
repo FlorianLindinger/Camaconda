@@ -17,6 +17,7 @@ from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.config import (
     display_path,
     package_entries,
+    project_source,
     requirement_key,
     requirements_file_entries,
     settings,
@@ -33,6 +34,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     styled,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import normalized, prepare
+from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv_captured
 
 # "requests==2.32.3 ; sys_platform == 'win32'" or "pkg @ https://..." (a direct reference).
@@ -191,6 +193,8 @@ def show(
     locked: Dict[str, Locked],
     installed: Optional[Dict[str, str]],
     extras: Optional[Extras] = None,
+    *,
+    has_local: bool = False,
 ) -> int:
     """Print the report; declared = (requirement, where it is written). Returns the number of problems."""
     main = {requirement_key(requirement) for requirement, _ in declared}
@@ -198,7 +202,7 @@ def show(
     extras = extras or Extras(frozenset(), None, {})
 
     print_heading(f"Main packages ({len(declared)})")
-    print_info("  What the app asks for: packages in developer_settings.py (and requirements_path).")
+    print_info("  Direct requirements from the configured package sources.")
     rows: List[List[str]] = []
     for requirement, source in declared:
         name = requirement_key(requirement)
@@ -225,7 +229,7 @@ def show(
     if rows:
         _table([["package", "limit", "version", ""], *rows], ["", ANSI_DIM, ANSI_GOOD, ANSI_DIM])
     else:
-        print_info("    none: add some with add_packages, or in packages of developer_settings.py")
+        print_info("    none")
 
     dependencies = sorted(name for name in locked if name not in main)
     print_heading(f"Dependencies ({len(dependencies)})")
@@ -248,8 +252,12 @@ def show(
 
     extra = sorted(set(installed or {}) - set(locked))
     if extra:
-        print_heading(f"Installed by hand ({len(extra)})")
-        print_info("  In .venv, but not in uv.lock (e.g. uv pip install): sync_packages removes them.")
+        if has_local:
+            print_heading(f"Outside uv.lock ({len(extra)})")
+            print_info("  Includes local requirements, their dependencies and temporary installs.")
+        else:
+            print_heading(f"Installed by hand ({len(extra)})")
+            print_info("  In .venv, but not in uv.lock (e.g. uv pip install): sync_packages removes them.")
         _table([[name, (installed or {})[name]] for name in extra], ["", ANSI_GOOD])
     return problems
 
@@ -280,7 +288,9 @@ def cmd_list_packages(arguments: List[str]) -> None:
     s = settings()
     app_python = prepare(s)  # also brings pyproject.toml, uv.lock and .venv up to date
     declared = [(requirement, "packages") for requirement in package_entries(s)]
-    declared += [(requirement, "requirements_path") for requirement in requirements_file_entries(s)]
+    source = project_source(s)
+    label = display_path(str(source)) if source else "requirements_path"
+    declared += [(requirement, label) for requirement in requirements_file_entries(s)]
     _, exported, _ = run_uv_captured(
         ["export", "--frozen", "--format", "requirements-txt", "--no-hashes", "--no-emit-project"]
     )
@@ -291,15 +301,17 @@ def cmd_list_packages(arguments: List[str]) -> None:
     installed = parse_installed(listed) if code == 0 else None
     extras, extras_problem = read_extras({requirement_key(r) for r, _ in declared}, "--outdated" in arguments)
 
+    local = local_packages.description(installed)
     print_heading("Packages")
     print_fields(
         [
             ("Environment", display_path(paths.VENV_DIR)),
             ("Python", display_path(app_python.exe)),
             ("Lock file", display_path(paths.UV_LOCK_PATH)),
+            ("Local packages", local or "(none)"),
         ]
     )
-    problems = show(declared, locked, installed, extras)
+    problems = show(declared, locked, installed, extras, has_local=bool(local))
     print()
     if extras_problem:
         print_warn(extras_problem)
@@ -317,11 +329,13 @@ def cmd_list_packages(arguments: List[str]) -> None:
         print_warn("The installed packages could not be read; only uv.lock is shown.")
     elif problems:
         print_warn("Some packages are not as uv.lock says; sync_packages installs exactly what it lists.")
+    elif local:
+        print_info("Exact sync restores the local requirements after installing the locked packages.")
     elif set(installed) - set(locked):
         extra = len(set(installed) - set(locked))
         print_success(
             f"{len(locked)} package(s) installed as uv.lock says, and {extra} more installed by hand.\n"
-            "sync_packages removes those; add_packages records one for good."
+            "Exact sync removes temporary packages. Add permanent requirements to the configured source."
         )
     else:
         print_success(f"{len(locked)} package(s) installed, exactly as uv.lock says.")

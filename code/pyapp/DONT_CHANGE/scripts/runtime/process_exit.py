@@ -365,6 +365,7 @@ def handle_missing_module(
     crash_log: Optional[str] = None,
 ) -> None:
     """Offer to install the distribution behind a ModuleNotFoundError, then restart."""
+    from pyapp.DONT_CHANGE.scripts.config import project_source
     from pyapp.DONT_CHANGE.scripts.env import venv
     from pyapp.DONT_CHANGE.scripts.errors import SetupError
     from pyapp.DONT_CHANGE.scripts.import_finder import distribution_for_import
@@ -406,6 +407,10 @@ def handle_missing_module(
         ("terminal", "Open a package terminal, then restart"),
         ("quit", "Quit"),
     ]
+    source = project_source(settings())
+    if source:
+        headline += f" Edit {source} to add project dependencies."
+        options = [item for item in options if item[0] not in ("add", "find")]
     first_round = True
     while True:
         print()

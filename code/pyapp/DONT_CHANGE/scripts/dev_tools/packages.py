@@ -11,6 +11,7 @@ from pyapp.DONT_CHANGE.scripts.config import (
     all_packages,
     display_path,
     package_entries,
+    require_editable_packages,
     requirement_key,
     requirements_file_entries,
     requirements_file_path,
@@ -52,6 +53,7 @@ from pyapp.DONT_CHANGE.scripts.errors import SetupError
 def cmd_add(arguments: List[str]) -> None:
     """Add packages and install them (recorded in developer_settings.py and uv.lock)."""
     s = settings()
+    require_editable_packages(s)
     names = arguments or ask_package_names("Package(s) to add, e.g. requests numpy>=2 (Enter = cancel):")
     if not names:
         print_info("Nothing was changed.")
@@ -67,6 +69,7 @@ def cmd_add(arguments: List[str]) -> None:
 def cmd_remove(arguments: List[str]) -> None:
     """Remove some declared packages: pick them from a list or pass their names."""
     s = settings()
+    require_editable_packages(s)
     names = list(arguments)
     if not names:
         declared = package_entries(s)
@@ -114,14 +117,14 @@ def cmd_upgrade(arguments: List[str]) -> None:
 
 
 def cmd_sync(_arguments: List[str]) -> None:
-    """Make the environment match uv.lock exactly (removes packages installed by hand)."""
+    """Sync locked packages exactly, then restore installation-specific requirements."""
     s = settings()
     # Before prepare(), which can already sync the environment.
     refuse_mutation_while_running()
     prepare(s)
     ensure_lock(s)
     sync(paths.VENV_PYTHON_EXE, exact=True)
-    print_success("The environment matches uv.lock.")
+    print_success("Project packages synchronized with uv.lock.")
 
 
 def find_imports_and_add(*, reset: bool = False) -> None:
@@ -129,6 +132,7 @@ def find_imports_and_add(*, reset: bool = False) -> None:
     from pyapp.DONT_CHANGE.scripts.import_finder import find_requirements
 
     s = settings()
+    require_editable_packages(s)
     requirements, problems = find_requirements()
     for problem in problems:
         print_warn("Could not parse " + problem)
@@ -196,6 +200,7 @@ def find_imports_and_add(*, reset: bool = False) -> None:
 
 def cmd_find_imports(_arguments: List[str]) -> None:
     """Scan the code's imports and add the missing packages after review."""
+    require_editable_packages(settings())
     prepare()
     find_imports_and_add()
 
@@ -203,6 +208,7 @@ def cmd_find_imports(_arguments: List[str]) -> None:
 def reset_packages_to_imports(names: List[str]) -> None:
     """Preview a replacement package list, keeping existing constraints, then sync after confirmation."""
     s = settings()
+    require_editable_packages(s)
     wanted = {normalized(name) for name in names}
     previous = package_entries(s)
     kept = [entry for entry in previous if requirement_name(entry) in wanted]
@@ -237,6 +243,7 @@ def cmd_reset_imports(_arguments: List[str]) -> None:
 def cmd_clear_packages(_arguments: List[str]) -> None:
     """Remove every declared package (back to 0) and sync the environment."""
     s = settings()
+    require_editable_packages(s)
     validate(s)
     declared = package_entries(s)
     if not declared:
@@ -260,6 +267,7 @@ def cmd_clear_packages(_arguments: List[str]) -> None:
 
 def cmd_install_requirements(arguments: List[str]) -> None:
     """Add and install the packages from a requirements.txt (uv add -r)."""
+    require_editable_packages(settings())
     if len(arguments) > 1:
         raise SetupError("Pass one requirements file path, quoted if it contains spaces.")
     name = arguments[0] if arguments else ask("Requirements file path (Enter = cancel):").strip().strip('"')

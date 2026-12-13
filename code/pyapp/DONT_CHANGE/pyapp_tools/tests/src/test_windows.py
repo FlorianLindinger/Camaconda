@@ -10,7 +10,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
-from typing import Any, Callable, Dict
+from typing import Any, Callable, Dict, List
 from unittest import mock
 
 from project_location import CODE
@@ -33,6 +33,17 @@ from pyapp.DONT_CHANGE.scripts.standalone import processes
 processes.create_own_job()
 registry = runtime_state.ProcessRegistry({registry!r})
 grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+if {cooperative!r}:
+    from pathlib import Path
+    from pyapp.DONT_CHANGE.scripts import app_api_support
+    folder = Path(__file__).parent
+    os.environ["PYAPP_RUN_DIR"] = str(folder)
+    def cleanup():
+        app_api_support.shutdown_status("Saving frames")
+        time.sleep(1.25)
+        (folder / "saved").touch()
+        app_api_support.finish_shutdown()
+    app_api_support.listen_for_shutdown(str(folder / "stop-requested"), cleanup)
 registry.register(grandchild.pid)
 with open({ready!r}, "w") as stream:
     stream.write(str(grandchild.pid))
@@ -119,11 +130,12 @@ class WindowsProcessTests(unittest.TestCase):
         self.registry = runtime_state.ProcessRegistry(self.folder / "running")
         self.exit_file = self.folder / "exit"
 
-    def start_instance(self, new_console: bool = False):
+    def start_instance(self, new_console: bool = False, cooperative: bool = False):
         ready, marker = self.folder / "ready", self.folder / "marker"
         script = self.folder / "instance.py"
         script.write_text(
             INSTANCE.format(
+                cooperative=cooperative,
                 code=str(CODE),
                 registry=str(self.registry.directory),
                 ready=str(ready),
@@ -172,6 +184,16 @@ class WindowsProcessTests(unittest.TestCase):
         self.assertEqual((stopped, failures), (1, []))
         self.assertTrue(wait_for(lambda: process.poll() is not None))
         self.assertTrue(marker.exists(), "the app did not get Ctrl+C before it was terminated")
+
+    def test_cleanup_can_outlast_the_close_timeout_before_ctrl_c(self):
+        process, _, marker = self.start_instance(new_console=True, cooperative=True)
+        messages: List[str] = []
+        stopped, _, failures = self.registry.stop(1, report=messages.append)
+        self.assertEqual((stopped, failures), (1, []))
+        self.assertTrue(wait_for(lambda: process.poll() is not None))
+        self.assertIn("Saving frames", " ".join(messages))
+        self.assertTrue((self.folder / "saved").exists())
+        self.assertTrue(marker.exists(), "Ctrl+C should follow cleanup")
 
     def test_graceful_stop_also_ends_what_a_closed_instance_left_running(self):
         process, grandchild, _ = self.start_instance()

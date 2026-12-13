@@ -105,6 +105,7 @@ PROTECTED_PATHS = [
 PROTECTED_PROJECT_FILES = [
     "developer_settings.py",                      # the app's whole configuration
     "package_files_seen.json",                    # answers to the package-file offers (committed)
+    "generated\\local_packages.json",            # optional requirements for this installation
     "generated\\uv.lock",                         # the locked package versions (committed)
     "generated\\.python-version",                 # the chosen Python (committed)
     "generated\\shortcuts_created_by_setup.json", # else old shortcuts are no longer removed
@@ -161,9 +162,14 @@ PROTECTED_DEV_TOOL_COMMANDS = [
 ]
 # What main.py can use from "import pyapp_api" (DONT_CHANGE/app_api.py): apps call these by name.
 PROTECTED_APP_API_NAMES = [
+    "RuntimeInfo",
+    "runtime_info",
     "launched",
     "notify",
+    "on_shutdown_requested",
     "on_stop",
+    "set_shutdown_status",
+    "shutdown_complete",
     "set_progress",
     "set_overlay",
     "highlight",
@@ -174,6 +180,7 @@ PROTECTED_APP_API_NAMES = [
     "check_for_update",
     "close_behavior",
     "confirm_close",
+    "install_packages",
     "instance_count",
     "on_close",
     "open_crash_logs",
@@ -253,6 +260,8 @@ PROTECTED_SETTING_NAMES = [
     "open_log_folder_shortcut_name",
     "open_settings_shortcut_name",
     "packages",
+    "requirements_path",
+    "dependency_groups",
     "play_sound_after_failure",
     "play_sound_after_success",
     "print_prefix",
@@ -343,6 +352,7 @@ LOCAL_UV_CACHE_DIR = GENERATED_DIR + "\\uv-cache"     # only used when uv_cache 
 PROJECT_DIR = GENERATED_DIR
 PYPROJECT_PATH = PROJECT_DIR + "\\pyproject.toml"
 UV_LOCK_PATH = PROJECT_DIR + "\\uv.lock"
+LOCAL_PACKAGES_PATH = GENERATED_DIR + "\\local_packages.json"
 PYTHON_VERSION_FILE = PROJECT_DIR + "\\.python-version"
 VENV_DIR = PROJECT_DIR + "\\.venv"
 VENV_PYTHON_EXE = VENV_DIR + "\\Scripts\\python.exe"
@@ -362,6 +372,7 @@ PROCESS_REGISTRY_DIR = TEMPORARY_DIR + "\\running"
 RUNS_DIR = TEMPORARY_DIR + "\\runs"
 # Written into a run's folder by Stop/"replace"; the watchdog then ends without completion actions.
 STOP_REQUEST_FILE_NAME = "stop-requested"
+SHUTDOWN_CLEANUP_SECONDS = 30
 # Named event a watchdog waits on for the jump list's "Minimize to tray" (format with its PID).
 TRAY_REQUEST_EVENT_NAME = "Local\\PyAppTrayRequest-{pid}"
 # Written into a run's folder by the watchdog when execution_timeout_seconds ended the run.

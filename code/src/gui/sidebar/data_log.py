@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QListWidget, QListWidgetItem
 from src.core.data_log import LOG_METRICS, DataLogger
 from src.core.log import PROBLEM
 from src.core.saving import (
+    notify_saved,
     resolve_save_path,
     saved_path_html,
     strip_ending,
@@ -136,6 +137,16 @@ class DataLogControls:
                 return
         except OSError as error:
             log.error(f"Could not write the data log: {error}")
+        else:
+            # A timed log closes its file before add() returns False.
+            if self._timer.isActive() and self.logger.path and self.logger.rows:
+                notify_saved(
+                    "Data log finished",
+                    "1 row saved"
+                    if self.logger.rows == 1
+                    else f"{self.logger.rows:,} rows saved",
+                    self.logger.path,
+                )
         self.stop()
 
     def stop(self) -> None:

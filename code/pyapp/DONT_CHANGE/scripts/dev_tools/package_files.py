@@ -31,6 +31,8 @@ from pyapp.DONT_CHANGE.scripts.config import (
     edit_settings,
     package_entries,
     parse_requirements,
+    project_source,
+    require_editable_packages,
     requirement_key,
     requirements_file_entries,
     requirements_file_path,
@@ -321,6 +323,10 @@ def check_package_files(*, always: bool = False, answer: Optional[Callable[[str]
     from pyapp.DONT_CHANGE.scripts.dev_tools import pyproject_import as project
 
     s = settings()
+    if project_source(s):
+        if always:
+            require_editable_packages(s)
+        return
     own = requirements_file_path(s)
     found: Found = []
     indexes: List[str] = []

@@ -76,7 +76,12 @@ comtypes
 # A requirements file whose packages are installed in addition to "packages" (relative to this file), e.g.
 # "..\\requirements.txt"; The launcher only reads it: the dev tools change "packages", so a package
 # from this file is removed in the file itself. A package may not be in both places. "" to disable.
+# For a read-only project source, use "../../pyproject.toml" and leave packages empty.
+# Edit [project].dependencies in that file. PyApp still manages generated/uv.lock.
 requirements_path = ""
+# Additional [dependency-groups] or [project.optional-dependencies] names from that pyproject.toml.
+# Leave empty for only the main dependencies or when using a plain requirements file.
+dependency_groups = []
 # Package indexes besides PyPI, for packages that are not on PyPI (e.g. a company index), as
 # "name=url" (or just the url); uv looks in them first, in this order. Never put a password or
 # token in the url: this file is shared. Set UV_INDEX_<NAME>_USERNAME and UV_INDEX_<NAME>_PASSWORD
@@ -103,7 +108,7 @@ input_prefix = "%H:%M:%S > "
 #   "prevent"  show a message and do not start
 #   "replace"  stop the running instance(s), then start
 #   "ask"      ask whether to replace the running instance(s)
-instance_policy = "allow"
+instance_policy = "ask"
 
 # ========================================
 # ==== MEDIUM ============================
@@ -212,7 +217,7 @@ crash_report_copy_button = True
 #                   without git, e.g. from a zip, has none: then write the repository here)
 #   "you/your-app"  that GitHub repository, with the forms in .github/ISSUE_TEMPLATE (bug, feature)
 #   "https://..."   any other issue form; the report goes into its title and body (no update checks)
-github_repository = ""
+github_repository = "FlorianLindinger/Camaconda"
 # Let the people using the app open a prefilled problem report / feature request on github_repository:
 # the crash window's "i", the jump list entries, pyapp_api.report_issue and code/pyapp/report.
 # False: they are left out.
@@ -409,10 +414,11 @@ working_directory = ""
 
 # Stop shortcut and instance_policy "replace": seconds a running instance gets to close by itself
 # (its windows receive a normal close request, a console app gets Ctrl+C) before it is terminated.
-# 0 terminates immediately.
+# With pyapp_api.on_shutdown_requested, this is also the time to acknowledge Stop before
+# cleanup (up to 30 seconds extra). 0 terminates immediately and skips cleanup.
 stop_timeout_seconds: float = 3
 
-# Longest time one run of the app may take, in seconds; then it is stopped like with the Stop
+# Longest run in seconds; then it is stopped without cooperative cleanup, like the Stop
 # shortcut (asked to close, terminated after stop_timeout_seconds) and the run counts as a failure:
 # crash log, failure sound and notification. For unattended runs that must not hang forever.
 # None: no limit.

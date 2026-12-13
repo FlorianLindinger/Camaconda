@@ -221,6 +221,21 @@ def requirements_file_path(s: Union[ModuleType, SimpleNamespace]) -> Optional[st
     return value if os.path.isabs(value) else os.path.normpath(str(Path(DEV_SETTINGS_PATH).parent / value))  # noqa: PTH117
 
 
+def project_source(s: Union[ModuleType, SimpleNamespace]) -> Optional[Path]:
+    """The read-only external pyproject.toml, when selected through requirements_path."""
+    path = requirements_file_path(s)
+    return Path(path) if path and Path(path).name.lower() == "pyproject.toml" else None
+
+
+def require_editable_packages(s: Union[ModuleType, SimpleNamespace]) -> None:
+    """Reject project package edits before uv can change the environment or lock."""
+    source = project_source(s)
+    if source:
+        from pyapp.DONT_CHANGE.scripts.errors import SetupError
+
+        raise SetupError(f"Read-only package source: edit {source} directly, then run the sync dev tool.")
+
+
 def requirements_file_entries(s: Union[ModuleType, SimpleNamespace]) -> List[str]:
     """The packages of requirements_path ([] without one)."""
     path = requirements_file_path(s)
@@ -228,12 +243,24 @@ def requirements_file_entries(s: Union[ModuleType, SimpleNamespace]) -> List[str
         return []
     try:
         text = Path(path).read_text(encoding="utf-8-sig")
+    except UnicodeError as error:
+        raise SettingsError(f"requirements_path: {path} must be UTF-8 ({error}).") from None
     except OSError as error:
         raise SettingsError(
             f'requirements_path: "{path}" cannot be read ({error.strerror or error}).\n'
             "    Change requirements_path in developer_settings.py, or make sure the file exists and is readable "
             'at this path. Set requirements_path = "" if no requirements file is needed.'
         ) from None
+    if project_source(s):
+        from pyapp.DONT_CHANGE.pyapp_settings import PYPROJECT_PATH
+        from pyapp.DONT_CHANGE.scripts.env.project_dependencies import dependencies
+
+        if Path(path).resolve() == Path(PYPROJECT_PATH).resolve():
+            raise SettingsError("requirements_path cannot point at the launcher's generated pyproject.toml.")
+        try:
+            return dependencies(text, getattr(s, "dependency_groups", []))
+        except (ValueError, TypeError) as error:
+            raise SettingsError(f"requirements_path: {path}: {error}") from None
     return parse_requirements(text)
 
 
@@ -247,7 +274,10 @@ def package_entries(s: Union[ModuleType, SimpleNamespace]) -> List[str]:
 
 def all_packages(s: Union[ModuleType, SimpleNamespace]) -> List[str]:
     """What the environment gets: "packages", then the packages of requirements_path."""
-    return package_entries(s) + requirements_file_entries(s)
+    entries = package_entries(s)
+    if entries and project_source(s):
+        raise SettingsError("Leave packages empty when requirements_path selects pyproject.toml.")
+    return entries + requirements_file_entries(s)
 
 
 def requirement_key(requirement: str) -> str:
@@ -867,6 +897,13 @@ def _forget_settings_bytecode() -> None:
 
 def _requirements_file_problems(module: Union[ModuleType, SimpleNamespace], packages: Iterable[object]) -> List[str]:
     value = getattr(module, "requirements_path", "")
+    groups = getattr(module, "dependency_groups", [])
+    if not isinstance(groups, list) or not all(isinstance(g, str) and g.strip() for g in groups):
+        return ["dependency_groups: use a list of non-empty group names."]
+    if groups and not project_source(module):
+        return ["dependency_groups requires requirements_path to point to a pyproject.toml."]
+    if project_source(module) and packages:
+        return ["Leave packages empty when requirements_path selects pyproject.toml."]
     if value == "":
         return []
     if not isinstance(value, str) or not value.strip():

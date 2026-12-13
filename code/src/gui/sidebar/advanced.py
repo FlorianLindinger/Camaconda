@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pyapp_api
 from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QLabel, QMessageBox
 from src.gui.qt_helpers import Button, Checkbox, CollapsibleSection, FloatSelector
@@ -82,10 +83,14 @@ class AdvancedControls:
         self.report_button = Button(
             window._report_problem, "Report a Problem or Request a Feature…"
         )
+        launched = pyapp_api.launched()
+        self.report_button.setEnabled(launched)
         self.report_button.setToolTip(
-            "Opens a new GitHub issue in the browser with Camaconda's version, Python, "
-            "the operating system and the camera type filled in. Nothing is sent "
-            "until you submit it there."
+            "Opens a GitHub draft with versions and camera information. PyApp also "
+            "includes recent cleaned output in the link. Review the draft before "
+            "submitting it."
+            if launched
+            else "Start Camaconda through PyApp to send feedback."
         )
 
     def section(self) -> CollapsibleSection:

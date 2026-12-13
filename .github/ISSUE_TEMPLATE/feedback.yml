@@ -1,0 +1,16 @@
+name: Camaconda feedback
+description: Report a problem or suggest a feature
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what would you like?
+      description: For a problem, include the steps to reproduce it and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: System and camera information
+      description: Review the details and remove any private information before submitting.
+      render: text

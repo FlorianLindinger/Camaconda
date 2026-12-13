@@ -15,10 +15,83 @@ import support  # first: makes the template importable
 
 # isort: split
 
+from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts import config
-from pyapp.DONT_CHANGE.scripts.env import pyproject, venv
+from pyapp.DONT_CHANGE.scripts.env import local_packages, pyproject, venv
 from pyapp.DONT_CHANGE.scripts.errors import NeedsVisibleConsole, SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.standalone import python_request
+
+
+@mock.patch.dict(os.environ, {"NO_COLOR": "1"})
+class LocalPackagesTests(unittest.TestCase):
+    def test_exact_sync_restores_into_staging_with_transitive_constraints_despite_missing_wheel(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "local.json"
+            wheel = Path(folder) / "camera_sdk-1-cp311-cp311-win_amd64.whl"
+            pins = "core==2\ntransitive==1\n"
+            installs: List[List[str]] = []
+
+            def run(args: List[str], **kwargs: object):
+                if args[0] == "export":
+                    self.assertIn("--frozen", args)
+                    return 0, pins, ""
+                installs.append(args)
+                self.assertEqual(Path(args[args.index("--constraints") + 1]).read_text(encoding="utf-8"), pins)
+                return 0, "", ""
+
+            with mock.patch.object(paths, "LOCAL_PACKAGES_PATH", str(manifest)), mock.patch.object(
+                local_packages, "run_uv_captured", side_effect=run
+            ), mock.patch.object(venv, "run_uv_captured", return_value=(0, "", "")), mock.patch.object(
+                local_packages, "print_warn"
+            ) as warn:
+                local_packages.atomic_json(manifest, {"packages": [str(wheel), "other"]})
+                venv.sync("staged-python", venv_dir=folder, exact=True)
+                self.assertIn("Missing wheel", str(warn.call_args_list))
+                self.assertEqual(len(installs), 1)
+                self.assertEqual(installs[0][:4], ["pip", "install", "--python", "staged-python"])
+                self.assertIn("other", installs[0])
+                self.assertEqual(local_packages.read()["camera-sdk"], str(wheel))
+                self.assertIn("not installed", local_packages.description({"other": "1"}))
+
+    def test_incompatible_wheel_is_remembered_and_reports_how_to_recover(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "local.json"
+            wheel = Path(folder) / "camera_sdk-1-cp311-cp311-win_amd64.whl"
+            wheel.touch()
+            local_packages.atomic_json(manifest, {"packages": [str(wheel)]})
+            with mock.patch.object(paths, "LOCAL_PACKAGES_PATH", str(manifest)), mock.patch.object(
+                local_packages, "run_uv_captured", side_effect=[(0, "", ""), (1, "", "incompatible Python ABI")]
+            ), mock.patch.object(local_packages, "print_warn") as warn:
+                local_packages.restore("new-python")
+                self.assertIn("register a compatible wheel", warn.call_args.args[0])
+                self.assertEqual(local_packages.read(), {"camera-sdk": str(wheel)})
+
+    def test_local_wheel_cannot_replace_a_locked_distribution_even_at_the_same_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            wheel = Path(folder) / "core_pkg-1-py3-none-any.whl"
+            wheel.touch()
+            with mock.patch.object(paths, "LOCAL_PACKAGES_PATH", str(Path(folder) / "local.json")), mock.patch.object(
+                local_packages, "run_uv_captured", return_value=(0, "core-pkg==1", "")
+            ) as uv:
+                with self.assertRaisesRegex(SetupError, "cannot replace"):
+                    local_packages.change([str(wheel)], True)
+                uv.assert_called_once()
+                self.assertEqual(local_packages.read(), {})
+
+    def test_bad_manifest_is_preserved_and_never_treated_as_uv_arguments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            manifest = Path(folder) / "local.json"
+            text = '{"packages":["--upgrade"]}'
+            manifest.write_text(text, encoding="utf-8")
+            with mock.patch.object(paths, "LOCAL_PACKAGES_PATH", str(manifest)), mock.patch.object(
+                local_packages, "run_uv_captured"
+            ) as uv, mock.patch.object(local_packages, "print_warn") as warn:
+                local_packages.restore("python")
+                warn.assert_called_once()
+                with self.assertRaises(SetupError):
+                    local_packages.change(["other"], True)
+                uv.assert_not_called()
+            self.assertEqual(manifest.read_text(encoding="utf-8"), text)
 
 
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})
@@ -159,6 +232,122 @@ class TypedPackagesTests(unittest.TestCase):
 
 
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})
+class ProjectSourceTests(unittest.TestCase):
+    source = """
+[project]
+name = "experiment"
+dependencies = [
+  "numpy>=2", # comment
+  'typing-extensions; python_version < "3.11"',
+]
+[project.optional-dependencies]
+camera = ["camera-sdk[usb]"]
+[dependency-groups]
+device_tools = [
+    "utility==1",
+    "numpy>=2",
+]
+hardware = [{include-group = "device_tools"}, "driver"]
+test = ["pytest"]
+"""
+
+    def test_selected_groups_are_read_only_and_follow_source_edits(self):
+        with support.temporary_settings() as (path, load):
+            root = path.parent / "source"
+            root.mkdir()
+            source = root / "pyproject.toml"
+            source.write_text(self.source, encoding="utf-8")
+            original = path.read_bytes()
+            s = SimpleNamespace(**vars(load()))
+            s.requirements_path = "source/pyproject.toml"
+            s.dependency_groups = ["hardware", "camera"]
+            config.validate(s)
+            pyproject.reconcile_pyproject(s, (3, 10))
+            expected = [
+                "numpy>=2",
+                'typing-extensions; python_version < "3.11"',
+                "utility==1",
+                "driver",
+                "camera-sdk[usb]",
+            ]
+            self.assertEqual(pyproject.declared_dependencies(), expected)
+            pyproject.write_pyproject(pyproject.read_pyproject().replace('    "driver",', '    "unwanted",'))
+            with mock.patch.object(config, "set_list_setting") as write:
+                pyproject.reconcile_pyproject(s)
+                write.assert_not_called()
+            self.assertEqual(pyproject.declared_dependencies(), expected)
+            self.assertEqual(source.read_text(encoding="utf-8"), self.source)
+            source.write_text(self.source.replace("driver", "replacement"), encoding="utf-8")
+            pyproject.reconcile_pyproject(s)
+            self.assertEqual(pyproject.declared_dependencies(), [*expected[:3], "replacement", expected[-1]])
+            self.assertEqual(path.read_bytes(), original)
+
+    def test_supported_arrays_on_python_before_tomllib(self):
+        from pyapp.DONT_CHANGE.scripts.env import project_dependencies
+
+        with mock.patch.object(project_dependencies.sys, "version_info", (3, 10)):
+            self.assertEqual(
+                project_dependencies.dependencies(self.source, ["device-tools", "hardware", "camera"]),
+                ["numpy>=2", 'typing-extensions; python_version < "3.11"', "utility==1", "driver", "camera-sdk[usb]"],
+            )
+            with self.assertRaises(ValueError):
+                project_dependencies.dependencies('[project]\ndependencies = ["unfinished"', [])
+
+    def test_invalid_or_ambiguous_source_fails_before_generation(self):
+        with support.temporary_settings() as (path, load):
+            source = path.parent / "source" / "pyproject.toml"
+            source.parent.mkdir()
+            s = SimpleNamespace(**vars(load()))
+            s.requirements_path = str(source)
+            no_groups: List[str] = []
+            for text, groups in (
+                (self.source, ["unknown"]),
+                (self.source + 'camera = ["other"]', ["camera"]),
+                (self.source + 'cycle = [{include-group="cycle"}]', ["cycle"]),
+                ('[project]\ndynamic = ["dependencies"]', no_groups),
+                ('[project]\ndependencies = ["broken"', no_groups),
+                ("[project]\ndependencies = [123]", no_groups),
+                (self.source + '[tool.uv.sources]\nnumpy = {path="local"}', no_groups),
+            ):
+                with self.subTest(groups=groups, text=text):
+                    source.write_text(text, encoding="utf-8")
+                    s.dependency_groups = groups
+                    with self.assertRaisesRegex(SettingsError, "pyproject.toml"):
+                        config.validate(s)
+                    self.assertFalse(Path(pyproject.PYPROJECT_PATH).exists())
+            source.write_text(self.source, encoding="utf-8")
+            s.packages = "other"
+            with self.assertRaisesRegex(SettingsError, "empty"):
+                config.validate(s)
+            s.requirements_path = ""
+            s.dependency_groups = ["hardware"]
+            with self.assertRaisesRegex(SettingsError, "dependency_groups"):
+                config.validate(s)
+
+    def test_editing_commands_refuse_before_running_uv_or_writing_settings(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import package_files, packages
+
+        s = SimpleNamespace(requirements_path="../../pyproject.toml", packages="")
+        with mock.patch.object(packages, "settings", return_value=s), mock.patch.object(
+            package_files, "settings", return_value=s
+        ), mock.patch.object(packages, "prepare") as prepare, mock.patch.object(
+            package_files, "find_package_files"
+        ) as scan:
+            package_files.check_package_files()
+            scan.assert_not_called()
+            for command in (
+                packages.cmd_add,
+                packages.cmd_remove,
+                packages.cmd_clear_packages,
+                packages.cmd_install_requirements,
+                packages.cmd_find_imports,
+                package_files.cmd_package_files,
+            ):
+                with self.subTest(command=command), self.assertRaisesRegex(SetupError, "Read-only"):
+                    command(["example"])
+            prepare.assert_not_called()
+
+
 class RequirementsFileTests(unittest.TestCase):
     """requirements_path: packages from a file, in addition to "packages"; the launcher only reads it."""
 
@@ -424,6 +613,11 @@ class FingerprintTests(unittest.TestCase):
             Path(venv.UV_LOCK_PATH).write_text("changed", encoding="utf-8")
             self.assertNotEqual(first, venv.environment_fingerprint(settings))
             Path(venv.UV_LOCK_PATH).unlink()
+
+            with mock.patch.object(venv, "LOCAL_PACKAGES_PATH", str(Path(venv.UV_LOCK_PATH).with_name("local.json"))):
+                before = venv.environment_fingerprint(settings)
+                Path(venv.LOCAL_PACKAGES_PATH).write_text('{"packages":["camera"]}', encoding="utf-8")
+                self.assertNotEqual(before, venv.environment_fingerprint(settings))
 
     def test_fingerprint_ignores_bytecode_but_sees_installed_packages(self):
         """The first import after Setup writes site-packages/__pycache__; that must keep the fast path."""

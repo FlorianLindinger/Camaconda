@@ -49,6 +49,34 @@ def test_strip_ending():
     assert strip_ending(Path("x/a.png"), [".tif", ".png"]).name == "a"
 
 
+def test_save_notification_runs_off_thread_only_with_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import threading
+
+    import pyapp_api
+    from src.core.saving import notify_saved
+
+    path = tmp_path / "recording.tif"
+    path.touch()
+    sent = threading.Event()
+    calls: list[tuple[str, str, str, threading.Thread]] = []
+
+    def notify(title: str, message: str, *, open_path: str) -> None:
+        calls.append((title, message, open_path, threading.current_thread()))
+        sent.set()
+
+    monkeypatch.setattr(pyapp_api, "notify", notify)
+    monkeypatch.setattr(pyapp_api, "launched", lambda: False)
+    notify_saved("Direct", "test", path)
+    monkeypatch.setattr(pyapp_api, "launched", lambda: True)
+    notify_saved("Done", "saved", path)
+    assert sent.wait(3)
+    assert len(calls) == 1
+    assert calls[0][:3] == ("Done", "saved", str(path))
+    assert calls[0][3] is not threading.current_thread()
+
+
 def test_raw_recording_is_replayable(tmp_path: Path):
     finished: list[Path] = []
     recorder = VideoRecorder(on_finished=finished.append)

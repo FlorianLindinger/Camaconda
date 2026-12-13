@@ -294,6 +294,50 @@ The block accepts what a `requirements.txt` accepts. Instead of editing it by ha
 
 A package removed from the block stays installed until you run *sync*, which also lists what changed.
 
+### Use the root pyproject.toml as the dependency source
+
+For an app that already declares its dependencies in `pyproject.toml`, set these values
+in `code/pyapp/developer_settings.py`. The path is relative to that file.
+
+```python
+packages = ""
+requirements_path = "../../pyproject.toml"
+dependency_groups = ["hardware"]  # [] for the main dependencies alone
+```
+
+PyApp reads `[project].dependencies` and the selected names from `[dependency-groups]`
+or `[project.optional-dependencies]`. For example, this project installs NumPy and
+pypylon with the settings above. It leaves pytest out.
+
+```toml
+[project]
+name = "measurement"
+version = "1.0"
+dependencies = ["numpy>=2"]
+
+[dependency-groups]
+hardware = ["pypylon"]
+tests = ["pytest"]
+```
+
+Edit the root file directly, then run `dev sync` and commit the source and
+`code/pyapp/generated/uv.lock`. PyApp regenerates its internal project on launch.
+It leaves the root project and its lock file alone. Setup skips package import offers.
+Commands that edit the package list, including add, remove, clear and import, are
+disabled. Project-scope API changes return `False`. Local and temporary installs,
+listing, sync and upgrades within the declared limits remain available.
+
+Group includes use `{include-group = "name"}`. Unknown, circular or ambiguous names
+are errors. Use static requirement strings. Dynamic dependencies and source overrides
+in `[tool.uv.sources]` are unsupported. The launcher reads dependencies only. Keep
+Python and index settings in `developer_settings.py`. Python 3.8 to 3.10 support
+conventional TOML section headings and arrays of single-line quoted strings. Python
+3.11 and later use `tomllib`.
+
+To return to the editable package block, set `requirements_path = ""` and
+`dependency_groups = []`, then fill in `packages`. Plain requirements files still
+supplement the block.
+
 ### Python version
 
 ```python
@@ -352,13 +396,18 @@ Each function's docstring in [`app_api.py`](code/pyapp/DONT_CHANGE/app_api.py) h
 | --- | --- |
 | **App lifecycle and settings** | |
 | `launched()` | Whether the app was started through the launcher |
+| [`runtime_info(include_packages=False)`](#runtime-information) | A snapshot of the app, interpreter, paths and run ID for diagnostics or measurement metadata |
 | `instance_count()` | How many copies of the app are running |
 | `on_new_start(callback)` | With `instance_policy` `"focus"` or `"prevent"`: receive the arguments and folder of later starts, e.g. a file to open |
+| `on_shutdown_requested(callback)` | Start cleanup before Stop, tray Stop or replacement closes the app |
+| `set_shutdown_status(message)` | Show cleanup progress in Stop output |
+| `shutdown_complete()` | Tell the launcher it can send the usual close request |
 | `on_stop(callback)` | Save and clean up when the app is stopped, or Windows signs out or shuts down |
 | `on_settings_changed(callback)` | React when the user saves `code/settings.py` |
 | `restart()` | End this run and start the app again |
-| `keep_awake(display=False)` | Keep the PC from sleeping inside a `with` block |
-| `add_packages(*names, permanent=True)` / `remove_packages(...)` | Install or uninstall packages while the app runs, recorded like `dev add` / `dev remove`, or with `permanent=False` only until the next exact sync |
+| `keep_awake(display=False)` | Prevent automatic sleep while any block is active. The display stays on while any block requests `display=True`. Enter and exit each block on the same thread. No effect without the launcher. |
+| `install_packages(*names, scope="project")` | Install for the project, this installation (`"local"`) or until exact sync (`"temporary"`) |
+| `add_packages(...)` / `remove_packages(...)` | Accept the same scopes. Existing calls with `permanent=True` (default) or `False` select project or temporary scope. |
 | **Windows and the taskbar** | |
 | `bring_to_front()` | Restore the app's window and bring it forward; where Windows refuses, flash its taskbar button |
 | `flash()` | Flash the taskbar button until the user switches to the app |
@@ -394,6 +443,85 @@ pyapp_api.notify("Export finished", "12 files written")
 ```
 
 These names stay stable within a major version (`PROTECTED_APP_API_NAMES`).
+
+For long operations, register one callback while the app is running. It runs once on a
+background thread. For GUI work, post a task to the UI thread and call `shutdown_complete()`
+from that task when the work finishes. Keep the main loop running until then.
+
+```python
+def finish_recording():
+    pyapp_api.set_shutdown_status("Finishing recording")
+    recorder.stop()
+    camera.close()
+    pyapp_api.shutdown_complete()
+
+pyapp_api.on_shutdown_requested(finish_recording)
+```
+
+The listener has `stop_timeout_seconds` to acknowledge Stop automatically. Cleanup then has
+up to 30 seconds. Progress messages never reset that limit. Completion or a callback exception
+starts the usual window close or Ctrl+C with its own `stop_timeout_seconds` to exit.
+Missing either deadline can force termination. Zero skips cleanup. Direct Ctrl+C, Windows
+sign-out, shutdown, console close and execution timeouts do not request this extra phase.
+Keep `on_stop` handlers short and avoid releasing resources twice.
+
+### Runtime information
+
+```python
+import json
+import pyapp_api
+
+info = pyapp_api.runtime_info(include_packages=True)
+print(info.app_name, info.app_version, info.python_version)
+metadata = {"application": info.as_dict()}
+print(json.dumps(metadata, indent=2))
+```
+
+`runtime_info()` returns a `RuntimeInfo` snapshot. Paths are strings and unavailable
+values are `None`. `as_dict()` makes an independent copy suitable for JSON.
+
+| Fields | Meaning |
+| --- | --- |
+| `app_name`, `app_version` | Configured program name and optional app version |
+| `launched`, `launcher_version`, `launch_mode` | Whether the launcher started this run, its version and the mode (`wt`, `conhost`, `browser`, `no_terminal` or `direct`) |
+| `python_version`, `python_executable`, `environment_dir` | Running Python version, executable and environment prefix (`sys.prefix`) |
+| `project_dir`, `app_dir`, `start_directory` | Project root, `code` folder and original start folder before the launcher changes the working directory |
+| `log_path`, `crash_log_dir` | This run's log file and the crash log folder when enabled |
+| `instance_id`, `started_at` | Run ID used in the log filename and the time the wrapper registered the app, in ISO 8601 UTC |
+| `packages` | Installed distribution names mapped to versions, including local and temporary installs. Omitted from collection by default (`None`). |
+
+With `python main.py`, `launched` is `False` and `launch_mode` is `"direct"`.
+The app name and version come from `developer_settings.py`. If it cannot be read,
+the name falls back to the script filename without its extension and the version is
+`None`. The launcher version, start directory, log paths, run ID and start time are
+`None` on direct runs.
+
+### Optional packages for one installation
+
+Use `local` for hardware support that varies between PCs. Install from a worker thread
+in a GUI. The call returns `False` on failure or when running without the launcher.
+
+```python
+if pyapp_api.install_packages("pypylon", scope="local"):
+    from pypylon import pylon
+```
+
+| Scope | What persists |
+| --- | --- |
+| `project` (default) | Requirements in `developer_settings.py` and versions in `uv.lock`, shared with everyone |
+| `local` | Requirements in `code/pyapp/generated/local_packages.json`, ignored by Git and restored after sync or environment recreation |
+| `temporary` | Only the installed files, until an exact sync or rebuild |
+
+Local requirements can include version limits. For a vendor wheel, pass its file path.
+The launcher remembers the absolute path, so keep the wheel there. When updating the app,
+preserve the JSON file. The launcher checks local dependencies against the locked project
+versions. If a Python change makes a wheel incompatible, the launcher warns and retains
+the entry. Install the replacement wheel with the same scope. Use `dev status` to see
+remembered requirements and `dev list-packages` to check installed versions.
+
+To forget a package, call `pyapp_api.remove_packages("pypylon", scope="local")`.
+The next `dev sync` removes unused files after the app has closed. Packages still required
+by the project or another local feature remain installed.
 
 ### Talking to the launcher
 
@@ -577,7 +705,7 @@ All in `developer_settings.py`. Mistakes are reported with the setting's name wh
 | `after_interpreter_crash_script` | Optional noninteractive cleanup script after a recognized hard interpreter crash; separate recovery output log |
 | `start_with_windows`, `windows_startup_launch_mode` | Per-user Windows sign-in shortcut; run Setup to apply/remove it. Modes: `"no_terminal"`, `"terminal"`, `"browser"` |
 | `main_script_path` | Which file to run, if not `main.py` |
-| `packages`, `requirements_path`, `package_indexes` | The packages the app needs, and extra package indexes |
+| `packages`, `requirements_path`, `dependency_groups`, `package_indexes` | The packages the app needs, and extra package indexes |
 
 See [runtime settings](code/pyapp/DONT_CHANGE/docs/RUNTIME_SETTINGS.md) for path examples,
 Ctrl+C limits, crash-cleanup context and Windows Startup behavior, plus logging/buffering
@@ -595,7 +723,7 @@ With `replace_minimize_with_minimize_to_system_tray = True`, minimizing the nati
 is beside the clock, possibly inside the hidden-icons arrow: click it or its notification to
 restore the window, or right-click for **Restore / Stop program**. Restoring removes the tray
 icon; the next minimize recreates it before hiding the window. Stop affects only that run
-and uses `stop_timeout_seconds` before terminating its remaining app processes. A Windows tray
+and allows opted-in cleanup before the usual `stop_timeout_seconds` close period. A Windows tray
 notification explains where the window went on minimize, until the window was restored once,
 independently of completion
 notification switches and without needing PowerShell or a Start Menu shortcut. Windows notification
@@ -706,7 +834,7 @@ give it a command in a terminal, e.g. `"Open Developer Tools Menu.cmd" add reque
 | --- | --- |
 | `add` / `remove` / `clear-packages` | Add or remove packages and record the change; or remove all |
 | `upgrade` | Upgrade all or named packages within their limits |
-| `sync` | Make the environment match `uv.lock` exactly, listing what changed |
+| `sync` | Sync the project exactly with `uv.lock`, then restore local requirements |
 | `list-packages` | What is installed and why; `--outdated` shows newer versions |
 | `find-imports` / `reset-imports` | Add the packages your code imports, or reduce the list to them |
 | `terminal` | A command prompt with the environment active and uv on PATH |

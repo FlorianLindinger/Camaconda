@@ -30,6 +30,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
 from pyapp.DONT_CHANGE.scripts.diagnostics import diagnostics_summary, note_ignored
+from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.env.pyproject import current_requires_python, declared_dependencies
 from pyapp.DONT_CHANGE.scripts.env.pythons import (
     app_base_python,
@@ -248,6 +249,8 @@ def cmd_status(_arguments: List[str]) -> None:
         ],
         "Packages": [
             ("packages", ", ".join(package_entries(s)) or "(none)"),
+            ("Local packages", local_packages.description() or "(none)"),
+            ("dependency_groups", str(getattr(s, "dependency_groups", []))),
             (
                 "requirements_path",
                 file_problem
@@ -260,7 +263,7 @@ def cmd_status(_arguments: List[str]) -> None:
             ),
             (
                 "pyproject.toml",
-                "matches developer_settings.py" if in_sync else "differs (updated on the next start or dev tool)",
+                "matches configured requirements" if in_sync else "differs (updated on the next start or dev tool)",
                 in_sync,
             ),
             ("uv.lock", lock_state[0], lock_state[1]),

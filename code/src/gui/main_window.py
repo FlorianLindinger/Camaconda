@@ -1029,8 +1029,11 @@ class MainWindow(ImageWindow):
     def _report_problem(self) -> None:
         """New GitHub issue in the browser, with the versions and camera type."""
         camera = self._camera
-        if not open_issue_page(camera.type_name if camera is not None else None):
-            log.log(PROBLEM, f"Could not open a browser. Report at {config.ISSUES_URL}")
+        if not open_issue_page(
+            camera.type_name if camera is not None else None,
+            camera.description if camera is not None else None,
+        ):
+            log.log(PROBLEM, "PyApp could not open the feedback form.")
 
     def _update_activity(self):
         parts = []

@@ -9,6 +9,27 @@ The first versioned release; it contains every change below.
 
 ### 2026-12-13
 
+- Fixed the graceful shutdown test annotation for Python 3.8 compatibility.
+
+- Set `requirements_path = "../../pyproject.toml"` with an empty `packages` block to read
+  project dependencies directly. `dependency_groups` selects groups or extras. PyApp keeps
+  its generated lock and blocks package-list edits when the external project owns the list.
+
+- `keep_awake()` tracks overlapping system and display requests per thread. Ending one block,
+  even on an exception, preserves the requests of the remaining blocks.
+
+- `pyapp_api.runtime_info()` returns a `RuntimeInfo` snapshot with app and Python versions,
+  paths, launch mode, run ID and UTC start time. Use `as_dict()` for JSON metadata and
+  `include_packages=True` to collect installed versions. Direct runs use developer settings.
+
+- `install_packages`, `add_packages` and `remove_packages` accept project, local and temporary
+  scopes. Local requirements survive sync and rebuilds in `generated/local_packages.json`.
+  The launcher checks them against locked versions and shows them in status and package reports.
+
+- Apps can register `on_shutdown_requested`, report progress with `set_shutdown_status` and call
+  `shutdown_complete` before Stop, tray Stop or replacement sends the usual close request.
+  Cleanup has a 30-second limit. Windows sign-out and execution timeouts keep their own limits.
+
 - Manual app checks, Git hooks and GitHub Actions show Pyrefly warnings and continue when there
   are no errors. Clean hooks stay quiet. Use `--fail-on-warnings` for stricter manual app checks.
   Existing `--allow-warnings` commands still work.

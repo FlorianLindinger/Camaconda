@@ -1,5 +1,7 @@
 # TODO
 
+always in foreground option implemented? working for guis? toggle in jumplist?
+
 ## 0. Future
 
 - jump-list: help via help_url? And somehow at other places. Or a help md/txt?. re or abs path

@@ -53,6 +53,7 @@ from src.core.saving import (
     background_path,
     load_camera_limits,
     load_dead_pixels,
+    notify_saved,
     read_background,
     save_background_image,
     save_snapshot,
@@ -1424,6 +1425,13 @@ class AcquisitionLoop:
             log.info(f"Recorded {recorder.frames_written} frames{dropped}")
         if path.exists() and (recorder.error is None or recorder.frames_written):
             self.signals.print_html.emit(saved_path_html(path))
+        if recorder.error is None and recorder.frames_written and path.is_file():
+            count = recorder.frames_written
+            notify_saved(
+                "Recording finished",
+                f"{count:,} {'frame' if count == 1 else 'frames'} saved{dropped}",
+                path,
+            )
         self.signals.action_finished.emit("recording")
 
 

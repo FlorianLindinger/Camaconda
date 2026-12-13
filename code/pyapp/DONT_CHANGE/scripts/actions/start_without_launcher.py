@@ -223,7 +223,9 @@ def main() -> int:
     heading("Packages (from developer_settings.py)")
     names = requirement_names(text_setting(settings, "packages"))
     requirements_file = text_setting(settings, "requirements_path")
-    if requirements_file:
+    if Path(requirements_file).name.lower() == "pyproject.toml":
+        warn(f"Fallback start skips dependency checks for {requirements_file}. Use the list-packages dev tool.")
+    elif requirements_file:
         try:
             names += requirement_names(configured_path(requirements_file).read_text(encoding="utf-8"))
         except (OSError, ValueError) as error:

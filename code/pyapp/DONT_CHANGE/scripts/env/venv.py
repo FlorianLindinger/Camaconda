@@ -19,6 +19,7 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     DEV_SETTINGS_PATH,
     ENVIRONMENT_LOCK_PATH,
     ENVIRONMENT_STAMP_PATH,
+    LOCAL_PACKAGES_PATH,
     PROCESS_REGISTRY_DIR,
     PROJECT_DIR,
     PYPROJECT_PATH,
@@ -29,7 +30,14 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     VENV_PYTHON_EXE,
 )
 from pyapp.DONT_CHANGE.scripts.banner import show_setup_window
-from pyapp.DONT_CHANGE.scripts.config import describe_python_request, edit_settings, settings, validate
+from pyapp.DONT_CHANGE.scripts.config import (
+    describe_python_request,
+    edit_settings,
+    project_source,
+    require_editable_packages,
+    settings,
+    validate,
+)
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     ANSI_GOOD,
@@ -45,6 +53,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_warn,
     styled,
 )
+from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.env.pyproject import (
     clear_dependencies,
     current_requires_python,
@@ -206,7 +215,7 @@ def sync(
     show_changes: bool = True,
     s: Optional[Union[ModuleType, SimpleNamespace]] = None,
 ) -> None:
-    """Install exactly what uv.lock says (offline first, then online); prints what was added or removed."""
+    """Sync locked dependencies offline first, then restore local requirements."""
     arguments = ["sync", "--locked", "--python", python_exe]
     if not exact:
         arguments.append("--inexact")  # keep packages added by hand (uv pip install) until the next exact sync
@@ -218,10 +227,11 @@ def sync(
         # The quiet offline attempt would hide what changed; a new environment lists everything, so not then.
         if show_changes:
             print_package_changes(out + "\n" + err)
-        return
-    show_setup_window()
-    print_step("Installing packages...")
-    run_uv(arguments, project_environment=project_environment, s=s)
+    else:
+        show_setup_window()
+        print_step("Installing packages...")
+        run_uv(arguments, project_environment=project_environment, s=s)
+    local_packages.restore(python_exe, s)
 
 
 _PACKAGE_CHANGE = re.compile(r"^ ([+\-~]) (\S+)")
@@ -346,7 +356,7 @@ def ensure_environment(interactive: bool = True, fast_only: bool = False) -> App
             switched = handle_version_change(file_request, s, interactive)
             if switched:
                 return AppPython(VENV_PYTHON_EXE, APP_PYTHON_FLAGS)
-        # pyproject.toml follows developer_settings.py ("packages"); requires-python follows the project's Python.
+        # Resolve the selected dependency source before testing the environment fingerprint.
         s = reconcile_pyproject(s, None if current_requires_python() else base_version)
 
         # Fast path: nothing relevant changed since the last successful check, so skip the uv
@@ -416,6 +426,7 @@ def environment_fingerprint(s: Union[ModuleType, SimpleNamespace]) -> str:
         app_base_python(),
         PYPROJECT_PATH,
         UV_LOCK_PATH,
+        LOCAL_PACKAGES_PATH,
         PYTHON_VERSION_FILE,
         VENV_PYTHON_EXE,
         str(Path(VENV_DIR) / "pyvenv.cfg"),
@@ -486,6 +497,9 @@ def handle_version_change(current: str, s: Union[ModuleType, SimpleNamespace], i
         f'Keep Python {current} and set python_version = "{current}" in developer_settings.py',
         "Cancel this launch",
     ]
+    # Keep the existing action numbers internally when the source owns the list.
+    actions = [1, 2, 4, 5, 6] if project_source(s) else [1, 2, 3, 4, 5, 6]
+    choices = [choices[number - 1] for number in actions]
     print_choices(choices)
     if not interactive or sys.stdin is None:
         raise SetupError(
@@ -501,7 +515,7 @@ def handle_version_change(current: str, s: Union[ModuleType, SimpleNamespace], i
             ) from None
         if answer in {str(i) for i in range(1, len(choices) + 1)}:
             break
-    answer = int(answer)
+    answer = actions[int(answer) - 1]
     if answer == 6:
         raise LaunchCancelled()
     if answer == 4:
@@ -524,6 +538,8 @@ def switch_python(
     """Move the project to another Python; restores all files if anything fails."""
     s = s or settings()
     refuse_mutation_while_running()
+    if clear:
+        require_editable_packages(s)
     new_python = find_or_install_python(request, s)
     new_version = interpreter_version(new_python)
     backups: Dict[str, Optional[bytes]] = {}
@@ -561,9 +577,11 @@ def switch_python(
 def add_packages(names: List[str], s: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
     """uv add (resolves, locks, installs), then record the result in developer_settings.py."""
     refuse_mutation_while_running()
+    require_editable_packages(s or settings())
     reconcile_pyproject(s)
     run_uv(["add", *names], s=s)
     reconcile_pyproject()
+    local_packages.restore(VENV_PYTHON_EXE, s)
 
 
 # uv's wording when a package has releases, but none that installs on this Python and Windows:
@@ -596,9 +614,11 @@ def install_problem(name: str, s: Optional[Union[ModuleType, SimpleNamespace]] =
 def remove_packages(names: List[str], s: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
     """uv remove, then record the result in developer_settings.py."""
     refuse_mutation_while_running()
+    require_editable_packages(s or settings())
     reconcile_pyproject(s)
     run_uv(["remove", *names], s=s)
     reconcile_pyproject()
+    local_packages.restore(VENV_PYTHON_EXE, s)
 
 
 def install_without_recording(
@@ -620,11 +640,19 @@ def open_package_terminal(s: Optional[Union[ModuleType, SimpleNamespace]] = None
     # Printed here, not with "echo" inside the cmd command line: paths like "R&D" would break that.
     print_heading("Package terminal")
     print_info("Python: " + VENV_PYTHON_EXE)
-    print_fields(
-        [
+    source = project_source(s)
+    edits = (
+        [("Project packages", f"Edit {source} directly. Changes from uv add/remove are discarded.")]
+        if source
+        else [
             ("uv add NAME", "add a package and install it (copied into developer_settings.py on the next start)"),
             ("", "only plain uv add is kept: --dev, --group and --optional packages are dropped"),
             ("uv remove NAME", "remove a package"),
+        ]
+    )
+    print_fields(
+        [
+            *edits,
             ("uv lock --upgrade", "upgrade all packages, then: uv sync"),
             ("uv pip list", "show installed packages"),
             ("uv pip install NAME", "install without recording it (the next exact sync removes it)"),

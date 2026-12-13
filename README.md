@@ -22,6 +22,9 @@ version and packages are set in `code/pyapp/developer_settings.py` and locked in
 entries stay until the developer tool *sync* (`code/pyapp/Open Developer Tools Menu.cmd`)
 makes the environment match the lock file again.
 
+If Camaconda is already running, the launcher asks whether to close it and start
+again. Choose **No** to leave the current session running and cancel the new start.
+
 **With your own Python:** needs Python 3.10 or newer and these packages:
 
 ```
@@ -168,6 +171,11 @@ How the camera folders fit together (discovery, packages, vendor software) is in
 
 Hover over any setting for a tooltip. Click *Help* in the bottom bar for keyboard
 shortcuts and mouse controls.
+
+Use **Advanced → Report a Problem or Request a Feature** to open a GitHub draft.
+With the launcher, the draft link includes versions, the camera description, backend
+and recent cleaned output. Review it for private information before submitting.
+The feedback button is disabled when you run Camaconda directly with Python.
 
 * **Window** — The views sit beside the sidebar. Drag a tab out of its strip or drag a
   panel by its title bar to split the workspace or tab it with another panel. Drag along
@@ -380,6 +388,9 @@ shortcuts and mouse controls.
   use `captures/logs/`. Stability runs save data and statistics in `captures/stability/`.
   On Windows, recording, data logging, stability runs, snapshots, and background
   captures keep the computer and display awake until their work finishes.
+* **Windows notifications** appear when the launcher is used and a recording,
+  stability run or timed data log finishes saving data. Click the notification to
+  open the saved file. Windows notification settings can suppress these alerts.
 * **Power warning:** a red banner appears above the connected camera’s *Power warning [%]*
   threshold. The warning and bar use the peak of each received full frame before
   dead-pixel replacement, averaging, background subtraction or display corrections.

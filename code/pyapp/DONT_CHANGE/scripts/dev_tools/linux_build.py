@@ -12,8 +12,10 @@ from typing import List
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.config import (
+    all_packages,
     main_script_path,
     package_entries,
+    project_source,
     requirements_file_path,
     settings,
     validate,
@@ -200,14 +202,14 @@ def cmd_compile_linux(arguments: List[str]) -> None:
                 data = Path(paths.PYTHON_SCRIPTS_DIR) / data
             mapped_argument = flag + "=" + linux_path(distribution, data) + "=" + destination
         extra.append(mapped_argument)
-    requirements = requirements_file_path(app)
+    requirements = None if project_source(app) else requirements_file_path(app)
     job = {
         "python": app.python_version,
         "script": linux_path(distribution, Path(main_script_path(app))),
         "code": linux_path(distribution, Path(paths.PYTHON_SCRIPTS_DIR)),
         "output": linux_path(distribution, target),
         "mode": build.mode,
-        "packages": package_entries(app),
+        "packages": all_packages(app) if project_source(app) else package_entries(app),
         "requirements": linux_path(distribution, Path(requirements)) if requirements else "",
         "extra": extra,
     }

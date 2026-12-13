@@ -7,8 +7,6 @@ Change values here and restart. Everything you set in the GUI (widgets, pixel si
 from pathlib import Path
 
 APP_NAME = "Camaconda"
-# "Report a Problem or Request a Feature" opens a new issue here
-ISSUES_URL = "https://github.com/FlorianLindinger/Camaconda/issues/new"
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════

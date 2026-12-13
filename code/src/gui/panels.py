@@ -67,6 +67,7 @@ from src.core.acquisition import (
     MetricsLoop,
 )
 from src.core.log import PROBLEM
+from src.core.saving import notify_saved
 from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_helpers import (
@@ -234,6 +235,12 @@ class StabilityPanel(QWidget):
             stability.statistics(series, units),
         )
         log.info(f"Saved stability data {path} (+ _stats.csv)")
+        samples = len(series["t"])
+        notify_saved(
+            "Stability run finished",
+            "1 sample saved" if samples == 1 else f"{samples:,} samples saved",
+            path,
+        )
         missing = [
             stability.LABELS[key]
             for key in self.quantities

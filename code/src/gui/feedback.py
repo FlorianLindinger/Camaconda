@@ -1,36 +1,23 @@
-"""Open a new GitHub issue (problem report or feature request), filled in a little."""
+"""Open feedback drafts through PyApp."""
 
-import platform
-from importlib.metadata import PackageNotFoundError, version
-
-from PySide6.QtCore import QUrl, QUrlQuery
-from PySide6.QtGui import QDesktopServices
-from src import config
+import pyapp_api
 
 
-def issue_url(camera_type: str | None) -> QUrl:
-    """New-issue page with a template and the versions; nothing is sent by itself.
+def open_issue_page(camera_type: str | None, description: str | None = None) -> bool:
+    """Open a feedback draft through PyApp.
 
-    The user sees the text on GitHub and can edit it before submitting.
+    Parameters
+    ----------
+    camera_type
+        Connected backend name, or None without a camera.
+    description
+        Camera description for the launcher report, if available.
     """
-    try:
-        app_version = version("camaconda")
-    except PackageNotFoundError:  # run from the folder without installing
-        app_version = "not installed"
-    body = (
-        "**What happened, or what would you like?**\n\n\n"
-        "**Steps to reproduce (for a problem)**\n\n1. \n\n"
-        "---\n"
-        f"Camaconda {app_version}, Python {platform.python_version()}, "
-        f"{platform.platform()}, camera: {camera_type or 'none'}\n"
+    return pyapp_api.launched() and pyapp_api.report_issue(
+        kind="either",
+        extra={
+            "Camera": description or camera_type or "none",
+            "Backend": camera_type or "none",
+        },
+        attach=None,
     )
-    query = QUrlQuery()
-    query.addQueryItem("body", body)
-    url = QUrl(config.ISSUES_URL)
-    url.setQuery(query)
-    return url
-
-
-def open_issue_page(camera_type: str | None) -> bool:
-    """Open the new-issue page in the browser; False if no browser could open it."""
-    return QDesktopServices.openUrl(issue_url(camera_type))

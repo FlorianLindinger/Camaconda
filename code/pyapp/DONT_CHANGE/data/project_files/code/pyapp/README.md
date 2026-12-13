@@ -79,14 +79,19 @@ not wait for Enter at the end.
 
 ### Packages
 
+If `requirements_path` selects a [read-only pyproject.toml](../../README.md#use-the-root-pyprojecttoml-as-the-dependency-source),
+edit dependencies there and run `sync`. Package-list edits and import offers are disabled.
+Select extras or groups with `dependency_groups`. The editing commands below apply to the
+default `packages` block.
+
 | Command | What it does |
 | --- | --- |
-| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. |
+| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows local requirements and packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. |
 | `add [names]` | `uv add`: installs the packages, adds them to `packages` in `developer_settings.py` and updates `generated/uv.lock`. Asks for names when none are given. |
 | `remove [names]` | Lists `packages` and removes the chosen ones. |
 | `clear-packages` | Lists `packages`, asks, then empties it and syncs (back to 0 packages). The `requirements_path` file is kept. |
 | `upgrade [names]` | Upgrades all (or the named) packages within their limits, then syncs. Test the app and commit `uv.lock`. |
-| `sync` | Makes `generated/.venv` match `uv.lock` exactly and lists what it added or removed. |
+| `sync` | Installs the locked project versions, removes temporary packages and restores local requirements. |
 | `find-imports` | Scans the code folder offline for imports, maps them to packages and adds the ones you keep checked. Optional imports start unchecked. |
 | `reset-imports` | Replaces `packages` with what the code imports, after review. Keeps existing version limits. Static analysis misses plugins and dynamic imports: review removals. |
 | `install-requirements [path]` | `uv add -r`: adds the packages of a requirements file to `packages`. For a file that should stay the source of truth, use `requirements_path` instead. |
@@ -196,7 +201,8 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `uv.lock` | Exact package versions, with hashes | Commit |
 | `.python-version` | The Python version the project uses | Commit |
 | `auto_generated_icons.json` | Records which icons in `icons/` the launcher generated from your own `icon.png`, so it can update them and ask before replacing other icons; absent while the default picture is used | Commit |
-| `pyproject.toml` | Generated from `developer_settings.py`. Packages added here with `uv add` are copied back into `packages`. | Ignored |
+| `pyproject.toml` | Generated from `developer_settings.py`. With editable settings, `uv add` changes are copied into `packages`. With a read-only project source, generated edits are discarded. | Ignored |
+| `local_packages.json` | Requirements saved by [local installs](../../README.md#optional-packages-for-one-installation), including vendor wheel paths. Keep this file when updating the app. | Ignored |
 | `.venv/` | The app's Python environment | Ignored |
 | `uv/` | Local copy of uv when configured, for example after `make-self-contained` | Ignored |
 | `pythons/` | Python installed for this project when `python_source = "local"` | Ignored |

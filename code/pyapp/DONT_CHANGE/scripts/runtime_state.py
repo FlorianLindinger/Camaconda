@@ -48,6 +48,52 @@ def clean_python_environment() -> Dict[str, str]:
     return env
 
 
+class ShutdownWait:
+    """One run's bounded cleanup phase followed by its ordinary close timeout."""
+
+    def __init__(self, record: Dict[str, Any], timeout: float, report: Optional[Callable[[str], object]]) -> None:
+        self.record = record
+        self.timeout = timeout
+        self.report = report
+        self.status = ""
+        self.active = False
+        self.folder: Optional[Path] = Path(record["run_dir"]) if record.get("run_dir") else None
+        if self.folder and (self.folder / "shutdown-ready").is_file():
+            _write_stop_request(record, cooperative=True)
+        else:
+            self.folder = None
+            request_close(record)
+        self.deadline = time.monotonic() + timeout
+
+    def waiting(self) -> bool:
+        """Poll without blocking other instances or renewing the budget on progress."""
+        now = time.monotonic()
+        if now >= self.deadline:
+            return False
+        if self.folder is None:
+            return True
+        if (self.folder / "shutdown-done").is_file():
+            self.folder = None
+            request_close(self.record)
+            self.deadline = time.monotonic() + self.timeout
+            return True
+        if not self.active and (self.folder / "shutdown-active").is_file():
+            from pyapp.DONT_CHANGE.pyapp_settings import SHUTDOWN_CLEANUP_SECONDS
+
+            self.active = True
+            self.deadline = now + SHUTDOWN_CLEANUP_SECONDS
+        if self.active and self.report:
+            message = "Finishing cleanup ..."
+            with contextlib.suppress(OSError, UnicodeError):
+                message = (self.folder / "shutdown-status").read_text(encoding="utf-8").strip()
+            if message and message != self.status:
+                self.status = message
+                # A closed console or unsupported character must not cancel termination.
+                with contextlib.suppress(OSError, UnicodeError, ValueError):
+                    self.report(f"PID {self.record['pid']}: {message}")
+        return True
+
+
 class ProcessRegistry:
     """One atomic identity record per running launcher (watchdog)."""
 
@@ -169,10 +215,10 @@ class ProcessRegistry:
     ) -> Tuple[int, int, List[str]]:
         """Stop the running instances; returns (stopped, stale, failures).
 
-        With timeout > 0 each instance is first asked to close (WM_CLOSE to its windows, or
-        Ctrl+C for a console app) and gets that many seconds to end by itself, so it can save
-        its state. Whatever still runs afterwards is terminated with its process tree, including
-        processes of an instance whose watchdog did close in time. The registry lock is not held while waiting: an ending watchdog needs it to unregister.
+        With timeout > 0 each instance gets that many seconds to close after WM_CLOSE or
+        Ctrl+C. Registered apps get a bounded cleanup phase first. Terminate remaining
+        processes even if their watchdog closed in time. Wait outside the registry lock
+        so an ending watchdog can unregister.
         report(text) receives progress messages.
         """
         if not math.isfinite(timeout):
@@ -192,12 +238,22 @@ class ProcessRegistry:
                         held_jobs[record["pid"]] = handle
                 if report:
                     count_text = "one instance" if len(records) == 1 else f"{len(records)} instances"
-                    report(f"Asking {count_text} to close (up to {timeout:g} s) ...")
-                for record in records:
-                    request_close(record)
-                deadline = time.monotonic() + timeout
-                while time.monotonic() < deadline and any(_still_running(r) for r in records):
-                    time.sleep(0.1)
+                    report(f"Asking {count_text} to close ({timeout:g} s plus opted-in cleanup) ...")
+                pending = [ShutdownWait(record, timeout, report) for record in records]
+                stopped = 0
+                failures: List[str] = []
+                while pending:
+                    finished = [item for item in pending if not _still_running(item.record) or not item.waiting()]
+                    if finished:
+                        count, _, errors = self._finish(
+                            [item.record for item in finished], held_jobs, timeout, report, 0
+                        )
+                        stopped += count
+                        failures.extend(errors)
+                        pending = [item for item in pending if item not in finished]
+                    if pending:
+                        time.sleep(0.05)
+                return stopped, stale, failures
             return self._finish(records, held_jobs, timeout, report, stale)
         finally:
             for handle in held_jobs.values():
@@ -251,14 +307,14 @@ def _still_running(record: Dict[str, Any]) -> bool:
         return matches_identity(record, current)
 
 
-def _write_stop_request(record: Dict[str, Any]) -> None:
+def _write_stop_request(record: Dict[str, Any], *, cooperative: bool = False) -> None:
     """Tell the instance's watchdog that its end was requested (no completion actions)."""
     from pyapp.DONT_CHANGE.pyapp_settings import STOP_REQUEST_FILE_NAME
 
     run_dir = record.get("run_dir")
     if run_dir and Path(run_dir).is_dir():
         try:
-            Path(run_dir, STOP_REQUEST_FILE_NAME).write_text("stop", encoding="utf-8")
+            Path(run_dir, STOP_REQUEST_FILE_NAME).write_text("cleanup" if cooperative else "stop", encoding="utf-8")
         except OSError:
             from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 
