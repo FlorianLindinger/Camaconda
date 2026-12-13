@@ -24,19 +24,17 @@ from src import config
 from src.analysis.m2 import aperture_notes
 from src.analysis.processing import (
     ColormapMode,
-    EllipseOverlay,
     FitSummary,
     FrameAccumulator,
     PowerScale,
     RollingAverage,
     apply_colormap,
     beam_contours,
-    blend_cached_two_tone_fit_ellipse_inplace,
-    build_two_tone_fit_ellipse_overlay,
     colormap_limits,
     downscaled_to_full_px,
     draw_beam_contours,
     draw_crosshairs,
+    draw_fit_ellipse,
     draw_fit_guides,
     draw_size_overlays,
     draw_text_box_multiline,
@@ -44,6 +42,7 @@ from src.analysis.processing import (
     full_to_downscaled_px,
     linearize_two_photon,
     orient,
+    overlay_thickness,
     parse_color_to_rgb,
     valid_fit_geometry,
 )
@@ -95,8 +94,10 @@ class CameraHandler:
         self.time_of_last_self_correction = float("-inf")
         self.read_failures = 0
         self._read_failure_start: float | None = None
+        self._read_error_start: float | None = None  # reads raising, without a break
         self._warned_read_failure = False
         self._last_failed_source: str | None = None
+        self.last_error = ""  # why the last connect() failed, for the no-camera image
         self._reconnect_identity: tuple[str, str] | None = None
         self._run_started: float | None = None
         self.reset_run_reminder()
@@ -140,6 +141,7 @@ class CameraHandler:
             if source.startswith(FILE_PREFIX):
                 self.signals.file_error.emit(source, str(e))
                 return False
+            self.last_error = str(e) or type(e).__name__
             if self._last_failed_source != source:  # warn once, the loop retries
                 self._last_failed_source = source
                 if isinstance(
@@ -157,9 +159,9 @@ class CameraHandler:
         self.camera = camera
         self.source = source
         self.time_of_last_self_correction = float("-inf")
-        self._read_failure_start = None
-        self._warned_read_failure = False
+        self.forget_read_failures()
         self._last_failed_source = None
+        self.last_error = ""
         log.info(f"Connected to {camera.description}")
         if not camera.tested_on_hardware:
             log.warning(
@@ -202,14 +204,17 @@ class CameraHandler:
                 return None
             image, error = None, e
         if image is not None:
-            self._read_failure_start = None
-            self._warned_read_failure = False
+            self.forget_read_failures()
             return image
 
         self.read_failures += 1
         # No frame: warn once after a while and reconnect if it stays like that.
         # (OpenCV keeps reporting "opened" after a USB camera was unplugged.)
         now = time.time()
+        if error is None:
+            self._read_error_start = None
+        elif self._read_error_start is None:
+            self._read_error_start = now
         if self._read_failure_start is None:
             self._read_failure_start = now
             return None
@@ -223,13 +228,38 @@ class CameraHandler:
                 log.error(f"Reading the camera failed: {error}")
             else:
                 log.log(PROBLEM, f"No image from the camera for {failing_for_s:.1f} s")
-        if not self._is_connected():
-            log.log(PROBLEM, "Lost the connection to the camera")
+        erroring_for_s = (
+            0.0 if self._read_error_start is None else now - self._read_error_start
+        )
+        reconnect_after_s = self.camera.reconnect_after_no_frames_s
+        if not self.check_connection():
+            return None
+        if erroring_for_s > min(
+            config.CAMERA_RECONNECT_AFTER_READ_ERRORS_S, reconnect_after_s
+        ):
+            # an SDK error that persists (e.g. after a USB bus reset) won't go away
+            log.log(PROBLEM, f"Reading failed for {erroring_for_s:.1f} s, reconnecting")
             self.disconnect(unexpected=True)
-        elif failing_for_s > self.camera.reconnect_after_no_frames_s:
+        elif failing_for_s > reconnect_after_s:
             log.log(PROBLEM, f"No image for {failing_for_s:.0f} s, reconnecting")
             self.disconnect(unexpected=True)
         return None
+
+    def forget_read_failures(self) -> None:
+        """Restart the no-frame timers, e.g. after a pause without reading."""
+        self._read_failure_start = None
+        self._read_error_start = None
+        self._warned_read_failure = False
+
+    def check_connection(self) -> bool:
+        """Return whether the camera is still there; disconnect it when it is lost."""
+        if self.camera is None:
+            return False
+        if self._is_connected():
+            return True
+        log.log(PROBLEM, "Lost the connection to the camera")
+        self.disconnect(unexpected=True)
+        return False
 
     def reset_run_reminder(self) -> None:
         self._run_started = None
@@ -354,6 +384,9 @@ class AcquisitionLoop:
             max_workers=1, thread_name_prefix="snapshot-save"
         )
         self._reconnect_requested = True
+        self._connect_failures = 0  # failed tries in a row; retries slow down
+        self._next_connect_try = 0.0  # time.monotonic()
+        self._next_minimized_check = 0.0  # time.monotonic()
         self._shown_message: tuple[str, str] | None = None  # no-camera image text
         self._last_connected_source = ""
         self._applied_controls: dict[str, float] = {}  # confirmed by the camera
@@ -365,7 +398,8 @@ class AcquisitionLoop:
         self._background_conditions: dict[str, float | str] = {}
         self._background_rejected = False
         self._camera_average = RollingAverage()
-        self._analysis_average = RollingAverage()
+        self._analysis_average = RollingAverage()  # of the fit region only
+        self._fit_region: tuple[int, int, int, int] | None = None
         self._metrics_average = RollingAverage()
         self._metrics_average_length: int | None = None
         self._profile_averages: dict[str, tuple[int, RollingAverage]] = {}
@@ -380,6 +414,10 @@ class AcquisitionLoop:
         self.alignment_peak: tuple[int, int] | None = None
         self.intervals: tuple[float, ...] = ()
         self._intervals: deque[float] = deque(maxlen=120)
+        # time spent inside camera.read() per frame: shows whether the camera or the
+        # processing limits the frame rate (diagnostics)
+        self.read_waits: tuple[float, ...] = ()
+        self._read_waits: deque[float] = deque(maxlen=120)
         self._last_read: float | None = None
         self._background_problem = ""
         self._clipped_until = 0
@@ -396,13 +434,10 @@ class AcquisitionLoop:
         self._last_status_time = float("-inf")
         self._last_status: Status | None = None
         self._last_fit_submit = float("-inf")
-        self._overlay_key: tuple[tuple[int, ...] | float, ...] | None = None
-        self._overlay: EllipseOverlay | None = None
         self._camera_average_length: int | None = None
         self._analysis_scope: _AnalysisScope | None = None
-        self._fit_colors = tuple(
-            parse_color_to_rgb(c) for c in config.FIT_ELLIPSE_COLORS
-        )
+        rim, dashes = config.FIT_ELLIPSE_COLORS
+        self._fit_colors = (parse_color_to_rgb(rim), parse_color_to_rgb(dashes))
         self.reset_display()
 
     # --- requests from the GUI thread ---
@@ -501,36 +536,25 @@ class AcquisitionLoop:
         ):
             self.camera.reset_run_reminder()
             self._clear_metrics_frame()
+            self.camera.forget_read_failures()  # not reading is no camera failure
+            now = time.monotonic()
+            if now >= self._next_minimized_check:
+                # still notice a lost camera and reconnect it, but rarely
+                self._next_minimized_check = now + config.MINIMIZED_CONNECTION_CHECK_S
+                if self._reconnect_requested or not self.camera.check_connection():
+                    self._connect_if_needed()
             time.sleep(config.MINIMIZED_SLEEP_S)
             return
 
-        if self._reconnect_requested:
-            self._reconnect_requested = False
-            self.camera.disconnect()
-            self.reset_display(*_CONNECTING)
-        if not self.camera.connected:
-            if self.camera.connect(settings.source):
-                # a new connection (also an automatic reconnect) starts with the
-                # camera's own settings: send exposure and gain again
-                self._settling = 0
-                self._measurement_state += 1
-                self._applied_controls = {}
-                self._failed_controls = {}
-                self.reset_display()
-                self._last_connected_source = settings.source
-            else:
-                message = _no_camera_message(
-                    settings.source, settings.source == self._last_connected_source
-                )
-                if message != self._shown_message:
-                    self.reset_display(*message)
-                time.sleep(0.1)
-                return
+        if not self._connect_if_needed():
+            time.sleep(0.1)
+            return
 
         self.camera.run_self_correction_if_due()
         camera = self.camera.camera
         if camera is not None:
             self._apply_camera_controls(camera)
+        read_started = time.perf_counter()
         raw = self.camera.read()
         captured_at = time.perf_counter()
         acquired_at = time.time()
@@ -561,6 +585,7 @@ class AcquisitionLoop:
         if offline is None:
             if self._last_read is not None:
                 self._intervals.append(captured_at - self._last_read)
+                self._read_waits.append(captured_at - read_started)
             self._last_read = captured_at
         if self._settling:
             self._settling -= 1
@@ -569,6 +594,7 @@ class AcquisitionLoop:
         if settings.diagnostics_visible:
             minimum = float(raw.min())
             self.intervals = tuple(self._intervals)
+            self.read_waits = tuple(self._read_waits)
         self.shared.power_scale.set(scale)
         if offline is None:
             raw = self._correct_dead_pixels(raw)
@@ -678,10 +704,10 @@ class AcquisitionLoop:
         camera_signal = display_frame
         if two_photon:
             display_frame = linearize_two_photon(display_frame, scale, subtracted)
-        analysis_frame = self._analysis_average.add(
+        fit_region = self._average_fit_region(
             display_frame, 1 if offline else settings.analysis_average_frames
         )
-        self.shared.analysis_frame.set(analysis_frame)
+        self.shared.analysis_frame.set(display_frame)
         if (
             settings.metrics_history_active
             or settings.logging_enabled
@@ -709,7 +735,8 @@ class AcquisitionLoop:
         else:
             self._clear_metrics_frame()
         self.shared.display_frame.set(display_frame)
-        self._submit_fit_job(analysis_frame)
+        if fit_region is not None:
+            self._submit_fit_job(display_frame, fit_region)
         self._collect_profiles(
             display_frame, analysis_scope, single=offline is not None
         )
@@ -777,6 +804,7 @@ class AcquisitionLoop:
                 self.shared.beam_sizes.get() or {},
                 d4s=settings.show_d4s_ellipse,
                 d80=settings.show_d80_circle,
+                thickness=overlay_thickness(rgb.shape),
             )
         self._draw_fit_overlay(rgb)
         if camera.is_simulated:
@@ -828,6 +856,8 @@ class AcquisitionLoop:
         self.alignment_peak = None
         self.intervals = ()
         self._intervals.clear()
+        self.read_waits = ()
+        self._read_waits.clear()
         self._last_read = None
         self._background_problem = ""
         self._camera_average_length = None
@@ -1396,6 +1426,43 @@ class AcquisitionLoop:
         corrected[rows, cols] = cv2.medianBlur(source, 3)[rows, cols]
         return corrected
 
+    def _connect_if_needed(self) -> bool:
+        """Connect (again) when needed; repeated failures space out the retries."""
+        if self._reconnect_requested:
+            self._reconnect_requested = False
+            self.camera.disconnect()
+            self.reset_display(*_CONNECTING)
+            self._connect_failures = 0
+            self._next_connect_try = 0.0
+        if self.camera.connected:
+            return True
+        now = time.monotonic()
+        if now < self._next_connect_try:
+            return False
+        source = self.settings.source
+        if self.camera.connect(source):
+            # a new connection (also an automatic reconnect) starts with the
+            # camera's own settings: send exposure and gain again
+            self._connect_failures = 0
+            self._settling = 0
+            self._measurement_state += 1
+            self._applied_controls = {}
+            self._failed_controls = {}
+            self.reset_display()
+            self._last_connected_source = source
+            return True
+        self._connect_failures += 1
+        self._next_connect_try = now + min(
+            config.CAMERA_RETRY_MAX_S,
+            config.CAMERA_RETRY_START_S * 2 ** (self._connect_failures - 1),
+        )
+        message = _no_camera_message(
+            source, source == self._last_connected_source, self.camera.last_error
+        )
+        if message != self._shown_message:
+            self.reset_display(*message)
+        return False
+
     def _clear_metrics_frame(self) -> None:
         if self._metrics_average_length is not None:
             self._metrics_average.reset()
@@ -1467,18 +1534,65 @@ class AcquisitionLoop:
             (counts(p_min, amplitude=False), counts(p_max, amplitude=False)),
         )
 
-    def _submit_fit_job(self, frame: np.ndarray) -> None:
+    def _average_fit_region(
+        self, frame: np.ndarray, count: int
+    ) -> tuple[np.ndarray, int, int] | None:
+        """The fit's part of ``frame`` averaged over ``count`` frames, with its offset.
+
+        Only this part (the ROI and a margin) is averaged: averaging whole large frames
+        cost more than the rest of the processing.
+        """
+        region = self._fit_region_bounds(frame) if self.settings.fit_enabled else None
+        if region != self._fit_region:
+            self._analysis_average.reset()
+            self._fit_region = region
+        if region is None:
+            return None
+        x0, y0, x1, y1 = region
+        return self._analysis_average.add(frame[y0:y1, x0:x1], count), x0, y0
+
+    def _fit_region_bounds(self, frame: np.ndarray) -> tuple[int, int, int, int] | None:
+        """(x0, y0, x1, y1) of the fitted crop: the ROI plus 20 % on each side."""
+        settings = self.settings
+        h, w = frame.shape[:2]
+        if not settings.use_roi or settings.roi_rect is None:
+            return 0, 0, w, h
+        roi = _roi_bounds(frame, settings.roi_rect)
+        if roi is None:
+            return None
+        rx, ry, right, bottom = roi
+        rw, rh = right - rx, bottom - ry
+        pad_x, pad_y = int(rw * 0.2), int(rh * 0.2)  # fit a bit around the ROI
+        x0, y0 = max(0, rx - pad_x), max(0, ry - pad_y)
+        x1, y1 = min(w, rx + rw + pad_x), min(h, ry + rh + pad_y)
+        if x1 - x0 < 8 or y1 - y0 < 8:
+            return None
+        return x0, y0, x1, y1
+
+    def _submit_fit_job(
+        self, frame: np.ndarray, region: tuple[np.ndarray, int, int] | None = None
+    ) -> None:
+        """Hand the fit region of ``frame`` to the fit worker.
+
+        ``region`` is the (averaged) crop with its x0, y0; None: crop ``frame`` now.
+        """
         settings = self.settings
         if not settings.fit_enabled or self.shared.fit_job.get() is not None:
             return
+        if region is None:
+            crop = self._fit_region_bounds(frame)
+            if crop is None:
+                return
+            x0, y0, x1, y1 = crop
+            region = frame[y0:y1, x0:x1], x0, y0
         now = time.perf_counter()
         rate = settings.fit_rate_hz
         if rate > 0 and now - self._last_fit_submit < 1.0 / rate:
             return
         self._last_fit_submit = now
         epoch = self.shared.fit_epoch.get()
+        image, x0, y0 = region
         h, w = frame.shape[:2]
-        x0, y0, x1, y1 = 0, 0, w, h
         bounds = (-0.5, w - 0.5, -0.5, h - 0.5)
         center_limited_to_roi = False
         width_limit_unit = settings.fit_width_limit_unit
@@ -1501,11 +1615,6 @@ class AcquisitionLoop:
                 return
             rx, ry, right, bottom = roi
             rw, rh = right - rx, bottom - ry
-            pad_x, pad_y = int(rw * 0.2), int(rh * 0.2)  # fit a bit around the ROI
-            x0, y0 = max(0, rx - pad_x), max(0, ry - pad_y)
-            x1, y1 = min(w, rx + rw + pad_x), min(h, ry + rh + pad_y)
-            if x1 - x0 < 8 or y1 - y0 < 8:
-                return
             center_limited_to_roi = not settings.fit_center_outside_roi
             cx1, cy1, cx2, cy2 = roi if center_limited_to_roi else (0, 0, w, h)
             bounds = (cx1 - x0 - 0.5, cx2 - x0 - 0.5, cy1 - y0 - 0.5, cy2 - y0 - 0.5)
@@ -1516,7 +1625,7 @@ class AcquisitionLoop:
         self.shared.fit_job.set(
             FitJob(
                 epoch=epoch,
-                image=frame[y0:y1, x0:x1].copy(),
+                image=image.copy(),
                 x0=x0,
                 y0=y0,
                 center_bounds=bounds,
@@ -1548,7 +1657,8 @@ class AcquisitionLoop:
         self, display_frame: np.ndarray, bounds: tuple[int, int, int, int] | None
     ) -> tuple[tuple[np.ndarray, ...], ...]:
         """Measured beam outlines in the analyzed region (frame pixel coordinates)."""
-        if not self.settings.show_beam_contours:
+        shown = self.settings.shown_contours
+        if not shown:
             return ()
         x1, y1 = (bounds[0], bounds[1]) if bounds is not None else (0, 0)
         region = (
@@ -1557,10 +1667,11 @@ class AcquisitionLoop:
             else display_frame
         )
         offset = np.array([[[x1, y1]]], dtype=np.int32)
-        levels = beam_contours(
-            region, [fraction for fraction, _color in config.BEAM_CONTOURS]
-        )
-        return tuple(tuple(c + offset for c in level) for level in levels)
+        fractions = [fraction for fraction, _color in config.BEAM_CONTOURS]
+        wanted = [fraction for fraction in fractions if fraction in shown]
+        # one entry per BEAM_CONTOURS level (empty when hidden), so colors stay matched
+        found = dict(zip(wanted, beam_contours(region, wanted)))
+        return tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
 
     def _draw_annotations(self, rgb: np.ndarray, annotations: ImageAnnotations) -> None:
         """Saturated pixels, beam contours and crosshairs on the full image."""
@@ -1572,12 +1683,18 @@ class AcquisitionLoop:
                 rgb,
                 annotations.contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
+                thickness=overlay_thickness(rgb.shape),
             )
         points = annotations.crosshairs(
             settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
         )
         if points:
-            draw_crosshairs(rgb, points, config.CROSSHAIR_STYLES)
+            draw_crosshairs(
+                rgb,
+                points,
+                config.CROSSHAIR_STYLES,
+                thickness=overlay_thickness(rgb.shape),
+            )
 
     def _draw_fit_overlay(self, rgb: np.ndarray) -> None:
         settings = self.settings
@@ -1599,6 +1716,7 @@ class AcquisitionLoop:
         angle_deg = math.degrees(angle_rad)
         if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
             raise ValueError("invalid or impractical ellipse geometry")
+        thickness = overlay_thickness(rgb.shape)
         if (
             settings.show_fit_minor
             or settings.show_fit_major
@@ -1614,34 +1732,20 @@ class AcquisitionLoop:
                 minor=settings.show_fit_minor,
                 major=settings.show_fit_major,
                 center=settings.show_fit_center,
+                thickness=thickness,
+                center_radius=max(7, 3 * thickness),
             )
-        if not settings.show_fit:
-            return
-        key = (
-            rgb.shape[:2],
-            *(round(float(v), 2) for v in (x, y, d_x, d_y, angle_deg)),
-        )
-        if key != self._overlay_key:
-            self._overlay = build_two_tone_fit_ellipse_overlay(
-                rgb.shape,
+        if settings.show_fit:
+            draw_fit_ellipse(
+                rgb,
                 x,
                 y,
                 d_x / 2,
                 d_y / 2,
                 angle_deg,
-                dash_period=config.FIT_ELLIPSE_DASH_PERIOD,
-                dash_on=config.FIT_ELLIPSE_DASH_PERIOD / 2,
-                thickness=config.FIT_ELLIPSE_THICKNESS,
-                line_type=cv2.LINE_8,
+                self._fit_colors,
+                thickness=thickness,
             )
-            self._overlay_key = key
-        blend_cached_two_tone_fit_ellipse_inplace(
-            rgb,
-            self._overlay,
-            self._fit_colors[0],
-            self._fit_colors[1],
-            config.FIT_ELLIPSE_ALPHA,
-        )
 
     def _track_power(
         self, max_percent: float, limit: float, *, enabled: bool = True
@@ -1760,6 +1864,7 @@ class AcquisitionLoop:
         status = Status(
             max_percent=max_percent,
             fps=self._fps,
+            fps_limit=frame_rate_limit(self._intervals, self._read_waits),
             fit_fps=self.shared.fit_fps.get() if self.settings.fit_enabled else None,
             fit_summary=fit_summary,
             fit_limits=fit_limits,
@@ -2293,23 +2398,52 @@ _FIT_FUNCTION = ("src.analysis.fitting", "fit_2d_gaussian")
 
 
 def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.ndarray:
-    """Black image with ``title`` and a smaller ``detail`` line below it."""
+    """Black image with ``title`` and smaller ``detail`` text below it.
+
+    ``detail`` lines (separated by newlines) wrap at word boundaries to fit the image.
+    """
     image = np.zeros(NO_CAMERA_IMAGE_SHAPE, dtype=np.uint8)
     font = cv2.FONT_HERSHEY_SIMPLEX
     lines = [(title, 1.6, 4, (255, 255, 255))]
-    if detail:
-        lines.append((detail, 0.8, 2, (170, 170, 170)))
+    max_width = image.shape[1] - 40
+    for paragraph in detail.splitlines():
+        lines += [
+            (text, 0.6, 1, (190, 190, 190))
+            for text in _wrap_text(paragraph, font, 0.6, 1, max_width)
+        ]
     sizes = [
         cv2.getTextSize(text, font, size, width)[0] for text, size, width, _ in lines
     ]
-    gap = 24
+    gap = 14
     y = (image.shape[0] - sum(h for _, h in sizes) - gap * (len(lines) - 1)) // 2
     for (text, size, width, color), (text_w, text_h) in zip(lines, sizes):
         y += text_h
         origin = ((image.shape[1] - text_w) // 2, y)
         cv2.putText(image, text, origin, font, size, color, width, cv2.LINE_AA)
-        y += gap
+        y += gap if text != title else 2 * gap
     return image
+
+
+def frame_rate_limit(intervals: Iterable[float], read_waits: Iterable[float]) -> str:
+    """Whether the camera or the processing limits the frame rate, with the numbers.
+
+    Parameters
+    ----------
+    intervals
+        Recent times between frames [s].
+    read_waits
+        Time spent waiting inside the camera's ``read()`` for those frames [s].
+    """
+    intervals, read_waits = list(intervals), list(read_waits)
+    if not intervals or not read_waits:
+        return "waiting for frames"
+    period = sum(intervals) / len(intervals)
+    wait = sum(read_waits) / len(read_waits)
+    numbers = (
+        f"{1000 * wait:.1f} of {1000 * period:.1f} ms per frame waiting for the camera"
+    )
+    # reading blocks for a good share of each frame only when the camera is slower
+    return f"camera ({numbers})" if wait >= 0.3 * period else f"processing ({numbers})"
 
 
 # --- Private helpers ---
@@ -2343,13 +2477,40 @@ def _conditions_mismatch(
     return None
 
 
-def _no_camera_message(source: str, was_connected: bool) -> tuple[str, str]:
-    """Text of the image shown without frames: why there are none."""
+def _no_camera_message(
+    source: str, was_connected: bool, error: str = ""
+) -> tuple[str, str]:
+    """Text of the image shown without frames: why there are none, what to do."""
     if not source:
-        return "No Camera Selected", "Pick a camera in the sidebar, or press Connect"
+        return (
+            "No Camera Selected",
+            "Choose a camera under Camera in the sidebar, or press Connect.",
+        )
+    reason = f"{error}\n" if error else ""
     if was_connected:
-        return "Camera Disconnected", "Reconnecting when it is back..."
-    return "Camera Not Found", "Check the cable and the camera software; retrying..."
+        hint = (
+            "Reconnecting automatically when it is back. "
+            "Check the cable and that no other program uses the camera."
+        )
+        return "Camera Disconnected", reason + hint
+    hint = (
+        "Retrying automatically. Close other programs using the camera, "
+        "check the cable, or choose another camera."
+    )
+    return "Can't Open Camera", reason + hint
+
+
+def _wrap_text(
+    text: str, font: int, size: float, width: int, max_width: int
+) -> list[str]:
+    lines: list[str] = []
+    for word in text.split():
+        candidate = f"{lines[-1]} {word}" if lines else word
+        if lines and cv2.getTextSize(candidate, font, size, width)[0][0] <= max_width:
+            lines[-1] = candidate
+        else:
+            lines.append(word)
+    return lines
 
 
 def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:

@@ -18,9 +18,6 @@ log = logging.getLogger(__name__)
 
 _RGB = tuple[int, int, int]
 _Color = str | tuple[float, float, float] | tuple[float, float, float, float]
-EllipseOverlay = tuple[
-    int, int, int, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray
-]
 
 
 class ColormapMode(IntEnum):
@@ -68,9 +65,9 @@ class RollingAverage:
 
     def maximum(self, current: np.ndarray) -> np.ndarray:
         """Peak over all inputs to the current mean, including its initial history."""
-        if not self._frames:
+        if not self._frames or self._sum is None:
             return current.copy()
-        peak = self._frames[0].copy()
+        peak = self._frames[0].astype(self._sum.dtype)  # the summing precision
         for frame in self._frames[1:]:
             np.maximum(peak, frame, out=peak)
         return peak
@@ -86,23 +83,32 @@ class RollingAverage:
         if length == 1:
             self.reset()
             return frame
-        frame = frame.astype(np.int64 if frame.dtype.kind in "iu" else np.float64)
+        # Keep the frames in their own dtype and sum exactly in int64 / float64: no
+        # widened copy per frame (large frames made this the slowest step).
+        integer = frame.dtype.kind in "iu"
+        sum_dtype = np.dtype(np.int64 if integer else np.float64)
         if (
             self._sum is None
             or self._sum.shape != frame.shape
-            or self._sum.dtype != frame.dtype
+            or self._sum.dtype != sum_dtype
+            or (self._frames and self._frames[0].dtype != frame.dtype)
         ):
             self.reset()
-            self._sum = np.zeros_like(frame)
+            self._sum = np.zeros(frame.shape, dtype=sum_dtype)
+        total = self._sum
+        frame = frame.copy()
         self._frames.append(frame)
-        self._sum += frame
+        np.add(total, frame, out=total)
         while len(self._frames) > length:
-            self._sum -= self._frames.pop(0)
+            np.subtract(total, self._frames.pop(0), out=total)
+        count = len(self._frames)
         if fractional:
-            return np.divide(self._sum, len(self._frames), dtype=np.float32)
-        if frame.dtype.kind == "i":
-            return (self._sum // len(self._frames)).astype(np.int32)
-        return self._sum / len(self._frames)
+            return np.divide(total, count, dtype=np.float32)
+        if integer:
+            # values fit: the mean of the frames lies within their own range
+            mean = np.empty(frame.shape, dtype=np.int32)
+            return np.floor_divide(total, count, out=mean, casting="unsafe")
+        return total / count
 
 
 class FrameAccumulator:
@@ -296,7 +302,7 @@ LOG_COLOR_DECADES = 3  # the log color scale spans 1000:1 below the color maximu
 #: hand-tuned from vendor palette swatches.
 DEFAULT_COLORMAP_STOPS = (
     (0.00, "#000000"),
-    (0.035, "#232323"),
+    (0.015, "#232323"),
     (0.11, "#1028a8"),
     (0.24, "#007dff"),
     (0.38, "#00e2de"),
@@ -888,90 +894,6 @@ def draw_text_box_multiline(
         y += th + line_gap
 
 
-def blend_points_inplace(
-    image: np.ndarray, ys: np.ndarray, xs: np.ndarray, color: _RGB, alpha: float
-):
-    alpha = float(np.clip(alpha, 0.0, 1.0))
-    if alpha <= 0.0:
-        return
-    if alpha >= 1.0:
-        image[ys, xs] = color
-        return
-    base = image[ys, xs].astype(np.float32)
-    overlay = np.array(color, dtype=np.float32)
-    image[ys, xs] = np.clip(base * (1.0 - alpha) + overlay * alpha, 0, 255).astype(
-        np.uint8
-    )
-
-
-def blend_two_tone_fit_points_inplace(
-    image: np.ndarray,
-    ys: ArrayLike,
-    xs: ArrayLike,
-    color_1: _RGB,
-    color_2: _RGB,
-    alpha: float,
-    dash_period: float = 12,
-    dash_on: float = 6,
-):
-    ys = np.asarray(ys, dtype=np.int32).reshape(-1)
-    xs = np.asarray(xs, dtype=np.int32).reshape(-1)
-    if ys.size == 0 or xs.size == 0:
-        return
-
-    # Base continuous line in color 1.
-    blend_points_inplace(image, ys, xs, color_1, alpha)
-
-    period = max(1, int(dash_period))
-    on = max(0, min(int(dash_on), period))
-    if on <= 0:
-        return
-
-    # Sort points around center for stable dash pattern along the ring.
-    cy = float(np.mean(ys))
-    cx = float(np.mean(xs))
-    angles = np.arctan2(ys - cy, xs - cx)
-    order = np.argsort(angles)
-    idx = np.arange(order.size, dtype=np.int32)
-    sel = (idx % period) < on
-    if not np.any(sel):
-        return
-
-    ys2 = ys[order][sel]
-    xs2 = xs[order][sel]
-    blend_points_inplace(image, ys2, xs2, color_2, alpha)
-
-
-def blend_two_tone_fit_ellipse_inplace(
-    image: np.ndarray,
-    center_x: float,
-    center_y: float,
-    axis_x: float,
-    axis_y: float,
-    angle_deg: float,
-    color_1: _RGB,
-    color_2: _RGB,
-    alpha: float,
-    dash_period: float = 12,
-    dash_on: float = 6,
-    thickness: float = 1,
-    line_type: int = cv2.LINE_8,
-):
-    overlay = build_two_tone_fit_ellipse_overlay(
-        image.shape,
-        center_x,
-        center_y,
-        axis_x,
-        axis_y,
-        angle_deg,
-        dash_period,
-        dash_on,
-        thickness,
-        line_type,
-    )
-    blend_cached_two_tone_fit_ellipse_inplace(image, overlay, color_1, color_2, alpha)
-
-
 def valid_fit_geometry(
     shape: Sequence[int], x: float, y: float, ax: float, ay: float, angle: float
 ) -> bool:
@@ -987,90 +909,57 @@ def valid_fit_geometry(
     )
 
 
-def build_two_tone_fit_ellipse_overlay(
-    image_shape: Sequence[int],
+def overlay_thickness(shape: Sequence[int]) -> int:
+    """Line width [px] for annotations drawn into an image of ``shape``.
+
+    One rule for every overlay: about 1/240 of the shorter side, at least 1 px, so
+    lines look alike whatever the camera resolution or the ROI view's size.
+    """
+    return max(1, round(min(shape[:2]) / 240))
+
+
+def draw_fit_ellipse(
+    image: np.ndarray,
     center_x: float,
     center_y: float,
     axis_x: float,
     axis_y: float,
     angle_deg: float,
-    dash_period: float = 12,
-    dash_on: float = 6,
-    thickness: float = 1,
-    line_type: int = cv2.LINE_8,
-) -> EllipseOverlay | None:
-    h, w = image_shape[:2]
-    if (
-        h <= 0
-        or w <= 0
-        or not valid_fit_geometry(
-            image_shape, center_x, center_y, axis_x, axis_y, angle_deg
-        )
-    ):
-        return None
-    ax = max(1, round(float(axis_x)))
-    ay = max(1, round(float(axis_y)))
-    cx = float(center_x)
-    cy = float(center_y)
-    thickness_i = max(1, round(thickness))
-    pad = max(ax, ay) + thickness_i + 2
-    x1 = max(0, int(np.floor(cx - pad)))
-    x2 = min(w, int(np.ceil(cx + pad + 1)))
-    y1 = max(0, int(np.floor(cy - pad)))
-    y2 = min(h, int(np.ceil(cy + pad + 1)))
-    if x2 <= x1 or y2 <= y1:
-        return None
-
-    local_mask = np.zeros((y2 - y1, x2 - x1), dtype=np.uint8)
-    cv2.ellipse(
-        local_mask,
-        center=(round(cx - x1), round(cy - y1)),
-        axes=(ax, ay),
-        angle=float(angle_deg),
-        startAngle=0,
-        endAngle=360,
-        color=255,
-        thickness=thickness_i,
-        lineType=line_type,
-    )
-    ys, xs = np.where(local_mask > 0)
-    if ys.size == 0 or xs.size == 0:
-        return None
-
-    ys = np.asarray(ys, dtype=np.int32).reshape(-1)
-    xs = np.asarray(xs, dtype=np.int32).reshape(-1)
-    ys_dash = np.empty(0, dtype=np.int32)
-    xs_dash = np.empty(0, dtype=np.int32)
-    period = max(1, int(dash_period))
-    on = max(0, min(int(dash_on), period))
-    if on > 0:
-        cy_local = float(np.mean(ys))
-        cx_local = float(np.mean(xs))
-        angles = np.arctan2(ys - cy_local, xs - cx_local)
-        order = np.argsort(angles)
-        idx = np.arange(order.size, dtype=np.int32)
-        sel = (idx % period) < on
-        if np.any(sel):
-            ys_dash = ys[order][sel]
-            xs_dash = xs[order][sel]
-
-    return (x1, y1, x2, y2, ys, xs, ys_dash, xs_dash)
-
-
-def blend_cached_two_tone_fit_ellipse_inplace(
-    image: np.ndarray,
-    overlay: EllipseOverlay | None,
-    color_1: _RGB,
-    color_2: _RGB,
-    alpha: float,
+    colors: tuple[_RGB, _RGB],
+    *,
+    thickness: int = 1,
+    dash_px: float | None = None,
 ) -> None:
-    if overlay is None:
+    """Anti-aliased ellipse: a solid ``colors[0]`` rim under ``colors[1]`` dashes.
+
+    ``axis_x``/``axis_y`` are semi-axes and the center is in pixel coordinates
+    (subpixel). ``dash_px`` is the dash length along the outline, default
+    6 × ``thickness``. Invalid or extreme geometry draws nothing.
+    """
+    if not valid_fit_geometry(
+        image.shape, center_x, center_y, axis_x, axis_y, angle_deg
+    ):
         return
-    x1, y1, x2, y2, ys, xs, ys_dash, xs_dash = overlay
-    view = image[y1:y2, x1:x2]
-    blend_points_inplace(view, ys, xs, color_1, alpha)
-    if ys_dash.size > 0 and xs_dash.size > 0:
-        blend_points_inplace(view, ys_dash, xs_dash, color_2, alpha)
+    shift = 4  # OpenCV fixed point: 1/16 px
+    count = int(np.clip(np.pi * max(axis_x, axis_y), 64, 8192))
+    t = np.linspace(0.0, 2 * np.pi, count + 1)
+    angle = np.radians(angle_deg)
+    ex, ey = axis_x * np.cos(t), axis_y * np.sin(t)
+    xs = center_x + ex * np.cos(angle) - ey * np.sin(angle)
+    ys = center_y + ex * np.sin(angle) + ey * np.cos(angle)
+    points = np.round(np.column_stack((xs, ys)) * (1 << shift)).astype(np.int32)
+    width = max(1, thickness)
+    cv2.polylines(image, [points[:-1]], True, colors[0], width + 2, cv2.LINE_AA, shift)
+    dash = float(dash_px) if dash_px else 6.0 * width
+    along = np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(xs), np.diff(ys)))))
+    on = (along // dash) % 2 == 0
+    # each run of "on" points is one dash
+    edges = np.flatnonzero(np.diff(on.astype(np.int8))) + 1
+    for run in np.split(np.arange(points.shape[0]), edges):
+        if run.size > 1 and on[run[0]]:
+            cv2.polylines(
+                image, [points[run]], False, colors[1], width, cv2.LINE_AA, shift
+            )
 
 
 def invert_marker_inplace(

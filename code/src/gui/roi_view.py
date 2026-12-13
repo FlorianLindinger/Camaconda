@@ -8,13 +8,14 @@ from src import config
 from src.analysis.processing import (
     ColormapMode,
     apply_colormap,
-    blend_two_tone_fit_ellipse_inplace,
     colormap_limits,
     draw_beam_contours,
     draw_crosshairs,
+    draw_fit_ellipse,
     draw_fit_guides,
     draw_size_overlays,
     invert_marker_inplace,
+    overlay_thickness,
     parse_color_to_rgb,
 )
 from src.core.state import FitResult, Settings, SharedData
@@ -152,7 +153,7 @@ class RoiView(QLabel):
                     roi_rgb,
                     center.x() - x - 0.5,
                     center.y() - y - 0.5,
-                    max(3.0, marker.half_size_in_image()),
+                    max(3.0, marker.base_half_size()),
                     supersample_factor=factor,
                     circle=marker is self.image_view.circle_marker,
                 )
@@ -191,7 +192,12 @@ class RoiView(QLabel):
             painter.end()
         if edge_numbers and not pixmap.isNull():
             with QPainter(pixmap) as painter:
-                draw_edge_numbers(painter, QRectF(pixmap.rect()), QRectF(x, y, rw, rh))
+                draw_edge_numbers(
+                    painter,
+                    QRectF(pixmap.rect()),
+                    QRectF(x, y, rw, rh),
+                    settings.pixel_size_um,
+                )
         if ruler and not pixmap.isNull():  # Display → Show Ruler
             pixel = settings.pixel_size_um
             with QPainter(pixmap) as painter:
@@ -278,7 +284,7 @@ class RoiView(QLabel):
             d80=self.settings.show_d80_circle,
             origin=(x, y),
             scale=(width / rw, height / rh),
-            thickness=max(1, round(min(width, height) / 240)),
+            thickness=overlay_thickness(pixels.shape),
         )
         return QPixmap.fromImage(image)
 
@@ -304,7 +310,7 @@ class RoiView(QLabel):
         placement = {
             "origin": (float(x), float(y)),
             "scale": (width / rw, height / rh),
-            "thickness": max(1, round(min(width, height) / 240)),
+            "thickness": overlay_thickness(pixels.shape),
         }
         if contours:
             draw_beam_contours(
@@ -330,24 +336,21 @@ class RoiView(QLabel):
             strides=(image.bytesPerLine(), 3, 1),
         )
         shorter_side = min(width, height)
-        thickness = max(1, round(shorter_side / 240))
+        thickness = overlay_thickness(pixels.shape)
         scale = min(width / rw, height / rh)
         _, fx, fy, dx, dy, angle, *_ = fit
         cx = (fx - x + 0.5) * width / rw - 0.5
         cy = (fy - y + 0.5) * height / rh - 0.5
         if settings.show_fit:
-            blend_two_tone_fit_ellipse_inplace(
+            rim, dashes = config.FIT_ELLIPSE_COLORS
+            draw_fit_ellipse(
                 pixels,
                 cx,
                 cy,
                 dx * scale / 2,
                 dy * scale / 2,
                 np.degrees(angle),
-                parse_color_to_rgb(config.FIT_ELLIPSE_COLORS[0]),
-                parse_color_to_rgb(config.FIT_ELLIPSE_COLORS[1]),
-                config.FIT_ELLIPSE_ALPHA,
-                dash_period=config.FIT_ELLIPSE_DASH_PERIOD * thickness,
-                dash_on=config.FIT_ELLIPSE_DASH_PERIOD * thickness / 2,
+                (parse_color_to_rgb(rim), parse_color_to_rgb(dashes)),
                 thickness=thickness,
             )
         if (

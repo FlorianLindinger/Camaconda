@@ -108,6 +108,78 @@ def test_handler_reconnects_when_frames_stop(
     assert lost == ["COM9"]
 
 
+def test_handler_reconnects_soon_when_reads_keep_failing(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    class FailingCamera(FakeCamera):
+        def read(self):
+            raise RuntimeError("Invalid generation")
+
+    camera = FailingCamera()
+    patch_camera(monkeypatch, camera)
+    handler = CameraHandler(AppSignals())
+    assert handler.connect("COM9")
+    assert handler.read() is None
+    assert handler.connected  # one error is no reason to reconnect
+    start = present(handler._read_error_start)
+    handler._read_failure_start = handler._read_error_start = start - (
+        config.CAMERA_RECONNECT_AFTER_READ_ERRORS_S + 0.1
+    )
+    assert handler.read() is None
+    assert not handler.connected  # well before reconnect_after_no_frames_s
+
+
+def test_loop_retries_slow_down_and_minimized_loop_notices_lost_camera(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    camera = FakeCamera(connected=False)
+    tries: list[float] = []
+
+    def create_camera(_key: str) -> Camera:
+        tries.append(time.monotonic())
+        return camera
+
+    monkeypatch.setattr(acquisition, "create_camera", create_camera)
+    loop = AcquisitionLoop(Settings(source="COM9"), SharedData(), AppSignals())
+    for _ in range(3):
+        loop.step()
+        loop._next_connect_try = 0.0  # don't wait in the test
+    loop.step()
+    assert len(tries) == 4
+    assert loop._next_connect_try - tries[-1] == pytest.approx(0.8, abs=0.05)
+    loop.step()
+    assert len(tries) == 4  # waits for the next try
+
+    loop._next_connect_try = 0.0
+    camera.connected = True
+    loop.step()
+    assert loop.camera.connected and loop._connect_failures == 0
+    loop.settings.window_minimized = True
+    camera.connected = False
+    loop.step()
+    assert not loop.camera.connected  # checked while minimized
+    loop.shutdown()
+
+
+def test_fit_average_covers_only_the_fitted_region(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    frames = [np.full((40, 50), value, np.uint16) for value in (10, 20, 20)]
+    loop, settings, shared = make_loop(monkeypatch, frames)
+    settings.fit_enabled = True
+    settings.fit_rate_hz = 0  # submit every frame
+    settings.analysis_average_frames = 2
+    settings.roi_rect = (10, 5, 20, 10)
+    loop.step()  # connects, first frame
+    shared.fit_job.set(None)  # taken by the fit worker
+    loop.step()
+    job = present(shared.fit_job.get())
+    assert (job.x0, job.y0, job.image.shape) == (6, 3, (14, 28))  # ROI + 20 %
+    assert job.image.mean() == pytest.approx(15)  # averaged over both frames
+    assert present(shared.analysis_frame.get()).shape == (40, 50)  # whole, unaveraged
+    loop.shutdown()
+
+
 def make_loop(
     monkeypatch: pytest.MonkeyPatch, frames: Iterable[np.ndarray]
 ) -> tuple[AcquisitionLoop, Settings, SharedData]:
@@ -824,7 +896,6 @@ def test_actual_image_range_and_roi_power_markers_with_camera_average(
     assert status.low_percent == pytest.approx(28)
     assert status.high_percent == pytest.approx(82)
     assert present(shared.display_frame.get())[3, 2] == pytest.approx(12.5)
-    assert present(shared.analysis_frame.get())[3, 2] == pytest.approx(11.75)
     assert present(shared.metrics_frame.get())[1][3, 2] == pytest.approx(12.5)
     settings.metrics_average_frames = 2
 
@@ -1009,10 +1080,13 @@ def test_no_camera_image_says_why_there_are_no_frames(
     monkeypatch.setattr(acquisition, "create_camera", unplugged)
     loop.request_reconnect()
     loop.step()
-    assert present(loop._shown_message)[0] == "Camera Not Found"  # never worked yet
+    title, detail = present(loop._shown_message)
+    assert title == "Can't Open Camera"  # never worked yet
+    assert detail.startswith("unplugged\n")  # says why
     assert not np.array_equal(present(shared.display_rgb.get()), selected_image)
 
     patch_camera(monkeypatch, FakeCamera([np.zeros((4, 4), np.uint16)]))
+    loop._next_connect_try = 0.0  # skip the retry pause
     loop.step()  # connects
     loop.camera.disconnect(quiet=True)  # e.g. the cable was pulled
     monkeypatch.setattr(acquisition, "create_camera", unplugged)
@@ -1162,7 +1236,7 @@ def test_fit_overlay_contains_drawing_errors(
         raise cv2.error("drawing failed")
 
     with monkeypatch.context() as patch:
-        patch.setattr(cv2, "ellipse", fail)
+        patch.setattr(cv2, "polylines", fail)
         loop._draw_fit_overlay(image)
         loop._draw_fit_overlay(image)
     assert caplog.text.count("Skipping fit overlay") == 1

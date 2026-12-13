@@ -22,7 +22,7 @@ from typing import (
 )
 
 from src.core.log import PROBLEM, message_text
-from src.core.utils import print_is_suppressed
+from src.core.utils import disguise_as_print, print_is_suppressed
 
 # Keep Matplotlib on the same Qt binding as the rest of the app.
 os.environ["QT_API"] = "pyside6"
@@ -819,6 +819,7 @@ class OutputTerminal(QWidget):
                     *args, sep=sep, end=end, file=file, flush=fl
                 )
 
+            disguise_as_print(_print_and_log)
             self._print_hook = _print_and_log
             builtins.print = self._print_hook
         # the app's messages (logging); print() above still catches other output
@@ -1077,8 +1078,9 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
     ) -> None:
         super().__init__(trigger_on_restored_state=False)
         self.setObjectName(f"section_{title}")
+        self.title = title
         self.toggle = QToolButton()
-        self.toggle.setText(title)
+        self.toggle.setText(literal_ampersands(title))
         self.toggle.setCheckable(True)
         self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self._style_header(nested=False)
@@ -1687,7 +1689,7 @@ class ButtonsOrMenu(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         self.menu_button = QToolButton()
-        self.menu_button.setText(title)
+        self.menu_button.setText(literal_ampersands(title))
         self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.menu_button)
         self.menu_button.setMenu(menu)
@@ -1964,14 +1966,17 @@ class Sidebar(QScrollArea):
         self, section: CollapsibleSection, words: list[str], title_matched: bool
     ) -> bool:
         """Hide the non-matching settings of ``section``; True if any matched."""
-        title_matched = title_matched or _matches_words(section.toggle.text(), words)
+        title_matched = title_matched or _matches_words(section.title, words)
         found = False
+        header: ChoiceHeader | None = None  # the column titles of the rows below it
         layout = section.content_layout
         for index in range(layout.count()):
             item = layout.itemAt(index)
             child = item.widget() if item is not None else None
             if child is None or child.isHidden():
                 continue  # hidden by the app (e.g. the other unit): leave it
+            if isinstance(child, ChoiceHeader):
+                header = child
             if isinstance(child, CollapsibleSection):
                 matched = self._filter_section(child, words, title_matched)
             else:
@@ -1979,6 +1984,13 @@ class Sidebar(QScrollArea):
             if not matched:
                 child.hide()
                 self._search_hidden.append(child)
+            elif (
+                isinstance(child, ChoiceRow)
+                and header is not None
+                and header in self._search_hidden
+            ):
+                header.show()  # a matching row keeps its column titles
+                self._search_hidden.remove(header)
             found = found or matched
         if found:
             self._search_expanded[section] = section.get()
@@ -2480,6 +2492,11 @@ class ImageWindow(SidebarWindow):
         self._theme_refresh_pending = False
         for widget in (self, *self.findChildren(QWidget)):
             refresh_widget_style(widget)
+
+
+def literal_ampersands(text: str) -> str:
+    """``text`` for a Qt button or label: shows "&" instead of making a shortcut."""
+    return text.replace("&", "&&")
 
 
 # --- Private helpers ---

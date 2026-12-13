@@ -28,7 +28,7 @@ class FitControls:
         self.error_thresholds = config.FIT_ERROR_THRESHOLDS
         s = window.settings
         self.analysis_avg_selector = IntSelector(
-            None, label="Fit average frames", start_value=2, min_int=1, max_int=1000,
+            None, label="Fit average frames", start_value=1, min_int=1, max_int=1000,
         )  # fmt: skip
         # set after construction: setting its limits would report 1 frame first
         self.analysis_avg_selector.trigger_function = lambda v: self._change_constraint(
@@ -36,7 +36,7 @@ class FitControls:
         )
         self.analysis_avg_selector.setObjectName("fit_average_frames")
         self.analysis_avg_selector.setToolTip(
-            "Additional frame averaging for Gaussian fitting"
+            "Additional frame averaging of the fitted region (ROI and margin)"
         )
         self.symmetric_fit_checkbox = Checkbox(
             self._toggle_symmetric_fit, "Symmetric Gaussian"

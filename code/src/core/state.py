@@ -42,7 +42,7 @@ class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
     subtract_background: bool = False
     camera_average_frames: int = 1  # moving average before display, analysis and saving
-    analysis_average_frames: int = 2  # additional moving average for the fit
+    analysis_average_frames: int = 1  # additional moving average of the fit region
     rotation_deg: int = 0
     mirror: bool = False
     colormap: str = config.DEFAULT_COLORMAP  # name in src.analysis.processing.COLORMAPS
@@ -71,7 +71,8 @@ class Settings:
     show_d4s_ellipse: bool = False  # with the D4σ centroid
     show_d80_circle: bool = False
     highlight_saturated: bool = True  # pixels at or above 100 % in a signal color
-    show_beam_contours: bool = False  # measured 50 % and 13.5 % outlines
+    #: fractions of config.BEAM_CONTOURS to outline (measured, not fitted)
+    shown_contours: frozenset[float] = frozenset()
     crosshair_peak: bool = False
     crosshair_centroid: bool = False  # the D4σ centroid
     crosshair_fit: bool = False  # the Gaussian fit's center
@@ -100,7 +101,7 @@ class Settings:
     two_photon_correction: bool = False
     colormap_log: bool = False  # logarithmic colors (see processing.apply_colormap)
     peak_blur_px: float = 0.0  # Gaussian σ before searching the brightest pixel
-    metrics_history_s: float = 300.0  # the Metrics tab's history length
+    metrics_history_s: float = 60.0  # the Metrics tab's history length
 
     @property
     def metrics_history_active(self) -> bool:
@@ -158,6 +159,7 @@ class Status:
 
     max_percent: float | None = None
     fps: float | None = None
+    fps_limit: str = ""  # what limits the frame rate: camera or processing
     fit_fps: float | None = None
     fit_summary: FitSummary | None = None
     fit_limits: tuple[str, ...] = ()

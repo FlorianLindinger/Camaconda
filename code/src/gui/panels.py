@@ -121,7 +121,7 @@ class StabilityPanel(QWidget):
         self.start_button = Button(self._on_start_stop, "Start Stability Run")
         self.start_button.setToolTip(
             "Records the quantities chosen in the sidebar (Stability) every "
-            f"{config.METRICS_COLLECT_PERIOD_S:g} s. At the end the samples and statistics "
+            f"{config.METRICS_COLLECT_PERIOD_S:.2g} s. At the end the samples and statistics "
             "are saved as CSV in captures/stability."
         )
         self.progress_label = QLabel("")

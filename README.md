@@ -52,7 +52,7 @@ camera selection.
 ## Cameras
 
 The dropdown lists video devices by name, detected FLIR COM ports, and the other sources
-below. Integrated cameras are hidden by default. Show them under *Advanced → Hide
+below. Integrated cameras are listed last; hide them with *Advanced → Camera list → Hide
 integrated cameras*. Other cameras are ordered by the most recent
 USB arrival when Windows provides it, then by the last successful connection in the app.
 The camera type is detected from the device. Each type lives in its own folder
@@ -62,7 +62,7 @@ remembered per camera unit. Serial numbers take priority over device paths or so
 Without a serial number, check calibration after switching USB ports. A saved unit value
 takes priority over the camera's pixel pitch. Legacy type values are used as a fallback
 with a warning when no unit value or camera default is available. Supported self-correction intervals can be set for each
-connected camera in *Advanced*. Set the warning level in *Advanced → High signal warning [%]*
+connected camera in *Advanced*. Set the warning level in *Advanced → Warnings → High signal warning [%]*
 (not remembered: each connection starts at the camera's own level). Their defaults are
 in each camera type’s settings file. Pixel size uses
 the camera's value when available and otherwise starts unset. Enter 0 to clear it.
@@ -103,7 +103,7 @@ by uv); afterwards the camera shows up in the dropdown. If the camera
 needs vendor software pip can't install (ThorCam, Vimba X, IDS peak, DCAM, ...), a *Set up
 ...* entry shows the steps, opens the download page and the camera's settings folder (for
 paths such as `DLL_DIR`). Network (GigE) cameras can't be recognized this way:
-*Advanced → List installs for all camera types* lists the installs for every type. The 3D tab offers *Install PyOpenGL* the same way (restart afterwards).
+*Advanced → Camera list → List installs for all camera types* lists the installs for every type. The 3D tab offers *Install PyOpenGL* the same way (restart afterwards).
 
 **Camera signal** is the percentage of the configured range, computed as
 `100 × (counts − zero) / (full scale − zero)`. After background subtraction,
@@ -196,7 +196,7 @@ How the camera folders fit together (discovery, packages, vendor software) is in
 Hover over any setting for a tooltip. Click *Help* in the bottom bar for keyboard
 shortcuts and mouse controls.
 
-Use **Advanced → Report a Problem or Request a Feature** to open a GitHub draft.
+Use **Advanced → Troubleshooting → Report a Problem or Request a Feature** to open a GitHub draft.
 With the launcher, the draft link includes versions, the camera description, backend
 and recent cleaned output. Review it for private information before submitting.
 The feedback button is disabled when you run Camaconda directly with Python.
@@ -238,20 +238,22 @@ The feedback button is disabled when you run Camaconda directly with Python.
   independently of analysis.
   *Show X* and *Show Circle* enable independent markers. Drag from inside the circle
   or move the selected ROI or marker with the arrow keys. The X takes priority where the
-  markers overlap. *Display → Show Ruler* and *Pixel numbers on edges* apply to the full
-  image and the ROI View. Rulers show µm (and the length in pixels), or image pixels
+  markers overlap. The X keeps a minimum on-screen size when zoomed far out.
+  *Display → Show Ruler* and *Coordinates on edges* apply to the full
+  image and the ROI View. Edge coordinates are in µm or mm when the pixel size is set. Rulers show µm (and the length in pixels), or image pixels
   while the pixel size is unset. The distance is measured
   from the center of one end tick to the center of the other. Right-click the image for
   display options, *Measure distance*, snapshot and screenshot.
 * **Image annotations** (*Display*): *Highlight saturated pixels* (on by default) paints
-  pixels at or above 100 % of the camera's full scale pink. *Beam contours* outline the
-  measured beam in the analyzed region at 50 % (FWHM, white) and 13.5 % (1/e², orange) of
-  its peak above the baseline (the median of the region's edge; nothing is drawn while
+  pixels at or above 100 % of the camera's full scale pink. *Beam contour 50 %* (FWHM, white) and
+  *Beam contour 13.5 %* (1/e², orange) each outline the measured beam in the analyzed
+  region at that fraction of its peak above the baseline (the median of the region's edge; nothing is drawn while
   no beam stands out of the noise). Three crosshairs span the image: *at peak* (red,
   solid), *at centroid* (D4σ, cyan, dashed) and *at fit center* (white, dotted).
 * **Averaging:** *Camera → Average frames* applies a moving average before display,
   analysis and saving. Fit, Metrics, Profile Mean and Profile Max each have their own
-  additional frame-average setting. Fit-derived Metrics use the fit result. ROI signal,
+  additional frame-average setting (default 1 frame); the fit's averages only the fitted
+  region (ROI and margin). Fit-derived Metrics use the fit result. ROI signal,
   peak position, D4σ and D80 in Metrics use its own frame average.
   Exposure and gain writes reset the averages. Auto exposure pauses during snapshot,
   background, reference and M² collection. A control change mid-average cancels the capture.
@@ -285,8 +287,8 @@ The feedback button is disabled when you run Camaconda directly with Python.
   Violet marks its mean. Red holds the highest reading shown by the full-frame bar.
   In the *Full* region mode, the other lines use the full averaged image.
   The gold arrow is only a mark to remember a level (drag it by its grip); it changes
-  nothing. The warning threshold is *Advanced → High signal warning [%]* (default 99 %).
-  The black arrow is where *Camera → Auto exposure* (on by default, for cameras with an
+  nothing. The warning threshold is *Advanced → Warnings → High signal warning [%]* (default 99 %).
+  The black arrow is where *Camera → Auto-lower exposure* (off by default, for cameras with an
   exposure control) shortens the exposure so the peak drops to the target (default
   90 % → 70 %); a message says each time it happens.
   *Colors → Match signal bar to image colors* (on by default) applies the image palette
@@ -304,10 +306,10 @@ The feedback button is disabled when you run Camaconda directly with Python.
   size set. Pixel and micrometer values are saved separately. Physical limits pause
   when pixel size is unset. Leave a field blank to omit that limit.
   Toggle the ellipse, minor and major diameter lines, and hollow center circle independently.
-  The fit strokes scale with the displayed ROI size.
+  Image overlay lines (fit, contours, crosshairs) share one thickness that scales with the
+  shorter image side. The fit ellipse is an anti-aliased dark rim with light dashes.
   *Gaussian fit error* in Metrics plots the RMS residual as a percentage of the fitted
-  frame's intensity range. The error appears automatically wherever other fit results
-  are shown. Set the yellow, orange, and red thresholds under *Fit → Fit error colors*.
+  frame's intensity range. Its plot appears only when ticked under *Measurement → Metrics*. Set the yellow, orange, and red thresholds under *Fit → Fit error colors*.
   Below the first threshold the error is white. The bottom bar marks fit values in red
   within 0.5 px of a center bound or 1% of a width bound. Hover over *Near fit limit*
   to see whether the ROI, camera edge, or a numeric bound is involved and where to
@@ -320,7 +322,7 @@ The feedback button is disabled when you run Camaconda directly with Python.
   independently of the Gaussian fit. In *Metrics*, *D80 as 1/e² diameter* scales the readout and plot by
   √(2 / ln 5) for comparison with a circular Gaussian. CSV keeps the original D80.
   D4σ and the fitted diameters already match the 1/e² convention for a Gaussian.
-  Sizes appear in pixels until a pixel size is set.
+  Sizes, including the average fit width, appear in pixels until a pixel size is set.
 * **Panels:** *Profile Mean* and *Profile Max* (horizontal and vertical, dashed: the fitted Gaussian), *Metrics*
   (width, signal and position over time, with up to 24 h of history. 📌 pins values, *Max*/*Min* track extremes
   with labeled reference lines). Use the *Measurement → Metrics* sidebar group to show or hide each
@@ -331,8 +333,11 @@ The feedback button is disabled when you run Camaconda directly with Python.
   full-image pixels measured from the upper-left corner. The fitted minor and major
   diameters, D4σ minor, major and average widths, and D80 also have individual plots.
   Profile and Metrics navigation stays within the available X data and the Y
-  data range plus 5% padding on each side. Metrics also respects its history window.
-  In *Axes & layout*, **Auto Y** autoscales each plot independently. **Auto X** fits the shared time
+  data range plus 5% padding on each side. Metrics also respects its history window,
+  and its y range always includes the 📌, *Max* and *Min* lines.
+  In *Axes & layout*, **Auto Y** autoscales each plot independently, and **Fix Y** fits
+  each y axis to the current data once and keeps it there. **Reset all** clears every
+  plot; right-click a plot for *Reset this plot's data*. **Auto X** fits the shared time
   axis to the data, and **X range…** sets its minimum and maximum relative to now.
   **Arrange** tiles the enabled plots. **Plot order…** sets their saved arrangement order.
   *Show X axis* toggles the label and numbers while keeping the tick marks. It starts
@@ -379,6 +384,11 @@ The feedback button is disabled when you run Camaconda directly with Python.
   exposure, gain, ROI, rotation and background state), fit,
   a PNG of the plot and one TIFF of the measured frames per point go to
   `captures/m2/<session>/`; *Open…* continues a session.
+  *Calc* is a thin-lens calculator for single-lens imaging. Pick what you know under *Known*
+  (focal length with lens → object, lens → image, object → image or magnification; or both
+  distances) and it gives the rest: focal length, both distances, object → image distance,
+  magnification and the size of one camera pixel in the object plane (enter that as the pixel
+  size to measure in the object plane). An object → image distance has two lens positions.
   The tab strip also includes *3D Height Map* (the ROI as a rotatable
   surface in the same colors, drawn with OpenGL; needs PyOpenGL) and *ROI View*. The height map has *Front* and *Back*
   views along the y axis, *Left* and *Right* along the x axis, and *Top* along the z axis.
@@ -416,12 +426,14 @@ The feedback button is disabled when you run Camaconda directly with Python.
     settings, saved metadata and SHA-256 file hashes. Review the report for device
     identifiers before sharing. Keep the two original TIFFs to repeat the analysis.
 * **Camera:** *Disconnect*/*Connect* releases the camera and takes it back.
-  *Advanced → Camera signal scale* changes the raw values shown as 0 % and 100 % for this
+  *Advanced → Camera → Camera signal scale* changes the raw values shown as 0 % and 100 % for this
   camera and opens its folder (background, dead pixels, limits).
 * **Display:** *Peak blur* smooths the image before the brightest pixel is searched
-  (peak markers and peak metrics); *Pixel numbers on edges* labels the image edges.
+  (peak markers and peak metrics); *Coordinates on edges* labels the image edges.
+  *Grid Lines* splits the image into that many cells; each cell is halved again for every
+  doubling of zoom.
   *Fit → Max fit rate* limits how many fits run per second (lower it to save CPU).
-* **Dead pixels:** Under *Advanced → Dead Pixels*, *Detect in Background* finds hot/dead
+* **Dead pixels:** Under *Advanced → Camera → Dead Pixels*, *Detect in Background* finds hot/dead
   pixels. Ctrl+click the image marks or
   unmarks one. Camaconda replaces marked pixels with the median of their neighbors.
   It saves the map in the individual camera’s `dead_pixels.json`, using its serial
@@ -452,8 +464,13 @@ The feedback button is disabled when you run Camaconda directly with Python.
   alignment also compares mean diameters. Restore the original camera, dimensions,
   orientation and pixel size before comparing, or set a new target. For a live
   camera without a serial number, confirm its identity after reconnecting.
-* **Advanced → Camera diagnostics** starts collapsed. Check the received frame
-  format, signal range, timing, write results and recording drops. *Run acquisition
+* **Advanced → Troubleshooting → Camera diagnostics** starts collapsed. Check the received frame
+  format, signal range, timing, write results and recording drops. *Limited by* says
+  whether the camera or Camaconda's processing sets the frame rate (from the time spent
+  waiting for each frame); the FPS readout's hover text says the same. Frames are read
+  on a helper thread while the previous one is processed (`read_ahead` per camera type,
+  `CAMERA_READ_AHEAD` in `config.py`). The image is colored only while a panel shows it
+  or a video is recorded. *Run acquisition
   check* observes frames for three seconds without writing camera settings.
   *Disconnect and reconnect* is a separate action. *Copy diagnostics* includes
   the serial number only when selected.
@@ -507,20 +524,25 @@ The feedback button is disabled when you run Camaconda directly with Python.
   off the high-signal banner, red tint, notifications and warning logs. The strip
   above the image displays **HIGH SIGNAL WARNING DISABLED** until you re-enable the warning
   or switch cameras. The choice is saved in the camera's `limits.json` as `"power_warning_enabled": false`.
-  Open the file's folder with *Advanced → Camera signal scale → Open Camera Folder*. Set
+  Open the file's folder with *Advanced → Camera → Camera signal scale → Open Camera Folder*. Set
   `POWER_WARNING_ENABLED = False` in the backend's `settings.py` to change the default
   for that camera type. A Boolean in `limits.json` overrides the backend default.
   An amber banner in the same position indicates that a previously connected camera has
   stopped responding. It clears on reconnection or when you choose another source.
   A banner stays until its cause has been gone for 0.5 s (`BANNER_HOLD_S`), so it doesn't
-  flicker. Without frames, the image says why: no camera selected, camera not found,
-  or camera disconnected (reconnecting).
+  flicker. Without frames, the image says why (no camera selected, can't open the camera
+  with the reason and what to try, or camera disconnected and reconnecting).
+  Reconnecting starts after 5 s without frames, after 2 s of read errors, or at once when
+  the camera reports it is gone. Connection retries slow down from every 0.1 s to every 2 s.
+  While minimized without reading, the camera connection is still checked every 5 s.
 * **Continuous acquisition:** Windows shows a reminder after 24 hours. Minimizing
   pauses acquisition when *Record while minimized* is off and no capture, stability run,
   or data log is active.
-* Right-click the bottom-bar readouts to copy them. Use *Advanced → Sidebar section
+* Right-click the bottom-bar readouts to copy them. Use *Advanced → Interface → Sidebar section
   order* to move sidebar sections. The search box above the sidebar shows only the
-  settings whose name or tooltip contains all typed words.
+  settings whose name or tooltip contains all typed words. *Recently used* at the top of
+  the sidebar copies the last changed settings; *Advanced → Interface → Recently used entries* sets
+  how many (default 5).
 * GUI preferences, window and dock layouts, ROI and marker positions, camera
   selection, and selected CSV columns are remembered in `code/src/local_data/gui_state.ini`.
   Under *Advanced*, use **Save GUI Settings…** to export a JSON profile and
@@ -537,9 +559,10 @@ limits also cut the surface flat. *Distinguish below surface* draws white lines 
 measured surface and black lines below it, visible through the surface.
 
 Profile Mean and Profile Max each have a redraw limit and a moving average over
-acquired profiles. Metrics history samples about ten times per second (longer histories
-than one hour keep 36 000 points, e.g. one every 2.4 s for 24 h). The Metrics tab
-defaults to at most four redraws per second, and the bottom bar can show the measured
+acquired profiles. Metrics history samples up to 30 times per second (longer histories
+than 20 min keep 36 000 points, e.g. one every 2.4 s for 24 h); fit-based metrics update
+at most at *Fit → Max fit rate*. The Metrics tab history starts at 60 s and the tab
+defaults to at most 30 redraws per second, and the bottom bar can show the measured
 redraw rate. Set *Max FPS* to *Unlimited* to remove a tab’s redraw cap.
 
 In *Fit → Gaussian intensity limits*, each of amplitude, offset, and peak can be fixed
@@ -606,12 +629,14 @@ code/
                        metrics threads), saving.py (snapshots, backgrounds, recordings),
                        data_log.py (CSV log), utils.py
     analysis/            fitting.py (Gaussian fit), second_moments.py (ISO 11146 D4σ),
+                       optics.py (thin-lens imaging),
                        processing.py (frame accumulation, signal scale, color maps, overlays),
                        stability.py
     gui/                 main_window.py, panels.py (stability, M², OpenGL 3D height map), plots.py
                        (pyqtgraph), image_view.py, roi_view.py, docks.py, bottom_bar.py,
                        recent_settings.py, screenshot.py, camera_preferences.py,
                        file_naming.py, power_column.py, profile_panel.py,
+                       calculator.py (Calc tab: thin-lens imaging),
                        plot_menus.py (right-click settings menus),
                        sidebar/ (one module per sidebar section: its controls),
                        qt_helpers.py (reusable widgets), icon.png

@@ -432,6 +432,8 @@ def _declare(lib: ctypes.CDLL) -> None:
     for name in ("fc2StartCapture", "fc2StopCapture", "fc2Disconnect"):
         getattr(lib, name).argtypes = (ctypes.c_void_p,)
     lib.fc2DestroyContext.argtypes = (ctypes.c_void_p,)
+    if hasattr(lib, "fc2RescanBus"):  # missing in very old FlyCapture2 versions
+        lib.fc2RescanBus.argtypes = (ctypes.c_void_p,)
     lib.fc2CreateContext.argtypes = (ctypes.c_void_p,)
     lib.fc2CreateImage.argtypes = (ctypes.c_void_p,)
     lib.fc2DestroyImage.argtypes = (ctypes.c_void_p,)
@@ -460,6 +462,14 @@ def _check(lib: ctypes.CDLL, error: int) -> None:
 def _camera_count(lib: ctypes.CDLL, context: ctypes.c_void_p) -> int:
     count = ctypes.c_uint()
     _check(lib, lib.fc2GetNumOfCameras(context, ctypes.byref(count)))
+    # After a USB bus reset ("Invalid generation") a camera can stay unlisted until
+    # the bus is scanned again, so automatic reconnects kept finding 0 cameras.
+    if (
+        count.value == 0
+        and hasattr(lib, "fc2RescanBus")
+        and lib.fc2RescanBus(context) == OK
+    ):
+        _check(lib, lib.fc2GetNumOfCameras(context, ctypes.byref(count)))
     return count.value
 
 

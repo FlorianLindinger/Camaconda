@@ -14,7 +14,7 @@ import pyqtgraph as pg
 from numpy.typing import ArrayLike
 from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer
-from PySide6.QtGui import QPalette, QPen, QWheelEvent
+from PySide6.QtGui import QColor, QPalette, QPen, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -241,6 +241,9 @@ class MetricTimePlot(LivePlot):
             self.plot_item.getAxis("bottom").setStyle(showValues=False)
         self.setMinimumHeight(90 if show_xlabel else 70)
         self.curve = self._add_metric_curve(color)
+        # invisible points at the pin/max/min values: the y range always shows them
+        self._marker_bounds = self.plot([], [], pen=pg.mkPen(0, 0, 0, 0))
+        self._pin_value: float | None = None  # while the pin line is shown
         self._pin = pg.InfiniteLine(
             angle=0, pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine)
         )
@@ -261,7 +264,9 @@ class MetricTimePlot(LivePlot):
         for kind, extreme in self._extremes.items():
             style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
             line = extreme.line
-            line.setPen(pg.mkPen(text, width=3, style=style))
+            color = QColor(text)
+            color.setAlpha(150)
+            line.setPen(pg.mkPen(color, width=1, style=style))
             line.label.setColor(text)
 
     def update_plot(
@@ -270,8 +275,10 @@ class MetricTimePlot(LivePlot):
         t = np.asarray(t, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
         self._y = y
+        self._update_extremes()
+        markers = self._marker_values()
         if self._metrics_controls:
-            self.set_signal_limits(None, (y,))
+            self.set_signal_limits(None, (y, markers))
         if self._preserve_gaps:
             self.curve.setData(t, y, connect="finite")
         else:
@@ -279,7 +286,7 @@ class MetricTimePlot(LivePlot):
             self.curve.setData(t[finite], y[finite])
         if xlim is not None:
             self.getViewBox().setXRange(*xlim, padding=0)
-        self._update_extremes()
+        self._sync_marker_bounds(t, markers)
 
     def get_current_value(self) -> float | None:
         finite = self._y[np.isfinite(self._y)]
@@ -292,12 +299,27 @@ class MetricTimePlot(LivePlot):
         if value is None or not np.isfinite(value):
             return
         self._pin.setValue(value)
+        self._pin_value = float(value)
         if not self.has_pin():
             self.addItem(self._pin)
+        self._sync_marker_bounds()
 
     def clear_pin(self) -> None:
         if self.has_pin():
             self.removeItem(self._pin)
+        self._pin_value = None
+        self._sync_marker_bounds()
+
+    def fix_y_to_data(self) -> None:
+        """Fit the y axis to the data and the pin/max/min lines once, then keep it."""
+        values = np.concatenate((self._y, self._marker_values()))
+        finite = values[np.isfinite(values)]
+        view_box = self.getViewBox()
+        view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
+        if finite.size:
+            low, high = float(finite.min()), float(finite.max())
+            padding = max(0.05 * (high - low), abs(high) * 0.05 if low == high else 0)
+            view_box.setYRange(low - padding, high + padding, padding=0)
 
     def set_extreme_tracking_enabled(self, kind: str, enabled: bool) -> None:
         """kind: "max" or "min" (highest / lowest value since enabling)."""
@@ -314,6 +336,28 @@ class MetricTimePlot(LivePlot):
         self.clear_pin()
         for kind, extreme in self._extremes.items():
             self.set_extreme_tracking_enabled(kind, extreme.enabled)
+        self._sync_marker_bounds()
+
+    def _marker_values(self) -> np.ndarray:
+        values = [e.value for e in self._extremes.values() if e.value is not None]
+        if self._pin_value is not None:
+            values.append(self._pin_value)
+        return np.asarray(values, dtype=np.float64)
+
+    def _sync_marker_bounds(
+        self, t: np.ndarray | None = None, markers: np.ndarray | None = None
+    ) -> None:
+        if t is None:
+            x, _y = self.curve.getData()
+            t = np.empty(0) if x is None else np.asarray(x, dtype=np.float64)
+        if markers is None:
+            markers = self._marker_values()
+        if not t.size or not markers.size:
+            self._marker_bounds.setData([], [])
+            return
+        # at both ends of the data, so they count for any shown part of the time axis
+        ends = np.array([np.nanmin(t), np.nanmax(t)])
+        self._marker_bounds.setData(np.tile(ends, markers.size), np.repeat(markers, 2))
 
     def _update_extremes(self) -> None:
         value = self.get_current_value()
@@ -414,6 +458,9 @@ class MetricsTimePlots(QWidget):
         self._data_x_min: float | None = None
         self._time_leader: MetricTimePlot | None = None
         self._plot_order = list(self._metric_plots)
+        # per plot: history time [s] up to which its data was reset
+        self._reset_after: dict[MetricTimePlot, float] = {}
+        self._latest_t: float | None = None
         self.pin_button = _toggle("📌", "Pin the current metric values")
         self.track_max_button = _toggle(
             "Max", "Track the highest metric values since switching on"
@@ -461,9 +508,15 @@ class MetricsTimePlots(QWidget):
             "Axes & layout",
             (
                 ("Auto Y", self.auto_y, "Fit each plot's y axis to its data"),
+                (
+                    "Fix Y",
+                    self.fix_y,
+                    "Fit each plot's y axis to its current data once and keep it",
+                ),
                 ("Auto X", self.auto_x, "Show the whole history again"),
                 ("X range…", self.edit_x_range, "Type the shown time span"),
                 ("Arrange", self.arrange_plots, "Lay the shown plots out evenly"),
+                ("Reset all", self.reset_all, "Clear the data of every plot"),
             ),
         )
         header.addWidget(tools)
@@ -498,6 +551,9 @@ class MetricsTimePlots(QWidget):
             self.plot_docks[plot] = self.plot_area.add_panel(
                 f"metric_{key}", title, plot, area
             )
+            native_menu = plot.getViewBox().getMenu(None)
+            reset = native_menu.addAction("Reset this plot's data")
+            reset.triggered.connect(partial(self.reset_plot, plot))
         self._shown_plots = set(self.plot_docks)
         hidden = (*self.size_plots.values(), *self.angle_plots.values())
         for plot in (*hidden, self.fit_error_plot):
@@ -633,6 +689,20 @@ class MetricsTimePlots(QWidget):
     def auto_y(self) -> None:
         for plot in self._metric_plots.values():
             plot.enableAutoRange(axis="y")
+
+    def fix_y(self) -> None:
+        for plot in self._metric_plots.values():
+            plot.fix_y_to_data()
+
+    def reset_plot(self, plot: MetricTimePlot) -> None:
+        """Clear one plot; it shows only data that arrives from now on."""
+        if self._latest_t is not None:
+            self._reset_after[plot] = self._latest_t
+        plot.reset_history()
+
+    def reset_all(self) -> None:
+        for plot in self._metric_plots.values():
+            self.reset_plot(plot)
 
     def auto_x(self) -> None:
         self._custom_x_range = None
@@ -775,13 +845,21 @@ class MetricsTimePlots(QWidget):
             self.set_history_window(seconds_back)
         if self._history_window is not None:
             keep = t_past >= -self._history_window
+        if self._reset_after and t[-1] < max(self._reset_after.values()):
+            self._reset_after.clear()  # the history restarted (new connection)
+        self._latest_t = float(t[-1])
+
+        def show(plot: MetricTimePlot, data: np.ndarray) -> None:
+            shown = keep
+            if (cutoff := self._reset_after.get(plot)) is not None:
+                shown = keep & (t > cutoff)
+            plot.update_plot(t_past[shown], data[shown])
+
         integrated = series["mean"] * series["pixels"] / 1000.0
-        values = (series["width_um"], series["max"], series["mean"], integrated)
-        times = t_past[keep]
-        for plot, data in zip(self.plots, values):
-            plot.update_plot(times, data[keep])
-        for key, plot in self.position_plots.items():
-            plot.update_plot(times, series[f"{key}_px"][keep])
+        # average fit diameter, in px while the pixel size is unset
+        width = 0.5 * (series["fit_d_short_px"] + series["fit_d_long_px"])
+        width = width * (pixel_size_um or 1.0)
+        values = (width, series["max"], series["mean"], integrated)
         unit = "µm" if pixel_size_um is not None else "px"
         if unit != self._size_plot_unit:
             for key, plot in self.size_plots.items():
@@ -789,19 +867,26 @@ class MetricsTimePlots(QWidget):
                     f"{SIZE_PLOT_LABELS[key]} [{unit}]"
                 )
                 plot.reset_history()
+            self.plot_docks[self.avg_plot].setWindowTitle(f"Avg width [{unit}]")
+            self.avg_plot.reset_history()
             self._size_plot_unit = unit
             self._update_d80_title(unit)
+        times = t_past[keep]
+        for plot, data in zip(self.plots, values):
+            show(plot, data)
+        for key, plot in self.position_plots.items():
+            show(plot, series[f"{key}_px"])
         for key, plot in self.size_plots.items():
             if plot in self._shown_plots:
                 scale = pixel_size_um or 1.0
                 if key == "d80" and self._d80_normalized:
                     scale *= D80_TO_GAUSSIAN_DIAMETER
-                plot.update_plot(times, series[f"{key}_px"][keep] * scale)
+                show(plot, series[f"{key}_px"] * scale)
         for key, plot in self.angle_plots.items():
             if plot in self._shown_plots and f"{key}_deg" in series:
-                plot.update_plot(times, series[f"{key}_deg"][keep])
+                show(plot, series[f"{key}_deg"])
         if self.fit_error_plot in self._shown_plots and "fit_error_percent" in series:
-            self.fit_error_plot.update_plot(times, series["fit_error_percent"][keep])
+            show(self.fit_error_plot, series["fit_error_percent"])
         if times.size:
             self._limit_time_to_data(float(times[0]) if times.size > 1 else -1.0)
         if self.pin_button.isChecked():
@@ -831,6 +916,8 @@ class MetricsTimePlots(QWidget):
 
     def reset_history(self) -> None:
         self._data_x_min = None
+        self._reset_after.clear()
+        self._latest_t = None
         history = self._history_window or config.METRICS_MAX_HISTORY_S
         leader = self._time_leader
         auto = leader is not None and leader.getViewBox().autoRangeEnabled()[0]

@@ -4,6 +4,8 @@ Setup: the Spinnaker SDK plus its PySpin wheel, or the older FlyCapture2 SDK; se
 ``BACKEND`` in settings.py picks one, see backends.py.
 """
 
+import re
+
 import numpy as np
 
 from cameras.base import Camera, Source, register_camera, try_call
@@ -148,6 +150,9 @@ class PointGreyCamera(Camera):
             )
         self.full_scale = backend.full_scale
         self.serial_number = backend.serial_number
+        if settings.PIXEL_SIZE_UM is None:
+            # the SDKs don't report the pitch; a size remembered in the GUI still wins
+            self.pixel_size_um = _known_pixel_size_um(backend.model)
         if self.exposure_us is not None:
             try_call(lambda: backend.set_exposure_us(float(self.exposure_us)))
         if self.gain_db is not None:
@@ -198,3 +203,13 @@ def list_spinnaker_cameras() -> list[str]:
     except (ImportError, ValueError):
         return []
     return try_call(cls.camera_names, [])
+
+
+# --- Private helpers ---
+
+
+def _known_pixel_size_um(model: str) -> float | None:
+    """Pitch from settings.KNOWN_PIXEL_SIZES_UM for the sensor code in ``model``."""
+    # whole code only: "123S6" must not match "23S6"
+    match = re.search(r"-(\d+[A-Z]\d+)[A-Z]*\b", model)
+    return settings.KNOWN_PIXEL_SIZES_UM.get(match.group(1)) if match else None

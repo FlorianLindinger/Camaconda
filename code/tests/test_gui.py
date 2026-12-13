@@ -55,6 +55,7 @@ from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.qt_helpers import (
     ButtonsOrMenu,
     Checkbox,
+    ChoiceHeader,
     ColoredProgressBar,
     FloatSelector,
     IntSelector,
@@ -99,6 +100,7 @@ def test_simulated_source_runs_with_fit(window: "MainWindow"):
     assert window.windowTitle() == f"{config.APP_NAME}   [NOT A REAL CAMERA]"
     assert window.shared.fit_result.get() is not None
     assert "Fit error" in window.status_readouts.toolTip()
+    assert "Frame rate limited by camera" in window.status_readouts.toolTip()  # paced
     assert window.status_readouts.text()
 
 
@@ -606,6 +608,19 @@ def test_terminal_shows_log_messages_with_level_prefix_and_color(qapp: QApplicat
     log.error("after close")
     qapp.processEvents()
     assert "after close" not in terminal.widget.toHtml()
+
+
+def test_terminal_print_hook_can_be_found_like_the_builtin(qapp: QApplication):
+    # Numba's import resolves builtins.print by module and name (in-thread fit fallback)
+    import builtins
+
+    terminal = OutputTerminal(copy_prints_to_log=True)
+    try:
+        hook = builtins.print
+        assert hook is terminal._print_hook
+        assert getattr(sys.modules[hook.__module__], hook.__name__) is hook
+    finally:
+        terminal.close()
 
 
 def test_terminal_colors_errors(qapp: QApplication):
@@ -1129,6 +1144,8 @@ def test_camera_menu_usb_and_success_order(
     monkeypatch.setattr(
         "src.gui.main_window.list_sources", lambda all_installs=False: sources.copy()
     )
+    assert not window.advanced_controls.hide_integrated_camera.get()  # shown by default
+    window.advanced_controls.hide_integrated_camera.set_and_trigger(True)
     window._source_entries()
     window.settings.source = window.acquisition.camera.source = "video:3"
     window._on_source_changed(Camera())
@@ -1451,7 +1468,9 @@ def test_metric_toggles_and_distinct_tracking_lines(window: "MainWindow"):
     high = plot._extremes["max"].line
     assert low.pen.style() == Qt.PenStyle.DotLine
     assert high.pen.style() == Qt.PenStyle.DashLine
-    assert high.pen.widthF() > _pen(plot.curve).widthF()
+    # thin and translucent: the data stays readable underneath
+    assert high.pen.widthF() < _pen(plot.curve).widthF()
+    assert high.pen.color().alpha() < 255
     assert low.label.toPlainText() == "MIN"
     assert high.label.toPlainText() == "MAX"
 
@@ -1628,6 +1647,13 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         and not window.camera_controls.auto_exposure_checkbox.isHidden()
     )
     assert window.camera_controls.source_dropdown.isHidden()
+    bars = window._sidebar_sections["Top & bottom bars"]
+    assert bars.toggle.text() == "Top && bottom bars"  # Qt shows a literal "&"
+    sidebar.search.setText("messages")  # a matching choice row keeps its column titles
+    messages = window.bar_controls.messages
+    header = present(messages.parentWidget()).findChildren(ChoiceHeader)[0]
+    assert not messages.isHidden() and not header.isHidden()
+    assert window.bar_controls.rate.isHidden()
     sidebar.search.clear()
     assert not camera.isHidden() and not colors.get()
     assert not window.camera_controls.source_dropdown.isHidden()
@@ -1782,6 +1808,24 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     run_events_for(0.4)  # ... and the copy follows changes made elsewhere
     assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
     assert window.recent_settings.names == expected  # using a copy doesn't reorder
+    count = window.advanced_controls.recent_settings_count
+    assert count.get() == config.RECENT_SETTINGS
+    count.set_and_trigger(2)
+    assert len(window.recent_settings.copies) == 2
+    count.set_and_trigger(5)  # the older names come back
+    assert len(window.recent_settings.copies) == 5
+
+
+def test_calc_tab_solves_from_the_chosen_known_values(window: "MainWindow"):
+    calc = window.calc_panel
+    calc.pixel.set_and_trigger(3.45)
+    assert "300 mm" in calc.result.text() and "1.725 µm" in calc.result.text()
+    calc.mode.set_and_trigger("f and object → image")
+    assert calc.inputs["track"].isVisibleTo(calc)
+    assert not calc.inputs["object"].isVisibleTo(calc)
+    assert "Solution 2" in calc.result.text()  # enlarging and reducing
+    calc.inputs["track"].set_and_trigger(100.0)
+    assert "4f" in calc.result.text()
 
 
 def test_circle_and_x_markers_can_be_shown_independently(window: "MainWindow"):
@@ -1802,9 +1846,7 @@ def test_custom_colormap_range_can_be_replaced_by_typing(window: "MainWindow"):
     image = window._sidebar_sections["Image"]
     image.set(True)
     colors = next(
-        child
-        for child in image.findChildren(type(image))
-        if child.toggle.text() == "Colors"
+        child for child in image.findChildren(type(image)) if child.title == "Colors"
     )
     assert colors.isAncestorOf(window.display_controls.cmap_min_selector)
     assert colors.isAncestorOf(window.display_controls.digital_gain_selector)
@@ -1997,9 +2039,10 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
 
     display = window.display_controls
     assert display.highlight_saturated_checkbox.get()  # on by default, others off
-    assert not display.beam_contours_checkbox.get()
+    assert not any(c.get() for c in display.beam_contour_checkboxes.values())
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-    display.beam_contours_checkbox.set_and_trigger(True)
+    for checkbox in display.beam_contour_checkboxes.values():
+        checkbox.set_and_trigger(True)
     for checkbox in display.crosshair_checkboxes.values():
         checkbox.set_and_trigger(True)
     assert window.settings.fit_enabled  # the fit crosshair needs the fit
@@ -2022,6 +2065,14 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
     assert cv2.contourArea(max(wide, key=cv2.contourArea)) > cv2.contourArea(
         max(fwhm, key=cv2.contourArea)
     )
+    display.beam_contour_checkboxes[0.5].set_and_trigger(False)  # each level alone
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        run_events_for(0.1)
+        fwhm, wide = window.shared.annotations.get().contours
+        if not fwhm:
+            break
+    assert not fwhm and wide
 
     camera = present(window._camera)
     # The beam exceeds this cutoff, while the clipped background fraction varies.
@@ -2519,7 +2570,7 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window: "MainWi
             colors = [_pen(plot.curve).color().name() for plot in plots]
             assert len(set(colors)) == len(plots)
             colors_by_theme.append(colors)
-            assert metrics.max_plot._extremes["max"].line.pen.widthF() > 2
+            assert metrics.max_plot._extremes["max"].line.pen.widthF() == 1
         assert all(light != dark for light, dark in zip(*colors_by_theme))
     finally:
         QApplication.setPalette(original)
@@ -2671,13 +2722,54 @@ def test_peak_coordinate_plots_track_extremes_and_pin_first_value(window: "MainW
         assert all(extreme.line.scene() is None for extreme in plot._extremes.values())
 
 
+def test_metrics_width_in_px_reset_and_markers_in_y_range(window: "MainWindow"):
+    from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
+
+    metrics = window.roi_metrics_plot_widget
+    keys = (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)
+    series = {key: np.array([0.0, 1.0]) for key in keys}
+    series["width_um"] = np.full(2, np.nan)  # no pixel size
+    series["fit_d_short_px"] = np.array([10.0, 12.0])
+    series["fit_d_long_px"] = np.array([20.0, 22.0])
+    series["max"] = np.array([50.0, 60.0])
+    metrics.update_plot(series)
+    np.testing.assert_allclose(present(metrics.avg_plot.curve.getData()[1]), [15, 17])
+    assert metrics.plot_docks[metrics.avg_plot].windowTitle() == "Avg width [px]"
+
+    metrics.track_max_button.setChecked(True)
+    metrics.update_plot(series)
+    series["max"] = np.array([50.0, 20.0])  # the max line stays at 60
+    metrics.max_plot.enableAutoRange(axis="y")
+    metrics.update_plot(series)
+    marker_y = present(metrics.max_plot._marker_bounds.getData()[1])
+    assert 60.0 in marker_y
+    metrics.max_plot.fix_y_to_data()
+    low, high = metrics.max_plot.viewRange()[1]
+    assert low < 20 and high > 60
+    assert not metrics.max_plot.getViewBox().autoRangeEnabled()[1]
+
+    metrics.reset_plot(metrics.max_plot)  # only data after the reset
+    assert metrics.max_plot._y.size == 0
+    series = {key: np.array([0.0, 1.0, 2.0]) for key in keys}
+    metrics.update_plot(series)
+    assert metrics.max_plot._y.size == 1
+    assert metrics.mean_plot._y.size == 3
+    metrics.reset_all()
+    metrics.update_plot(series)
+    assert metrics.mean_plot._y.size == 0
+
+
 def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
     from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 
     metrics = window.roi_metrics_plot_widget
     series = {key: np.arange(4.0) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)}
     series["fit_error_percent"] = np.array([1.0, 5.0, 10.0, 15.0])
-    window.metrics_controls.metric_checkboxes["fit_error"].set_and_trigger(False)
+    fit_error = window.metrics_controls.metric_checkboxes["fit_error"]
+    fit_error.set_and_trigger(False)  # fit plots alone don't show it
+    assert window.metrics_controls.metric_checkboxes["width"].get()
+    assert metrics.plot_docks[metrics.fit_error_plot].isHidden()
+    fit_error.set_and_trigger(True)
     assert not metrics.plot_docks[metrics.fit_error_plot].isHidden()
     metrics.update_plot(series)
     assert metrics.fit_error_plot.get_current_value() == 15.0
@@ -2691,8 +2783,7 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
         metrics.fit_error_plot.samples.scatter.data["brush"][1].color().name()
         == "#ffffff"
     )
-    for key in ("width", "fit_x", "fit_y", "fit_d_short", "fit_d_long"):
-        window.metrics_controls.metric_checkboxes[key].set_and_trigger(False)
+    fit_error.set_and_trigger(False)
     assert metrics.plot_docks[metrics.fit_error_plot].isHidden()
 
 
@@ -3340,6 +3431,9 @@ def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(
     window._on_source_changed(ExposureCamera())
     window.camera_controls.exposure_selector.set_and_trigger(1000.0)
     progress = window.power_bar.progress
+    assert not window.camera_controls.auto_exposure_checkbox.get()  # off by default
+    assert progress.draggable_level("exposure") is None
+    window.camera_controls.auto_exposure_checkbox.set_and_trigger(True)
     assert progress.draggable_level("exposure") == pytest.approx(0.9)
     window._on_power_arrow_moved("exposure", 0.8)
     assert window.camera_controls.auto_exposure_level.get() == 80.0
@@ -4030,6 +4124,14 @@ def test_alignment_target_and_quality(
     assert not window.settings.alignment_method
 
 
+def test_diagnostics_names_what_limits_the_frame_rate():
+    from src.core.acquisition import frame_rate_limit as _rate_limit
+
+    assert _rate_limit((), ()) == "waiting for frames"
+    assert _rate_limit((0.04, 0.04), (0.03, 0.03)).startswith("camera (30.0 of 40.0 ms")
+    assert _rate_limit((0.04,), (0.001,)).startswith("processing")
+
+
 def test_camera_diagnostics(window: "MainWindow"):
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     panel = window.advanced_controls.diagnostics
@@ -4041,6 +4143,7 @@ def test_camera_diagnostics(window: "MainWindow"):
         assert time.monotonic() < deadline
         run_events_for(0.1)
     assert "Serial:" not in panel.report.toPlainText()
+    assert "Limited by: camera" in panel.report.toPlainText()  # paced simulated beam
     panel.serial.setChecked(True)
     assert "Serial:" in panel.report.toPlainText()
     panel.run.click()

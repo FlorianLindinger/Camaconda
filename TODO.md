@@ -2,27 +2,10 @@
 ================= CAMACONDA ================
 ============================================
 
---- High: does it work correctly? ---
+change the readme to be professional
+is it ready for PR to main and first release?
 
-Verify the Gaussian overlay fix on the Point Grey Blackfly BFLY-U3-23S6M.
-On 2026-12-08, after a failed FlyCapture connection and a successful reconnect,
-OpenCV repeatedly rejected the ellipse axes. Check that acquisition continues
-when a fit cannot be drawn.
-
-```text
-Traceback (most recent call last):
-  qt_helpers.py, line 2953, in run
-    output = self.step()
-  acquisition.py, line 591, in step
-    self._draw_fit_overlay(rgb)
-  acquisition.py, line 1242, in _draw_fit_overlay
-    self._overlay = build_two_tone_fit_ellipse_overlay(
-  processing.py, line 899, in build_two_tone_fit_ellipse_overlay
-    cv2.ellipse(
-cv2.error: OpenCV(5.1.0) (-5:Bad argument) in function 'ellipse'
-> Can't parse 'axes'. Sequence item with index 0 has a wrong type
-```
-
+commit with appropriate commit message and merge with pr to main
 does disconnecting the Boson work?
 
 test Boson
@@ -46,7 +29,8 @@ look at the camera implementation code
 
 check if I can upload to Git
 
-send README to KL
+make README 
+send to KL
 
 have a beam profile from among us as example image in README
 

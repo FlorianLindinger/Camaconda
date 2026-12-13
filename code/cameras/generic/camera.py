@@ -46,7 +46,10 @@ class GenericCamera(Camera):
         capture = cv2.VideoCapture(self.device_idx, self.backend)
         self._capture = capture
         if not capture.isOpened():
-            raise ConnectionError(f"OpenCV can't open camera {self.device_idx}")
+            raise ConnectionError(
+                f"OpenCV can't open camera {self.device_idx}: it may be in use by another "
+                "program, blocked under Windows Settings > Privacy > Camera, or unplugged"
+            )
         frame = self.read()
         if frame is None:
             raise ConnectionError(f"Camera {self.device_idx} opened but sent no frame")

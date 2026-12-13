@@ -164,7 +164,7 @@ class CameraControls:
         self.auto_exposure_checkbox = Checkbox(
             lambda _v: window._sync_power_level(),
             "Auto-lower exposure when too bright",
-            start_value=True,
+            start_value=False,
         )
         self.auto_exposure_checkbox.setObjectName("auto_lower_exposure")
         self.auto_exposure_checkbox.setToolTip(
@@ -193,7 +193,7 @@ class CameraControls:
             "background (Ctrl+B)"
         )
         self.bg_seconds_selector = FloatSelector(
-            None, start_value=2.0, min_float=0.0, max_float=600.0, step=0.5, decimals=1,
+            None, start_value=1.0, min_float=0.0, max_float=600.0, step=0.5, decimals=1,
             label="Average over [s]",
         )  # fmt: skip
         self.bg_seconds_selector.setObjectName("background_seconds")

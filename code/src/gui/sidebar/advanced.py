@@ -9,7 +9,14 @@ from typing import TYPE_CHECKING
 import pyapp_api
 from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QLabel, QMessageBox
-from src.gui.qt_helpers import Button, Checkbox, CollapsibleSection, FloatSelector
+from src import config
+from src.gui.qt_helpers import (
+    Button,
+    Checkbox,
+    CollapsibleSection,
+    FloatSelector,
+    IntSelector,
+)
 from src.gui.sidebar.diagnostics import Diagnostics
 
 if TYPE_CHECKING:
@@ -52,7 +59,7 @@ class AdvancedControls:
             "Remember this choice for the connected camera."
         )
         self.hide_integrated_camera = Checkbox(
-            label="Hide integrated cameras", start_value=True
+            label="Hide integrated cameras", start_value=False
         )
         self.hide_integrated_camera.setObjectName("hide_integrated_camera")
         self.offer_package_installs = Checkbox(
@@ -78,6 +85,18 @@ class AdvancedControls:
             "For trying things out without a camera: a synthetic beam (settings in "
             "cameras/simulated/settings.py) replaces the camera chosen above"
         )
+        # the section is built later than this control: look it up when it changes
+        self.recent_settings_count = IntSelector(
+            lambda count: window.recent_settings.set_count(count),
+            start_value=config.RECENT_SETTINGS,
+            min_int=1,
+            max_int=config.RECENT_SETTINGS_MAX,
+            label="Recently used entries",
+        )
+        self.recent_settings_count.setObjectName("recent_settings_count")
+        self.recent_settings_count.setToolTip(
+            "How many of the last changed settings 'Recently used' shows"
+        )
         self.reset_gui_button = Button(
             lambda: window.gui_state.reset(), "Reset GUI on Next Start"
         )
@@ -96,24 +115,38 @@ class AdvancedControls:
         )
 
     def section(self) -> CollapsibleSection:
+        # camera first, then the camera list, the interface, and tools for problems
+        window = self._window
         return CollapsibleSection(
             "Advanced",
-            self.diagnostics,
-            self._window.camera_controls.calibration_section(),
-            self._window.dead_pixel_controls.section(),
-            self._window.camera_controls.correction_interval_selector,
-            self.max_power_selector,
-            self.max_power_note,
-            self.disable_power_warning_checkbox,
-            self.hide_integrated_camera,
-            self.offer_package_installs,
-            self.simulated_beam_checkbox,
-            self.simulate_warning_checkbox,
-            Button(self.save_gui_profile, "Save GUI Settings…"),
-            Button(self.load_gui_profile, "Load GUI Settings…"),
-            self.reset_gui_button,
-            Button(self._window._edit_sidebar_order, "Sidebar section order…"),
-            self.report_button,
+            CollapsibleSection(
+                "Camera",
+                window.camera_controls.calibration_section(),
+                window.dead_pixel_controls.section(),
+                window.camera_controls.correction_interval_selector,
+            ),
+            CollapsibleSection(
+                "Warnings",
+                self.max_power_selector,
+                self.max_power_note,
+                self.disable_power_warning_checkbox,
+                self.simulate_warning_checkbox,
+            ),
+            CollapsibleSection(
+                "Camera list",
+                self.hide_integrated_camera,
+                self.offer_package_installs,
+                self.simulated_beam_checkbox,
+            ),
+            CollapsibleSection(
+                "Interface",
+                self.recent_settings_count,
+                Button(window._edit_sidebar_order, "Sidebar section order…"),
+                Button(self.save_gui_profile, "Save GUI Settings…"),
+                Button(self.load_gui_profile, "Load GUI Settings…"),
+                self.reset_gui_button,
+            ),
+            CollapsibleSection("Troubleshooting", self.diagnostics, self.report_button),
             expanded=False,
         )
 

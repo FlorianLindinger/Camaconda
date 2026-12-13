@@ -95,6 +95,7 @@ from src.gui.bottom_bar import (
     readout_segments,
     readout_values,
 )
+from src.gui.calculator import LensCalculatorPanel
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.diff_panel import DiffPanel
 from src.gui.docks import DockWorkspace
@@ -234,7 +235,6 @@ class MainWindow(ImageWindow):
         ]
         self._colormap_history_timer = QTimer(self, singleShot=True)
         self._colormap_history_timer.setInterval(config.COLORMAP_HISTORY_DELAY_MS)
-        self._colormap_history_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self._colormap_history_timer.timeout.connect(self._commit_recent_colormap)
         self.image_view = image_view  # same widget as self.image, with its real type
         self.signals.status.connect(self._on_status)
@@ -376,11 +376,13 @@ class MainWindow(ImageWindow):
             self.bar_controls.section(),
             self.advanced_controls.section(),
         ]
-        self._sidebar_sections = {
-            section.toggle.text(): section for section in sections
-        }
+        self._sidebar_sections = {section.title: section for section in sections}
         self.camera_preferences = CameraPreferences(self.gui_state)
-        self.recent_settings = RecentSettings(self.gui_state, config.RECENT_SETTINGS)
+        self.recent_settings = RecentSettings(
+            self.gui_state,
+            self.advanced_controls.recent_settings_count.get(),
+            config.RECENT_SETTINGS_MAX,
+        )
         # copies of the modes that change what the image shows, on top while on
         self.active_modes = ActiveModes(
             (
@@ -439,6 +441,7 @@ class MainWindow(ImageWindow):
             self.image_view, self.acquisition, self.gui_state
         )
         self.alignment_panel.demand_changed.connect(self._sync_fit_demand)
+        self.calc_panel = LensCalculatorPanel(lambda: self.settings.pixel_size_um)
         self.roi_view_image = RoiView(self.settings, self.shared, self.image_view)
         self.diff_panel = DiffPanel(
             self.acquisition,
@@ -501,6 +504,7 @@ class MainWindow(ImageWindow):
             ("diff", "Diff", self.diff_panel),
             ("offline", "Offline", self.offline_panel),
             ("alignment", "Alignment", self.alignment_panel),
+            ("calc", "Calc", self.calc_panel),
         ):
             dock = self.workspace.add_panel(f"view_{key}", title, widget)
             dock.setTitleBarWidget(self._make_dock_title(dock))
@@ -587,7 +591,7 @@ class MainWindow(ImageWindow):
         status_bar.setStyleSheet("QStatusBar::item { border: none; }")
         self._bottom_timer = QTimer(self)
         self._bottom_timer.setSingleShot(True)
-        self._bottom_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        # coarse (the default): Windows has few precise timers and warns when they run out
         self._bottom_timer.timeout.connect(self._refresh_bottom_bar)
         self.status_message = QLabel()
         self.status_message.setTextFormat(Qt.TextFormat.PlainText)
@@ -1131,15 +1135,9 @@ class MainWindow(ImageWindow):
             self.settings.size_plots = selected | {key} if visible else selected - {key}
 
     def _sync_required_fit_error_plot(self):
-        required = any(
-            self.metrics_controls.metric_checkboxes[key].get()
-            for key in FIT_METRIC_PLOTS
-        )
+        # only when chosen: fit plots no longer pull the fit error plot in
         checkbox = self.metrics_controls.metric_checkboxes["fit_error"]
-        checkbox.setVisible(not required)
-        self.roi_metrics_plot_widget.set_metric_visible(
-            "fit_error", required or checkbox.get()
-        )
+        self.roi_metrics_plot_widget.set_metric_visible("fit_error", checkbox.get())
 
     def _reset_peak_hold(self):
         self.acquisition.reset_peak_hold()
@@ -1778,6 +1776,8 @@ class MainWindow(ImageWindow):
             ),
         )
         details = segments.details
+        if "fps" in enabled and self._last_status.fps_limit:
+            details.append(f"Frame rate limited by {self._last_status.fps_limit}")
         fit_segments = segments.fit
         general_segments = segments.general
         rate_segments = segments.rates

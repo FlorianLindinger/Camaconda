@@ -2,6 +2,7 @@
 
 import builtins
 import threading
+from collections.abc import Callable
 from contextlib import contextmanager
 from typing import Any, Generic, TypeVar
 
@@ -53,6 +54,16 @@ def print_is_suppressed() -> bool:
     return getattr(_thread_state, "suppressed", False)
 
 
+def disguise_as_print(function: Callable[..., None]) -> None:
+    """Make a ``builtins.print`` replacement look like the builtin.
+
+    Numba registers ``print`` on import by looking ``builtins.print`` up through its
+    ``__module__`` and ``__name__``; a replacement without these breaks ``import numba``.
+    """
+    function.__name__ = function.__qualname__ = "print"
+    function.__module__ = "builtins"
+
+
 def com_port_sort_key(device: str) -> tuple[str, int]:
     """Sort key for port names: "COM2" before "COM10", also works for "/dev/ttyUSB0"."""
     prefix = device.rstrip("0123456789")
@@ -88,9 +99,7 @@ def _install_print_filter() -> None:
         if not print_is_suppressed():
             original_print(*args, **kwargs)
 
-    # Look like the builtin: libraries such as Numba look ``print`` up by name/module.
-    filtered_print.__name__ = filtered_print.__qualname__ = "print"
-    filtered_print.__module__ = "builtins"
+    disguise_as_print(filtered_print)
     builtins.print = filtered_print
 
 

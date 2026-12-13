@@ -53,7 +53,7 @@ class PlotMenus:
             ("Show X", display.show_x_checkbox),
             ("Show Circle", display.show_circle_checkbox),
             ("Show Ruler", display.ruler_checkbox),
-            ("Pixel numbers on edges", display.edge_numbers_checkbox),
+            ("Coordinates on edges", display.edge_numbers_checkbox),
             ("Subtract background", window.camera_controls.bg_checkbox),
         ):
             _add_plot_setting(menu, text, control)

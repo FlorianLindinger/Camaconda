@@ -16,6 +16,12 @@ APP_NAME = "Camaconda"
 CAMERA_RUN_REMINDER_S = 24 * 60 * 60
 # wait before sending a camera-rejected exposure or gain again
 CAMERA_CONTROL_RETRY_S = 1.0
+# connection retries start this often and slow down (doubling) to at most every MAX
+CAMERA_RETRY_START_S = 0.1
+CAMERA_RETRY_MAX_S = 2.0
+# reconnect when every read raised an error for this long (capped by the camera's
+# reconnect_after_no_frames_s)
+CAMERA_RECONNECT_AFTER_READ_ERRORS_S = 2.0
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -42,7 +48,8 @@ DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
 
 # sidebar
 SIDEBAR_MAX_WIDTH_PX = 400  # wider only spreads the settings out
-RECENT_SETTINGS = 5  # copies of the last changed settings in "Recently used"
+RECENT_SETTINGS = 5  # copies of the last changed settings in "Recently used" (default)
+RECENT_SETTINGS_MAX = 20  # most selectable under Advanced; this many names are kept
 DEAD_PIXEL_UNDO_STEPS = 20  # changes "Undo Last Change" remembers
 COLORMAP_HISTORY_DELAY_MS = 10 * 60 * 1000
 
@@ -53,11 +60,8 @@ RULER_TARGET_FRACTION = 0.2  # scale bar length ≈ this fraction of the image w
 SIMULATED_TEXT = "SIMULATED"  # stamped on images from test sources
 SIMULATED_BAR_COLOR = "#ff69b4"  # power bar color while a test source runs
 
-# fit ellipse: dashed line in two colors
+# fit ellipse: solid rim color under dashes of the second color (anti-aliased)
 FIT_ELLIPSE_COLORS = ("black", "white")
-FIT_ELLIPSE_THICKNESS = 2
-FIT_ELLIPSE_DASH_PERIOD = 20
-FIT_ELLIPSE_ALPHA = 0.9
 # model-free size overlays (RGB), drawn over a black outline
 D4S_OVERLAY_COLOR = (0, 220, 255)  # D4σ ellipse and centroid
 D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
@@ -83,6 +87,8 @@ ROI_EDGE_GRAB_MARGIN_PX = 12  # how close to an edge/corner a click resizes the 
 ROI_CORNER_GRAB_MARGIN_PX = 20
 
 X_MARKER_SIZE_PX = 24
+# zoomed out, markers keep at least this many screen pixels per image pixel of size
+MARKER_MIN_SCREEN_SCALE = 1.5
 CIRCLE_MARKER_DIAMETER_PX = 36
 X_MARKER_THICKNESS = 2
 
@@ -101,12 +107,12 @@ FIT_MAX_DIMENSION_PX = 160  # larger crops are shrunk before fitting
 FIT_MAX_EVALUATIONS = 50
 
 # metrics over time
-METRICS_COLLECT_PERIOD_S = 0.1
+METRICS_COLLECT_PERIOD_S = 1 / 30
 METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
 # points kept per metric (~0.3 MB each); longer histories are sampled less often
-# (1 h: every 0.1 s, 24 h: every 2.4 s)
+# (20 min: every 1/30 s, 24 h: every 2.4 s)
 METRICS_HISTORY_POINTS = 36_000
-METRICS_PLOT_REFRESH_S = 0.25  # refresh interval for the Metrics tab
+METRICS_PLOT_REFRESH_S = 1 / 30  # default refresh interval of the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
 
 # screen updates
@@ -120,6 +126,7 @@ DRAG_3D_IMAGE_REFRESH_S = 0.1
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
 BANNER_HOLD_S = 0.5  # a warning banner goes away only after its cause is gone this long
 MINIMIZED_SLEEP_S = 0.25
+MINIMIZED_CONNECTION_CHECK_S = 5.0  # minimized without reading: check the camera
 
 # averaging of the shown frame rates
 FPS_AVERAGING_FRAMES = 60

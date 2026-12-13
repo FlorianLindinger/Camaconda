@@ -30,24 +30,24 @@ class RecentSettings(QObject):
     gui_state
         Where the names are saved between runs.
     count
-        How many settings are copied.
+        How many settings are copied; ``set_count`` changes it.
+    keep
+        How many names are remembered, so a larger count shows older ones again.
     """
 
     _STATE_KEY = "sidebar/recent_settings"
 
-    def __init__(self, gui_state: GuiStateStore, count: int) -> None:
+    def __init__(self, gui_state: GuiStateStore, count: int, keep: int) -> None:
         super().__init__()
         self._gui_state = gui_state
         self._count = count
-        self.section = CollapsibleSection(
-            "Recently used",
-            tooltip=f"The last {count} settings you changed. Changing a copy here "
-            "changes the setting itself.",
-        )
+        self._keep = max(keep, count)
+        self.section = CollapsibleSection("Recently used")
+        self._set_tooltip()
         self.empty_label = QLabel("Settings you change appear here.")
         self.empty_label.setWordWrap(True)
         self.section.add(self.empty_label)
-        self.names = gui_state.string_list(self._STATE_KEY)[:count]
+        self.names = gui_state.string_list(self._STATE_KEY)[: self._keep]
         # (copy, function that brings it up to date with its original)
         self._copies: list[tuple[QWidget, Callable[[], None]]] = []
         self._rows: list[QWidget] = []  # each copy below the name of its group
@@ -60,6 +60,15 @@ class RecentSettings(QObject):
     @property
     def copies(self) -> list[QWidget]:
         return [copy for copy, _sync in self._copies]
+
+    def set_count(self, count: int) -> None:
+        """Show copies of the last ``count`` changed settings."""
+        if count == self._count:
+            return
+        self._count = count
+        self._keep = max(self._keep, count)
+        self._set_tooltip()
+        self._rebuild()
 
     def watch(self, content: QWidget) -> None:
         """Copy and track the settings inside ``content`` (the sidebar's column)."""
@@ -92,7 +101,7 @@ class RecentSettings(QObject):
         name = setting.objectName()
         if self.names[:1] == [name]:
             return
-        self.names = [name, *(n for n in self.names if n != name)][: self._count]
+        self.names = [name, *(n for n in self.names if n != name)][: self._keep]
         if not self._gui_state.do_not_save_on_next_close:
             self._gui_state.setValue(self._STATE_KEY, self.names)
         QTimer.singleShot(0, self._rebuild)  # after the change itself
@@ -104,6 +113,8 @@ class RecentSettings(QObject):
         self._rows = []
         self._copies = []
         for name in self.names:
+            if len(self._copies) >= self._count:
+                break
             original = self._settings.get(name)
             if original is None:
                 continue  # e.g. a setting of an older version
@@ -115,6 +126,12 @@ class RecentSettings(QObject):
             self._copies.append((copy, sync))
         self.empty_label.setVisible(not self._copies)
         self._sync()
+
+    def _set_tooltip(self) -> None:
+        self.section.toggle.setToolTip(
+            f"The last {self._count} settings you changed (count: Advanced). "
+            "Changing a copy here changes the setting itself."
+        )
 
     def _sync(self) -> None:
         """Copies follow changes made elsewhere (other copies, menus, the camera)."""
@@ -216,7 +233,7 @@ def _group_path(widget: QWidget) -> str:
     parent = widget.parentWidget()
     while parent is not None:
         if isinstance(parent, CollapsibleSection):
-            titles.append(parent.toggle.text())
+            titles.append(parent.title)
         parent = parent.parentWidget()
     return " › ".join(reversed(titles))
 

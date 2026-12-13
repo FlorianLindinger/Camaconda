@@ -1,3 +1,4 @@
+import ctypes
 import struct
 import sys
 import types
@@ -474,8 +475,17 @@ def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     camera.set_exposure(50.0)
     assert fake_pyspin.ExposureTime.value == 50.0
     assert camera.is_connected() and "Blackfly S" in camera.description
+    assert camera.pixel_size_um is None  # unknown model: set it in the GUI
     camera.close()
     assert not camera.is_connected()
+    fake_pyspin.DeviceModelName = _FakeSpinNode("Blackfly BFLY-U3-23S6M")
+    camera.open()
+    assert camera.pixel_size_um == 5.86  # known sensor pitch from the model name
+    camera.close()
+    fake_pyspin.DeviceModelName = _FakeSpinNode("Grasshopper3 GS3-U3-123S6M")
+    camera.open()
+    assert camera.pixel_size_um == 3.45  # the whole code: not the 23S6 entry
+    camera.close()
 
 
 class _PylonNode:
@@ -800,3 +810,31 @@ def test_pointgrey_serial_selection_survives_reordering(
     names.pop(0)
     with pytest.raises(ConnectionError):
         create_camera(source.key).open()
+
+
+class _FakeFlyCaptureLib(ctypes.CDLL):
+    """Only the two calls that count cameras; no DLL is loaded."""
+
+    def __init__(self, counts: list[int]) -> None:
+        self.counts = counts
+        self.rescans = 0
+
+    def fc2GetNumOfCameras(self, _context: object, count: "ctypes._CArgObject") -> int:
+        pointer = ctypes.cast(count, ctypes.POINTER(ctypes.c_uint))  # byref(c_uint)
+        pointer.contents.value = self.counts.pop(0)
+        return 0
+
+    def fc2RescanBus(self, _context: object) -> int:
+        self.rescans += 1
+        return 0
+
+
+def test_flycapture_rescans_the_bus_when_no_camera_is_listed():
+    from cameras.flir_pointgrey import flycapture
+
+    lib = _FakeFlyCaptureLib([0, 1])
+    assert flycapture._camera_count(lib, ctypes.c_void_p()) == 1
+    assert lib.rescans == 1
+    lib = _FakeFlyCaptureLib([2])
+    assert flycapture._camera_count(lib, ctypes.c_void_p()) == 2
+    assert lib.rescans == 0  # cameras found: no rescan

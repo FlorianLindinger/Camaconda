@@ -1,5 +1,6 @@
 """The main image view: image with ROI rectangle, markers, grid, ruler and optional zoom."""
 
+import math
 from collections.abc import Iterable, Sequence
 from enum import IntEnum
 
@@ -313,6 +314,8 @@ class XMarkerItem(QGraphicsRectItem):
         self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsFocusable, True)
         self.img_rect = img_rect
         self._size = max(4.0, float(size))
+        # size in image pixels that keeps the marker readable when zoomed out
+        self._min_size = 0.0
         self._dragging = False
         self._press_pos = QPointF()
         self._press_center = QPointF()
@@ -341,11 +344,20 @@ class XMarkerItem(QGraphicsRectItem):
     def has_user_position(self) -> bool:
         return self._user_positioned
 
+    def set_view_scale(self, screen_px_per_image_px: float) -> None:
+        """Zoomed out: keep ``config.MARKER_MIN_SCREEN_SCALE`` × the size on screen."""
+        if screen_px_per_image_px <= 0:
+            return
+        minimum = self._size * config.MARKER_MIN_SCREEN_SCALE / screen_px_per_image_px
+        if not math.isclose(minimum, self._min_size, rel_tol=1e-3):
+            self._min_size = minimum
+            self.update_size_for_image()
+
     @staticmethod
     def _build_pen() -> QPen:
         pen = QPen(QColor("white"))
-        pen.setWidth(max(1, round(float(config.X_MARKER_THICKNESS))))
-        pen.setCosmetic(False)
+        pen.setWidthF(max(1.0, float(config.X_MARKER_THICKNESS)))
+        pen.setCosmetic(True)  # screen pixels: as sharp at every zoom
         pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
         return pen
 
@@ -396,7 +408,7 @@ class XMarkerItem(QGraphicsRectItem):
     def update_size_for_image(self, img_rect: QRectF | None = None) -> None:
         if img_rect is not None:
             self.img_rect = img_rect
-        size = self._size
+        size = max(self._size, self._min_size)
         half_size = max(4.0, size * 0.5)
         center = (
             self.center_in_image()
@@ -405,6 +417,10 @@ class XMarkerItem(QGraphicsRectItem):
         )
         self.setRect(-half_size, -half_size, half_size * 2.0, half_size * 2.0)
         self.set_center(center.x(), center.y(), user_positioned=self._user_positioned)
+
+    def base_half_size(self) -> float:
+        """Half the configured size in image pixels, without the zoom-out minimum."""
+        return max(4.0, self._size * 0.5)
 
     def half_size_in_image(self) -> float:
         return max(0.0, self.rect().width() * 0.5)
@@ -582,6 +598,7 @@ class ImageView(QGraphicsView):
             self._scene.addItem(marker)
 
         self.x_marker.setZValue(3.0)  # The X receives clicks where the markers overlap.
+        self._marker_view_scale = 0.0  # view scale the markers were sized for
         self.setSceneRect(img_rect)
         self._queue_fit_in_view()
         self._grid_line_count = 7
@@ -634,6 +651,10 @@ class ImageView(QGraphicsView):
         self._fit_view_timer.stop()
         if self.sceneRect().isValid() and not self.viewport().rect().isEmpty():
             self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+
+    def _sync_marker_view_scale(self) -> None:
+        for marker in self.markers:
+            marker.set_view_scale(self.transform().m11())
 
     def zoom_by(self, factor: float, anchor: QPointF | None = None):
         """Zoom by ``factor`` around ``anchor`` (viewport position, default: center)."""
@@ -886,7 +907,7 @@ class ImageView(QGraphicsView):
         self.viewport().update()
 
     def set_edge_numbers(self, enabled: bool):
-        """Pixel coordinates along the top and left image edges."""
+        """Coordinates (µm/mm with a pixel size, else pixels) along the image edges."""
         self._edge_numbers = bool(enabled)
         self.viewport().update()
 
@@ -948,11 +969,19 @@ class ImageView(QGraphicsView):
     def drawForeground(self, painter: QPainter, rect: QRectF | QRect) -> None:
         super().drawForeground(painter, rect)
         self._draw_ruler(painter)
+        scale = self.transform().m11()
+        if scale != self._marker_view_scale:
+            self._marker_view_scale = scale
+            # not while painting the scene: resize the markers right after
+            QTimer.singleShot(0, self._sync_marker_view_scale)
+        # zoomed in 2×, 4×, ...: halve the grid cells each time
+        zoom = scale / max(self._fit_scale(), 1e-9)
         draw_image_grid(
             painter,
             self.img_item.sceneBoundingRect(),
             self._grid_line_count,
             QRectF(rect),
+            subdivisions=2 ** max(0, math.floor(math.log2(max(zoom, 1.0)) + 1e-9)),
         )
         if self._edge_numbers:
             self._draw_edge_numbers(painter)
@@ -995,7 +1024,7 @@ class ImageView(QGraphicsView):
         shown = self.viewportTransform().inverted()[0].mapRect(visible)
         painter.save()
         painter.resetTransform()
-        draw_edge_numbers(painter, visible, shown)
+        draw_edge_numbers(painter, visible, shown, self._pixel_size_um)
         painter.restore()
 
     def _draw_highlighted_pixels(self, painter: QPainter) -> None:
@@ -1120,13 +1149,25 @@ def draw_image_ruler(
     painter.restore()
 
 
-def draw_edge_numbers(painter: QPainter, screen: QRectF, image: QRectF):
-    """Pixel numbers along the top and left edges of ``screen``.
+def draw_edge_numbers(
+    painter: QPainter,
+    screen: QRectF,
+    image: QRectF,
+    pixel_size_um: float | None = None,
+):
+    """Coordinates along the top and left edges of ``screen``.
 
     ``image`` is the part of the image (in image pixels) that ``screen`` shows.
+    With ``pixel_size_um`` the numbers are distances from the image origin in µm,
+    or in mm once the spacing reaches 1 mm; else image pixels.
     """
     if screen.isEmpty() or image.isEmpty():
         return
+    um = pixel_size_um or 1.0
+    # from here on in µm (or px without a pixel size); "scale": screen px per unit
+    image = QRectF(
+        image.x() * um, image.y() * um, image.width() * um, image.height() * um
+    )
     scale = screen.width() / image.width()
     painter.save()
     font = QFont(painter.font())
@@ -1134,7 +1175,12 @@ def draw_edge_numbers(painter: QPainter, screen: QRectF, image: QRectF):
     painter.setFont(font)
     metrics = painter.fontMetrics()
     # about one number per 70 screen pixels, at round pixel values
-    step = max(_nice_length(70 / scale) if scale < 70 else 1.0, 1.0)
+    step = _nice_length(70 / scale)
+    if not pixel_size_um:
+        step = max(step if scale < 70 else 1.0, 1.0)  # whole pixels
+    divisor, suffix = (1000.0, " mm") if pixel_size_um and step >= 1000 else (1.0, "")
+    if pixel_size_um and not suffix:
+        suffix = " µm"
     for axis in ("x", "y"):
         low, high = (
             (image.left(), image.right())
@@ -1142,8 +1188,11 @@ def draw_edge_numbers(painter: QPainter, screen: QRectF, image: QRectF):
             else (image.top(), image.bottom())
         )
         value = np.ceil(low / step) * step
+        first = True
         while value <= high:
-            text = f"{value:g}"
+            # the unit once per axis, on its first number
+            text = f"{round(value / divisor, 9):g}" + (suffix if first else "")
+            first = False
             if axis == "x":
                 x = screen.left() + (value - image.left()) * scale
                 point = QPointF(
@@ -1181,8 +1230,13 @@ def draw_image_grid(
     image_rect: QRectF,
     count: int,
     visible_rect: QRectF | None = None,
+    subdivisions: int = 1,
 ):
-    """Draw a square grid with one-device-pixel lines inside the image."""
+    """Draw a square grid with one-device-pixel lines inside the image.
+
+    ``count`` lines span the longer side; ``subdivisions`` splits each cell further
+    (zoomed in), keeping the coarse lines in place.
+    """
     if count <= 0:
         return
     draw_rect = (
@@ -1190,7 +1244,10 @@ def draw_image_grid(
     )
     if draw_rect.isEmpty():
         return
+    subdivisions = max(1, subdivisions)
     spacing = max(image_rect.width(), image_rect.height()) / (count + 1)
+    spacing /= subdivisions
+    last = (count + 1) * subdivisions - 1  # the image edges get no line
     r, g, b = parse_color_to_rgb(config.GRID_COLOR)
     alpha = int(np.clip(config.GRID_ALPHA, 0.0, 1.0) * 255)
     pen = QPen(QColor(r, g, b, alpha))
@@ -1198,17 +1255,25 @@ def draw_image_grid(
     pen.setWidth(1)
     painter.save()
     painter.setPen(pen)
-    for i in range(1, count + 1):
-        x = image_rect.left() + i * spacing
-        if draw_rect.left() <= x <= draw_rect.right():
-            painter.drawLine(
-                QPointF(x, draw_rect.top()), QPointF(x, draw_rect.bottom())
-            )
-        y = image_rect.top() + i * spacing
-        if draw_rect.top() <= y <= draw_rect.bottom():
-            painter.drawLine(
-                QPointF(draw_rect.left(), y), QPointF(draw_rect.right(), y)
-            )
+    # only the indices inside the drawn part (many lines when zoomed in)
+    for axis in ("x", "y"):
+        start, low, high = (
+            (image_rect.left(), draw_rect.left(), draw_rect.right())
+            if axis == "x"
+            else (image_rect.top(), draw_rect.top(), draw_rect.bottom())
+        )
+        first = max(1, math.ceil((low - start) / spacing))
+        stop = min(last, math.floor((high - start) / spacing))
+        for i in range(first, stop + 1):
+            value = start + i * spacing
+            if axis == "x":
+                painter.drawLine(
+                    QPointF(value, draw_rect.top()), QPointF(value, draw_rect.bottom())
+                )
+            else:
+                painter.drawLine(
+                    QPointF(draw_rect.left(), value), QPointF(draw_rect.right(), value)
+                )
     painter.restore()
 
 

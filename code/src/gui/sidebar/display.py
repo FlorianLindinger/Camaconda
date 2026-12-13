@@ -70,7 +70,7 @@ class DisplayControls:
             self.show_x_checkbox,
             self.show_circle_checkbox,
             self.highlight_saturated_checkbox,
-            self.beam_contours_checkbox,
+            *self.beam_contour_checkboxes.values(),
             *self.crosshair_checkboxes.values(),
             self.d4s_ellipse_checkbox,
             self.d80_circle_checkbox,
@@ -197,17 +197,28 @@ class DisplayControls:
             "Pixels at or above 100 % of the camera's full scale in pink (the camera "
             "frame as the signal bar sees it). Saved images are unaffected."
         )
-        self.beam_contours_checkbox = Checkbox(
-            lambda v: show("show_beam_contours", v),
-            "Beam contours (50 % and 13.5 %)",
-        )
-        self.beam_contours_checkbox.setObjectName("show_beam_contours")
-        self.beam_contours_checkbox.setToolTip(
-            "Outlines of the measured beam in the analyzed region where it falls to "
-            "50 % (FWHM, white) and 13.5 % (1/e², orange) of its peak above the "
-            "baseline (the median of the region's edge). Drawn from the image "
-            "itself, not from the fit; keep the region larger than the beam."
-        )
+        settings = window.settings
+
+        def show_contour(fraction: float, visible: bool) -> None:
+            shown = settings.shown_contours
+            settings.shown_contours = (
+                shown | {fraction} if visible else shown - {fraction}
+            )
+
+        self.beam_contour_checkboxes: dict[float, Checkbox] = {}
+        for fraction, label, color in (
+            (0.5, "Beam contour 50 % (FWHM)", "white"),
+            (0.135, "Beam contour 13.5 % (1/e²)", "orange"),
+        ):
+            checkbox = Checkbox(lambda v, f=fraction: show_contour(f, v), label)
+            checkbox.setObjectName(f"show_beam_contour_{round(fraction * 1000)}")
+            checkbox.setToolTip(
+                f"Outline ({color}) of the measured beam in the analyzed region where "
+                f"it falls to {fraction * 100:g} % of its peak above the baseline (the "
+                "median of the region's edge). Drawn from the image itself, not from "
+                "the fit; keep the region larger than the beam."
+            )
+            self.beam_contour_checkboxes[fraction] = checkbox
         self.crosshair_checkboxes: dict[str, Checkbox] = {}
         tips = {
             "peak": "Red solid lines through the brightest pixel of the analyzed "
@@ -261,11 +272,12 @@ class DisplayControls:
             "Camera → Pixel size."
         )
         self.edge_numbers_checkbox = Checkbox(
-            image_view.set_edge_numbers, "Pixel numbers on edges"
+            image_view.set_edge_numbers, "Coordinates on edges"
         )
         self.edge_numbers_checkbox.setObjectName("show_edge_numbers")
         self.edge_numbers_checkbox.setToolTip(
-            "Pixel coordinates along the top and left edges of the image"
+            "Coordinates along the top and left edges of the image: µm or mm from the "
+            "image origin when the pixel size is set, else image pixels"
         )
         self.d4s_ellipse_checkbox = Checkbox(
             lambda v: setattr(s, "show_d4s_ellipse", v),

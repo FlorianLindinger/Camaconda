@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QPushButton,
 )
-from src.core.acquisition import AcquisitionLoop
+from src.core.acquisition import AcquisitionLoop, frame_rate_limit
 from src.gui.qt_helpers import CollapsibleSection
 
 
@@ -161,6 +161,7 @@ class Diagnostics(CollapsibleSection):
             f"Configured 0–100%: {camera.zero_level:g} … {camera.full_scale:g}",
             f"Clipped pixels: {frame.clipped}",
             f"Arrival: {timing}",
+            f"Limited by: {frame_rate_limit(intervals, loop.read_waits)}",
             f"Last frame: {now - frame.captured:.2f} s ago",
             f"Read failures (session): {failures}",
             f"Recording drops: {loop.recorder.frames_dropped}",
