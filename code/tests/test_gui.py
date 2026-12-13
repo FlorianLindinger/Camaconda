@@ -778,6 +778,15 @@ def test_completed_stability_and_timed_log_link_to_saved_data(
     controls = window.data_log_controls
     controls.log_duration_selector.set(1)
     controls.toggle()
+    window.shared.latest_metrics.set(
+        {
+            "sequence": 1,
+            "captured_at": time.perf_counter(),
+            "acquired_at": time.time(),
+            "measured_at": time.time(),
+            "max": 10,
+        }
+    )
     controls.tick()
     controls.logger._start -= 61
     controls.tick()
@@ -3322,6 +3331,10 @@ def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(
     assert progress.draggable_level("exposure") == pytest.approx(0.9)
     window._on_power_arrow_moved("exposure", 0.8)
     assert window.camera_controls.auto_exposure_level.get() == 80.0
+    window.acquisition.request_frame_capture(3)
+    window._on_status(Status(max_percent=95.0))
+    assert window.settings.exposure == 1000
+    window.acquisition.cancel_frame_capture()
     capsys.readouterr()
     window._on_status(Status(max_percent=95.0))
     assert window.settings.exposure == pytest.approx(1000 * 70 / 95, abs=0.01)
@@ -3795,6 +3808,7 @@ def test_m2_panel_rejects_bad_points_and_saves_metadata(
     assert clipped.roi == "0 0 240 200"
     assert (clipped.exposure, clipped.exposure_unit) == (2.5, "ms")
     assert clipped.background_subtracted is True
+    assert clipped.raw_peak_percent == pytest.approx(50)
     panel.points.clear()
 
     # mixed pixel sizes: each point keeps its own, so µm widths follow the optics
@@ -3903,3 +3917,59 @@ def _pen(curve: pg.PlotDataItem) -> QPen:
 def _widget_at(layout: QLayout, index: int) -> QWidget:
     item = present(layout.itemAt(index))
     return present(item.widget())
+
+
+def test_camera_preferences_isolate_units_and_prioritize_hardware(window: "MainWindow"):
+    from cameras.generic.camera import GenericCamera
+
+    first, second = GenericCamera(), GenericCamera()
+    first.serial_number, second.serial_number = "A", "B"
+    prefs = window.camera_preferences
+    window.gui_state.setValue(f"camera/{first.type_name}/pixel_size_um", 7.5)
+    assert prefs.get(first, "pixel_size_um", 3.45) == 3.45
+    assert prefs.get(second, "pixel_size_um") == 7.5
+    for name in ("pixel_size_um", "exposure", "gain"):
+        prefs.set(first, name, 4.0)
+        assert prefs.get(first, name, 3.45) == 4.0
+        assert prefs.get(second, name, 5.86) == 5.86
+
+
+def test_m2_plot_failure_reports_saved_csv(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    from unittest.mock import Mock
+
+    panel = window.m2_panel
+    panel._session_dir = tmp_path
+    monkeypatch.setattr(
+        panel.plots, "grab", Mock(return_value=Mock(save=Mock(return_value=False)))
+    )
+    _deliver_m2_point(panel, _beam(0), 0.0)
+    assert (tmp_path / "m2.csv").is_file()
+    assert "Saved m2.csv but could not save" in caplog.text
+
+
+def test_camera_pairing_requires_confirmation_and_remembers_serial(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    from cameras import Source
+    from PySide6.QtWidgets import QMessageBox
+
+    key = "boson:COM5:serial:path"
+    window._camera_sources[key] = Source(key, "COM5 and video 2", confirm_pairing=True)
+    question = Mock(
+        side_effect=[QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
+    )
+    select = Mock()
+    monkeypatch.setattr(QMessageBox, "question", question)
+    monkeypatch.setattr(window, "_apply_camera_selection", select)
+    window._on_source_selected(key)
+    select.assert_not_called()
+    window._on_source_selected(key)
+    window._on_source_selected(key)
+    assert question.call_count == 2 and select.call_count == 2

@@ -115,9 +115,11 @@ def test_recording_stops_after_max_seconds(tmp_path: Path):
         max_seconds=0.05,
     )
     recorder.add(RAW, np.zeros((16, 16, 3), np.uint8))
-    time.sleep(0.1)
-    recorder.add(RAW, np.zeros((16, 16, 3), np.uint8))
+    deadline = time.monotonic() + 2
+    while recorder.is_recording and time.monotonic() < deadline:
+        time.sleep(0.01)
     assert not recorder.is_recording
+    recorder.stop()
 
 
 def test_background_save_failure_preserves_previous_file(
@@ -310,3 +312,26 @@ def test_background_keeps_capture_conditions(
     assert loaded is not None
     np.testing.assert_array_equal(loaded[0], expected)
     assert loaded[1] == conditions
+
+
+def test_failed_png_has_no_sidecar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr("src.core.saving.cv2.imwrite", Mock(return_value=False))
+    with pytest.raises(OSError, match="PNG"):
+        save_snapshot(tmp_path / "failed", SnapshotFormat.PNG, RGB, RAW, MINUS, {})
+    assert not (tmp_path / "failed.png.json").exists()
+
+
+@pytest.mark.parametrize("frame", [RAW.T, RAW.astype(np.float32)])
+def test_recording_drains_only_compatible_frames(tmp_path: Path, frame: np.ndarray):
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "rec", RecordingFormat.RAW_TIFF, PowerScale(0, 65535), 30
+    )
+    recorder.add(RAW, RGB)
+    recorder.add(frame, RGB)
+    assert not recorder.is_recording
+    recorder.stop()
+    assert recorder.frames_written == 1
+    np.testing.assert_array_equal(tifffile.imread(path), RAW)

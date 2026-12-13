@@ -48,7 +48,10 @@ USB arrival when Windows provides it, then by the last successful connection in 
 The camera type is detected from the device. Each type lives in its own folder
 `code/cameras/<type>/` with `camera.py` and a `settings.py` for its fixed settings (pixel
 values for 0/100 %, resolution, ...). Pixel size, exposure and gain are set in the GUI and
-remembered per camera type. Supported self-correction intervals can be set for each
+remembered per camera unit. Serial numbers take priority over device paths or source keys.
+Without a serial number, check calibration after switching USB ports. A saved unit value
+takes priority over the camera's pixel pitch. Legacy type values are used as a fallback
+with a warning when no unit value or camera default is available. Supported self-correction intervals can be set for each
 connected camera in Camera, the power warning level in *Advanced → Power warning [%]*
 (not remembered: each connection starts at the camera's own level). Their defaults are
 in each camera type’s settings file. Pixel size uses
@@ -56,8 +59,7 @@ the camera's value when available and otherwise starts unset. Enter 0 to clear i
 Exposure and gain have sliders when their ranges are known. Hold Shift while pressing an
 arrow key on a focused slider to move ten steps. For generic OpenCV cameras,
 set `GAIN_LIMITS` in `code/cameras/generic/settings.py` to enable a gain slider.
-The first time a
-camera type is used, its exposure starts at the shortest value the camera allows (if the
+Without a saved exposure, a camera starts at the shortest value the camera allows (if the
 camera reports it), so a strong beam can't saturate the sensor right away.
 
 The Colors menu always starts with *Default*. Use the arrow keys in the open menu to
@@ -65,7 +67,7 @@ preview colors. Other palettes move up after ten continuous minutes of use.
 
 | Camera | Needs | Notes |
 | --- | --- | --- |
-| FLIR Boson | nothing | Pick the video device or the COM port, the other is found. Camera commands (FFC, serial number) over the COM port with Camaconda's own implementation of FLIR's serial protocol, no FLIR SDK needed. Optional manual FFC, see `code/cameras/flir_boson/README.md`. |
+| FLIR Boson | nothing | With one camera, pick its video device or COM port. Camera commands (FFC, serial number) over the COM port with Camaconda's own implementation of FLIR's serial protocol, no FLIR SDK needed. Optional manual FFC, see `code/cameras/flir_boson/README.md`. |
 | PointGrey / FLIR machine vision (Blackfly, Grasshopper, Chameleon, ...) | FLIR FlyCapture2, or Spinnaker SDK + PySpin | See *SDKs and drivers* below. 16 bit, auto exposure/gain/gamma off, real exposure (µs) and gain (dB). |
 | HIKMICRO pocket thermal cameras (Mini2 family, e.g. Mini2Plus V2) | nothing | Reads the raw 16-bit sensor counts from the camera's UVC stream (256 x 392 YUYV). Layout from community work on related models. Untested on a Mini2Plus V2. |
 | Seek Thermal CompactPRO | `pip install pyusb libusb` and the WinUSB driver (see *SDKs and drivers*) | USB protocol ported from libseek-thermal; flat field and dead pixel correction included. Untested. |
@@ -108,6 +110,12 @@ repository (the licences don't allow passing it on), so each user downloads it o
 
 **FLIR Boson:** nothing to install. Camaconda sends the camera commands (FFC, serial number)
 itself over the Boson's COM port (`pyserial`); FLIR's Boson SDK is not needed.
+
+With multiple Bosons, select a *Pair Boson* entry in Camera and confirm that the COM
+port and video path belong together. A paired entry is remembered when the port reports
+a USB serial number. Selecting an ambiguous video stream alone disables serial commands.
+For multiple PointGrey cameras, select the SDK entry by serial number. If the SDK cannot
+identify a unique camera, disconnect the other cameras before selecting it.
 
 **PointGrey / FLIR machine vision cameras** need one of FLIR's two SDKs (`BACKEND` in
 `code/cameras/flir_pointgrey/settings.py`; "auto" takes PySpin if installed, else FlyCapture2):
@@ -164,7 +172,8 @@ How the camera folders fit together (discovery, packages, vendor software) is in
 3. Optional: `pixel_size_um`, real exposure/gain (`exposure_unit`/`gain_unit` plus
    `set_exposure`/`set_gain`, and `minimum_exposure()` for a safe first exposure),
    `is_connected()`, `run_self_correction()` (set `supports_self_correction`),
-   `description`.
+   `description`. Set `control_settling_frames` if the camera delivers buffered frames
+   after an exposure or gain write. The default is zero.
 4. Add a test in `code/tests/test_cameras.py` (a fake device is enough, see the Seek test).
 
 ## Using it
@@ -224,6 +233,10 @@ The feedback button is disabled when you run Camaconda directly with Python.
   analysis and saving. Fit, Metrics, Profile Mean and Profile Max each have their own
   additional frame-average setting. Fit-derived Metrics use the fit result. ROI power,
   peak position, D4σ and D80 in Metrics use its own frame average.
+  Exposure and gain writes reset the averages. Auto exposure pauses during snapshot,
+  background, reference and M² collection. A control change mid-average cancels the capture.
+  Snapshot metadata records applied controls, with separate `requested_exposure` or
+  `requested_gain` when different. An unconfirmed value is null.
   The power bar's fill and warning use the brightest pixel in the current full camera frame.
 * **Colors:** open the *Colors* sidebar section for the colormap, display gain,
   range and power-bar coloring. *Default* goes from black through dark
@@ -337,10 +350,13 @@ The feedback button is disabled when you run Camaconda directly with Python.
   missing background and repeated positions. It fits the ISO 11146 hyperbola per axis and
   shows M² ± σ, waist diameter and position, Rayleigh length, divergence, the waist
   difference between the axes (astigmatism), points far off the curve, and how many
-  more points ISO wants within zR and beyond 2 zR (needs the pixel size and wavelength).
+  more positions ISO wants within zR and beyond 2 zR (needs the pixel size and wavelength).
+  Repeated measurements contribute to the fit. Coverage counts each position once.
   The plot marks each waist and its ±zR range; the residual plot below shows bad points.
   *Beam axes* measures tilted elliptical beams along their own principal axes (one
-  common angle). Points (with exposure, gain, ROI, rotation and background state), fit,
+  common angle). A point is rejected if any contributing frame reaches 99% in the ROI
+  after dead pixel correction and before averaging. Points (with raw peak percentage,
+  exposure, gain, ROI, rotation and background state), fit,
   a PNG of the plot and one TIFF of the measured frames per point go to
   `captures/m2/<session>/`; *Open…* continues a session.
   The tab strip also includes *3D Height Map* (the ROI as a rotatable
@@ -383,9 +399,15 @@ The feedback button is disabled when you run Camaconda directly with Python.
 * **Recording** (Ctrl+R): raw TIFF (all bits) or color MP4, with a maximum length and "keep
   every n-th frame". Relative paths use `captures/recordings/`. A raw TIFF's first page
   holds the power scale, frame rate and the camera settings at the start (as snapshots).
+  A disconnect or change in camera, exposure, gain, orientation, camera averaging, frame
+  format or power scale ends the recording and saves queued frames. Start a new file to
+  continue. The time limit also applies when the camera stops delivering frames.
 * **Data log** (Ctrl+L): tick the metrics, set *Every [s]* and *For [min]* (0 = until
-  stopped); writes one CSV row per sample with date/time and elapsed seconds. Relative paths
-  use `captures/logs/`. Stability runs save data and statistics in `captures/stability/`.
+  stopped). Intervals without a new sample are skipped. The CSV records frame arrival
+  time, elapsed logging seconds, frame sequence, measurement time, control state number
+  and fit completion time when available. A repeated fit timestamp identifies a reused fit.
+  Relative paths use `captures/logs/`. Stability runs save data and statistics in
+  `captures/stability/`.
   On Windows, recording, data logging, stability runs, snapshots, and background
   captures keep the computer and display awake until their work finishes.
 * **Windows notifications** appear when the launcher is used and a recording,

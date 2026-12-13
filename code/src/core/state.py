@@ -255,9 +255,9 @@ class SharedData:
         default_factory=_box
     )  # newest sample
     beam_sizes: LockedValue[dict[str, float] | None] = field(default_factory=_box)
-    metrics_frame: LockedValue[tuple[float, np.ndarray] | None] = field(
+    metrics_frame: LockedValue[tuple[float, np.ndarray, MetricSample] | None] = field(
         default_factory=_box
-    )  # monotonic capture time and independently averaged frame
+    )  # monotonic capture time, averaged frame and acquisition metadata
     annotations: LockedValue[ImageAnnotations] = field(
         default_factory=lambda: LockedValue(ImageAnnotations())
     )

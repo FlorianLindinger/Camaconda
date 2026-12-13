@@ -2,6 +2,7 @@
 
 import logging
 import re
+from hashlib import sha256
 
 import cv2
 import numpy as np
@@ -12,6 +13,7 @@ from cameras.base import Camera, Source, register_camera, try_call
 from cameras.discovery import (
     delivers_16_bit_video,
     list_com_ports,
+    list_video_device_paths,
     list_video_devices,
 )
 from cameras.flir_boson import settings
@@ -39,12 +41,15 @@ class BosonCamera(Camera):
     power_warning_enabled = settings.POWER_WARNING_ENABLED
     run_self_correction_every_s = settings.RUN_SELF_CORRECTION_EVERY_S
     pixel_size_um = settings.PIXEL_SIZE_UM
+    prefer_device_path = True
     device_name_hints = settings.DEVICE_NAME_HINTS
     zero_level = ZERO_LEVEL
     full_scale = FULL_SCALE
 
     def __init__(self, com_port: str | None = None, device_idx: int | None = None):
         self.com_port = com_port
+        self._video_id = ""
+        self._port_id = ""
         self.device_idx = device_idx
         self.width = settings.WIDTH
         self.height = settings.HEIGHT
@@ -54,14 +59,33 @@ class BosonCamera(Camera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
+        ports = [(port, desc) for port, desc, flir in list_com_ports() if flir]
+        videos = _video_paths()
+        if not videos or (len(videos) == 1 and len(ports) <= 1):
+            return [
+                Source(port, f"{port}: {desc} (FLIR Boson)") for port, desc in ports
+            ]
+        ids = _port_ids()
         return [
-            Source(port, f"{port}: {description} (FLIR Boson)")
-            for port, description, is_flir in list_com_ports()
-            if is_flir
+            Source(
+                f"boson:{port}:{ids.get(port, '')}:{_video_id(path)}",
+                f"Pair Boson {port} with video {index} ({path})",
+                path,
+                confirm_pairing=True,
+            )
+            for port, _ in ports
+            for index, path in videos
+            if path
         ]
 
     @classmethod
     def from_key(cls, key: str) -> Camera | None:
+        if key.startswith("boson:"):
+            _, port, port_id, video_id = key.split(":", 3)
+            camera = cls(com_port=port)
+            camera._video_id = video_id
+            camera._port_id = port_id
+            return camera
         if re.fullmatch(r"COM\d+|/dev/tty\w+", key):
             return cls(com_port=key)
         return None
@@ -77,15 +101,46 @@ class BosonCamera(Camera):
         return self._control is not None
 
     def open(self) -> None:
-        if self.com_port is None:
-            flir_ports = [port for port, _, is_flir in list_com_ports() if is_flir]
-            self.com_port = flir_ports[0] if flir_ports else None
-        if self.device_idx is None:
+        if self._video_id:
+            matches = [
+                (i, path)
+                for i, path in _video_paths()
+                if path and _video_id(path) == self._video_id
+            ]
+            if (
+                len(matches) != 1
+                or not self.com_port
+                or self.com_port not in _ports()
+                or _port_ids().get(self.com_port, "") != self._port_id
+            ):
+                raise ConnectionError(
+                    "Boson pairing unavailable. Refresh the camera list."
+                )
+            self.device_idx, self.source_identity = matches[0]
+        elif self.device_idx is None:
             self.device_idx = find_video_index(self.com_port)
             if self.device_idx is None:
                 raise ConnectionError(
-                    "no Boson video device found (is the USB cable in?)"
+                    "No unique Boson video device. Select a pairing in Camera."
                 )
+        elif self.com_port is None:
+            ports = _ports()
+            videos = _video_paths()
+            if len(ports) == 1 and len(videos) == 1 and videos[0][0] == self.device_idx:
+                self.com_port = ports[0]
+            elif ports:
+                log.warning(
+                    "Boson video only. Select an explicit COM/video pairing to enable commands."
+                )
+        path = dict(_video_paths()).get(self.device_idx, "")
+        if (
+            self.source_identity
+            and not self.source_identity.startswith(("COM", "video:", "/dev/"))
+            and self.source_identity.casefold() != path.casefold()
+        ):
+            raise ConnectionError("Boson video path changed. Refresh the camera list.")
+        if path:
+            self.source_identity = path.casefold()
         with suppress_print():
             capture = cv2.VideoCapture(int(self.device_idx) + cv2.CAP_DSHOW)
             self._capture = capture
@@ -96,6 +151,8 @@ class BosonCamera(Camera):
             capture.set(cv2.CAP_PROP_CONVERT_RGB, 0)
         if not self._capture.isOpened():
             raise ConnectionError(f"can't open video device {self.device_idx}")
+        if path and dict(_video_paths()).get(self.device_idx) != path:
+            raise ConnectionError("Boson video device changed while opening")
         self._open_control()
 
     def read(self) -> np.ndarray | None:
@@ -151,34 +208,49 @@ class BosonCamera(Camera):
 
 
 def find_video_index(com_port: str | None = None) -> int | None:
-    """Device index of a Boson's video stream.
-
-    Looks for Boson-like device names first. With several Bosons, the n-th FLIR COM port is
-    paired with the n-th Boson video device. If no name matches, the devices are probed for
-    the Boson's 16-bit ("Y16") video. The result is cached per COM port.
-    """
-    if com_port in _video_index_cache:
-        return _video_index_cache[com_port]
+    """Resolve a single video stream without assuming USB enumeration order."""
     names = list_video_devices()
-    hints = BosonCamera.device_name_hints
-    candidates = [
-        i for i, n in enumerate(names) if any(h in n.casefold() for h in hints)
-    ]
-    index = None
-    if candidates:
-        flir_ports = [port for port, _, is_flir in list_com_ports() if is_flir]
-        position = flir_ports.index(com_port) if com_port in flir_ports else 0
-        index = candidates[min(position, len(candidates) - 1)]
-    else:
-        for i in range(len(names) if names else settings.MAX_PROBED_DEVICES):
-            if delivers_16_bit_video(i):
-                index = i
-                break
-    if index is not None:
-        _video_index_cache[com_port] = index
-    return index
+    candidates = [i for i, name in enumerate(names) if _is_boson(name)]
+    if not candidates:
+        candidates = [
+            i
+            for i in range(len(names) if names else settings.MAX_PROBED_DEVICES)
+            if delivers_16_bit_video(i)
+        ]
+    ports = _ports()
+    if com_port and (len(ports) > 1 or (ports and com_port not in ports)):
+        return None
+    return candidates[0] if len(candidates) == 1 else None
 
 
 # --- Private helpers ---
 
-_video_index_cache: dict[str | None, int] = {}
+
+def _port_ids() -> dict[str, str]:
+    from serial.tools.list_ports import comports
+
+    return {
+        port.device: sha256(port.serial_number.encode()).hexdigest()[:20]
+        for port in comports()
+        if port.serial_number
+    }
+
+
+def _ports() -> list[str]:
+    return [port for port, _, flir in list_com_ports() if flir]
+
+
+def _is_boson(name: str) -> bool:
+    return any(hint in name.casefold() for hint in BosonCamera.device_name_hints)
+
+
+def _video_paths() -> list[tuple[int, str]]:
+    return [
+        (i, path)
+        for i, (name, path) in enumerate(list_video_device_paths())
+        if _is_boson(name)
+    ]
+
+
+def _video_id(path: str) -> str:
+    return sha256(path.casefold().encode()).hexdigest()[:20]

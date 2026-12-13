@@ -60,6 +60,15 @@ class RollingAverage:
         self._frames = []
         self._sum: np.ndarray | None = None
 
+    def maximum(self, current: np.ndarray) -> np.ndarray:
+        """Peak over all inputs to the current mean, including its initial history."""
+        if not self._frames:
+            return current.copy()
+        peak = self._frames[0].copy()
+        for frame in self._frames[1:]:
+            np.maximum(peak, frame, out=peak)
+        return peak
+
     def reset(self) -> None:
         self._frames = []
         self._sum = None
@@ -708,7 +717,10 @@ def average_frames(frames: Sequence[np.ndarray]):
     """Mean of ``frames``: one frame stays as it is, several give float32 (no rounding)."""
     if len(frames) == 1:
         return np.asarray(frames[0]).copy()
-    return np.mean(np.stack(frames).astype(np.float64), axis=0).astype(np.float32)
+    total = frames[0].astype(np.float64)
+    for frame in frames[1:]:
+        total += frame
+    return (total / len(frames)).astype(np.float32)
 
 
 def draw_text_box_multiline(
@@ -825,45 +837,33 @@ def blend_two_tone_fit_ellipse_inplace(
     thickness: float = 1,
     line_type: int = cv2.LINE_8,
 ):
-    h, w = image.shape[:2]
-    if h <= 0 or w <= 0:
-        return
-    ax = max(1, round(float(axis_x)))
-    ay = max(1, round(float(axis_y)))
-    cx = float(center_x)
-    cy = float(center_y)
-    pad = max(ax, ay) + max(1, round(thickness)) + 2
-    x1 = max(0, int(np.floor(cx - pad)))
-    x2 = min(w, int(np.ceil(cx + pad + 1)))
-    y1 = max(0, int(np.floor(cy - pad)))
-    y2 = min(h, int(np.ceil(cy + pad + 1)))
-    if x2 <= x1 or y2 <= y1:
-        return
-
-    local_mask = np.zeros((y2 - y1, x2 - x1), dtype=np.uint8)
-    cv2.ellipse(
-        local_mask,
-        center=(round(cx - x1), round(cy - y1)),
-        axes=(ax, ay),
-        angle=float(angle_deg),
-        startAngle=0,
-        endAngle=360,
-        color=255,
-        thickness=max(1, round(thickness)),
-        lineType=line_type,
+    overlay = build_two_tone_fit_ellipse_overlay(
+        image.shape,
+        center_x,
+        center_y,
+        axis_x,
+        axis_y,
+        angle_deg,
+        dash_period,
+        dash_on,
+        thickness,
+        line_type,
     )
-    ys, xs = np.where(local_mask > 0)
-    if ys.size == 0 or xs.size == 0:
-        return
-    blend_two_tone_fit_points_inplace(
-        image[y1:y2, x1:x2],
-        ys,
-        xs,
-        color_1,
-        color_2,
-        alpha,
-        dash_period=dash_period,
-        dash_on=dash_on,
+    blend_cached_two_tone_fit_ellipse_inplace(image, overlay, color_1, color_2, alpha)
+
+
+def valid_fit_geometry(
+    shape: Sequence[int], x: float, y: float, ax: float, ay: float, angle: float
+) -> bool:
+    """Keep subpixel and extreme fits out of OpenCV's integer drawing routines."""
+    limit = min(8 * max(shape[:2]), 2**28)
+    return (
+        isfinite(angle)
+        and abs(angle) < 2**30
+        and abs(x) <= limit
+        and abs(y) <= limit
+        and 0.5 <= ax <= limit
+        and 0.5 <= ay <= limit
     )
 
 
@@ -880,7 +880,13 @@ def build_two_tone_fit_ellipse_overlay(
     line_type: int = cv2.LINE_8,
 ) -> EllipseOverlay | None:
     h, w = image_shape[:2]
-    if h <= 0 or w <= 0:
+    if (
+        h <= 0
+        or w <= 0
+        or not valid_fit_geometry(
+            image_shape, center_x, center_y, axis_x, axis_y, angle_deg
+        )
+    ):
         return None
     ax = max(1, round(float(axis_x)))
     ay = max(1, round(float(axis_y)))

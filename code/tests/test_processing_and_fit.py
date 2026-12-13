@@ -600,3 +600,66 @@ def test_beam_axes_follow_a_tilted_ellipse():
     assert axis_twist_deg([*points, point(80, 40, 60.0)], angle) > 25
     assert beam_axis_angle([point(50, 50, 10.0)]) is None  # round
     assert np.isnan(diameters_along(M2Point(0.0, 1.0, 1.0, 1.0), 0.0)[0])
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -1e40, 1e40])
+def test_invalid_fit_ellipse_is_skipped(value: float):
+    from src.analysis.processing import build_two_tone_fit_ellipse_overlay
+
+    for index in range(5):
+        geometry = [12.0, 10.0, 5.0, 4.0, 0.0]
+        geometry[index] = value
+        x, y, ax, ay, angle = geometry
+        assert build_two_tone_fit_ellipse_overlay((20, 24), x, y, ax, ay, angle) is None
+
+
+def test_frame_log_skips_cached_and_repeated_measurements(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import time
+    from datetime import datetime
+
+    from src.core.data_log import DataLogger
+
+    now = 10.0
+    monkeypatch.setattr(time, "monotonic", lambda: now)
+    monkeypatch.setattr(time, "perf_counter", lambda: now)
+    logger = DataLogger()
+    path = logger.start(tmp_path / "frames.csv", ["max"], 1, 5, frame_based=True)
+    sample = {
+        "sequence": 1,
+        "captured_at": 9,
+        "acquired_at": 123.5,
+        "measured_at": 124,
+        "max": 80,
+    }
+    assert logger.add(sample) and logger.rows == 0
+    sample.update(sequence=2, captured_at=10)
+    assert logger.add(sample)
+    now += 1
+    assert logger.add(sample) and logger.rows == 1
+    sample.update(sequence=3, captured_at=11, acquired_at=124.5)
+    assert logger.add(sample) and logger.rows == 2
+    now += 5
+    assert not logger.add(sample)
+    _, first, second = path.read_text().splitlines()
+    assert first.startswith(
+        datetime.fromtimestamp(123.5).isoformat(timespec="milliseconds")
+    )
+    assert ",1.000,80,3," in second
+
+
+def test_repeated_positions_do_not_inflate_caustic_coverage():
+    from src.analysis.m2 import fit_caustic, results_text
+
+    z = np.repeat([-50.0, 0.0, 50.0], [4, 5, 4])
+    d = 100 * np.sqrt(1 + (z / 5) ** 2)
+    fit = fit_caustic(z, d, 1030)
+    assert fit is not None
+    assert fit.coverage(np.append(z, [np.inf, np.nan, 1e-10])) == (1, 2)
+    text = results_text({"X": fit}, z, len(z))
+    assert "13 measurements at 3 positions" in text
+    assert "4 more within" in text and "3 more beyond" in text
+    assert "at least 10" in text
+    d[z == 50] = np.nan
+    assert "2 positions" in results_text({"X": fit}, z, len(z), {"X": d})

@@ -21,6 +21,14 @@ class SpinnakerBackend:
     """One opened camera. ``open`` raises ``ConnectionError`` if there is none."""
 
     name = ""
+    expected_serial = ""
+
+    def verify_serial(self) -> None:
+        """Check the selected unit before changing any acquisition settings."""
+        if self.expected_serial and str(self.serial_number) != self.expected_serial:
+            raise ConnectionError(
+                "PointGrey serial changed while opening. Refresh the camera list."
+            )
 
     def __init__(self):
         self.model = ""
@@ -83,9 +91,18 @@ class PySpinBackend(SpinnakerBackend):
             for i in range(cam_list.GetSize()):
                 nodemap = cam_list.GetByIndex(i).GetTLDeviceNodeMap()
                 node = PySpin.CStringPtr(nodemap.GetNode("DeviceModelName"))
-                names.append(
-                    node.GetValue() if PySpin.IsReadable(node) else f"camera {i}"
+                model = node.GetValue() if PySpin.IsReadable(node) else f"camera {i}"
+                serial_node = try_call(
+                    lambda nodes=nodemap: PySpin.CStringPtr(
+                        nodes.GetNode("DeviceSerialNumber")
+                    )
                 )
+                serial = (
+                    serial_node.GetValue()
+                    if serial_node is not None and PySpin.IsReadable(serial_node)
+                    else ""
+                )
+                names.append(f"{model} SN {serial}" if serial else model)
             return names
         finally:
             cam_list.Clear()
@@ -105,6 +122,7 @@ class PySpinBackend(SpinnakerBackend):
         cam.Init()
         self.model = str(try_call(lambda: cam.DeviceModelName.GetValue(), ""))
         self.serial_number = try_call(lambda: cam.DeviceSerialNumber.GetValue()) or None
+        self.verify_serial()
         try_call(
             lambda: cam.AcquisitionMode.SetValue(PySpin.AcquisitionMode_Continuous)
         )

@@ -42,6 +42,8 @@ class Source:
     ] = ()  # pip packages to install instead of connecting
     setup_for: str = ""  # type_name whose vendor software is missing (shows the steps)
 
+    confirm_pairing: bool = False
+
     @property
     def history_key(self) -> str:
         """Prefer a hardware identity because DirectShow indices can move."""
@@ -88,8 +90,9 @@ class Camera:
     setup_url: ClassVar[str] = ""
     setup_steps: ClassVar[str] = ""
 
-    #: Pixel pitch in µm if known (the GUI remembers a value per camera type).
+    #: Pixel pitch in µm if known (the GUI remembers a value per camera unit).
     pixel_size_um: float | None = None
+    control_settling_frames: ClassVar[int] = 0  # discard after exposure/gain writes
     #: Unit of ``set_exposure``/``set_gain`` values, e.g. "µs" / "dB"; None = no control.
     exposure_unit: ClassVar[str | None] = None
     gain_unit: ClassVar[str | None] = None
@@ -108,6 +111,7 @@ class Camera:
     max_power_allowed_percent: float = 99.0
     power_warning_enabled: bool = True
     run_self_correction_every_s: float = 0.0
+    prefer_device_path: ClassVar[bool] = False
     source_identity: str = ""
     serial_number: int | str | None = None
     dead_pixels: tuple[tuple[int, int], ...] = ()
@@ -268,7 +272,9 @@ def list_sources(all_installs: bool = False) -> list[Source]:
         )
         sources.append(
             Source(
-                f"{VIDEO_DEVICE_PREFIX}{index}",
+                _video_key(path)
+                if path and cls and cls.prefer_device_path
+                else f"{VIDEO_DEVICE_PREFIX}{index}",
                 f"{index}: {name}{type_text}",
                 path,
                 arrivals.get(path, 0),
@@ -296,16 +302,27 @@ def list_sources(all_installs: bool = False) -> list[Source]:
 def create_camera(key: str) -> Camera:
     """The (not yet opened) camera for a source key. The camera type is detected."""
     if key.startswith(VIDEO_DEVICE_PREFIX):
-        index = int(key[len(VIDEO_DEVICE_PREFIX) :])
-        names = list_video_devices()
-        name = names[index] if index < len(names) else ""
+        devices = list_video_device_paths()
+        if key.startswith("video:path:"):
+            matches = [
+                i
+                for i, (_, path) in enumerate(devices)
+                if path and _video_key(path) == key
+            ]
+            if len(matches) != 1:
+                raise ConnectionError("Selected video path is unavailable or ambiguous")
+            index = matches[0]
+            name = devices[index][0]
+        else:
+            index = int(key[len(VIDEO_DEVICE_PREFIX) :])
+            names = list_video_devices()
+            name = names[index] if 0 <= index < len(names) else ""
         matching = camera_type_for_device(name)
         candidates = [matching] if matching is not None else []
         candidates += [cls for cls in camera_types() if cls is not matching]
         for cls in candidates:
             camera = cls.from_video_device(index, name)
             if camera is not None:
-                devices = list_video_device_paths()
                 path = devices[index][1] if 0 <= index < len(devices) else ""
                 camera.source_identity = path.casefold() or key
                 return camera
@@ -423,3 +440,7 @@ def _compatible_wheel(folder: Path, pattern: str) -> Path | None:
 def _shown_package(package: str) -> str:
     """A package as the dropdown shows it: a wheel by its file name, not its full path."""
     return Path(package).name if package.endswith(".whl") else package
+
+
+def _video_key(path: str) -> str:
+    return "video:path:" + sha256(path.casefold().encode()).hexdigest()[:20]

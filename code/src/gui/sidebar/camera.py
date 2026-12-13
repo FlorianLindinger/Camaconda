@@ -56,7 +56,7 @@ class CameraControls:
         self.pixel_size_selector.setEnabled(False)
         self.pixel_size_selector.restore_closed_state = False  # remembered per camera
         self.pixel_size_selector.setToolTip(
-            "Pixel pitch of this camera. Enter 0 to unset it. Remembered per camera type."
+            "Pixel pitch of this camera. Enter 0 to unset it. Remembered per camera unit."
         )
         self.exposure_selector = FloatSelector(
             lambda v: window._on_camera_control("exposure", v), start_value=0.0,
@@ -67,7 +67,7 @@ class CameraControls:
         self.exposure_selector.restore_closed_state = False
         self.exposure_selector.setToolTip(
             "The camera's real exposure time in its own unit (see the label); only for "
-            "cameras that support it. Remembered per camera type. A typed value is "
+            "cameras that support it. Remembered per camera unit. A typed value is "
             "applied with Enter or when leaving the field; the slider (logarithmic, over "
             "the camera's range), arrow keys and the mouse wheel over the field apply at "
             "once."
@@ -80,7 +80,7 @@ class CameraControls:
         self.gain_selector.setEnabled(False)
         self.gain_selector.restore_closed_state = False
         self.gain_selector.setToolTip(
-            "The camera's real gain in its own unit; remembered per type"
+            "The camera's real gain in its own unit; remembered per camera unit"
         )
         # sliders over the camera's range (shown once a camera tells its limits)
         self.exposure_selector.add_slider()

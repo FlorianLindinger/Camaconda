@@ -120,7 +120,8 @@ def save_snapshot(
                     ),
                 )
     elif fmt is SnapshotFormat.PNG:
-        cv2.imwrite(str(path), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        if not cv2.imwrite(str(path), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
+            raise OSError(f"Could not write PNG image to {path}")
         path.with_name(path.name + ".json").write_text(description, encoding="utf-8")
     return path
 
@@ -393,11 +394,14 @@ class VideoRecorder:
         every_nth: float | str = 1,
         overwrite: bool = False,
         info: Mapping[str, object] | None = None,
+        signature: tuple[object, ...] | None = None,
     ) -> Path:
         self.stop()
         self.path = unique_path(path_without_ending, fmt.ending, overwrite)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fmt = fmt
+        self._signature = signature
+        self._layout: tuple[object, ...] | None = None
         self._every_nth = max(1, int(every_nth))
         self._max_seconds = float(max_seconds)
         self._frame_counter = 0
@@ -417,14 +421,26 @@ class VideoRecorder:
         self._thread.start()
         return self.path
 
-    def add(self, raw: np.ndarray, rgb: np.ndarray) -> None:
+    def add(
+        self,
+        raw: np.ndarray,
+        rgb: np.ndarray,
+        *,
+        signature: tuple[object, ...] | None = None,
+    ) -> None:
         if not self._accepting:
             return
-        if (
-            self._max_seconds > 0
-            and time.perf_counter() - self._start_time > self._max_seconds
-        ):
+        if self._expired():
             self.stop(wait=False)
+            return
+        layout = (self._fmt, raw.shape, raw.dtype, rgb.shape, rgb.dtype)
+        if self._layout is None:
+            self._layout = layout
+            if self._signature is None:
+                self._signature = signature
+        if layout != self._layout or signature != self._signature:
+            self.stop(wait=False)
+            log.warning("Recording stopped: camera settings or frame format changed")
             return
         self._frame_counter += 1
         if (self._frame_counter - 1) % self._every_nth:
@@ -509,9 +525,17 @@ class VideoRecorder:
                 if self.on_finished is not None:
                     self.on_finished(path)
 
+    def _expired(self) -> bool:
+        return (
+            self._max_seconds > 0
+            and time.perf_counter() - self._start_time >= self._max_seconds
+        )
+
     def _queued_frames(self) -> Iterator[np.ndarray]:
         """Queued frames until ``stop`` was called and the queue is empty."""
         while True:
+            if self._accepting and self._expired():
+                self.stop(wait=False)
             try:
                 frame = self._queue.get(timeout=0.05)
             except queue.Empty:

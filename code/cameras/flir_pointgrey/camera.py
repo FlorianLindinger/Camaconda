@@ -43,6 +43,7 @@ class PointGreyCamera(Camera):
     power_warning_enabled = settings.POWER_WARNING_ENABLED
     exposure_unit = "µs"
     gain_unit = "dB"
+    prefer_device_path = True
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
 
@@ -55,6 +56,7 @@ class PointGreyCamera(Camera):
         prefer_16_bit: bool = settings.PREFER_16_BIT,
         timeout_ms: int = settings.FRAME_TIMEOUT_MS,
     ) -> None:
+        self.expected_serial = ""
         self.device_idx = int(device_idx)
         self.exposure_us = exposure_us
         self.gain_db = gain_db
@@ -66,15 +68,15 @@ class PointGreyCamera(Camera):
     @classmethod
     def list_sources(cls) -> list[Source]:
         names = list_spinnaker_cameras()
-        video_devices = sum(
-            any(hint in n.casefold() for hint in cls.device_name_hints)
-            for n in list_video_devices()
-        )
-        if video_devices >= len(names):
-            return []  # every camera is already in the dropdown as a video device
         return [
-            Source(f"{POINTGREY_PREFIX}{i}", f"{name} ({cls.type_name})")
+            Source(
+                f"{POINTGREY_PREFIX}sn:{serial}"
+                if serial
+                else f"{POINTGREY_PREFIX}{i}",
+                f"{name} ({cls.type_name})",
+            )
             for i, name in enumerate(names)
+            for serial in [name.rpartition(" SN ")[2]]
         ]
 
     @classmethod
@@ -87,27 +89,63 @@ class PointGreyCamera(Camera):
 
     @classmethod
     def from_key(cls, key: str) -> Camera | None:
+        if key.startswith("pointgrey:sn:"):
+            camera = cls()
+            camera.expected_serial = key.removeprefix("pointgrey:sn:")
+            return camera
         if key.startswith(POINTGREY_PREFIX):
-            return cls(device_idx=int(key[len(POINTGREY_PREFIX) :]))
+            index = int(key[len(POINTGREY_PREFIX) :])
+            names = list_spinnaker_cameras()
+            if len(names) > 1:
+                raise ConnectionError(
+                    "Select a PointGrey SDK entry with a unique serial number."
+                )
+            camera = cls(device_idx=index)
+            if names and index == 0:
+                camera.expected_serial = names[0].rpartition(" SN ")[2]
+            return camera
         return None
 
     @classmethod
     def from_video_device(cls, index: int, name: str) -> Camera | None:
-        # The PointGrey DirectShow driver lists the camera as a video device too; the
-        # n-th PointGrey video device is the n-th camera of PySpin/FlyCapture2.
         if not any(hint in name.casefold() for hint in cls.device_name_hints):
             return None
-        names = list_video_devices()
-        camera_idx = sum(
-            any(hint in n.casefold() for hint in cls.device_name_hints)
-            for n in names[:index]
-        )
-        return cls(device_idx=camera_idx)
+        videos = [
+            n
+            for n in list_video_devices()
+            if any(h in n.casefold() for h in cls.device_name_hints)
+        ]
+        cameras = list_spinnaker_cameras()
+        if len(videos) > 1 or len(cameras) > 1:
+            raise ConnectionError(
+                "Multiple PointGrey devices. Select the SDK entry by serial number."
+            )
+        camera = cls()
+        if cameras:
+            camera.expected_serial = cameras[0].rpartition(" SN ")[2]
+        return camera
 
     def open(self) -> None:
         backend = backend_class()()
+        if self.expected_serial:
+            matches = [
+                i
+                for i, name in enumerate(backend.camera_names())
+                if name.rpartition(" SN ")[2] == self.expected_serial
+            ]
+            if len(matches) != 1:
+                raise ConnectionError(
+                    f"Cannot uniquely locate PointGrey SN {self.expected_serial}"
+                )
+            self.device_idx = matches[0]
+        backend.expected_serial = self.expected_serial
         self._backend = backend
         backend.open(self.device_idx, self.disable_auto, self.prefer_16_bit)
+        if self.expected_serial and str(backend.serial_number) != self.expected_serial:
+            self.close()
+            raise ConnectionError(
+                "PointGrey serial changed while opening. Refresh the camera list."
+            )
         self.full_scale = backend.full_scale
         self.serial_number = backend.serial_number
         if self.exposure_us is not None:

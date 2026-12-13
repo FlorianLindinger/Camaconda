@@ -48,6 +48,7 @@ class M2Point:
     gain_unit: str = ""
     roi: str = ""  # "x y w h" of the analyzed region, empty for the full image
     background_subtracted: bool | None = None
+    raw_peak_percent: float | None = None
 
     @property
     def d_x_um(self) -> float:
@@ -81,7 +82,7 @@ class CausticFit:
 
     def coverage(self, z_mm: ArrayLike) -> tuple[int, int]:
         """Positions within one Rayleigh length of the waist and beyond two."""
-        distance = np.abs(np.asarray(z_mm, dtype=np.float64) - self.waist_position_mm)
+        distance = np.abs(_positions(z_mm) - self.waist_position_mm)
         z_r = self.rayleigh_length_mm
         return int((distance <= z_r).sum()), int((distance >= 2 * z_r).sum())
 
@@ -328,6 +329,7 @@ def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
             gain=_float_or_none(row.get("gain")),
             gain_unit=row.get("gain_unit") or "",
             roi=row.get("roi") or "",
+            raw_peak_percent=_float_or_none(row.get("raw_peak_percent")),
             background_subtracted=_bool_or_none(row.get("background_subtracted")),
         )
         for row in rows
@@ -344,20 +346,33 @@ def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
 
 
 def results_text(
-    fits: dict[str, CausticFit | None], z_mm: ArrayLike, points: int
+    fits: dict[str, CausticFit | None],
+    z_mm: ArrayLike,
+    points: int,
+    diameters: dict[str, np.ndarray] | None = None,
 ) -> str:
     """Fixed-width table of the fit results with ISO 11146 coverage hints."""
     header = (
         f"{'':12} {'M²':>13} {'d0 [µm]':>9} {'z0 [mm]':>9} {'zR [mm]':>9} "
         f"{'Θ [mrad]':>9} {'≤zR/≥2zR':>9}"
     )
-    lines = [header]
+    z = np.asarray(z_mm, dtype=np.float64)
+    valid = np.isfinite(z)
+    if diameters:
+        for widths in diameters.values():
+            valid &= np.isfinite(widths) & (widths > 0)
+    positions = _positions(z[valid]).size
+    lines = [f"{points} measurements at {positions} positions", header]
     problems = []
     for axis, fit in fits.items():
         if fit is None:
             lines.append(f"{axis:12} {'-':>13}")
             continue
-        near, far = fit.coverage(z_mm)
+        axis_z = z
+        if diameters is not None and axis in diameters:
+            widths = diameters[axis]
+            axis_z = z[np.isfinite(widths) & (widths > 0)]
+        near, far = fit.coverage(axis_z)
         m2 = f"{fit.m2:.3f}"
         if np.isfinite(fit.m2_sigma):
             m2 += f" ± {fit.m2_sigma:.3f}"
@@ -368,7 +383,7 @@ def results_text(
         )
         if fit.m2 < 1:
             problems.append(f"{axis} M² < 1 is impossible: check the data")
-        advice = fit.coverage_advice(z_mm)
+        advice = fit.coverage_advice(axis_z)
         if advice:
             problems.append(f"{axis} (ISO 11146): {advice}")
     first, second = fits.values() if len(fits) == 2 else (None, None)
@@ -382,14 +397,25 @@ def results_text(
         lines.append(
             f"Astigmatism: Δz0 = {delta:.4g}{error} mm ({abs(delta) / z_r:.2g} zR)"
         )
-    if points < ISO_MIN_POINTS:
+    if positions < ISO_MIN_POINTS:
         problems.append(
-            f"{points} points (ISO 11146 asks for at least {ISO_MIN_POINTS})"
+            f"{positions} positions (ISO 11146 asks for at least {ISO_MIN_POINTS})"
         )
     return "\n".join(lines + problems)
 
 
 # --- Private helpers ---
+
+
+def _positions(z_mm: ArrayLike) -> np.ndarray:
+    """Group finite positions using the panel's repeat threshold in millimetres."""
+    z = np.asarray(z_mm, dtype=np.float64)
+    distinct: list[float] = []
+    for value in np.sort(z[np.isfinite(z)]):
+        if not distinct or value - distinct[-1] >= 1e-9:
+            distinct.append(float(value))
+    return np.asarray(distinct, dtype=np.float64)
+
 
 _POINT_FIELDS = tuple(f.name for f in fields(M2Point))
 

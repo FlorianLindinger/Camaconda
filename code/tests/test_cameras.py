@@ -403,7 +403,10 @@ class _FakeSpinCamera:
         return types.SimpleNamespace(GetNode=returns(None))
 
     def GetTLDeviceNodeMap(self):
-        return types.SimpleNamespace(GetNode=returns(self.DeviceModelName))
+        def get_node(name: str):
+            return getattr(self, name, None)
+
+        return types.SimpleNamespace(GetNode=get_node)
 
     def BeginAcquisition(self):
         self.streaming = True
@@ -709,3 +712,91 @@ def _find_spec_without_pip(
 
 def _which_in_bin(name: str) -> str:
     return f"/bin/{name}"
+
+
+def test_boson_pairing_tracks_path_and_never_uses_port_order(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from unittest.mock import Mock
+
+    from cameras.flir_boson import camera as boson
+
+    videos = [("FLIR Video", "usb-a"), ("FLIR Video", "usb-b")]
+    ids = {"COM5": "A", "COM7": "B"}
+    monkeypatch.setattr(boson, "_port_ids", lambda: ids)
+    monkeypatch.setattr(boson, "list_video_device_paths", lambda: videos)
+    monkeypatch.setattr(boson, "list_video_devices", lambda: [n for n, _ in videos])
+    monkeypatch.setattr(
+        boson, "list_com_ports", lambda: [("COM5", "A", True), ("COM7", "B", True)]
+    )
+    monkeypatch.setattr(boson.cv2, "VideoCapture", Mock())
+    commands = Mock()
+    monkeypatch.setattr(BosonCamera, "_open_control", commands)
+    assert boson.find_video_index("COM5") is None
+    source = next(
+        s
+        for s in BosonCamera.list_sources()
+        if s.device_path == "usb-b" and "COM5" in s.key
+    )
+    assert source.confirm_pairing
+    videos.reverse()
+    camera = create_camera(source.key)
+    assert isinstance(camera, BosonCamera)
+    camera.open()
+    assert camera.device_idx == 0 and camera.com_port == "COM5"
+    camera.close()
+    ids["COM5"] = "replacement"
+    with pytest.raises(ConnectionError):
+        create_camera(source.key).open()
+    ids["COM5"] = "A"
+    videos.pop(0)
+    with pytest.raises(ConnectionError):
+        create_camera(source.key).open()
+    commands.assert_called_once()
+
+
+def test_video_source_follows_device_path(monkeypatch: pytest.MonkeyPatch):
+    videos = [("FLIR Video", "usb-a"), ("FLIR Video", "usb-b")]
+    monkeypatch.setattr("cameras.base.list_video_device_paths", lambda: videos)
+    key = next(s.key for s in list_sources() if s.device_path == "usb-a")
+    videos.reverse()
+    camera = create_camera(key)
+    assert isinstance(camera, BosonCamera) and camera.device_idx == 1
+    videos.pop()
+    with pytest.raises(ConnectionError):
+        create_camera(key)
+
+
+def test_pointgrey_serial_selection_survives_reordering(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras.flir_pointgrey import camera as pg
+    from cameras.flir_pointgrey.backends import SpinnakerBackend
+
+    names = ["Blackfly SN 101", "Blackfly SN 202"]
+
+    class Backend(SpinnakerBackend):
+        @classmethod
+        def camera_names(cls) -> list[str]:
+            return names
+
+        def open(self, index: int, disable_auto: bool, prefer_16_bit: bool) -> None:
+            self.serial_number = names[index].split()[-1]
+            self.verify_serial()
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(pg, "backend_class", lambda: Backend)
+    source = PointGreyCamera.list_sources()[1]
+    names.reverse()
+    camera = create_camera(source.key)
+    camera.open()
+    assert isinstance(camera, PointGreyCamera) and camera.device_idx == 0
+    assert camera.serial_number == "202"
+    camera.close()
+    with pytest.raises(ConnectionError, match="serial"):
+        PointGreyCamera.from_video_device(0, "Blackfly")
+    names.pop(0)
+    with pytest.raises(ConnectionError):
+        create_camera(source.key).open()

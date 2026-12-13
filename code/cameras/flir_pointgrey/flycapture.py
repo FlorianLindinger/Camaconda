@@ -59,12 +59,22 @@ class FlyCaptureBackend(SpinnakerBackend):
         _check(lib, lib.fc2CreateContext(ctypes.byref(context)))
         try:
             names = []
+            present: set[bytes] = set()
             for index in range(_camera_count(lib, context)):
-                # probing connects to the camera: only once per index, so a dropdown
-                # refresh doesn't disturb a camera that is streaming
-                if index not in _model_cache:
-                    _model_cache[index] = _camera_model(lib, index)
-                names.append(_model_cache[index] or f"camera {index}")
+                guid = Guid()
+                _check(
+                    lib, lib.fc2GetCameraFromIndex(context, index, ctypes.byref(guid))
+                )
+                # Model probing connects briefly. Reuse it only for the same GUID.
+                key = bytes(guid)
+                present.add(key)
+                if key not in _model_cache:
+                    model = _camera_model(lib, guid)
+                    if model:
+                        _model_cache[key] = model
+                names.append(_model_cache.get(key, f"camera {index}"))
+            for stale in _model_cache.keys() - present:
+                _model_cache.pop(stale, None)
             return names
         finally:
             lib.fc2DestroyContext(context)
@@ -80,8 +90,13 @@ class FlyCaptureBackend(SpinnakerBackend):
             )
         guid = Guid()
         _check(lib, lib.fc2GetCameraFromIndex(self._context, index, ctypes.byref(guid)))
-        _check(lib, lib.fc2Connect(self._context, ctypes.byref(guid)))
-        self.model, self.serial_number = _connected_camera_info(lib, self._context)
+        try:
+            _check(lib, lib.fc2Connect(self._context, ctypes.byref(guid)))
+            self.model, self.serial_number = _connected_camera_info(lib, self._context)
+            self.verify_serial()
+        except Exception:
+            _model_cache.pop(bytes(guid), None)
+            raise
         self._set_newest_frame_mode(timeout_ms=1000)
         self._set_pixel_format(prefer_16_bit)
         if disable_auto:
@@ -393,7 +408,7 @@ class Format7PacketInfo(ctypes.Structure):
 # fc2CameraInfo is large; only its first fields are read (serial, 3 ints, model name)
 _CAMERA_INFO_BYTES = 64 * 1024
 _MODEL_NAME_OFFSET = 16
-_model_cache: dict[int, str] = {}
+_model_cache: dict[bytes, str] = {}
 
 
 def _declare(lib: ctypes.CDLL) -> None:
@@ -457,18 +472,15 @@ def _connected_camera_info(
     name = info.raw[_MODEL_NAME_OFFSET : _MODEL_NAME_OFFSET + MAX_STRING_LENGTH]
     serial = int.from_bytes(info.raw[:4], "little")
     model = name.split(b"\0", 1)[0].decode(errors="replace").strip()
-    return (f"{model} SN {serial}" if model else ""), serial
+    return f"{model or 'Camera'} SN {serial}", serial
 
 
-def _camera_model(lib: ctypes.CDLL, index: int) -> str:
-    """Model of camera ``index`` (connects to it briefly)."""
+def _camera_model(lib: ctypes.CDLL, guid: Guid) -> str:
+    """Model of camera ``guid`` (connects to it briefly)."""
     probe = ctypes.c_void_p()
     if lib.fc2CreateContext(ctypes.byref(probe)) != OK:
         return ""
     try:
-        guid = Guid()
-        if lib.fc2GetCameraFromIndex(probe, index, ctypes.byref(guid)) != OK:
-            return ""
         if lib.fc2Connect(probe, ctypes.byref(guid)) != OK:
             return ""
         model, _serial = _connected_camera_info(lib, probe)

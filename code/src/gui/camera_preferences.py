@@ -1,5 +1,6 @@
-"""Settings remembered per camera type: pixel size, exposure and gain."""
+"""Settings remembered per camera unit: pixel size, exposure and gain."""
 
+import logging
 from math import isfinite
 
 from cameras import Camera
@@ -7,11 +8,7 @@ from src.gui.qt_helpers import GuiStateStore
 
 
 class CameraPreferences:
-    """Numbers saved in the GUI state under ``camera/<type name>/<name>``.
-
-    Backgrounds, dead pixels and limits are saved per camera unit instead (see
-    ``saving.camera_data_path``).
-    """
+    """Unit preferences take priority over hardware and legacy type defaults."""
 
     def __init__(self, gui_state: GuiStateStore) -> None:
         self._gui_state = gui_state
@@ -21,13 +18,27 @@ class CameraPreferences:
     ) -> float | None:
         """The saved number, ``default`` if there is none or it is unreadable."""
         value = self._gui_state.value(_key(camera, name))
-        if value is None:
-            return default
+        inherited = value is None
+        if inherited:
+            if default is not None:
+                return default
+            value = self._gui_state.value(f"camera/{camera.type_name}/{name}")
+            if value is None:
+                return default
         try:
             number = float(str(value))
         except ValueError:
             return default
-        return number if isfinite(number) else default
+        if not isfinite(number):
+            return default
+        if inherited:
+            logging.getLogger(__name__).warning(
+                "Inherited %s=%g from the %s type defaults. Verify for this camera.",
+                name,
+                number,
+                camera.type_name,
+            )
+        return number
 
     def set(self, camera: Camera, name: str, value: float) -> None:
         self._gui_state.setValue(_key(camera, name), float(value))
@@ -37,4 +48,4 @@ class CameraPreferences:
 
 
 def _key(camera: Camera, name: str) -> str:
-    return f"camera/{camera.type_name}/{name}"
+    return f"camera/{camera.type_name}/units/{camera.calibration_key}/{name}"

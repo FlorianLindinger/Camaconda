@@ -1153,12 +1153,17 @@ class M2Panel(QWidget):
             d_major_px=moments.d_major,
             d_minor_px=moments.d_minor,
             angle_deg=float(np.rad2deg(moments.angle_rad)),
-            exposure=context.exposure,
+            exposure=context.exposure
+            if result.controls is None
+            else result.controls.get("exposure"),
             exposure_unit=context.exposure_unit,
-            gain=context.gain,
+            gain=context.gain
+            if result.controls is None
+            else result.controls.get("gain"),
             gain_unit=context.gain_unit,
             roi=" ".join(map(str, context.roi)) if context.roi else "",
             background_subtracted=bool(result.background_subtracted),
+            raw_peak_percent=peak_percent,
         )
         if notes:
             log.warning(f"M² point at {z:g} mm: {point.notes}")
@@ -1240,7 +1245,9 @@ class M2Panel(QWidget):
         if save and self._session_dir is not None and points:
             try:
                 m2.save_csv(self._session_dir / "m2.csv", points, self.fits, wavelength)
-                self.plots.grab().save(str(self._session_dir / "m2_plot.png"))
+                plot = self._session_dir / "m2_plot.png"
+                if not self.plots.grab().save(str(plot)):
+                    log.error(f"Saved m2.csv but could not save the plot to {plot}")
             except OSError as error:
                 log.error(f"Could not save the M² data: {error}")
 
@@ -1345,7 +1352,7 @@ class M2Panel(QWidget):
                 return (
                     "Beam axes need the principal axes of every point (points from "
                     "older files have none). Showing horizontal/vertical.\n"
-                    + m2.results_text(self.fits, z, len(points))
+                    + m2.results_text(self.fits, z, len(points), diameters)
                 )
             prefix = "The beam is round: horizontal/vertical shown.\n"
         elif self.beam_angle_deg is not None:
@@ -1359,7 +1366,9 @@ class M2Panel(QWidget):
         else:
             prefix = ""
         notes = m2.outlier_notes(self.fits, z, diameters, wavelength)
-        return "\n".join([prefix + m2.results_text(self.fits, z, len(points)), *notes])
+        return "\n".join(
+            [prefix + m2.results_text(self.fits, z, len(points), diameters), *notes]
+        )
 
 
 # --- Private helpers ---

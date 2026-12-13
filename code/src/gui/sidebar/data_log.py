@@ -110,6 +110,7 @@ class DataLogControls:
             keys,
             self.log_interval_selector.get(),
             self.log_duration_selector.get() * 60,
+            frame_based=True,
         )
         window.settings.logged_sizes = frozenset(
             key
@@ -128,10 +129,7 @@ class DataLogControls:
     def tick(self) -> None:
         """Add the latest values; stop when the log is complete or fails."""
         window = self._window
-        values: dict[str, float | None] = dict(window.shared.latest_metrics.get() or {})
-        status = window._last_status
-        values["frame_max_percent"] = status.max_percent
-        values["fps"] = status.fps
+        values = window.shared.latest_metrics.get() or {}
         try:
             if self.logger.add(values):
                 return

@@ -509,6 +509,8 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
     loop.step()  # connects; the first write fails
     assert camera.exposures == [100.0]
     assert "exposure" not in loop._applied_controls
+    info = loop.snapshot_info()
+    assert info["exposure"] is None and info["requested_exposure"] == 100
     loop.step()  # retried
     loop.step()  # applied: not sent again
     assert camera.exposures == [100.0, 100.0]
@@ -680,7 +682,7 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(
     frame = np.exp(-(rows**2 + columns**2) / 128) + 12
     frame[0, 0] = 1e6
     shared = SharedData()
-    shared.metrics_frame.set((time.perf_counter(), frame))
+    shared.metrics_frame.set((time.perf_counter(), frame, {}))
     loop = MetricsLoop(settings, shared)
     loop.step()
     values = shared.latest_metrics.get()
@@ -692,7 +694,7 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(
     assert present(shared.metrics_series.get())["d80_px"][-1] == values["d80_px"]
 
     elliptical = np.exp(-(rows**2 / 72 + columns**2 / 128)) + 12
-    shared.metrics_frame.set((time.perf_counter(), elliptical))
+    shared.metrics_frame.set((time.perf_counter(), elliptical, {}))
     loop.step()
     values = present(shared.latest_metrics.get())
     assert values["d4s_average_px"] == pytest.approx(28, abs=0.1)
@@ -711,7 +713,7 @@ def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
     shared = SharedData()
     loop = MetricsLoop(settings, shared)
     frame = np.ones((4, 4))
-    shared.metrics_frame.set((10.0, frame))
+    shared.metrics_frame.set((10.0, frame, {}))
     loop.step()
     before = shared.metrics_series.get()
     assert before is not None
@@ -721,14 +723,14 @@ def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
 
     settings.window_minimized = True
     settings.logging_enabled = True
-    shared.metrics_frame.set((10.2, frame * 0.5))
+    shared.metrics_frame.set((10.2, frame * 0.5, {}))
     loop.step()
     assert present(shared.latest_metrics.get())["max"] == 50
     assert shared.metrics_series.get() is before
 
     settings.window_minimized = False
     settings.logging_enabled = False
-    shared.metrics_frame.set((10.4, frame * 0.75))
+    shared.metrics_frame.set((10.4, frame * 0.75, {}))
     loop.step()
     after = shared.metrics_series.get()
     assert after is not None
@@ -737,7 +739,7 @@ def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
 
     # The window can pause and resume without the loop seeing a disabled tick.
     loop.pause_history()
-    shared.metrics_frame.set((10.5, frame))
+    shared.metrics_frame.set((10.5, frame, {}))
     loop.step()
     np.testing.assert_allclose(
         present(shared.metrics_series.get())["max"], [100, np.nan, 75, np.nan, 100]
@@ -1063,3 +1065,170 @@ def _fixed_result(result: FitResult, _job: FitJob) -> FitResult:
 
 def _no_sleep(_seconds: float) -> None:
     return None
+
+
+def test_control_changes_isolate_frames_and_cancel_averages(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path
+):
+    from src.core.saving import SnapshotFormat
+
+    class ControlledCamera(ExposureCamera):
+        gain_unit = "dB"
+        control_settling_frames = 1
+        gain = 0.0
+
+        def set_gain(self, value: float) -> None:
+            self.gain = value
+
+        def read(self):
+            return np.full((6, 8), self.exposures[-1] + self.gain, np.uint16)
+
+    camera = ControlledCamera()
+    patch_camera(monkeypatch, camera)
+    settings = Settings(
+        source="COM9",
+        exposure=12,
+        gain=1,
+        camera_average_frames=4,
+        analysis_average_frames=3,
+        metrics_average_frames=3,
+        logging_enabled=True,
+    )
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+    results: list[FrameCaptureResult] = []
+    loop.signals.frame_capture_finished.connect(results.append)
+    loop.step()
+    assert shared.analysis_frame.get() is None
+    loop.step()
+    np.testing.assert_array_equal(shared.analysis_frame.get(), 13)
+    for name, value, expected in (("exposure", 15, 16), ("gain", 3, 18)):
+        loop.request_snapshot(tmp_path / "mixed", SnapshotFormat.TIFF, 2, False)
+        loop.request_frame_capture(2)
+        loop.step()
+        assert loop.averaging_capture
+        setattr(settings, name, value)
+        loop.step()
+        assert shared.metrics_frame.get() is None
+        loop.step()
+        assert not loop.averaging_capture
+        assert results.pop().error and loop.snapshot_info()[name] == value
+        np.testing.assert_array_equal(shared.analysis_frame.get(), expected)
+        np.testing.assert_array_equal(present(shared.metrics_frame.get())[1], expected)
+    loop.shutdown()
+    assert not (tmp_path / "mixed.tif").exists()
+
+
+def test_capture_peak_includes_first_rolling_window_and_later_frames(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    frames = [np.full((6, 8), 14, np.uint16) for _ in range(5)]
+    frames[0][2, 1] = 20
+    frames[-1][3, 5] = 19
+    loop, settings, _shared = make_loop(monkeypatch, frames)
+    settings.rotation_deg = 90
+    settings.camera_average_frames = 4
+    results: list[FrameCaptureResult] = []
+    loop.signals.frame_capture_finished.connect(results.append)
+    for _ in range(3):
+        loop.step()
+    loop.request_frame_capture(2)
+    loop.step()
+    loop.step()
+    loop.shutdown()
+    qapp.processEvents()
+    (result,) = results
+    np.testing.assert_array_equal(result.raw_peak, np.rot90(np.max(frames, axis=0)))
+    expected = (np.mean(frames[:4], axis=0) + np.mean(frames[1:], axis=0)) / 2
+    np.testing.assert_array_equal(result.frame, np.rot90(expected))
+    assert np.max(present(result.frame)) < 16
+
+
+def test_fit_overlay_contains_drawing_errors(
+    monkeypatch: pytest.MonkeyPatch,
+    qapp: QApplication,
+    caplog: pytest.LogCaptureFixture,
+):
+    import cv2
+
+    loop, settings, shared = make_loop(monkeypatch, [])
+    settings.fit_enabled = settings.show_fit = True
+    image = np.zeros((64, 64, 3), np.uint8)
+    fit: FitResult = (1, 32, 32, 20, 30, 0, 0, 0)
+    shared.fit_result.set(fit)
+
+    def fail(*args: object, **kwargs: object):
+        raise cv2.error("drawing failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(cv2, "ellipse", fail)
+        loop._draw_fit_overlay(image)
+        loop._draw_fit_overlay(image)
+    assert caplog.text.count("Skipping fit overlay") == 1
+    assert shared.fit_result.get() == fit
+    loop._draw_fit_overlay(image)
+    assert image.any()
+    loop.shutdown()
+
+
+def test_capture_average_preserves_dtype_and_signed_background():
+    raw = np.arange(20, dtype=np.uint16).reshape(4, 5)
+    for count in (1, 1000):
+        average = acquisition._CaptureAverage()
+        for i in range(count):
+            frame = raw + i
+            assert average.add(frame, frame.astype(np.float32) - 510.25, count, ())
+        result, corrected = average.finish()
+        expected = raw.astype(np.float64) + (count - 1) / 2
+        np.testing.assert_array_equal(result, expected)
+        np.testing.assert_array_equal(corrected, expected - 510.25)
+        assert result.dtype == (np.uint16 if count == 1 else np.float32)
+        assert present(corrected).dtype == np.float32
+
+
+@pytest.mark.parametrize("change", ["mirror", "disconnect", "scale", "rotation"])
+def test_recording_stops_at_camera_boundary(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path, change: str
+):
+    from src.core.saving import RecordingFormat
+
+    monkeypatch.setattr(acquisition, "notify_saved", records([]))
+    loop, settings, shared = make_loop(
+        monkeypatch, [np.full((6, 6), 13, np.uint16)] * 3
+    )
+    loop.step()
+    loop.recorder.start(
+        tmp_path / "rec",
+        RecordingFormat.RAW_TIFF,
+        shared.power_scale.get(),
+        30,
+        signature=loop.recording_signature,
+    )
+    loop.step()
+    if change == "mirror":
+        settings.mirror = not settings.mirror
+    elif change == "disconnect":
+        loop.request_reconnect()
+    elif change == "rotation":
+        settings.rotation_deg = 180
+    else:
+        present(loop.camera.camera).full_scale = 21
+    loop.step()
+    assert not loop.recorder.is_recording
+    loop.shutdown()
+    assert loop.recorder.frames_written == 1
+
+
+def test_reconnect_refuses_a_replacement_unit(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    handler = CameraHandler(AppSignals())
+    first, other = FakeCamera(), FakeCamera()
+    first.serial_number = "A"
+    other.serial_number = "B"
+    patch_camera(monkeypatch, first)
+    assert handler.connect("COM9")
+    handler.disconnect(unexpected=True)
+    patch_camera(monkeypatch, other)
+    assert not handler.connect("COM9")
+    assert other.closed and not handler.connected

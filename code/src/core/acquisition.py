@@ -27,7 +27,6 @@ from src.analysis.processing import (
     PowerScale,
     RollingAverage,
     apply_colormap,
-    average_frames,
     beam_contours,
     blend_cached_two_tone_fit_ellipse_inplace,
     build_two_tone_fit_ellipse_overlay,
@@ -43,6 +42,7 @@ from src.analysis.processing import (
     linearize_two_photon,
     orient,
     parse_color_to_rgb,
+    valid_fit_geometry,
 )
 from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
 from src.core.diff_reference import DiffFrame
@@ -93,6 +93,7 @@ class CameraHandler:
         self._read_failure_start: float | None = None
         self._warned_read_failure = False
         self._last_failed_source: str | None = None
+        self._reconnect_identity: tuple[str, str] | None = None
         self._run_started: float | None = None
         self.reset_run_reminder()
 
@@ -111,6 +112,15 @@ class CameraHandler:
             time.sleep(camera.wait_after_open_s)
             if not camera.is_connected():
                 raise ConnectionError("camera does not report as connected")
+            identity = self._reconnect_identity
+            if (
+                identity is not None
+                and identity[0] == source
+                and identity[1] != camera.calibration_key
+            ):
+                raise ConnectionError(
+                    "Camera identity changed. Select the intended camera again."
+                )
             zero, full = camera.zero_level, camera.full_scale
             if not np.isfinite((zero, full)).all() or full <= zero:
                 raise ValueError(
@@ -153,7 +163,11 @@ class CameraHandler:
 
     def disconnect(self, quiet: bool = False, *, unexpected: bool = False) -> None:
         self.reset_run_reminder()
+        if not unexpected and not quiet:
+            self._reconnect_identity = None
         if self.camera is not None:
+            if unexpected and self.source is not None:
+                self._reconnect_identity = (self.source, self.camera.calibration_key)
             description = self.camera.description
             try:
                 self.camera.close()
@@ -243,11 +257,56 @@ class CameraHandler:
 
 
 @dataclass
+class _CaptureAverage:
+    count: int = 0
+    scope: tuple[object, ...] = ()
+    raw: np.ndarray | None = None
+    corrected: np.ndarray | None = None
+    peak: np.ndarray | None = None
+
+    def add(
+        self,
+        raw: np.ndarray,
+        corrected: np.ndarray | None,
+        frames: int,
+        scope: tuple[object, ...],
+    ) -> bool:
+        if self.count == 0:
+            self.scope = scope
+            self.raw = raw.copy() if frames == 1 else raw.astype(np.float64)
+            if corrected is not None:
+                self.corrected = (
+                    corrected.copy() if frames == 1 else corrected.astype(np.float64)
+                )
+        elif scope != self.scope:
+            return False
+        else:
+            assert self.raw is not None
+            self.raw += raw
+            if self.corrected is not None and corrected is not None:
+                self.corrected += corrected
+        self.count += 1
+        return True
+
+    def finish(self) -> tuple[np.ndarray, np.ndarray | None]:
+        assert self.raw is not None
+        if self.count == 1:
+            return self.raw, self.corrected
+        self.raw /= self.count
+        if self.corrected is not None:
+            self.corrected /= self.count
+        return self.raw.astype(np.float32), (
+            self.corrected.astype(np.float32) if self.corrected is not None else None
+        )
+
+
+@dataclass
 class SnapshotRequest:
     path_without_ending: Path
     fmt: SnapshotFormat
     frames: int
     overwrite: bool
+    average: _CaptureAverage = field(default_factory=_CaptureAverage)
 
 
 @dataclass
@@ -260,8 +319,7 @@ class FrameCapture:
 
     frames: int
     path_without_ending: Path | None = None  # None = don't save an image
-    raw: list[np.ndarray] = field(default_factory=list)
-    minus_bg: list[np.ndarray] = field(default_factory=list)
+    average: _CaptureAverage = field(default_factory=_CaptureAverage)
 
 
 @dataclass(frozen=True)
@@ -273,6 +331,7 @@ class FrameCaptureResult:
     background_subtracted: bool  # for all averaged frames
     path: Path | None = None  # saved TIFF
     error: str = ""
+    controls: dict[str, float] | None = None
 
 
 @dataclass
@@ -318,8 +377,11 @@ class AcquisitionLoop:
         self._profile_scope: _ProfileScope | None = None
         self._background_request: BackgroundRequest | None = None
         self._snapshot_request: SnapshotRequest | None = None
-        self._snapshot_raw: list[np.ndarray] = []
-        self._snapshot_minus_bg: list[np.ndarray] = []
+        self.recording_signature: tuple[object, ...] | None = None
+        self._measurement_state = 0
+        self._settling = 0
+        self._sequence = 0
+        self._overlay_failed = False
         self._frame_capture: FrameCapture | None = None
         self._diff_capture: _DiffCapture | None = None
         self._saturation_notified = False
@@ -347,6 +409,19 @@ class AcquisitionLoop:
         with self._peak_lock:
             self._peak_hold = None
 
+    @property
+    def averaging_capture(self) -> bool:
+        """Hold automatic exposure while collecting a fixed-condition image."""
+        return any(
+            request is not None
+            for request in (
+                self._snapshot_request,
+                self._frame_capture,
+                self._background_request,
+                self._diff_capture,
+            )
+        )
+
     def request_reconnect(self) -> None:
         self._reconnect_requested = True
 
@@ -357,10 +432,8 @@ class AcquisitionLoop:
         frames: int,
         overwrite: bool,
     ) -> None:
-        self._snapshot_raw = []
-        self._snapshot_minus_bg = []
         self._snapshot_request = SnapshotRequest(
-            path_without_ending, fmt, frames, overwrite
+            path_without_ending, fmt, max(1, frames), overwrite
         )
 
     def request_frame_capture(
@@ -385,6 +458,9 @@ class AcquisitionLoop:
         """Start collecting a background for the current camera."""
         camera = self.camera.camera
         if camera is None:
+            return None
+        if self._failed_controls:
+            log.log(PROBLEM, "Cannot take background: camera controls unconfirmed")
             return None
         request = BackgroundRequest(
             camera,
@@ -429,6 +505,8 @@ class AcquisitionLoop:
             if self.camera.connect(settings.source):
                 # a new connection (also an automatic reconnect) starts with the
                 # camera's own settings: send exposure and gain again
+                self._settling = 0
+                self._measurement_state += 1
                 self._applied_controls = {}
                 self._failed_controls = {}
                 self.reset_display()
@@ -443,15 +521,20 @@ class AcquisitionLoop:
                 return
 
         self.camera.run_self_correction_if_due()
-        raw = self.camera.read()
         camera = self.camera.camera
+        if camera is not None:
+            self._apply_camera_controls(camera)
+        raw = self.camera.read()
+        captured_at = time.perf_counter()
+        acquired_at = time.time()
         if raw is None or camera is None:
+            if not self.camera.connected:
+                self._stop_camera_recording()
             time.sleep(0.005)  # don't spin at 100 % CPU while a camera sends nothing
             return
         self.camera.track_run_reminder()
-        self._apply_camera_controls(camera)
+        self._sequence += 1
         scale = PowerScale(camera.zero_level, camera.full_scale)
-        self.shared.power_scale.set(scale)
         raw_max = float(raw.max())
         max_percent = float(scale.to_percent(raw_max))
         # the same unprocessed frame as the power bar; counting only when needed
@@ -465,6 +548,10 @@ class AcquisitionLoop:
             camera.max_power_allowed_percent,
             enabled=camera.power_warning_enabled,
         )
+        if self._settling:
+            self._settling -= 1
+            return
+        self.shared.power_scale.set(scale)
         raw = self._correct_dead_pixels(raw)
 
         camera_average_frames = settings.camera_average_frames
@@ -511,11 +598,19 @@ class AcquisitionLoop:
             self._collect_diff_reference(
                 self._diff_capture, diff_frame, id(background), camera_average_frames
             )
-        self._collect_snapshot_frame(
-            oriented_raw, display_frame if subtracted else None, settings
+        scope = (
+            self._measurement_state,
+            oriented_raw.shape,
+            raw.dtype,
+            camera_average_frames,
+            analysis_scope,
+            scale.zero_level,
+            scale.full_scale,
         )
+        corrected = display_frame if subtracted else None
+        self._collect_snapshot_frame(oriented_raw, corrected, settings, scope)
         self._collect_capture_frame(
-            oriented_raw, display_frame if subtracted else None, settings
+            oriented_raw, corrected, settings, scope, raw, rotation, mirror
         )
         camera_signal = display_frame
         if two_photon:
@@ -535,7 +630,16 @@ class AcquisitionLoop:
                 self._metrics_average.reset()
                 self._metrics_average_length = count
             metrics_frame = self._metrics_average.add(display_frame, count)
-            self.shared.metrics_frame.set((time.perf_counter(), metrics_frame))
+            metadata: MetricSample = {
+                "sequence": self._sequence,
+                "acquired_at": acquired_at,
+                "frame_max_percent": max_percent,
+                "measurement_state": self._measurement_state,
+            }
+            if self._fps is not None:
+                metadata["fps"] = self._fps
+            metadata["captured_at"] = captured_at
+            self.shared.metrics_frame.set((captured_at, metrics_frame, metadata))
         else:
             self._clear_metrics_frame()
         self.shared.display_frame.set(display_frame)
@@ -570,7 +674,20 @@ class AcquisitionLoop:
         )
         colormap = settings.colormap
         rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
-        self.recorder.add(oriented_raw, rgb)
+        signature = (
+            camera.calibration_key,
+            self._measurement_state,
+            rotation,
+            mirror,
+            scale.zero_level,
+            scale.full_scale,
+            oriented_raw.shape,
+            oriented_raw.dtype,
+            raw.dtype,
+            camera_average_frames,
+        )
+        self.recording_signature = signature
+        self.recorder.add(oriented_raw, rgb, signature=signature)
         annotations = ImageAnnotations(
             peak_xy=self._crosshair_peak(power_roi, bounds, settings),
             contours=self._beam_contours(display_frame, bounds),
@@ -617,6 +734,7 @@ class AcquisitionLoop:
 
         ``title`` and ``detail`` are written on the image shown until frames arrive.
         """
+        self._stop_camera_recording()
         if not title:
             title, detail = _no_camera_message(self.settings.source, False)
         self._shown_message = (title, detail)
@@ -669,11 +787,17 @@ class AcquisitionLoop:
 
     # --- helpers ---
 
+    def _stop_camera_recording(self) -> None:
+        self.recording_signature = None
+        if self.recorder.is_recording:
+            self.recorder.stop(wait=False)
+            log.warning("Recording stopped: camera disconnected or changed")
+
     def _valid_background(self, raw: np.ndarray) -> np.ndarray | None:
         if not self.settings.subtract_background:
             self._background_rejected = False
             return None
-        if self._background_rejected:
+        if self._background_rejected or self._failed_controls:
             return None
         camera = self.camera.camera
         if camera is None:
@@ -756,20 +880,23 @@ class AcquisitionLoop:
         self._save_executor.submit(job)
 
     def _collect_snapshot_frame(
-        self, oriented_raw: np.ndarray, minus_bg: np.ndarray | None, settings: Settings
+        self,
+        oriented_raw: np.ndarray,
+        minus_bg: np.ndarray | None,
+        settings: Settings,
+        scope: tuple[object, ...],
     ) -> None:
         request = self._snapshot_request
         if request is None:
             return
-        self._snapshot_raw.append(oriented_raw.copy())
-        if minus_bg is not None:
-            self._snapshot_minus_bg.append(minus_bg)
-        if len(self._snapshot_raw) < request.frames:
+        average = request.average
+        if not average.add(oriented_raw, minus_bg, request.frames, scope):
+            self._snapshot_request = None
+            log.log(PROBLEM, "Snapshot cancelled: measurement settings changed")
+            self.signals.action_finished.emit("snapshot")
             return
-        raw_frames = self._snapshot_raw
-        minus_bg_frames = self._snapshot_minus_bg
-        self._snapshot_raw = []
-        self._snapshot_minus_bg = []
+        if average.count < request.frames:
+            return
         self._snapshot_request = None
         scale = self.shared.power_scale.get()
         info = self.snapshot_info()
@@ -784,13 +911,7 @@ class AcquisitionLoop:
 
         def job():
             try:
-                raw = average_frames(raw_frames)
-                # bg-subtracted only if it was on for the whole averaging period:
-                minus = (
-                    average_frames(minus_bg_frames)
-                    if len(minus_bg_frames) == len(raw_frames)
-                    else None
-                )
+                raw, minus = average.finish()
                 shown = minus if minus is not None else raw
                 if two_photon:
                     shown = linearize_two_photon(shown, scale, minus is not None)
@@ -820,18 +941,44 @@ class AcquisitionLoop:
         self._save_executor.submit(job)
 
     def _collect_capture_frame(
-        self, oriented_raw: np.ndarray, minus_bg: np.ndarray | None, settings: Settings
+        self,
+        oriented_raw: np.ndarray,
+        minus_bg: np.ndarray | None,
+        settings: Settings,
+        scope: tuple[object, ...],
+        raw_input: np.ndarray,
+        rotation: int,
+        mirror: bool,
     ) -> None:
         request = self._frame_capture
         if request is None:
             return
-        request.raw.append(oriented_raw.copy())
-        if minus_bg is not None:
-            request.minus_bg.append(minus_bg)
-        if len(request.raw) < request.frames:
+        scale = self.shared.power_scale.get()
+        average = request.average
+        if not average.add(oriented_raw, minus_bg, request.frames, scope):
+            self._frame_capture = None
+            self.signals.frame_capture_finished.emit(
+                FrameCaptureResult(
+                    request,
+                    None,
+                    None,
+                    scale,
+                    False,
+                    error="measurement settings changed",
+                )
+            )
+            return
+        if average.peak is None:
+            # Include every input to the first rolling mean. Subsequent means
+            # introduce only one new camera frame each.
+            average.peak = self._camera_average.maximum(raw_input)
+        else:
+            np.maximum(average.peak, raw_input, out=average.peak)
+        if average.count < request.frames:
             return
         self._frame_capture = None
-        scale = self.shared.power_scale.get()
+        request.average = _CaptureAverage()
+        controls = self._applied_controls.copy()
         two_photon = settings.two_photon_correction
         colors = (
             settings.colormap_mode,
@@ -844,15 +991,15 @@ class AcquisitionLoop:
         info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
 
-        def job():
-            subtracted = len(request.minus_bg) == len(request.raw)
+        def job(request: FrameCapture = request):
+            subtracted = average.corrected is not None
             try:
-                raw = average_frames(request.raw)
-                minus = average_frames(request.minus_bg) if subtracted else None
+                raw, minus = average.finish()
                 shown = minus if minus is not None else raw
                 if two_photon:
                     shown = linearize_two_photon(shown, scale, subtracted)
-                peak = np.maximum.reduce(request.raw)
+                assert average.peak is not None
+                peak = orient(average.peak, rotation, mirror)
             except Exception as e:  # noqa: BLE001
                 result = FrameCaptureResult(
                     request, None, None, scale, False, error=str(e)
@@ -883,6 +1030,7 @@ class AcquisitionLoop:
                     subtracted,
                     path,
                     error,
+                    controls,
                 )
             self.signals.frame_capture_finished.emit(result)
 
@@ -897,7 +1045,13 @@ class AcquisitionLoop:
     ) -> None:
         raw = frame.raw
         assert raw is not None
-        scope = (raw.shape, background_id, camera_average_frames, frame.info)
+        scope = (
+            self._measurement_state,
+            raw.shape,
+            background_id,
+            camera_average_frames,
+            frame.info,
+        )
         if capture.raw_sum is None:
             capture.scope = scope
             capture.raw_sum = raw.astype(np.float64)
@@ -945,12 +1099,17 @@ class AcquisitionLoop:
             "analysis_average_frames": settings.analysis_average_frames,
             "rotation_deg": settings.rotation_deg,
             "mirror": settings.mirror,
-            "exposure": settings.exposure,
+            "measurement_state": self._measurement_state,
+            "exposure": self._applied_controls.get("exposure"),
             "exposure_unit": camera.exposure_unit if camera else None,
-            "gain": settings.gain,
+            "gain": self._applied_controls.get("gain"),
             "gain_unit": camera.gain_unit if camera else None,
             "roi_rect": settings.roi_rect if settings.use_roi else None,  # x, y, w, h
         }
+        for name in ("exposure", "gain"):
+            requested = getattr(settings, name)
+            if requested != info[name]:
+                info[f"requested_{name}"] = requested
         if fit is not None and settings.fit_enabled:
             summary = FitSummary.from_fit(fit, settings.pixel_size_um)
             fit_info = {
@@ -993,6 +1152,7 @@ class AcquisitionLoop:
             try:
                 getattr(camera, f"set_{name}")(value)
             except Exception as e:  # noqa: BLE001
+                self._control_changed(camera)
                 # the camera's actual value is unknown now
                 self._applied_controls.pop(name, None)
                 self._failed_controls[name] = (
@@ -1002,8 +1162,27 @@ class AcquisitionLoop:
                 if failed is None or failed[0] != value:
                     log.log(PROBLEM, f"Could not set the {name} to {value} {unit}: {e}")
                 continue
+            self._control_changed(camera)
             self._applied_controls[name] = value
             self._failed_controls.pop(name, None)
+
+    def _control_changed(self, camera: Camera) -> None:
+        self._measurement_state += 1
+        self._settling = max(0, camera.control_settling_frames)
+        self._camera_average_length = None
+        self._profile_averages.clear()
+        self._clear_metrics_frame()
+        self.shared.latest_metrics.set(None)
+        self.shared.beam_sizes.set(None)
+        self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
+        self.shared.fit_job.set(None)
+        self.shared.fit_result.set(None)
+        self.shared.fit_limit_result.set(None)
+        request = self._background_request
+        if request is not None:
+            self._background_request = None
+            log.log(PROBLEM, "Background cancelled: camera controls changed")
+            self.signals.background_finished.emit(request, False)
 
     def _control_conditions(self, camera: Camera) -> dict[str, float | str]:
         """Exposure/gain the camera confirmed, with units (stored with a background)."""
@@ -1215,7 +1394,21 @@ class AcquisitionLoop:
         fit = self.shared.fit_result.get()
         if not settings.fit_enabled or fit is None:
             return
+        try:
+            self._render_fit(rgb, fit)
+        except (ValueError, OverflowError, TypeError, cv2.error) as error:
+            if not self._overlay_failed:
+                log.warning("Skipping fit overlay %s: %s", fit[1:6], error)
+            self._overlay_failed = True
+        else:
+            self._overlay_failed = False
+
+    def _render_fit(self, rgb: np.ndarray, fit: FitResult) -> None:
+        settings = self.settings
         _amp, x, y, d_x, d_y, angle_rad, *_ = fit
+        angle_deg = math.degrees(angle_rad)
+        if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
+            raise ValueError("invalid or impractical ellipse geometry")
         if (
             settings.show_fit_minor
             or settings.show_fit_major
@@ -1234,7 +1427,6 @@ class AcquisitionLoop:
             )
         if not settings.show_fit:
             return
-        angle_deg = float(np.degrees(angle_rad))
         key = (
             rgb.shape[:2],
             *(round(float(v), 2) for v in (x, y, d_x, d_y, angle_deg)),
@@ -1641,11 +1833,13 @@ class MetricsLoop:
             return
         if captured[0] == self._last_sample_time:
             return
-        captured_at, frame = captured
+        captured_at, frame, metadata = captured
         self._last_sample_time = captured_at
         sample = self._sample(frame)
         if sample is None:
             return
+        sample.update(metadata)
+        sample["measured_at"] = time.time()
         if collect_history:
             if self._t0 is None:
                 self._t0 = captured_at
@@ -1735,6 +1929,7 @@ class MetricsLoop:
             d_avg = 0.5 * (fit[3] + fit[4])
             if np.isfinite(d_avg) and d_avg > 0:
                 summary = FitSummary.from_fit(fit, um)
+                sample["fit_time"] = fit_time
                 sample["fit_x_px"] = summary.center_x_px
                 sample["fit_y_px"] = summary.center_y_px
                 sample["fit_d_px"] = float(d_avg)

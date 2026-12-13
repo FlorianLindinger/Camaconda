@@ -772,7 +772,12 @@ class MainWindow(ImageWindow):
         selection = self.gui_state.value("camera/source_selection")
         saved: dict[object, object] = selection if isinstance(selection, dict) else {}
         self._last_camera_source = str(saved.get("last_camera", ""))
-        self._apply_camera_selection(str(saved.get("active", "")))
+        active = str(saved.get("active", ""))
+        if active.startswith("boson:") and not self.gui_state.value(
+            f"camera/pairings/{active}", False, type=bool
+        ):
+            active = ""
+        self._apply_camera_selection(active)
 
     def _toggle_simulated_beam(self, state: bool) -> None:
         self._on_source_selected(SIMULATED_KEY if state else self._last_camera_source)
@@ -791,6 +796,7 @@ class MainWindow(ImageWindow):
             self.camera_controls.source_dropdown.set(key)
             self.camera_controls.source_dropdown.forget_last_trigger()
         if self.settings.source != key:
+            self.settings.exposure = self.settings.gain = None
             self.settings.source = key
             self._disconnected_source = None
             self._update_warning_banner(immediate=True)
@@ -1175,7 +1181,11 @@ class MainWindow(ImageWindow):
     def _auto_lower_exposure(self, status: Status) -> None:
         """Shorten the exposure once the peak reaches the black arrow (see its setting)."""
         peak = status.max_percent
-        if peak is None or not self._auto_exposure_available():
+        if (
+            peak is None
+            or self.acquisition.averaging_capture
+            or not self._auto_exposure_available()
+        ):
             return
         trigger = self.camera_controls.auto_exposure_level.get()
         now = time.monotonic()
@@ -1945,10 +1955,14 @@ class MainWindow(ImageWindow):
         self._update_warning_banner(immediate=True)
 
     def _load_camera_settings(self, camera: Camera | None) -> None:
-        """Pixel size, exposure and gain are remembered per camera type."""
+        """Pixel size, exposure and gain are remembered per camera unit."""
         self.camera_controls.pixel_size_selector.setEnabled(camera is not None)
         pixel = None
         if camera is not None:
+            if camera.serial_number is None and not camera.is_simulated:
+                log.warning(
+                    "No camera serial number. Preferences depend on the device path or source and may change after reconnecting."
+                )
             pixel = self.camera_preferences.get(
                 camera, "pixel_size_um", camera.pixel_size_um
             )
@@ -1984,8 +1998,8 @@ class MainWindow(ImageWindow):
             selector.setEnabled(unit is not None)
             # exposure times: logarithmic (equal slider steps = equal factors); OpenCV's
             # exposure is already a log2 value
-            log = name == "exposure" and unit != "OpenCV units"
-            selector.set_slider_range(limits if unit else None, logarithmic=log)
+            logarithmic = name == "exposure" and unit != "OpenCV units"
+            selector.set_slider_range(limits if unit else None, logarithmic=logarithmic)
             label = selector.label
             if label is not None:
                 label.setText(
@@ -1997,7 +2011,9 @@ class MainWindow(ImageWindow):
             if name == "exposure":
                 bottom = self.status_exposure_selector
                 bottom.setEnabled(unit is not None)
-                bottom.set_slider_range(limits if unit else None, logarithmic=log)
+                bottom.set_slider_range(
+                    limits if unit else None, logarithmic=logarithmic
+                )
                 bottom.setToolTip(f"Camera exposure [{unit}]" if unit else "")
             stored = self.camera_preferences.get(camera, name)
             setattr(self.settings, name, stored)
@@ -2011,7 +2027,7 @@ class MainWindow(ImageWindow):
         self._sync_power_level()
 
     def _start_with_minimum_exposure(self, camera: Camera) -> None:
-        """First time this camera type is seen: shortest exposure (safe for the sensor)."""
+        """First time this camera is seen: shortest exposure (safe for the sensor)."""
         minimum = camera.minimum_exposure()
         if minimum is None:
             return
@@ -2086,6 +2102,27 @@ class MainWindow(ImageWindow):
 
     def _on_source_selected(self, key: str) -> None:
         source = self._camera_sources.get(key)
+        if source is not None and source.confirm_pairing:
+            preference = f"camera/pairings/{key}"
+            if not self.gui_state.value(preference, False, type=bool):
+                answer = QMessageBox.question(
+                    self,
+                    "Confirm camera pairing",
+                    f"{source.description}?\nConfirm only if both belong to the same camera. "
+                    + (
+                        "No port serial available. Confirm again next time."
+                        if "::" in key
+                        else "This pairing will be remembered."
+                    ),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    self.camera_controls.source_dropdown.set(self.settings.source)
+                    self.camera_controls.source_dropdown.forget_last_trigger()
+                    return
+                if "::" not in key:
+                    self.gui_state.setValue(preference, True)
         if source is not None and source.install_packages:
             # an "Install support" entry: keep the current camera, offer the install
             self.camera_controls.source_dropdown.set(self.settings.source)
@@ -2373,6 +2410,7 @@ class MainWindow(ImageWindow):
             every_nth=self.save_controls.record_every_selector.get(),
             overwrite=overwrite,
             info=self.acquisition.snapshot_info(),
+            signature=self.acquisition.recording_signature,
         )
         self._set_operation_active("recording", True)
         log.info(f"Recording to {path.name} ...")
