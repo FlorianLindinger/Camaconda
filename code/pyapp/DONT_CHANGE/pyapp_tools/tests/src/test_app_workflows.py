@@ -17,7 +17,7 @@ from project_location import DONT_CHANGE
 
 from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
-from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows
+from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
 
 
 class SyncTests(unittest.TestCase):
@@ -31,6 +31,12 @@ class SyncTests(unittest.TestCase):
 
     def sync(self, wanted: List[str]):
         return sync_app_workflows(wanted, str(self.source), str(self.target))
+
+    def test_the_template_itself_gets_no_app_workflows(self):
+        actions = ["leaks-main", "checks-main"]
+        self.assertEqual(wanted_workflows(SimpleNamespace(program_name="App", github_actions=actions)), actions)
+        # PyApp-Template runs its own pyapp-template-*.yml; Setup removes app workflows found there.
+        self.assertEqual(wanted_workflows(SimpleNamespace(program_name="PyApp-Template", github_actions=actions)), [])
 
     def test_nothing_wanted_creates_no_folder(self):
         self.assertEqual(self.sync([]), ([], []))

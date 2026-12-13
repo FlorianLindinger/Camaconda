@@ -212,6 +212,7 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `shortcuts_created_by_setup.json` | Shortcuts Setup created on this PC, so it can remove old ones | Ignored |
 | `browser_terminal_key.txt` | The secret part of the browser terminal address on this PC. Keeping it preserves bookmarks. | Ignored |
 | `registered_app_ids.json` | The taskbar identities Setup registered with Windows for notifications on this PC, so it can remove old ones | Ignored |
+| `always_on_top.json` | The last choice of the jump list's "Always on top (on/off)", used at the next start, on this PC | Ignored |
 | `app_window_placement.json` | Where and how large the app's window was when it last closed (`remember_app_window_placement`), on this PC | Ignored |
 | `splash_message_index.txt` | Which line of `splash_screen_messages` the next start shows, on this PC | Ignored |
 

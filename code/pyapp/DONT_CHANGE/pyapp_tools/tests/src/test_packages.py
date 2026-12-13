@@ -50,7 +50,7 @@ class LocalPackagesTests(unittest.TestCase):
                 self.assertEqual(len(installs), 1)
                 self.assertEqual(installs[0][:4], ["pip", "install", "--python", "staged-python"])
                 self.assertIn("other", installs[0])
-                self.assertEqual(local_packages.read()["camera-sdk"], str(wheel))
+                self.assertEqual(local_packages.read()["camera-sdk"], str(wheel.resolve()))
                 self.assertIn("not installed", local_packages.description({"other": "1"}))
 
     def test_incompatible_wheel_is_remembered_and_reports_how_to_recover(self):
@@ -64,7 +64,7 @@ class LocalPackagesTests(unittest.TestCase):
             ), mock.patch.object(local_packages, "print_warn") as warn:
                 local_packages.restore("new-python")
                 self.assertIn("register a compatible wheel", warn.call_args.args[0])
-                self.assertEqual(local_packages.read(), {"camera-sdk": str(wheel)})
+                self.assertEqual(local_packages.read(), {"camera-sdk": str(wheel.resolve())})
 
     def test_local_wheel_cannot_replace_a_locked_distribution_even_at_the_same_version(self):
         with tempfile.TemporaryDirectory() as folder:

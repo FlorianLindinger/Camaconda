@@ -123,6 +123,8 @@ JUMP_LIST_TRAY = "minimize_to_tray"
 JUMP_LIST_ISSUES = {"report_problem": ("Report a problem", "bug"), "request_feature": ("Request a feature", "feature")}
 # Stops the app and starts the clicked button's shortcut target again (B\restart.bat).
 JUMP_LIST_RESTART = "restart"
+# Keeps the running app's windows above other windows, or ends that (B\always_on_top.bat).
+JUMP_LIST_ON_TOP = "always_on_top"
 # Asks GitHub now for a newer release of the app, through B\check_for_updates.bat (left out when check_for_app_updates is off).
 JUMP_LIST_UPDATES = "check_for_updates"
 JUMP_LIST_ENTRIES = (
@@ -133,6 +135,7 @@ JUMP_LIST_ENTRIES = (
     *JUMP_LIST_ISSUES,
     JUMP_LIST_UPDATES,
     JUMP_LIST_RESTART,
+    JUMP_LIST_ON_TOP,
 )
 
 
@@ -218,9 +221,17 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
     Each way to start the app (terminal, no terminal, browser) has its own taskbar identity, so
     each gets its own list: "START_MODES" stands for the other enabled ways to start (Windows lists
     the button's own below the tasks). Switched-off shortcuts (name "") are left out. Returns the
-    titles written for the first button ([] after removing them).
+    titles written for the first button ([] after removing them). A shortcut is listed by its name
+    without the program name ("Settings" for "App (Settings)"); jump_list_labels overrides any title.
     """
     from pyapp.DONT_CHANGE.scripts.standalone.jump_list import SEPARATOR, Task, set_tasks
+
+    labels: Dict[str, str] = getattr(s, "jump_list_labels", None) or {}
+
+    def label(entry: str, default: str) -> str:
+        from pyapp.DONT_CHANGE.scripts.config import with_folder_name
+
+        return with_folder_name(labels[entry], getattr(s, "open_folder_path", "")) if labels.get(entry) else default
 
     definitions = shortcut_definitions(s, app_id)
     rows = {row[0]: row for row in definitions if row[1]}
@@ -235,16 +246,29 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
                 continue
             if entry == JUMP_LIST_PROJECT_FOLDER:
                 explorer = WINDOWS_DIR + "\\explorer.exe"
-                tasks.append(Task("Open project folder", explorer, f'"{SHORTCUT_OUTPUT_DIR}"', explorer))
+                tasks.append(Task(label(entry, "Open project folder"), explorer, f'"{SHORTCUT_OUTPUT_DIR}"', explorer))
                 continue
             if entry == JUMP_LIST_TRAY:
                 if own_kind != "browser_terminal":  # hiding the browser would hide every tab
                     # Hide the helper's own console and report through a notification.
                     tasks.append(
                         Task(
-                            "Minimize to tray",
+                            label(entry, "Minimize to tray"),
                             CONHOST_EXE,
                             f'"{Path(ENTRY_BATCHES_DIR) / "minimize_to_tray.bat"}"',
+                            _task_icon(entry),
+                            minimized=True,
+                        )
+                    )
+                continue
+            if entry == JUMP_LIST_ON_TOP:
+                if own_kind != "browser_terminal":  # a browser tab cannot stay on top by itself
+                    # Started minimized and hidden like the tray task; the windows show the result.
+                    tasks.append(
+                        Task(
+                            label(entry, "Always on top (on/off)"),
+                            CONHOST_EXE,
+                            f'"{Path(ENTRY_BATCHES_DIR) / "always_on_top.bat"}"',
                             _task_icon(entry),
                             minimized=True,
                         )
@@ -255,41 +279,42 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
                 restart = " ".join(
                     f'"{part}"' for part in (Path(ENTRY_BATCHES_DIR) / "restart.bat", own_launcher, own_args) if part
                 )
-                tasks.append(Task("Restart", CONHOST_EXE, restart, _task_icon(entry), minimized=True))
+                tasks.append(Task(label(entry, "Restart"), CONHOST_EXE, restart, _task_icon(entry), minimized=True))
                 continue
             if entry == JUMP_LIST_UPDATES:
                 from pyapp.DONT_CHANGE.scripts.github.issues import update_repository
 
                 if update_repository(s):
+                    # A visible window: it shows the answer, or why GitHub could not be asked.
                     tasks.append(
                         Task(
-                            "Check for updates",
+                            label(entry, "Check for updates"),
                             CONHOST_EXE,
                             f'"{Path(ENTRY_BATCHES_DIR) / "check_for_updates.bat"}"',
                             _task_icon(entry),
-                            minimized=True,
                         )
                     )
                 continue
             if entry in JUMP_LIST_ISSUES:
                 from pyapp.DONT_CHANGE.scripts.github.issues import new_issue_url
 
-                label, kind = JUMP_LIST_ISSUES[entry]
+                title, kind = JUMP_LIST_ISSUES[entry]
                 if new_issue_url(s, kind):  # left out when switched off or there is nowhere to report
                     # report.bat builds the address on every click, so the bug form gets the current versions.
                     report = f'"{Path(ENTRY_BATCHES_DIR) / "report.bat"}" app {kind}'
-                    tasks.append(Task(label, CONHOST_EXE, report, _task_icon(entry), minimized=True))
+                    tasks.append(Task(label(entry, title), CONHOST_EXE, report, _task_icon(entry), minimized=True))
                 continue
             others = [k for k in START_KINDS if k != own_kind]
             for kind in others if entry in JUMP_LIST_START_MODES_SPELLINGS else [entry]:
                 row = rows.get(kind)
                 # Never the button's own way to start: Windows always lists it below the tasks.
-                if row and kind != own_kind and all(task.title != row[1] for task in tasks):
-                    _kind, name, icon, launcher, args, _app_id, _ = row
+                title = label(kind, _short_name(row[1], s.program_name)) if row else ""
+                if row and kind != own_kind and all(task.title != title for task in tasks):
+                    _kind, _name, icon, launcher, args, _app_id, _ = row
                     arguments = " ".join(f'"{part}"' for part in (launcher, args) if part)
                     if kind in HEADLESS_KINDS:
                         arguments = f"{CONHOST_HEADLESS} {arguments}"
-                    tasks.append(Task(name, CONHOST_EXE, arguments, _task_icon(kind, icon)))
+                    tasks.append(Task(title, CONHOST_EXE, arguments, _task_icon(kind, icon)))
         while tasks and tasks[-1] == SEPARATOR:  # never last
             tasks.pop()
         set_tasks(own_app_id or "", tasks)
@@ -496,7 +521,20 @@ def shortcut_definitions(
 # --- Private helpers ---
 
 
+def _short_name(name: str, program_name: str) -> str:
+    """A shortcut's name without the program name around it: "App (Crash-Logs)" -> "Crash-Logs"."""
+    prefix = program_name + " ("
+    if name.startswith(prefix) and name.endswith(")") and len(name) > len(prefix) + 1:
+        return name[len(prefix) : -1]
+    return name
+
+
 def _task_icon(entry: str, fallback: str = ICON_PATH) -> str:
-    """Return the bundled standalone jump list icon when available."""
+    """Return the bundled standalone jump list icon when available.
+
+    A shortcut icon made with the app's own symbol (icons\\folder_symbol.png for folder.ico) is used instead.
+    """
+    if fallback != ICON_PATH and Path(fallback).with_name(Path(fallback).stem + "_symbol.png").is_file():
+        return fallback
     path = Path(DEFAULT_ICON_DIR) / f"{entry}.ico"
     return str(path) if path.is_file() else fallback

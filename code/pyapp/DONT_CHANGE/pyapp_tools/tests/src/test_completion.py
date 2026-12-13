@@ -179,6 +179,7 @@ class TaskbarTests(unittest.TestCase):
             "set_app_window_title": False,
             "remember_app_window_placement": False,
             "app_window_title_bar": "",
+            "app_window_always_on_top": False,
         }
         found = mock.Mock(side_effect=[[], [5], [5, 6]])
         polls = iter([True, True, True, False])
@@ -264,6 +265,28 @@ class TaskbarTests(unittest.TestCase):
                     mock.call(5, windows.WM_SETICON, windows.ICON_BIG, 2),
                 ]
                 self.assertEqual(send.call_args_list, expected if replaced else [])
+
+    def test_app_windows_can_stay_on_top_whatever_framework_made_them(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import app_window_settings as windows
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = str(Path(folder) / "always_on_top.json")
+            # The jump list's last choice on this PC wins over the setting; without one, the setting counts.
+            for remembered, setting, on in (
+                (None, True, True),
+                (None, False, False),
+                (False, True, False),
+                (True, False, True),
+            ):
+                if remembered is not None:
+                    with mock.patch.object(app_api_settings, "ALWAYS_ON_TOP_STATE_PATH", state):
+                        windows.remember_on_top(remembered)
+                expected = [mock.call(5, True), mock.call(6, True)] if on else []
+                with self.subTest(remembered=remembered, setting=setting), mock.patch.object(
+                    app_api_settings, "ALWAYS_ON_TOP_STATE_PATH", state if remembered is not None else folder + "/none"
+                ), mock.patch.object(windows, "set_topmost") as topmost:
+                    self.run_app_windows("conhost", app_window_always_on_top=setting)
+                self.assertEqual(topmost.call_args_list, expected)
 
     def test_the_title_bar_setting_chooses_dark_light_or_windows(self):
         from pyapp.DONT_CHANGE.scripts.desktop import app_window_settings as windows

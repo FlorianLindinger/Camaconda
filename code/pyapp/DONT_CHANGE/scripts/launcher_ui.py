@@ -57,7 +57,7 @@ def set_terminal_appearance_once(app_id: str) -> None:
     """Apply terminal title, AppID, and icon once per process."""
     global _TERMINAL_APPEARANCE_WAS_SET
     if not _TERMINAL_APPEARANCE_WAS_SET:
-        set_terminal_title(settings().program_name)
+        set_terminal_title(settings().terminal_title)
         set_terminal_icon(ICON_PATH)
         if app_id:
             set_terminal_app_id(app_id)

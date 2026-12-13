@@ -28,7 +28,10 @@ the new icons. Commit the `.ico` files together with `../generated/auto_generate
 Every icon but `icon.ico` is your picture with a small symbol on top (a gear, a stop sign, a
 check mark, ...), so the shortcuts can be told apart. Settings, Stop, Logs, Crash-Logs, Edit-Code and Folder
 reuse the artwork from their jump list entries. The symbols are part of the launcher
-(`../DONT_CHANGE/data/icons`) and cannot be replaced by a PNG of yours. Their size and position
+(`../DONT_CHANGE/data/icons`). To use your own symbol, put a PNG with a transparent background
+next to `icon.png`, named after the icon plus `_symbol`: `folder_symbol.png` for `folder.ico` (for
+example a camera for a captures folder), `settings_symbol.png`, `log_symbol.png`, ... Then
+regenerate the icons and run Setup; the jump list then shows that shortcut's icon. Their size and position
 are in `SUB_ICONS` in `../DONT_CHANGE/pyapp_settings.py`, for example
 `"settings": (0.35, "bottom right")`: the share of the icon's area the symbol covers (more than 0,
 at most 1) and its position (`"bottom right"`, `"top"`, `"center"`, `"center left"`, ...).

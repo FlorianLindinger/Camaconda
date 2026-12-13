@@ -730,7 +730,7 @@ def main() -> None:
                 from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_wrap
 
                 set_terminal_wrap(settings.wrap_terminal_output)
-            set_terminal_title(settings.program_name)
+            set_terminal_title(settings.terminal_title)
             set_terminal_app_id(app_id)
             from pyapp.DONT_CHANGE.scripts.banner import print_banner
 

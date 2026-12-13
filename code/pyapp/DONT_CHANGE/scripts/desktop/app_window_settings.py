@@ -11,6 +11,9 @@ The watchdog follows the app's processes and handles each new top-level window o
   * remember_app_window_placement: the first window opens where and as large as it was last
     closed (any launch mode).
   * app_window_title_bar: dark or light title bars, or as Windows' app mode says ("windows").
+  * app_window_always_on_top: every window stays above other windows. The jump list's
+    "always_on_top" switches it on and off while the app runs; its last choice is remembered
+    per PC and wins over the setting at the next start.
   * without a terminal: start_maximized / start_minimized act on the first window, and
     have_running_animation_in_taskbar on every window (there is no launcher window for them).
 """
@@ -41,6 +44,9 @@ SW_SHOWNORMAL, SW_SHOWMINIMIZED, SW_SHOWMAXIMIZED = 1, 2, 3
 WPF_RESTORETOMAXIMIZED = 0x0002
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
 SWP_FRAME_ONLY = 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020  # NOSIZE, NOMOVE, NOZORDER, NOACTIVATE, FRAMECHANGED
+HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
+SWP_ORDER_ONLY = 0x0001 | 0x0002 | 0x0010  # NOSIZE, NOMOVE, NOACTIVATE
+WS_EX_TOPMOST = 0x00000008
 
 # The shortcut kind (shortcuts.shortcut_definitions) that starts each launch mode.
 SHORTCUT_KINDS = {"no_terminal": "no_terminal", "browser": "browser_terminal", "conhost": "terminal", "wt": "terminal"}
@@ -191,6 +197,12 @@ def manage_app_windows(
     if s.app_window_title_bar:
         dark = windows_uses_dark_mode() if s.app_window_title_bar == "windows" else s.app_window_title_bar == "dark"
         actions.append(lambda hwnd, _first: set_title_bar_theme(hwnd, dark))
+    if on_top_at_start(s.app_window_always_on_top):
+
+        def keep_on_top(hwnd: int, _first: bool) -> None:
+            set_topmost(hwnd, True)
+
+        actions.append(keep_on_top)
     placement = RememberedPlacement() if s.remember_app_window_placement else None
     if placement:
         placement.place_early(process_ids, running)  # moves the window as it is created, before it shows
@@ -277,6 +289,61 @@ def set_title_bar_theme(hwnd: int, dark: bool) -> None:
     dwm.DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ctypes.byref(enabled), ctypes.sizeof(enabled))
     # Repaint the frame now; otherwise it changes only when the window is next activated.
     _user32().SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAME_ONLY)
+
+
+def set_topmost(hwnd: int, on: bool) -> bool:
+    """Keep a window above other windows, or end that, without activating it; False if Windows refused.
+
+    Works for any window, also another process's (Tk, Qt, wx, pygame, a console), at the same or a
+    lower privilege level.
+    """
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.SetWindowPos.argtypes = [
+        wintypes.HWND,
+        wintypes.HWND,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_int,
+        wintypes.UINT,
+    ]
+    after = wintypes.HWND(HWND_TOPMOST if on else HWND_NOTOPMOST)
+    return bool(user.SetWindowPos(hwnd, after, 0, 0, 0, 0, SWP_ORDER_ONLY))
+
+
+def on_top_at_start(setting: bool) -> bool:
+    """Whether windows start on top: the jump list's last choice on this PC, else the setting."""
+    remembered = remembered_on_top()
+    return setting if remembered is None else remembered
+
+
+def remembered_on_top() -> Optional[bool]:
+    """The jump list's last "Always on top (on/off)" choice on this PC; None if there was none."""
+    from pyapp.DONT_CHANGE.pyapp_settings import ALWAYS_ON_TOP_STATE_PATH
+
+    try:
+        value = json.loads(Path(ALWAYS_ON_TOP_STATE_PATH).read_text(encoding="utf-8")).get("on")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, bool) else None
+
+
+def remember_on_top(on: bool) -> None:
+    """Keep the jump list's choice for the next start (generated/, not committed)."""
+    from pyapp.DONT_CHANGE.pyapp_settings import ALWAYS_ON_TOP_STATE_PATH
+
+    try:
+        Path(ALWAYS_ON_TOP_STATE_PATH).parent.mkdir(parents=True, exist_ok=True)
+        Path(ALWAYS_ON_TOP_STATE_PATH).write_text(json.dumps({"on": on}) + "\n", encoding="utf-8")
+    except OSError:
+        note_ignored("remember always on top")
+
+
+def is_topmost(hwnd: int) -> bool:
+    """Whether the window stays above other windows."""
+    user = ctypes.WinDLL("user32", use_last_error=True)
+    user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+    return bool(user.GetWindowLongW(hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST)
 
 
 def reset_requested(path: Path) -> bool:

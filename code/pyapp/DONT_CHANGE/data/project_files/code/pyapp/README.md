@@ -79,7 +79,7 @@ not wait for Enter at the end.
 
 ### Packages
 
-If `requirements_path` selects a [read-only pyproject.toml](../../README.md#use-the-root-pyprojecttoml-as-the-dependency-source),
+If `requirements_path` selects a [read-only pyproject.toml](DONT_CHANGE/data/project_files/README.md#use-the-root-pyprojecttoml-as-the-dependency-source),
 edit dependencies there and run `sync`. Package-list edits and import offers are disabled.
 Select extras or groups with `dependency_groups`. The editing commands below apply to the
 default `packages` block.
@@ -202,7 +202,7 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `.python-version` | The Python version the project uses | Commit |
 | `auto_generated_icons.json` | Records which icons in `icons/` the launcher generated from your own `icon.png`, so it can update them and ask before replacing other icons; absent while the default picture is used | Commit |
 | `pyproject.toml` | Generated from `developer_settings.py`. With editable settings, `uv add` changes are copied into `packages`. With a read-only project source, generated edits are discarded. | Ignored |
-| `local_packages.json` | Requirements saved by [local installs](../../README.md#optional-packages-for-one-installation), including vendor wheel paths. Keep this file when updating the app. | Ignored |
+| `local_packages.json` | Requirements saved by [local installs](DONT_CHANGE/data/project_files/README.md#optional-packages-for-one-installation), including vendor wheel paths. Keep this file when updating the app. | Ignored |
 | `.venv/` | The app's Python environment | Ignored |
 | `uv/` | Local copy of uv when configured, for example after `make-self-contained` | Ignored |
 | `pythons/` | Python installed for this project when `python_source = "local"` | Ignored |
@@ -212,6 +212,7 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `shortcuts_created_by_setup.json` | Shortcuts Setup created on this PC, so it can remove old ones | Ignored |
 | `browser_terminal_key.txt` | The secret part of the browser terminal address on this PC. Keeping it preserves bookmarks. | Ignored |
 | `registered_app_ids.json` | The taskbar identities Setup registered with Windows for notifications on this PC, so it can remove old ones | Ignored |
+| `always_on_top.json` | The last choice of the jump list's "Always on top (on/off)", used at the next start, on this PC | Ignored |
 | `app_window_placement.json` | Where and how large the app's window was when it last closed (`remember_app_window_placement`), on this PC | Ignored |
 | `splash_message_index.txt` | Which line of `splash_screen_messages` the next start shows, on this PC | Ignored |
 

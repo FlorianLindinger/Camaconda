@@ -69,6 +69,7 @@ JUMP_LIST_EXTRAS = (
     "request_feature",
     "check_for_updates",
     "restart",
+    "always_on_top",
 )
 # GitHub Actions an app can choose in github_actions; each kind has one workflow template.
 APP_WORKFLOWS = (
@@ -90,6 +91,7 @@ BOOLEANS = (
     "show_program_name_banner",
     "set_app_window_icon",
     "set_app_window_title",
+    "app_window_always_on_top",
     "remember_app_window_placement",
     "close_app_window_to_tray",
     "notify_when_hidden_in_tray",
@@ -504,6 +506,11 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "use None for the host default or a finite number greater than 0 and at most 1 (opaque)",
     )
     need("program_name", lambda v: isinstance(v, str) and v.strip(), "use a non-empty text")
+    need(
+        "terminal_title",
+        lambda v: isinstance(v, str) and v.strip(),
+        "use a non-empty text; evaluate program_name with an f-string in developer_settings.py",
+    )
     need("python_version", lambda v: isinstance(v, str), 'use text such as "3.14" or "" for the newest')
     python_version = get("python_version")
     version_problem = python_version_problem(python_version if isinstance(python_version, str) else "")
@@ -527,6 +534,12 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "taskbar_jump_list",
         lambda v: isinstance(v, (list, tuple)) and all(k in (*SHORTCUT_KINDS, *JUMP_LIST_EXTRAS) for k in v),
         "use a list of " + ", ".join(repr(k) for k in (*JUMP_LIST_EXTRAS, *SHORTCUT_KINDS)),
+    )
+    labelled = (*SHORTCUT_KINDS, *JUMP_LIST_EXTRAS)
+    need(
+        "jump_list_labels",
+        lambda v: isinstance(v, dict) and all(k in labelled and isinstance(t, str) and t.strip() for k, t in v.items()),
+        'use {entry: "title"} with entries such as "settings" or "restart" and non-empty titles',
     )
     need(
         "github_actions",

@@ -9,6 +9,41 @@ The first versioned release; it contains every change below.
 
 ### 2026-12-13
 
+- The jump list's "Check for updates" shows its answer in a terminal window instead of a
+  notification, with the new release's notes (the first 30 lines), and offers to open the release page. When it cannot check, it says why: no
+  internet, a timeout, a failed secure connection, GitHub's hourly limit, no published release,
+  a tag that is no version, or a missing `app_version` or repository.
+
+- An app can replace a shortcut icon's symbol with its own PNG next to `icon.png`, named after
+  the icon plus `_symbol` (`folder_symbol.png` for `folder.ico`). The jump list then shows that
+  shortcut's icon.
+
+- New jump list entry `"always_on_top"` (in the default list): "Always on top (on/off)" keeps the
+  running app's windows, whatever GUI framework made them, and its classic terminal above other
+  windows, the app's windows above the terminal; a second click ends it. The last choice is
+  remembered per PC (`generated/always_on_top.json`) and wins over the settings at the next start;
+  clicked while the app is not running, it switches only that. New setting
+  `app_window_always_on_top` puts the app's windows on top from the start.
+
+- The jump list shows shortcuts without the program name ("Settings" instead of "App (Settings)").
+  New setting `jump_list_labels` sets any title; it lists the fixed ones, and shortcuts left out
+  follow their names (`<folder>` as in the shortcut names).
+
+- New artwork for the Crash-Logs symbol (a bug) and the Edit-Code symbol (an outlined `</>`).
+  Apps that keep the previous generated `crash_log.ico` or `open_code.ico` are asked once
+  whether to replace it when they regenerate their icons.
+
+- Setup adds no app workflows (`github_actions`) in PyApp-Template itself, which tests with its own
+  `pyapp-template-*.yml`, and removes any found there.
+
+- `code/pyapp/README.md` links to the template's README sections in
+  `DONT_CHANGE/data/project_files/README.md`, so they also work in an app, whose root README is its own.
+
+- New setting `terminal_title` (default `program_name`): the title of the app's terminal, so it
+  can differ from the app's own windows.
+
+- Fixed two local package tests when Windows uses a short path for the temporary folder.
+
 - Fixed the graceful shutdown test annotation for Python 3.8 compatibility.
 
 - Set `requirements_path = "../../pyproject.toml"` with an empty `packages` block to read

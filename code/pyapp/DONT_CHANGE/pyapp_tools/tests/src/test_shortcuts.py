@@ -35,9 +35,10 @@ class ShortcutTests(unittest.TestCase):
         for call in set_tasks.call_args_list:
             tasks = call.args[1]
             titles = [task.title for task in tasks]
-            edit_code = titles.index(settings.open_settings_shortcut_name) + 1
+            # Listed without the program name around them: "PyApp-Template (Settings)" -> "Settings".
+            edit_code = titles.index("Settings") + 1
             task = tasks[edit_code]
-            self.assertEqual(task.title, settings.open_code_shortcut_name)
+            self.assertEqual(task.title, "Edit-Code")
             self.assertEqual(task.arguments, f'--headless "{shortcuts.LAUNCHER_OPEN_CODE}"')
             self.assertEqual(task.icon, str(icon))
 
@@ -55,16 +56,18 @@ class ShortcutTests(unittest.TestCase):
         # never comes first, last or twice in a row.
         entries = ["START_MODES", "SEPARATOR", "stop", "logs", "settings", "terminal"]
         # The lower-case spelling of older settings files still counts as a separator.
-        s = SimpleNamespace(taskbar_jump_list=[*entries, "SEPARATOR", "separator", "project_folder", "SEPARATOR"])
+        s = SimpleNamespace(
+            taskbar_jump_list=[*entries, "SEPARATOR", "separator", "project_folder", "SEPARATOR"], program_name="App"
+        )
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
             shown = shortcuts.sync_jump_lists(s, "app.1")
         lists = {call.args[0]: [task.title or "---" for task in call.args[1]] for call in set_tasks.call_args_list}
-        rest = ["---", "App (STOP)", "App (Logs)", "---", "Open project folder"]
+        rest = ["---", "STOP", "Logs", "---", "Open project folder"]
         self.assertEqual(
             lists,
-            {"app.1": ["App (No-Terminal)", *rest], "app.1W": ["App", *rest]},  # Windows adds a button's own
+            {"app.1": ["No-Terminal", *rest], "app.1W": ["App", *rest]},  # Windows adds a button's own
         )
         self.assertEqual(shown, lists["app.1"])
         # The no-terminal start opens no console window; the terminal start its minimized one.
@@ -86,7 +89,7 @@ class ShortcutTests(unittest.TestCase):
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=[rows[0], rows[3]]), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
-            self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), ["App (Logs)"])
+            self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), ["Logs"])
         s.taskbar_jump_list = []
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
@@ -174,6 +177,7 @@ class ShortcutTests(unittest.TestCase):
         entries = [
             *shortcut_entries,
             "minimize_to_tray",
+            "always_on_top",
             "restart",
             "report_problem",
             "request_feature",
@@ -195,6 +199,68 @@ class ShortcutTests(unittest.TestCase):
         for icon in icons:
             self.assertTrue(icon.is_file(), icon)
             self.assertEqual(icon.parent, Path(pyapp_settings.DEFAULT_ICON_DIR))
+
+    def test_jump_list_labels_replace_any_title(self):
+        from pyapp.DONT_CHANGE.scripts.standalone import jump_list
+
+        rows = [
+            ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", ""),
+            ("no_terminal", "App (No-Terminal)", "app.ico", "N.bat", "app.1", "app.1W", ""),
+            ("settings", "App (Settings)", "settings.ico", "S.bat", "", None, ""),
+            ("logs", "Logs of App", "log.ico", "L.bat", "", None, ""),  # a name of the developer's own
+            ("folder", "App (Captures)", "folder.ico", "F.bat", "", None, ""),
+        ]
+        s = SimpleNamespace(
+            taskbar_jump_list=["settings", "logs", "folder", "restart", "START_MODES"],
+            program_name="App",
+            open_folder_path="..\\..\\captures",
+            jump_list_labels={
+                "restart": "Restart App",
+                "no_terminal": "Start without terminal",
+                "folder": "<folder> folder",
+            },
+        )
+        with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
+            jump_list, "set_tasks"
+        ):
+            shown = shortcuts.sync_jump_lists(s, "app.1")
+        self.assertEqual(shown, ["Settings", "Logs of App", "Captures folder", "Restart App", "Start without terminal"])
+
+    def test_always_on_top_is_offered_except_in_the_browser_and_switches_all_windows(self):
+        from pyapp.DONT_CHANGE.scripts.actions import always_on_top
+        from pyapp.DONT_CHANGE.scripts.desktop import app_window_settings
+        from pyapp.DONT_CHANGE.scripts.standalone import jump_list
+
+        rows = [
+            ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", ""),
+            ("browser_terminal", "App (Browser)", "app.ico", "B.bat", "app.1", "app.1B", ""),
+        ]
+        s = SimpleNamespace(taskbar_jump_list=["always_on_top"], program_name="App")
+        with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
+            jump_list, "set_tasks"
+        ) as set_tasks:
+            shortcuts.sync_jump_lists(s, "app.1")
+        lists = {call.args[0]: call.args[1] for call in set_tasks.call_args_list}
+        self.assertEqual(lists["app.1B"], [])  # a browser tab cannot stay on top by itself
+        (task,) = lists["app.1"]
+        self.assertEqual((task.title, task.minimized), ("Always on top (on/off)", True))
+        self.assertTrue(task.arguments.endswith('always_on_top.bat"'))
+        self.assertTrue((Path(shortcuts.ENTRY_BATCHES_DIR) / "always_on_top.bat").is_file())
+        # Some windows not on top: all go on top. All on top: all go back.
+        for topmost, expected in (({5}, True), ({5, 6}, False)):
+            with self.subTest(topmost=topmost), mock.patch.object(
+                app_window_settings, "is_topmost", side_effect=topmost.__contains__
+            ), mock.patch.object(app_window_settings, "set_topmost") as switch:
+                self.assertIs(always_on_top.toggle([5, 6]), expected)
+                self.assertEqual(switch.call_args_list, [mock.call(5, expected), mock.call(6, expected)])
+        # The terminal goes on top first, so the app's windows end up above it.
+        records = [{"pid": 1, "console_hwnd": 9, "job": None}]
+        with mock.patch("pyapp.DONT_CHANGE.scripts.desktop.windows_focus.app_windows", return_value=[5]), mock.patch(
+            "pyapp.DONT_CHANGE.scripts.standalone.processes.process_tree", return_value={1, 2}
+        ), mock.patch.object(always_on_top.ctypes, "windll", create=True), mock.patch.object(
+            always_on_top, "_class_name", return_value=always_on_top.CLASSIC_CONSOLE_CLASS
+        ):
+            self.assertEqual(always_on_top.instance_windows(records), [9, 5])
 
     def test_restart_starts_the_clicked_buttons_way_again(self):
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list
@@ -269,7 +335,7 @@ class ShortcutTests(unittest.TestCase):
         ) as set_tasks:
             self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), ["Check for updates"])
             (task,) = set_tasks.call_args.args[1]
-            self.assertTrue(task.minimized)  # answers in a notification
+            self.assertFalse(task.minimized)  # its window shows the answer
             self.assertTrue(task.arguments.endswith('check_for_updates.bat"'))
             self.assertTrue((Path(shortcuts.ENTRY_BATCHES_DIR) / "check_for_updates.bat").is_file())
             changes: List[Dict[str, object]] = [
@@ -288,26 +354,35 @@ class ShortcutTests(unittest.TestCase):
         s = SimpleNamespace(
             program_name="App", app_version="1.2.0", github_repository="you/app", check_for_app_updates=True
         )
-        newer = {"version": "1.3.0", "url": "https://github.com/you/app/releases/tag/v1.3.0"}
+        newer = {"version": "1.3.0", "url": "https://github.com/you/app/releases/tag/v1.3.0", "notes": "- Faster"}
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
             app_update, "STATE_PATH", Path(folder) / "state.json"
         ):
             # A check from today does not stop a click from asking again.
             app_update.write_state({"repository": "you/app", "checked": time.time(), "latest": None})
-            with mock.patch.object(update_check, "fetch_latest", return_value=newer):
+            with mock.patch.object(update_check, "fetch_release", return_value=(newer, "")):
                 title, _message, url = check_for_updates.update_message(s)
             self.assertEqual((title, url), ("App 1.3.0 is available", newer["url"]))
+            with mock.patch.object(update_check, "fetch_release", return_value=(newer, "")):
+                self.assertEqual(check_for_updates._check(s)[4], "- Faster")  # shown below the versions
+            long_notes = "\r\n".join(f"line {n}" for n in range(1, 41))
+            shown = check_for_updates._shortened(long_notes).split("\n")
+            self.assertEqual(shown[-1], "... 10 more lines on the release page")
+            self.assertEqual(len(shown), check_for_updates.NOTES_LINES + 1)
             # The next start neither asks GitHub nor announces the same version again.
             self.assertIsNone(
                 app_update.release_to_announce("you/app", "1.2.0", fetch=mock.Mock(side_effect=AssertionError))
             )
             s.app_version = "1.3.0"
-            with mock.patch.object(update_check, "fetch_latest", return_value=newer):
+            with mock.patch.object(update_check, "fetch_release", return_value=(newer, "")):
                 self.assertEqual(
                     check_for_updates.update_message(s)[1:], ("You have the latest version (1.3.0).", None)
                 )
-            with mock.patch.object(update_check, "fetch_latest", return_value=None):
-                self.assertIn("Could not reach GitHub", check_for_updates.update_message(s)[1])
+            offline = "No internet connection: api.github.com could not be found."
+            with mock.patch.object(update_check, "fetch_release", return_value=(None, offline)):
+                self.assertEqual(check_for_updates.update_message(s)[1], offline)
+            s.app_version = None
+            self.assertIn("set app_version", check_for_updates.update_message(s)[1])
 
     def test_windows_startup_is_opt_in_and_each_mode_uses_the_existing_launcher(self):
         s = SimpleNamespace(start_with_windows=False)

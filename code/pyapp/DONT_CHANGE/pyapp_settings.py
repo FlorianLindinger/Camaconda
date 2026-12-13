@@ -99,6 +99,7 @@ PROTECTED_PATHS = [
     "B\\minimize_to_tray.bat",
     "B\\check_for_updates.bat",
     "B\\restart.bat",
+    "B\\always_on_top.bat",
 ]
 # Files and folders in code/pyapp that existing projects already have (paths relative to code/pyapp).
 # A version that looked for one elsewhere would not find it, without any error:
@@ -266,6 +267,7 @@ PROTECTED_SETTING_NAMES = [
     "play_sound_after_success",
     "print_prefix",
     "program_name",
+    "terminal_title",
     "python_source",
     "python_version",
     "use_shortcut_start_folder",
@@ -275,6 +277,8 @@ PROTECTED_SETTING_NAMES = [
     "show_program_name_banner",
     "set_app_window_icon",
     "set_app_window_title",
+    "app_window_always_on_top",
+    "jump_list_labels",
     "remember_app_window_placement",
     "app_window_title_bar",
     "taskbar_jump_list",
@@ -421,6 +425,8 @@ BROWSER_KEY_PATH = GENERATED_DIR + "\\browser_terminal_key.txt"
 SPLASH_MESSAGE_INDEX_PATH = GENERATED_DIR + "\\splash_message_index.txt"
 # Where and how large the app's first window was when it last closed (remember_app_window_placement; per PC).
 APP_WINDOW_PLACEMENT_PATH = GENERATED_DIR + "\\app_window_placement.json"
+# The last choice of the jump list's "Always on top (on/off)" on this PC; it wins over the settings.
+ALWAYS_ON_TOP_STATE_PATH = GENERATED_DIR + "\\always_on_top.json"
 # The AppUserModelIDs Setup registered for notifications (HKCU Software\Classes\AppUserModelId), to remove stale ones.
 REGISTERED_APP_IDS_PATH = GENERATED_DIR + "\\registered_app_ids.json"
 
@@ -482,6 +488,7 @@ JUMP_LIST_ICON_SOURCES = {
     "report_problem": "report_problem.png",
     "request_feature": "request_feature.png",
     "restart": "restart.png",
+    "always_on_top": "always_on_top.png",
     "settings": "settings.png",
     "stop": "stop.png",
 }

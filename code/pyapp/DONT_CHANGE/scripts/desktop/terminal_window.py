@@ -11,7 +11,7 @@ import ctypes
 import time
 from ctypes import wintypes
 from types import ModuleType, SimpleNamespace
-from typing import List, Union
+from typing import List, Optional, Union
 
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
 
@@ -106,8 +106,14 @@ def _terminal_hwnd(marker: str, timeout: float = 5.0) -> int:
     raise RuntimeError("Could not identify this run's Windows Terminal window; window options were not applied.")
 
 
-def apply_window_settings(hwnd: int, s: Union[ModuleType, SimpleNamespace], classic: bool) -> None:
-    """Apply native styles with pointer-safe handles, without activating or moving the window."""
+def apply_window_settings(
+    hwnd: int, s: Union[ModuleType, SimpleNamespace], classic: bool, on_top: Optional[bool] = None
+) -> None:
+    """Apply native styles with pointer-safe handles, without activating or moving the window.
+
+    on_top replaces always_on_top (None: the setting).
+    """
+    on_top = s.always_on_top if on_top is None else on_top
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     user.GetWindowLongW.restype = wintypes.LONG
@@ -162,9 +168,9 @@ def apply_window_settings(hwnd: int, s: Union[ModuleType, SimpleNamespace], clas
                 raise ctypes.WinError(ctypes.get_last_error())
         user.DrawMenuBar(hwnd)
     flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED
-    if not s.always_on_top:
+    if not on_top:
         flags |= SWP_NOZORDER
-    if not user.SetWindowPos(hwnd, HWND_TOPMOST if s.always_on_top else 0, 0, 0, 0, 0, flags):
+    if not user.SetWindowPos(hwnd, HWND_TOPMOST if on_top else 0, 0, 0, 0, 0, flags):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
@@ -174,8 +180,14 @@ def configure(s: Union[ModuleType, SimpleNamespace], mode: str) -> None:
         return
     if mode == "wt" and not needs_window(s):
         return
+    on_top = s.always_on_top
+    if mode == "conhost":  # the jump list's toggle reaches the classic terminal only
+        from pyapp.DONT_CHANGE.scripts.desktop.app_window_settings import on_top_at_start
+
+        on_top = on_top_at_start(on_top)
     if mode == "conhost" and not (
         needs_window(s)
+        or on_top
         or s.hide_minimize_button
         or s.hide_maximize_button
         or s.confirm_on_close == "block"
@@ -195,12 +207,12 @@ def configure(s: Union[ModuleType, SimpleNamespace], mode: str) -> None:
         try:
             hwnd = _terminal_hwnd(marker)
         finally:
-            kernel.SetConsoleTitleW(s.program_name)
+            kernel.SetConsoleTitleW(s.terminal_title)
     else:
         hwnd = kernel.GetConsoleWindow()
     if not hwnd:
         raise RuntimeError("The native terminal has no window to configure.")
-    apply_window_settings(hwnd, s, classic=mode == "conhost")
+    apply_window_settings(hwnd, s, classic=mode == "conhost", on_top=on_top)
     from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import remember_window
 
     remember_window(hwnd)

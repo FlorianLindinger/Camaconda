@@ -59,6 +59,11 @@ ICON_GENERATION_SETTINGS = [
 # fmt: on
 
 
+def own_symbol(ico_path: str) -> Path:
+    """The app's own symbol for an icon, used instead of the bundled one when it exists: folder.ico -> folder_symbol.png."""
+    return Path(ICON_PNG_DIR) / (Path(ico_path).stem + "_symbol.png")
+
+
 def _delete_existing_icon(path: str) -> None:
     """Remove one old icon, retrying transient Windows file locks."""
     deadline = time.monotonic() + ICON_DELETE_TIMEOUT_SECONDS
@@ -162,7 +167,10 @@ def main() -> None:
             placement = SUB_ICONS.get(Path(output_path).stem)
             overlay_path = None
             if overlay_name is not None and placement is not None:
-                overlay_path = str(Path(ICON_FALLBACK_PNG_DIR) / overlay_name)
+                # icons\<name>_symbol.png (e.g. folder_symbol.png) replaces the bundled symbol.
+                overlay_path = str(own_symbol(output_path))
+                if not Path(overlay_path).is_file():
+                    overlay_path = str(Path(ICON_FALLBACK_PNG_DIR) / overlay_name)
                 if not Path(overlay_path).is_file():
                     raise FileNotFoundError(f'Bundled overlay PNG does not exist: "{overlay_path}"')
             scale, alignment = placement or (0.35, "bottom right")
@@ -208,5 +216,9 @@ def main() -> None:
         finally:
             # Icons from the bundled default picture can always be built again, so only icons from
             # the app's own icon.png are recorded.
-            defaults = {Path(job[0]).name for job in jobs if Path(job[2]).parent == Path(ICON_FALLBACK_PNG_DIR)}
+            defaults = {
+                Path(job[0]).name
+                for job in jobs
+                if Path(job[2]).parent == Path(ICON_FALLBACK_PNG_DIR) and not own_symbol(job[0]).is_file()
+            }
             _write_record({name: value for name, value in record.items() if name not in defaults})

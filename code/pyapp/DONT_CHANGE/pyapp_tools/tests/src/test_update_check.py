@@ -72,6 +72,30 @@ class UpdateCheckTests(unittest.TestCase):
         self.assertIsNone(update_check.available_update(True, now=2000, fetch=self.fetch(None)))
         self.assertEqual(len(self.fetches), 1, "an offline PC does not wait for the timeout on every start")
 
+    def test_a_failed_request_says_why(self):
+        import socket
+        import ssl
+        import urllib.error
+        from email.message import Message
+
+        limit = Message()
+        limit["X-RateLimit-Remaining"] = "0"
+        cases = {
+            "No internet": urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed")),
+            "did not answer": urllib.error.URLError(socket.timeout("timed out")),
+            "secure connection": urllib.error.URLError(ssl.SSLError("certificate verify failed")),
+            "no published release": urllib.error.HTTPError("u", 404, "Not Found", Message(), None),
+            "60 checks an hour": urllib.error.HTTPError("u", 403, "Forbidden", limit, None),
+            "HTTP 500": urllib.error.HTTPError("u", 500, "Server Error", Message(), None),
+            "Wi-Fi login page": ValueError("Expecting value"),
+        }
+        for expected, error in cases.items():
+            with self.subTest(expected), mock.patch("urllib.request.urlopen", side_effect=error):
+                release, problem = update_check.fetch_release("you/app")
+                self.assertIsNone(release)
+                self.assertIn(expected, problem)
+        self.assertIn("not a GitHub repository", update_check.fetch_release("not a repository")[1])
+
     def test_same_or_older_releases_are_not_shown(self):
         with mock.patch.object(update_check.paths, "LAUNCHER_VERSION", "2.0.0"):
             for version in ("2.0.0", "1.9.9"):

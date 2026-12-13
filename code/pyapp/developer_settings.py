@@ -25,6 +25,9 @@ no expressions, f-strings or line continuations.
 # --- Program ---
 # Used for the shortcuts and window titles:
 program_name = "Camaconda"
+# Title of the app's terminal (window, Windows Terminal tab or browser tab), e.g. f"{program_name} (Terminal)"
+# to tell it apart from the app's own windows, which show program_name (set_app_window_title):
+terminal_title = f"{program_name}"
 # The app's version, e.g. "1.2.0": shown below the name banner and on the splash screen, given to
 # the app as APP_VERSION, and needed for check_for_app_updates. Raise it with each release.
 # None: no version is shown.
@@ -255,11 +258,13 @@ desktop_shortcuts = []
 # kinds as desktop_shortcuts, "START_MODES" (the other enabled ways to start; Windows adds the
 # button's own below the list, so put them last to keep all ways to start together), "SEPARATOR"
 # (a line), "project_folder" (Explorer), "minimize_to_tray" (hides the running app's window into the
-# system tray; a notification when it is not running; not in the browser terminal's list), "restart"
+# system tray; a notification when it is not running; not in the browser terminal's list), "always_on_top"
+# (keeps the running app's windows and classic terminal above other windows, a second click ends
+# it; not in the browser terminal's list), "restart"
 # (stops the app and starts it again the same way), "report_problem" / "request_feature" (the issue
 # forms of github_repository in the browser; left out without one or with problem_reports /
-# feature_requests off), "check_for_updates" (asks GitHub now for a newer release; a notification
-# answers; left out without check_for_app_updates). Switched-off shortcuts are left out.
+# feature_requests off), "check_for_updates" (asks GitHub now for a newer release; a window shows
+# the answer; left out without check_for_app_updates). Switched-off shortcuts are left out.
 # [] for none. Run Setup to apply.
 taskbar_jump_list = [
     "settings",
@@ -270,6 +275,7 @@ taskbar_jump_list = [
     "folder",
     "SEPARATOR",
     "minimize_to_tray",
+    "always_on_top",
     "restart",
     "stop",
     "SEPARATOR",
@@ -279,6 +285,18 @@ taskbar_jump_list = [
     "SEPARATOR",
     "START_MODES",
 ]
+# Titles in that menu, by entry. Shortcuts (and each start kind) left out show their name without
+# program_name ("Settings" for "<program_name> (Settings)"), so they follow a renamed shortcut; add
+# one to set its title, e.g. "no_terminal": "Start without terminal" (<folder> as in the shortcut names).
+jump_list_labels = {
+    "project_folder": "Open project folder",
+    "minimize_to_tray": "Minimize to tray",
+    "always_on_top": "Always on top (on/off)",
+    "restart": "Restart",
+    "report_problem": "Report a problem",
+    "request_feature": "Request a feature",
+    "check_for_updates": "Check for updates",
+}
 
 # --- Log files ---
 # Accepts strftime codes, e.g. "log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
@@ -315,6 +333,10 @@ remember_app_window_placement = True
 # The X of the app's first window (and Alt+F4) hides it into the system tray instead of closing the app;
 # its tray icon restores it, the tray's Stop and the Stop shortcut still end it (any framework; pyapp_api.close_to_tray()).
 close_app_window_to_tray = False
+# Keep the app's windows above other windows (any framework: Tk, Qt, wx, pygame, ...); always_on_top does
+# the same for the classic terminal. The jump list's "always_on_top" switches both, the app's windows
+# above the terminal; its last choice is remembered on this PC and wins over these two settings:
+app_window_always_on_top = False
 # Title bar of the app's windows: "dark", "light", "windows" (follows Windows' app mode), or "" to leave it.
 app_window_title_bar = "dark"
 
@@ -369,7 +391,8 @@ check_for_launcher_updates = False
 # page) once per new version. Asks GitHub at most once a day, in the background; never downloads or
 # updates anything. Also the jump list's "check_for_updates". Only with a GitHub repository and app_version.
 check_for_app_updates = True
-# GitHub Actions for this app; Setup creates or removes their files in .github/workflows:
+# GitHub Actions for this app; Setup creates or removes their files in .github/workflows (not in
+# PyApp-Template itself, which tests with its own):
 #   "leaks-main" / "leaks-all": check for secrets and personal data on pushes and PRs
 #   "checks-main" / "checks-all": run Ruff, Pyrefly and app tests on pushes, PRs and merge queues
 #     Use -main to target main, or -all for any branch. Both can also run by hand.
@@ -496,7 +519,8 @@ traceback_link_editor = "vscode"
 # Alpha affects the entire window, including text: 1 = opaque, 0.8 = 80% opaque; 0 < value <= 1.
 # None preserves the host's default opacity.
 terminal_opacity = None
-# Keep the native terminal above other windows (does not repeatedly take keyboard focus).
+# Keep the native terminal above other windows (does not repeatedly take keyboard focus);
+# app_window_always_on_top does the same for the app's own windows.
 always_on_top = False
 # Classic conhost only; Windows may disable a single button rather than hide it.
 # Windows Terminal draws its own caption buttons, so these do not apply there.

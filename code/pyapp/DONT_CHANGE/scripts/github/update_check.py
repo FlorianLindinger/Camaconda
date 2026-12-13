@@ -77,10 +77,19 @@ def fetch_latest(repository: str = paths.TEMPLATE_REPOSITORY) -> Optional[Dict[s
 
     Also behind pyapp_api.check_for_update(), for the app's own releases.
     """
+    return fetch_release(repository)[0]
+
+
+def fetch_release(repository: str) -> Tuple[Optional[Dict[str, str]], str]:
+    """Like fetch_latest, plus why there is no release: (release, "") or (None, a sentence for people).
+
+    The release also has "notes": the text written on GitHub when it was published ("" for none).
+    """
     import urllib.request
 
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
-        return None  # not "owner/name": the address must stay a GitHub API URL
+        # Not "owner/name": the address must stay a GitHub API URL.
+        return None, f'"{repository}" is not a GitHub repository such as "owner/name".'
     # A fixed https address; only the validated repository part varies.
     request = urllib.request.Request(  # noqa: S310
         LATEST_RELEASE_URL.format(repository=repository),
@@ -89,11 +98,13 @@ def fetch_latest(repository: str = paths.TEMPLATE_REPOSITORY) -> Optional[Dict[s
     try:
         with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:  # noqa: S310
             data = json.loads(response.read().decode("utf-8"))
-    except Exception:
-        return None  # offline, blocked, rate-limited, no release yet: try again tomorrow
+    except Exception as error:
+        return None, _request_problem(error, repository)
+    if not isinstance(data, dict):
+        return None, "GitHub's answer could not be read. Try again later."
     version = str(data.get("tag_name") or "")
     if not version_key(version):
-        return None
+        return None, f'The newest release of {repository} is tagged "{version}", which is not a version such as v1.2.0.'
     # The release's own .zip (release.py's DONT_CHANGE zip), else GitHub's archive of the tagged repository.
     assets = [item for item in data.get("assets") or [] if isinstance(item, dict)]
     zips = [str(item.get("browser_download_url")) for item in assets if str(item.get("name", "")).endswith(".zip")]
@@ -102,7 +113,8 @@ def fetch_latest(repository: str = paths.TEMPLATE_REPOSITORY) -> Optional[Dict[s
         "date": str(data.get("published_at") or "")[:10],
         "url": str(data.get("html_url") or f"https://github.com/{repository}/releases"),
         "zip": zips[0] if zips else str(data.get("zipball_url") or ""),
-    }
+        "notes": str(data.get("body") or ""),
+    }, ""
 
 
 def current_release_date() -> str:
@@ -182,3 +194,41 @@ def tell_about_update(enabled: bool, interactive: bool = True) -> None:
             print_info("No more update checks. Delete DONT_CHANGE/tmp/update_check.json to undo.")
     except Exception:
         note_ignored("launcher update check")
+
+
+# --- Private helpers ---
+
+
+def _request_problem(error: BaseException, repository: str) -> str:
+    """Why the request to GitHub failed, in words for the people using the app."""
+    import socket
+    import ssl
+    import urllib.error
+
+    if isinstance(error, urllib.error.HTTPError):
+        if error.code == 404:
+            return (
+                f"{repository} has no published release on GitHub yet, or the repository does not exist or is private."
+            )
+        if error.code in (403, 429) and error.headers.get("X-RateLimit-Remaining") == "0":
+            return (
+                "GitHub allows 60 checks an hour from one internet connection, and they are used up. Try again later."
+            )
+        return f"GitHub answered with an error (HTTP {error.code} {error.reason}). Try again later."
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, socket.gaierror):
+        return "No internet connection: api.github.com could not be found."
+    if isinstance(reason, (socket.timeout, TimeoutError)):
+        return (
+            f"GitHub did not answer within {TIMEOUT_SECONDS} seconds: the connection is slow or a firewall blocks it."
+        )
+    if isinstance(reason, ssl.SSLError):
+        return (
+            f"The secure connection to GitHub failed ({reason}). A company network, proxy or antivirus that "
+            "inspects web traffic can cause this."
+        )
+    if isinstance(reason, ValueError):  # JSON: a proxy or Wi-Fi login page answered instead of GitHub
+        return "The answer did not come from GitHub; a Wi-Fi login page or a proxy may be in the way."
+    if isinstance(reason, OSError):
+        return f"Could not connect to GitHub ({reason}). A firewall or proxy may block it."
+    return f"Could not check GitHub ({type(error).__name__}: {error})."

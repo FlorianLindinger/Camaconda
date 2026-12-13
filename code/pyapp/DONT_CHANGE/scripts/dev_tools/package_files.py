@@ -9,7 +9,8 @@ offer what to do with the packages that "packages" and requirements_path do not 
     3  replace "packages" with the files' packages
     4  use the file as requirements_path (one requirements file only)
     5  not now: ask again next time
-    6  don't ask again for these files, until their packages change (per PC)
+    6  don't ask again for these files, until their packages change (kept in
+       code/pyapp/package_files_seen.json, committed: other PCs are not asked either)
 
 Read without running anything: setup.py is not read, as only running it would tell its packages.
 """

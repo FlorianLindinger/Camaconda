@@ -61,6 +61,14 @@ class GenIconsTests(unittest.TestCase):
             overlays, _ = self.regenerate(folder)
         self.assertEqual(set(overlays), {str(DONT_CHANGE / "data" / "icons" / "failure.png")})
 
+    def test_an_own_symbol_png_replaces_the_bundled_one_for_its_icon_only(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gen_icons, "ICON_PNG_DIR", folder):
+            own = Path(folder, "success_symbol.png")
+            own.write_bytes(b"camera")
+            overlays, _ = self.regenerate(folder)
+        bundled = str(DONT_CHANGE / "data" / "icons" / "failure.png")
+        self.assertCountEqual(overlays, [bundled, str(own)])  # built in parallel: any order
+
     def test_shortcut_overlays_reuse_the_jump_list_artwork(self):
         overlays = {Path(output).stem: overlay for output, _, _, _, overlay in gen_icons.ICON_GENERATION_SETTINGS}
         for shortcut, task in (

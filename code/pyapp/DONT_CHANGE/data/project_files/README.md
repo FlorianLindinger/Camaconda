@@ -683,14 +683,17 @@ All in `developer_settings.py`. Mistakes are reported with the setting's name wh
 | `taskbar_flash_on_success`, `taskbar_flash_on_failure` | Windows taskbar attention flashing until the terminal is activated |
 | `have_running_animation_in_taskbar` | Moving indeterminate taskbar progress indicator while the app runs (without a terminal: on the app's own windows) |
 | `set_app_window_icon` | The project icon on the app's own windows while they show a GUI framework's default icon (any framework) |
+| `app_window_always_on_top` | Keep the app's own windows above other windows, for any GUI framework (`always_on_top` does it for the terminal) |
 | `set_app_window_title` | `program_name` as the title of the app's own windows while they show a default title (`tk`, `python`, none) |
+| `terminal_title` | Title of the app's terminal (window, Windows Terminal tab, browser tab); default `program_name`, e.g. `f"{program_name} (Terminal)"` to tell it apart from the app's windows |
 | `remember_app_window_placement` | The app's first window reopens where, and as large as, it was last closed (per PC; not off-screen; `pyapp_api.reset_window_placement()` forgets it) |
 | `notify_when_hidden_in_tray` | The Windows notification that explains the tray icon when a window is hidden into the tray, until it was restored once (`False`: silently; API: `minimize_to_tray(notify=False)`, `close_to_tray(notify=False)`) |
 | `close_app_window_to_tray` | The X of the app's first window hides it into the system tray instead of ending the app; Stop still ends it (also `pyapp_api.close_to_tray()`) |
 | `restart_after_crash` | Start the app again after a crash, up to this many times in a row (`0`: never) |
-| `taskbar_jump_list` | Entries in the right-click menu (jump list) of the app's taskbar button: `"START_MODES"` (the other enabled ways to start; Windows adds the button's own below the list), `"SEPARATOR"`, `"settings"`, `"open_code"`, `"logs"`, `"project_folder"`, `"folder"`, `"minimize_to_tray"`, `"restart"`, `"report_problem"`, `"request_feature"`, `"check_for_updates"`, ...; run Setup to apply |
+| `taskbar_jump_list` | Entries in the right-click menu (jump list) of the app's taskbar button: `"START_MODES"` (the other enabled ways to start; Windows adds the button's own below the list), `"SEPARATOR"`, `"settings"`, `"open_code"`, `"logs"`, `"project_folder"`, `"folder"`, `"minimize_to_tray"`, `"always_on_top"` (on/off for the running app's windows), `"restart"`, `"report_problem"`, `"request_feature"`, `"check_for_updates"`, ...; run Setup to apply |
 | `issue_log_lines` | How many of the app's last printed lines `pyapp_api.report_issue()` can include, kept in memory (also with logs off); `0`: none |
 | `app_window_title_bar` | Title bar of the app's windows: `"dark"` (default), `"light"`, `"windows"` (follows Windows' app mode), `""` leaves it |
+| `jump_list_labels` | Titles in the jump list by entry, e.g. `{"settings": "Edit settings"}`; by default shortcuts show their name without `program_name` |
 | `title_after_success`, `title_after_failure`, `title_after_keyboard_interrupt` | Completion titles evaluated as f-strings directly in developer settings |
 | `sound_after_success`, `sound_after_failure` | WAV paths used by `play_sound_after_*`; `""` disables, environment variables expand |
 | `windows_notification_on_success`, `windows_notification_on_failure` | Windows completion notification switches, including runs that close immediately |
@@ -821,7 +824,8 @@ of it goes through one repository, `github_repository`.
   silent.
 
 The app asks GitHub at most once a day, in the background, and shows one Windows notification per
-new version; a click opens the release page. The jump list's `"check_for_updates"` asks at once.
+new version; a click opens the release page. The jump list's `"check_for_updates"` asks at once and
+shows the answer in a terminal window: the new release's notes, or why it could not check.
 
 **After changing these settings, run Setup again** so the jump list shows the right entries.
 

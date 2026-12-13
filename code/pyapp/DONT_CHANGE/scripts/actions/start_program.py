@@ -213,7 +213,7 @@ def browser_command(s: Union[ModuleType, SimpleNamespace], run_dir: Path, comman
         "confirm_on_close": s.confirm_on_close,
         "wrap_output": s.wrap_terminal_output,
         "prefix_controls": True,
-        "title": s.program_name,
+        "title": s.terminal_title,
         "info": info,
         "code_file": targets["open_code"] if s.open_code_shortcut_name else "",
         "settings_file": targets["settings"] if s.open_settings_shortcut_name else "",
@@ -340,7 +340,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         # Wrap the command for the chosen window: Windows Terminal (wt), the classic console (conhost),
         # or the browser terminal's host. Without a terminal the command runs as it is, hidden.
         if mode == "wt":
-            args = wt_command(s.program_name, s.windows_terminal_tab_color, args, dedicated_window=needs_window(s))
+            args = wt_command(s.terminal_title, s.windows_terminal_tab_color, args, dedicated_window=needs_window(s))
         elif mode == "conhost":
             args = [paths.CONHOST_EXE, *args]
         elif mode == "browser":

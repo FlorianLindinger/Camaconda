@@ -7,11 +7,17 @@ of these, rename it and take it off the list.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Iterable, List, Tuple
+from types import ModuleType, SimpleNamespace
+from typing import Iterable, List, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import APP_WORKFLOW_SOURCE_DIR, APP_WORKFLOW_TARGET_DIR
 
 FILE_PREFIX = "pyapp-app-"
+
+
+def wanted_workflows(s: Union[ModuleType, SimpleNamespace]) -> List[str]:
+    """github_actions, or none in PyApp-Template itself, which tests with its own pyapp-template-*.yml."""
+    return [] if s.program_name == "PyApp-Template" else list(s.github_actions)
 
 
 def sync_app_workflows(
