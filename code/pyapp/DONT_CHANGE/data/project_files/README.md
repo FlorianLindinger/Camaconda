@@ -723,9 +723,10 @@ The [code/pyapp guide](code/pyapp/README.md#developer-tools) describes every com
 
 ### GitHub Actions
 
-`github_actions` in `developer_settings.py` lists ready-made workflows for your app. For example,
-set `github_actions = ["leaks-all", "checks-main"]` and run Setup. Commit the generated files in
-`.github/workflows` along with the app's `generated/uv.lock` and `generated/.python-version`.
+`github_actions` in `developer_settings.py` defaults to `["leaks-main", "checks-main"]`.
+Run Setup and commit the generated files in `.github/workflows` along with the app's
+`generated/uv.lock` and `generated/.python-version`. Set `github_actions = []` to turn off all
+managed workflows.
 
 - `"leaks-main"` runs PyApp's scan for secrets and personal data and a separate Gitleaks credential
   scan on pushes, pull requests and merge queues targeting `main`. Use `"leaks-all"` to cover every
@@ -734,18 +735,20 @@ set `github_actions = ["leaks-all", "checks-main"]` and run Setup. Commit the ge
 - `"checks-main"` runs Ruff lint, Ruff format and Pyrefly in the app's Windows environment, then the
   tests in `code/tests`. It runs on pushes, pull requests and merge queues targeting `main`.
   Use `"checks-all"` to cover every branch. A folder without tests passes, as with `run-tests`.
-  The workflow uses the app's committed checker configuration. To skip folders in both
+  The workflow uses the app's committed checker configuration. Pyrefly warnings appear in the
+  log and tests still run. Errors and tool failures block the workflow. To skip folders in both
   GitHub Actions and the local app hooks, set `app_check_exclude_folders = ["code/vendor"]` in
   `developer_settings.py`. Use paths relative to the repository root.
-- `"compile-all"` builds the app on GitHub's Windows runner for each pushed `v*` tag (or when started
+- Add `"compile-all"` to opt in to Windows builds for each pushed `v*` tag (or when started
   by hand), with the preset in `code/pyapp/compilation/settings.json`. It signs a build provenance
   attestation, so anyone can check that a download was built from your repository's commit
   (`gh attestation verify <file> --repo you/your-app`), and adds the build to the tag's release.
   Use `"compile-main"` to require tagged commits to be in `main`'s history and limit manual branch
   builds to `main`. [Compilation guide](code/pyapp/compilation/README.md#building-on-github-with-proof-of-origin)
 
-Choose one variant per workflow. Both variants use the same filename. All workflows can also be
-started by hand.
+Choose one variant per workflow. The short names `"leaks"`, `"checks"` and `"compile"` still work
+as `"leaks-main"`, `"checks-main"` and `"compile-all"`. Both variants of each workflow use the same
+filename. All workflows can also be started by hand.
 
 Once the workflow has run successfully on GitHub, add **PyApp app checks** as a required status
 check in the branch ruleset or protection rule for `main`. See
@@ -765,7 +768,7 @@ when the project folder is a Git repository, by setting `core.hooksPath` to
 | --- | --- | --- |
 | `"leaks"` (default) | before each commit | Secrets and personal data in the staged changes. A secret in a commit is the hardest thing to take back once it is pushed. |
 | `"ruff"` | before each commit | Ruff lint and format check of the staged app files (`app_check_exclude_folders` applies) |
-| `"pyrefly"` | before each commit | Pyrefly errors in the app's files with the app's environment (warnings do not block). Errors listed in `pyrefly-baseline.json` in the project folder do not block either; make it with `pyrefly check --baseline=pyrefly-baseline.json --update-baseline`. |
+| `"pyrefly"` | before each commit | Pyrefly checks the app's files with its environment. Warnings are shown and do not block commits. Errors listed in `pyrefly-baseline.json` in the project folder do not block either; make it with `pyrefly check --baseline=pyrefly-baseline.json --update-baseline`. |
 | `"tests"` | before each push | The app's tests (`code/tests`, or as the project's pytest configuration says), like the dev tool `run-tests` |
 
 Your own hooks go in `code/git_hooks` (for example a `pre-commit` or `pre-push` shell script); they

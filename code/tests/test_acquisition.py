@@ -20,7 +20,8 @@ from src.core.acquisition import (
     MetricsLoop,
 )
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
-from src.tests.helpers import present
+
+from tests.helpers import present
 
 
 class FakeCamera(Camera):

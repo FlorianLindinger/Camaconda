@@ -55,7 +55,7 @@ class ConfigGap(NamedTuple):
 
 def code_findings(code: Optional[Path] = None, project: Optional[Path] = None) -> List[Finding]:
     """pip installs and os._exit() in the app's Python files, and tests that run-tests would miss."""
-    from pyapp.DONT_CHANGE.scripts.dev_tools.app_tests import pytest_config
+    from pyapp.DONT_CHANGE.scripts.dev_tools.pytest_support import pytest_config
 
     code, project = code or CODE_FOLDER, project or PROJECT_FOLDER
     findings: List[Finding] = []

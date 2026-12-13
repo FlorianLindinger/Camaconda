@@ -1,0 +1,43 @@
+# Managed by Setup when app checks are selected in github_actions.
+name: App checks
+
+on:
+  push:
+    branches: ['**', '!gh-readonly-queue/**']
+  pull_request:
+    branches: ['**']
+  merge_group:
+    types: [checks_requested]
+    branches: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  app-checks:
+    name: PyApp app checks
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: false
+      - name: Sync the app environment
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
+      - name: Ruff lint, Ruff format and Pyrefly
+        shell: cmd
+        run: |
+          set "APP_PYTHON=%CD%\code\pyapp\generated\.venv\Scripts\python.exe"
+          "%APP_PYTHON%" -B code/pyapp/DONT_CHANGE/pyapp_tools/src/check_app.py "%APP_PYTHON%" True project --ci
+      - name: App tests (code/tests)
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev run-tests < NUL

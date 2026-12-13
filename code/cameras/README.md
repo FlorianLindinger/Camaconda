@@ -94,6 +94,6 @@ installs the wheel like any other package.
 - New type: copy `template_company_series/` and follow [its README](template_company_series/README.md):
   required and optional members, registration and how to test with and without hardware.
 - A vendor SDK with serial numbers: subclass `SdkCamera` (see `basler/`).
-- Tests are in `code/src/tests/test_cameras.py`; a fake SDK module or device is enough (see
+- Tests are in `code/tests/test_cameras.py`; a fake SDK module or device is enough (see
   the Basler, pylablib and Seek tests). Set `tested_on_hardware = True` only after a real
   camera ran through the checks in the template's README.

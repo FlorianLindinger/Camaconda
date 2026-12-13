@@ -162,7 +162,7 @@ How the camera folders fit together (discovery, packages, vendor software) is in
    `set_exposure`/`set_gain`, and `minimum_exposure()` for a safe first exposure),
    `is_connected()`, `run_self_correction()` (set `supports_self_correction`),
    `description`.
-4. Add a test in `code/src/tests/test_cameras.py` (a fake device is enough, see the Seek test).
+4. Add a test in `code/tests/test_cameras.py` (a fake device is enough, see the Seek test).
 
 ## Using it
 
@@ -500,8 +500,8 @@ code/
                        plot_menus.py (right-click settings menus),
                        sidebar/ (one module per sidebar section: its controls),
                        qt_helpers.py (reusable widgets), icon.png
-    tests/
     local_data/          this computer's GUI state, backgrounds, dead pixels (not in git)
+  tests/               pytest suite and run_all_tests.cmd
   pyapp/               the PyApp-Template launcher: developer_settings.py (name, Python,
                        packages), icons/, generated/uv.lock; DONT_CHANGE/ is replaced as a
                        whole on launcher updates and has its own checks (Ruff and Pyrefly skip it)
@@ -510,10 +510,8 @@ code/
 
 ## Tests
 
-```
-cd code
-python -m pytest
-```
+Double-click `code/tests/run_all_tests.cmd` to run the suite with the app's Python.
+With the development environment active, run `python -m pytest` from the repository root.
 
 The tests use the simulated beam (known ground truth), so no camera is needed.
 
@@ -530,21 +528,25 @@ The tests use the simulated beam (known ground truth), so no camera is needed.
 
 Skip them once with `git commit --no-verify` or `git push --no-verify`.
 
-**Type checking**: Pyrefly runs with the *strict* preset (`pyproject.toml`); errors fail the
-check, warnings only show in the editor.
+**Type checking** uses the *strict* Pyrefly preset in `pyproject.toml`. Manual app checks, the
+pre-commit hook and GitHub Actions show warnings and continue. Errors and tool failures block
+the check. Use `--fail-on-warnings` with `check-pyrefly` or `check-ruff-pyrefly` to block on warnings too.
+If the app environment lacks pytest, uv supplies it temporarily for Pyrefly and the test suite.
 
 **GitHub workflows** (`.github/`):
 
-* *tests*: Ruff lint and format check (Linux), Pyrefly against the baseline (Windows)
-  and the full test suite (Windows, offscreen Qt) on every push and pull request. A newer push cancels the older run.
+With `github_actions = ["leaks-all", "checks-all"]`, both PyApp workflows run on branch pushes,
+pull requests and merge queues across all branches.
+
+* *App checks*: PyApp syncs the locked Windows environment, runs Ruff lint and format checks
+  and Pyrefly, then runs the full pytest suite with offscreen Qt.
 * *Leak check*: PyApp scans current tracked files and Git history for secrets and personal data.
   Gitleaks also scans for credentials and uploads a redacted SARIF report as `gitleaks-results`.
-  Reviewed Gitleaks fingerprints live in `.github/.gitleaksignore`. With `github_actions = ["leaks-all"]`,
-  the workflow runs on pushes, pull requests and merge queues across all branches.
+  Reviewed Gitleaks fingerprints live in `.github/.gitleaksignore`.
 * Dependabot opens a pull request when a used GitHub Action has a new version.
 
 For `main`, protect the branch on GitHub (*Settings → Branches*: require a pull request
-and the *tests* and *secrets* checks) and work on feature branches.
+and the *PyApp app checks* and *leaks* jobs) and work on feature branches.
 
 ## License
 

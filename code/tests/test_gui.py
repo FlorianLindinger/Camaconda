@@ -62,7 +62,8 @@ from src.gui.qt_helpers import (
     ScrollingRow,
     SourceDropdown,
 )
-from src.tests.helpers import present, records, returns
+
+from tests.helpers import present, records, returns
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

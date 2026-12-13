@@ -22,7 +22,8 @@ from src.analysis.processing import (
     orient,
 )
 from src.core.utils import LockedValue, com_port_sort_key, suppress_print
-from src.tests.helpers import present
+
+from tests.helpers import present
 
 
 def fit_frame(frame: np.ndarray, *, initial_guess: Sequence[float] | None = None):

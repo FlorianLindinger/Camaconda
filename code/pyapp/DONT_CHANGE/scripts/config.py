@@ -78,6 +78,9 @@ APP_WORKFLOWS = (
     "checks-all",
     "compile-main",
     "compile-all",
+    "leaks",
+    "checks",
+    "compile",
 )
 # Checks an app can choose in git_hooks (scripts/github/app_hooks.py).
 GIT_HOOKS = ("leaks", "ruff", "pyrefly", "tests")

@@ -21,8 +21,6 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
-# the checkers (see README, "Development"); versions as in CI and code/git_hooks/pre-commit
-dev = ["pytest", "ruff==0.17.6", "pyrefly==1.4.1"]
 
 [tool.ruff]
 # PyApp-Template's launcher files: checked by its own tools (code/pyapp/DONT_CHANGE)
@@ -35,7 +33,7 @@ force-exclude = true  # also when a hook or an editor passes those files by name
 extend-select = ["BLE"]
 
 [tool.pytest.ini_options]
-testpaths = ["code/src/tests"]
+testpaths = ["code/tests"]
 pythonpath = ["code"]
 
 [tool.pyrefly]

@@ -372,7 +372,7 @@ check_for_app_updates = True
 #     publish it on the tag's release, or run the build by hand. With -main, tagged commits
 #     must be in main's history, and manual branch runs are allowed only on main.
 # Choose one option per workflow.
-github_actions = ["leaks-all"]
+github_actions = ["leaks-all", "checks-all"]
 
 # Git hooks for this app's repository; Setup points Git at them (core.hooksPath), when this folder
 # is a Git repository:
@@ -383,7 +383,7 @@ github_actions = ["leaks-all"]
 #   "tests"   before each push: the app's tests (like the dev tool run-tests)
 # Your own hooks go in code/git_hooks (e.g. code/git_hooks/pre-commit); they run after these.
 # To skip the hooks once: git commit --no-verify / git push --no-verify. [] turns them off.
-git_hooks = ["leaks", "ruff", "pyrefly"]
+git_hooks = ["leaks", "ruff", "pyrefly", "tests"]
 
 # Extra folders to skip for Ruff and Pyrefly in local app checks and GitHub Actions.
 # Paths are relative to the repository root, for example ["code/vendor", "code/tests/fixtures"].

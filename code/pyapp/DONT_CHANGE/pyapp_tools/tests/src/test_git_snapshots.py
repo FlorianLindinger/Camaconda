@@ -61,6 +61,8 @@ class GitSnapshotTests(unittest.TestCase):
             "pyapp_settings.py",
             "data/developer_settings_default.py",
             "scripts/config.py",
+            "scripts/dev_tools/pytest_support.py",
+            "scripts/env/uv.py",
             "scripts/diagnostics.py",
             "scripts/entrypoint.py",
             "scripts/errors.py",
@@ -251,7 +253,7 @@ class GitSnapshotTests(unittest.TestCase):
             self.assertEqual(snapshots.commit_checks(self.root), 1)
             self.assertIn("Commit blocked on main: app checks failed (Pyrefly)", output.getvalue())
 
-    def test_working_app_checks_print_warnings_and_fail_unless_allowed(self):
+    def test_app_checks_report_warnings_and_fail_only_on_errors_by_default(self):
         if not shutil.which("pyrefly"):
             self.skipTest("Pyrefly required for app checker integration test")
         self.prepare()
@@ -259,16 +261,43 @@ class GitSnapshotTests(unittest.TestCase):
         self.write("code/main.py", "value: str = 123\n")
         self.write("pyrefly.toml", 'project-includes = ["code/main.py"]\n[errors]\nbad-assignment = "warn"\n')
         checker = self.root / "code/pyapp/DONT_CHANGE/pyapp_tools/src/check_app.py"
-        command = [sys.executable, "-B", str(checker), sys.executable, "False", "project", "--working"]
-        for allow_warnings, expected in ((False, 1), (True, 0)):
-            with self.subTest(allow_warnings=allow_warnings):
-                options = ["--allow-warnings"] if allow_warnings else []
-                result = subprocess.run(  # noqa: S603
-                    [*command, *options], cwd=self.root, capture_output=True, text=True, check=False
-                )
+
+        def check(*options: str) -> subprocess.CompletedProcess[str]:
+            return subprocess.run(  # noqa: S603
+                [sys.executable, "-B", str(checker), sys.executable, "False", "project", *options],
+                cwd=self.root,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        for options, expected in (
+            (["--working"], 0),
+            (["--working", "--fail-on-warnings"], 1),
+            (["--working", "--allow-warnings"], 0),
+            (["--ci"], 0),
+            (["--app-hook"], 0),
+            ((), 0),
+            (["--pushing"], 0),
+        ):
+            with self.subTest(options=options):
+                result = check(*options)
                 self.assertEqual(result.returncode, expected, result.stderr)
                 self.assertIn("WARN", result.stdout + result.stderr)
                 self.assertIn("bad-assignment", result.stdout + result.stderr)
+
+        self.write("code/main.py", "value: str = 'ok'\n")
+        clean = check("--app-hook")
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        self.assertEqual(clean.stdout + clean.stderr, "")
+
+        self.write("code/main.py", "value: str = 123\nother = undefined_name\n")
+        for mode in ("--working", "--ci", "--app-hook"):
+            with self.subTest(mode=mode):
+                result = check(mode)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("WARN", result.stderr)
+                self.assertIn("ERROR", result.stderr)
 
     def test_app_folder_excludes_add_to_pyrefly_config_and_use_staged_settings(self):
         ruff, pyrefly = shutil.which("ruff"), shutil.which("pyrefly")

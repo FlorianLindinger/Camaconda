@@ -19,51 +19,17 @@ from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.config import display_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import print_fields, print_heading, print_info, print_success
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import prepare
+from pyapp.DONT_CHANGE.scripts.dev_tools.pytest_support import has_pytest, pytest_config, pytest_for_this_run
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 # Where an app keeps its tests, in this order.
 TEST_FOLDERS = (Path(paths.PYTHON_SCRIPTS_DIR) / "tests",)  # code/tests
 PROJECT_FOLDER = Path(paths.PYTHON_SCRIPTS_DIR).parent
-# pytest's configuration files in the order pytest looks for them, each with the section that
-# makes it one ("": the file alone is enough).
-PYTEST_CONFIG_FILES = (
-    ("pytest.ini", ""),
-    (".pytest.ini", ""),
-    ("pyproject.toml", "[tool.pytest"),
-    ("tox.ini", "[pytest]"),
-    ("setup.cfg", "[tool:pytest]"),
-)
 
 
 def test_folders(candidates: Sequence[Path] = TEST_FOLDERS) -> List[Path]:
     """The existing tests folders that hold at least one Python file."""
     return [folder for folder in candidates if folder.is_dir() and any(folder.rglob("*.py"))]
-
-
-def pytest_config(folder: Optional[Path] = None) -> Optional[Path]:
-    """The project's own pytest configuration file (default: in the project folder); None if it has none."""
-    for name, section in PYTEST_CONFIG_FILES:
-        path = (folder or PROJECT_FOLDER) / name
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if not section or any(line.strip().startswith(section) for line in text.splitlines()):
-            return path
-    return None
-
-
-def has_pytest(python: str) -> bool:
-    # The app's own interpreter, asked whether pytest is installed in its environment.
-    return subprocess.run([python, "-c", "import pytest"], capture_output=True, check=False).returncode == 0  # noqa: S603
-
-
-def pytest_for_this_run(uv: str, python: str) -> List[str]:
-    """A command prefix that runs the app's Python with pytest added by uv for this run only.
-
-    uv layers a temporary environment with pytest over the app's; the app's stays unchanged.
-    """
-    return [uv, "run", "--no-project", "--python", python, "--with", "pytest", "python"]
 
 
 def test_commands(
@@ -86,7 +52,7 @@ def test_commands(
 def cmd_run_tests(arguments: List[str]) -> None:
     """Run the app's tests; arguments go to pytest or unittest (e.g. -k name, -v)."""
     print_heading("App tests")
-    config = pytest_config()
+    config = pytest_config(PROJECT_FOLDER)
     folders: List[Path] = [] if config else test_folders()
     if not config and not folders:
         print_info(

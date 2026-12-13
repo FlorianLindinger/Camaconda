@@ -80,11 +80,14 @@ def only_warnings(report: Path) -> bool:
     )
 
 
-def _run_tool(command: List[str], cwd: Path, capture: bool) -> subprocess.CompletedProcess[bytes]:
+def _run_tool(
+    command: List[str], cwd: Path, capture: bool, env: Optional[Dict[str, str]] = None
+) -> subprocess.CompletedProcess[bytes]:
     # Execute the Ruff/Pyrefly command resolved from local PATH or uvx.
     return subprocess.run(  # noqa: S603
         command,
         cwd=cwd,
+        env=env,
         check=False,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if capture else 0,
         stdout=subprocess.PIPE if capture else None,
@@ -110,17 +113,25 @@ def run_check(label: str, command: List[str], *, pyrefly: bool = False, allow_wa
 
 
 def run_pyrefly(
-    command: List[str], cwd: Path, capture: bool, *, allow_warnings: bool = False
+    command: List[str],
+    cwd: Path,
+    capture: bool,
+    *,
+    allow_warnings: bool = False,
+    quiet_if_clean: bool = False,
+    env: Optional[Dict[str, str]] = None,
 ) -> subprocess.CompletedProcess[bytes]:
     command = [*command, "--min-severity", "warn", "--output=-"]
     if not allow_warnings:
-        return _run_tool(command, cwd, capture)
+        return _run_tool(command, cwd, capture, env)
     # Pyrefly uses exit code 1 for any displayed diagnostic at --min-severity warn. Keep its
     # normal text output, and use the structured report to distinguish warnings from errors.
     with tempfile.TemporaryDirectory(prefix="pyapp-pyrefly-") as folder:
         report = Path(folder) / "diagnostics.json"
-        completed = _run_tool([*command, f"--output=json:{report}"], cwd, capture)
-        if completed.returncode == 1 and only_warnings(report):
+        completed = _run_tool([*command, f"--output=json:{report}"], cwd, capture, env)
+        if completed.returncode == 0 and quiet_if_clean:
+            completed.stdout = b""
+        elif completed.returncode == 1 and only_warnings(report):
             completed.returncode = 0
         return completed
 

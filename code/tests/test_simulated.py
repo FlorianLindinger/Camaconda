@@ -14,7 +14,8 @@ from cameras.simulated import (
 )
 from cameras.simulated.settings import SCENARIO_LENGTH_S
 from numpy.typing import ArrayLike
-from src.tests.helpers import present
+
+from tests.helpers import present
 
 SPAN = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
 

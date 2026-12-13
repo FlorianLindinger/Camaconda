@@ -119,8 +119,8 @@ packages of its optional and dev dependency groups.
 | `update-python` | Installs the newest patch release of the project's Python (with a loose `python_version` also a newer minor version) and rebuilds the environment if needed. |
 | `compilation` | Opens the compilation menu: `.exe` builds, and Linux builds and `test-linux` in WSL; see [compilation/](compilation/README.md). |
 | `check-ruff [--ruff-level LEVEL]` | Checks the app's lint and formatting. |
-| `check-pyrefly [--pyrefly-preset PRESET] [--allow-warnings]` | Type-checks the app with its Python environment. Pyrefly warnings fail by default. Pass `--allow-warnings` to show them and pass a warnings-only run. |
-| `check-ruff-pyrefly [...]` | Both checks. |
+| `check-pyrefly [--pyrefly-preset PRESET] [--fail-on-warnings]` | Type-checks the app with its Python environment. Warnings are shown and the check passes if there are no errors. Use `--fail-on-warnings` to block on warnings too. |
+| `check-ruff-pyrefly [...]` | Runs both checks with the same Pyrefly warning policy. Ruff findings still fail the check. |
 | `run-tests [arguments]` | Runs the app's tests (`code/tests`, or as the project's pytest configuration says); arguments go to pytest or unittest. |
 | `check-migration` | Lists what an app moved onto the launcher may still need to change (pip installs, `os._exit()`, tests run-tests misses, checker settings) and offers to add the launcher to Ruff/Pyrefly settings. Setup runs it once. |
 | `status` | Settings, uv, Python, environment, lock file, shortcuts and errors the launcher ignored on purpose. Works without uv. |
@@ -171,7 +171,9 @@ and checks that every Python file of the app compiles. What only the tests impor
 Tests elsewhere, e.g. an existing app's `code/src/tests`: configure pytest in the project folder
 (`[tool.pytest.ini_options]` with `testpaths` and `pythonpath` in `pyproject.toml`, or a `pytest.ini`).
 `run-tests` then runs pytest from the project folder with that configuration instead of `code/tests`.
-If pytest is not in `packages`, uv adds it for that run only; the app's environment stays as it is.
+If the app lacks pytest, uv supplies it temporarily for `run-tests` and for Pyrefly in the developer
+tools, Git hooks and GitHub Actions. The app's environment stays unchanged. Without a project
+pytest configuration, Pyrefly uses the app's Python directly.
 
 The tests also run with `"checks-main"` or `"checks-all"` in `github_actions` and with `"tests"` in
 `git_hooks`, before each push.

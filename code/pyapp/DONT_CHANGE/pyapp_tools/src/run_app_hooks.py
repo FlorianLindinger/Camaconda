@@ -2,7 +2,7 @@
 
     pre-commit  "leaks"  secrets and personal data in the staged changes (check_git_leaks.py)
                 "ruff"   Ruff lint and format check of the staged app files (check_staged_ruff.py --app)
-                "pyrefly" Pyrefly errors in the app's files, with the app's environment and the project's
+                "pyrefly" Pyrefly diagnostics (only errors block), with the app's environment and its
                          pyrefly-baseline.json if there is one (check_app.py --app-hook; working files)
     pre-push    "tests"  the app's tests, like the dev tool run-tests (working files)
 
@@ -51,7 +51,7 @@ def commands(hook: str, wanted: Sequence[str]) -> List[List[str]]:
             result.append([*python, str(SOURCE / "check_staged_ruff.py"), "--app"])
         if "pyrefly" in wanted:
             # Warnings show in the editor; only errors block a commit.
-            checker = [str(SOURCE / "check_app.py"), str(VENV_PYTHON), "False", "project", "--allow-warnings"]
+            checker = [str(SOURCE / "check_app.py"), str(VENV_PYTHON), "False", "project"]
             result.append([*python, *checker, "--app-hook"])
     elif hook == "pre-push" and "tests" in wanted:
         result.append(["cmd", "/d", "/c", str(DONT_CHANGE_DIR / "B" / "run.bat"), "dev", "run-tests"])

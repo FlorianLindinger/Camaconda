@@ -125,6 +125,19 @@ class AppCheckMenuTests(unittest.TestCase):
             ["app-python", "True", "strict", "--working", "--ruff-select", "E,F,I,B,UP"],
         )
 
+    def test_manual_pyrefly_blocks_warnings_only_when_requested(self):
+        with mock.patch.object(
+            app_checks, "prepare", return_value=types.SimpleNamespace(exe="app-python")
+        ), mock.patch.object(
+            app_checks.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)
+        ) as run, mock.patch("builtins.print"):
+            for name in ("check-pyrefly", "check-ruff-pyrefly"):
+                for option in ("", "--allow-warnings", "--fail-on-warnings"):
+                    options = [option] if option else []
+                    with self.subTest(name=name, options=options):
+                        dev_tools.run_command(name, options)
+                        self.assertEqual("--fail-on-warnings" in run.call_args.args[0], "--fail-on-warnings" in options)
+
     def test_ruff_cli_uses_project_rules_and_needs_no_app_environment(self):
         with mock.patch.object(app_checks, "prepare") as prepare, mock.patch.object(
             app_checks.subprocess, "run", return_value=types.SimpleNamespace(returncode=0)

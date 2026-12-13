@@ -371,11 +371,12 @@ check_for_app_updates = True
 #   "leaks-main" / "leaks-all": check for secrets and personal data on pushes and PRs
 #   "checks-main" / "checks-all": run Ruff, Pyrefly and app tests on pushes, PRs and merge queues
 #     Use -main to target main, or -all for any branch. Both can also run by hand.
-#   "compile-main" / "compile-all": build and attest the Windows app on pushed v* tags,
+#   "compile-main" / "compile-all" are opt-in: build and attest the Windows app on pushed v* tags,
 #     publish it on the tag's release, or run the build by hand. With -main, tagged commits
 #     must be in main's history, and manual branch runs are allowed only on main.
-# Choose one option per workflow.
-github_actions: List[str] = []
+# Choose one option per workflow. "leaks", "checks" and "compile" keep their original behavior
+# (equivalent to "leaks-main", "checks-main" and "compile-all").
+github_actions: List[str] = ["leaks-main", "checks-main"]
 
 # Git hooks for this app's repository; Setup points Git at them (core.hooksPath), when this folder
 # is a Git repository:

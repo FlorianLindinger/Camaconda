@@ -224,7 +224,7 @@ as a zip. Nothing is downloaded on the other PC. The folder then contains Python
 so [their licenses apply too](LICENSE.md).
 
 **As an `.exe`.** *compilation* builds one with Nuitka or PyInstaller, if you need it. With
-`"compile-all"` in `github_actions`, GitHub builds it for every release tag and signs where it came
+`"compile"` in `github_actions`, GitHub builds it for every release tag and signs where it came
 from, so anyone can verify that the file was built from your code. See
 [the compilation guide](code/pyapp/compilation/README.md).
 

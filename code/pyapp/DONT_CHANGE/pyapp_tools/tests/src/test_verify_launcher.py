@@ -68,6 +68,7 @@ class VerifyLauncherTests(unittest.TestCase):
         run.assert_called_once_with(
             ["ruff", "check", "."],
             cwd=DONT_CHANGE,
+            env=None,
             check=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             stdout=subprocess.PIPE,

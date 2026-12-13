@@ -144,7 +144,7 @@ the app on GitHub's Windows runner with the preset in `settings.json`, on every 
 `v1.2.0` and whenever you start it by hand (Actions tab → *Compile app* → *Run workflow*):
 
 Use `"compile-main"` to build tags whose commits are in `main`'s history and allow manual branch
-runs only on `main`.
+runs only on `main`. The original `"compile"` setting is an alias for `"compile-all"`.
 
 1. Add your chosen compile option to `github_actions`, run Setup, commit `.github/workflows/pyapp-app-compile.yml`
    and push.

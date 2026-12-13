@@ -49,7 +49,7 @@ The template is disabled until those registration steps are done.
 
 ## Testing a new camera
 
-- Without hardware: add a test in `code/src/tests/test_cameras.py` with a fake SDK
+- Without hardware: add a test in `code/tests/test_cameras.py` with a fake SDK
   module, like the Basler and pylablib tests there.
 - With the camera: connect it in the app and check, in order: it appears in the
   dropdown; it connects; the frame rate is plausible; covering the lens gives about

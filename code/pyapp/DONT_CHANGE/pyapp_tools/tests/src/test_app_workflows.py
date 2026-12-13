@@ -37,14 +37,14 @@ class SyncTests(unittest.TestCase):
         self.assertFalse(self.target.exists())
 
     def test_added_then_unchanged_then_updated(self):
-        self.assertEqual(self.sync(["leaks-main"]), (["leaks-main"], []))
+        self.assertEqual(self.sync(["leaks"]), (["leaks"], []))
         self.assertEqual((self.target / "pyapp-app-leaks.yml").read_text(encoding="utf-8"), "one")
-        self.assertEqual(self.sync(["leaks-main"]), ([], []))
+        self.assertEqual(self.sync(["leaks"]), ([], []))
         (self.source / "leaks.yml").write_text("two", encoding="utf-8")
-        self.assertEqual(self.sync(["leaks-main"]), (["leaks-main"], []))
+        self.assertEqual(self.sync(["leaks"]), (["leaks"], []))
 
     def test_only_its_own_files_are_removed(self):
-        self.sync(["leaks-main"])
+        self.sync(["leaks"])
         (self.target / "my-own.yml").write_text("mine", encoding="utf-8")
         self.assertEqual(self.sync([]), ([], ["leaks"]))
         self.assertTrue((self.target / "my-own.yml").exists())
@@ -71,7 +71,7 @@ class SettingTests(unittest.TestCase):
                     all_branches = f"{name}-all"
                     main_only = f"{name}-main"
                     path = target / f"pyapp-app-{name}.yml"
-                    sync_app_workflows([main_only], str(source), str(target))
+                    sync_app_workflows([name], str(source), str(target))
                     original = path.read_text(encoding="utf-8")
                     self.assertEqual(sync_app_workflows([all_branches], str(source), str(target)), ([all_branches], []))
                     text = path.read_text(encoding="utf-8")
@@ -100,7 +100,7 @@ class SettingTests(unittest.TestCase):
 
     def test_app_checks_can_be_enabled_alongside_leaks(self):
         def enable_both(text: str):
-            return text + 'github_actions = ["leaks-all", "checks-main"]\r\n'
+            return text + 'github_actions = ["leaks", "checks"]\r\n'
 
         with support.temporary_settings(enable_both) as (_, load), tempfile.TemporaryDirectory() as folder:
             settings = load()
@@ -108,11 +108,10 @@ class SettingTests(unittest.TestCase):
             source = DONT_CHANGE / "data/workflows"
             target = Path(folder) / ".github/workflows"
             self.assertEqual(
-                sync_app_workflows(settings.github_actions, str(source), str(target)),
-                (["leaks-all", "checks-main"], []),
+                sync_app_workflows(settings.github_actions, str(source), str(target)), (["leaks", "checks"], [])
             )
             self.assertEqual((target / "pyapp-app-checks.yml").read_bytes(), (source / "checks.yml").read_bytes())
-            self.assertEqual(sync_app_workflows(["leaks-all"], str(source), str(target)), ([], ["checks"]))
+            self.assertEqual(sync_app_workflows(["leaks"], str(source), str(target)), ([], ["checks"]))
             self.assertTrue((target / "pyapp-app-leaks.yml").is_file())
             self.assertFalse((target / "pyapp-app-checks.yml").exists())
 
@@ -134,9 +133,19 @@ class SettingTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"CI": ""}):
             self.assertNotIn("--assume-yes-for-downloads", command())
 
-    def test_the_default_is_off(self):
-        with support.temporary_settings() as (_, load):
-            self.assertEqual(load().github_actions, [])
+    def test_the_default_generates_main_checks_and_leaks(self):
+        source = DONT_CHANGE / "data/workflows"
+        with support.temporary_settings() as (_, load), tempfile.TemporaryDirectory() as folder:
+            settings = load()
+            config.validate(settings)
+            target = Path(folder)
+            self.assertEqual(
+                sync_app_workflows(settings.github_actions, str(source), str(target)),
+                (["leaks-main", "checks-main"], []),
+            )
+            self.assertFalse((target / "pyapp-app-compile.yml").exists())
+            for name in ("leaks", "checks"):
+                self.assertEqual((target / f"pyapp-app-{name}.yml").read_bytes(), (source / f"{name}.yml").read_bytes())
 
     def test_app_checker_exclusions_must_be_relative_folders(self):
         self.assertEqual(
@@ -147,12 +156,12 @@ class SettingTests(unittest.TestCase):
                 self.assertIsNone(config.app_check_excludes(value))
 
     def test_unknown_names_are_reported(self):
-        with support.temporary_settings() as (_, load):
-            settings = SimpleNamespace(**vars(load()))
-            for name in ("nope", "leaks", "checks", "compile"):
-                with self.subTest(name=name), self.assertRaisesRegex(SettingsError, "github_actions"):
-                    settings.github_actions = [name]
-                    config.validate(settings)
+        def bad(text: str):
+            return text + 'github_actions = ["nope"]\r\n'
+
+        with support.temporary_settings(bad) as (_, load), self.assertRaises(SettingsError) as raised:
+            config.validate(load())
+        self.assertIn("github_actions", str(raised.exception))
 
     def test_each_workflow_accepts_one_scope(self):
         with support.temporary_settings() as (_, load):

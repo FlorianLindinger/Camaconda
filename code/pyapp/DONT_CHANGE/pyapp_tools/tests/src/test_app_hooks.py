@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Dict, List, Tuple
 from unittest import mock
@@ -19,6 +20,7 @@ from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.github import app_hooks
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
+    import check_app
     import check_staged_ruff
     import run_app_hooks
 
@@ -81,6 +83,55 @@ class SyncHooksTests(unittest.TestCase):
     def test_setting_choices_match_the_checks(self):
         self.assertEqual(config.GIT_HOOKS, app_hooks.CHOICES)
         self.assertEqual(config.default_setting_expressions()["git_hooks"].elts[0].value, "leaks")  # type: ignore[attr-defined]
+
+
+class AppPyreflyTests(unittest.TestCase):
+    def test_only_a_configured_project_missing_pytest_needs_uv(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+            stack.enter_context(mock.patch.object(check_app, "PROJECT_ROOT", Path(folder)))
+            stack.enter_context(mock.patch.object(check_app, "tool_command", return_value=["pyrefly"]))
+            installed = stack.enter_context(mock.patch.object(check_app, "has_pytest", return_value=True))
+            uv = stack.enter_context(mock.patch.object(check_app, "uv_exe"))
+            run = stack.enter_context(mock.patch.object(check_app, "run_pyrefly"))
+            run.return_value.returncode = 0
+            run.return_value.stdout = b""
+            self.assertEqual(check_app.main("app.exe", False, "project"), 0)
+            installed.assert_not_called()
+            Path(folder, "pytest.ini").touch()
+            self.assertEqual(check_app.main("app.exe", False, "project"), 0)
+            installed.assert_called_once_with("app.exe")
+            uv.assert_not_called()
+            for call in run.call_args_list:
+                command = call.args[0]
+                self.assertEqual(command[command.index("--python-interpreter-path") + 1], "app.exe")
+
+    def test_ci_and_hook_pass_the_live_overlay_interpreter_to_pyrefly(self):
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as stack:
+            stack.enter_context(mock.patch.object(check_app, "PROJECT_ROOT", Path(folder)))
+            root = Path(folder)
+            (root / "pytest.ini").touch()
+            (root / "pyrefly-baseline.json").touch()
+            # Stand in for uv with this Python, and have a fake checker record its actual arguments.
+            checker = root / "fake checker.py"
+            checker.write_text(
+                "import sys, pathlib\npathlib.Path('args').write_text('\\n'.join(sys.argv[1:]), encoding='utf-8')\n",
+                encoding="utf-8",
+            )
+            tool = [sys.executable, str(checker)]
+            stack.enter_context(mock.patch.object(check_app, "tool_command", return_value=tool))
+            stack.enter_context(mock.patch.object(check_app, "has_pytest", return_value=False))
+            stack.enter_context(mock.patch.object(check_app, "uv_exe", return_value="uv.exe"))
+            overlay = stack.enter_context(
+                mock.patch.object(check_app, "pytest_for_this_run", return_value=[sys.executable])
+            )
+            for hook in (False, True):
+                result = check_app.main("app.exe", False, "project", action=None, app_hook=hook)
+                self.assertEqual(result, 0)
+                overlay.assert_called_with("uv.exe", "app.exe")
+                args = (root / "args").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(args[args.index("--python-interpreter-path") + 1], sys.executable)
+                self.assertEqual(f"--baseline={root / 'pyrefly-baseline.json'}" in args, hook)
+                self.assertTrue(any(arg.startswith("--output=json:") for arg in args))
 
 
 class HookChecksTests(unittest.TestCase):

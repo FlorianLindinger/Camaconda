@@ -11,7 +11,8 @@ from PySide6.QtTest import QTest
 from src.analysis.processing import orient
 from src.core.diff_reference import DiffFrame, compare_frames, read_diff_tiff
 from src.core.saving import SnapshotFormat, save_snapshot
-from src.tests.helpers import present
+
+from tests.helpers import present
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication

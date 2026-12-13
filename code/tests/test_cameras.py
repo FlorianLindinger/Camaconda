@@ -15,7 +15,8 @@ from cameras.flir_boson.control import BosonControl
 from cameras.flir_pointgrey import PointGreyCamera
 from cameras.generic import GenericCamera
 from cameras.simulated import SIMULATED_KEY, SimulatedBeamCamera
-from src.tests.helpers import present, returns
+
+from tests.helpers import present, returns
 
 
 def test_camera_calibration_uses_backend_folders_and_template_is_disabled():

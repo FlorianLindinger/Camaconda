@@ -22,7 +22,7 @@ def sync_app_workflows(
     changed: List[str] = []
     expected = set()
     for name in wanted:
-        workflow, scope = name.rsplit("-", 1)
+        workflow, _, scope = name.partition("-")
         content = _workflow_content(Path(source_dir) / f"{workflow}.yml", scope)
         path = target / f"{FILE_PREFIX}{workflow}.yml"
         expected.add(path.name)
