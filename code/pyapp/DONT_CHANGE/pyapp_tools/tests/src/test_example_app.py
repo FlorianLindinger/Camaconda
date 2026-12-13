@@ -1,21 +1,31 @@
-"""The example app in code/main.py, which every new project starts with: it builds and its buttons work."""
+"""The example app every new project starts with (code/main.py): it builds and its buttons work.
+
+The template's own copy in DONT_CHANGE/data/project_files runs, so the test also passes inside an
+app whose code/main.py is its own.
+"""
 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 
-from project_location import CODE
+from project_location import CODE, DONT_CHANGE
 
-# Runs in a fresh interpreter with the code folder as working folder. The pyapp_api calls behind
+EXAMPLE = DONT_CHANGE / "data" / "project_files" / "code"
+
+# Runs in a fresh interpreter in a folder with the example's main.py and pyapp_api.py; the code
+# folder comes after it on sys.path, for the launcher package. The pyapp_api calls behind
 # the buttons are replaced (they would show notifications and dialogs), the window never appears
 # (withdrawn before Tk draws it), and instead of waiting for the user, mainloop presses every
 # button, Crash last. Prints one JSON line.
 RUNNER = r"""
 import json, sys, threading
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = sys.argv[1:]
 try:
     import tkinter as tk
     from tkinter import ttk
@@ -61,15 +71,18 @@ print(json.dumps(result))
 
 class ExampleAppTests(unittest.TestCase):
     def test_the_example_window_builds_and_every_button_works(self):
-        # Test subprocesses execute fixed fixture/helper code using the local interpreter.
-        process = subprocess.run(  # noqa: S603
-            [sys.executable, "-c", RUNNER, str(CODE)],
-            cwd=str(CODE),
-            capture_output=True,
-            text=True,
-            timeout=60,
-            check=False,
-        )
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("main.py", "pyapp_api.py"):
+                shutil.copyfile(EXAMPLE / name, Path(folder) / name)
+            # Test subprocesses execute fixed fixture/helper code using the local interpreter.
+            process = subprocess.run(  # noqa: S603
+                [sys.executable, "-c", RUNNER, folder, str(CODE)],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                check=False,
+            )
         self.assertEqual(process.returncode, 0, process.stderr)
         result = json.loads(process.stdout.strip().splitlines()[-1])
         if "skip" in result:

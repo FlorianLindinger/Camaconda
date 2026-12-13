@@ -21,8 +21,9 @@ venv.bak/
 .conda/
 .direnv/
 __pypackages__/
-# Linters, formatters and type checkers:
+# Linters, formatters, type checkers and test runners:
 .ruff_cache/
+.pytest_cache/
 .mypy_cache/
 .pyre/
 .pytype/

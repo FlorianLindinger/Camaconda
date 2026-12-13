@@ -16,10 +16,11 @@ from pyapp.DONT_CHANGE.scripts.dev_tools import main as dev_tools
 
 
 class MenuTests(unittest.TestCase):
-    def test_every_command_is_in_the_menu_once(self):
+    def test_every_command_is_in_the_menu_once_except_template_development(self):
         names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
         names += [name for groups in dev_tools.SUBMENU_GROUPS.values() for _, group in groups for name in group]
-        self.assertEqual(sorted(names), sorted(dev_tools.COMMANDS))
+        self.assertNotIn("test", names)  # the launcher's own tests: run_all.bat
+        self.assertEqual(sorted(names + list(dev_tools.COMMAND_LINE_ONLY)), sorted(dev_tools.COMMANDS))
 
     def test_compilation_is_a_submenu_and_returns_without_an_extra_pause(self):
         with mock.patch.object(dev_tools, "_run_menu") as show:

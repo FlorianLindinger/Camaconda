@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import shutil
 import tempfile
 import textwrap
@@ -192,6 +193,16 @@ class QuestionTests(unittest.TestCase):
         self.assertEqual(self.run_choice("1"), [])  # not asked
         (self.base / "requirements.txt").write_text("requests>=2\nnumpy\nrich\n")
         self.assertEqual(self.run_choice("1"), ["add", "requests>=2", "rich"])
+
+    def test_answers_name_files_relative_to_the_project_and_ignore_line_endings(self):
+        requirements = self.base / "requirements.txt"
+        with mock.patch.object(tool, "PROJECT_DIR", self.base):
+            tool.dismiss([(requirements, ["requests>=2", "numpy"])])
+            self.assertEqual(list(json.loads(self.state.read_text(encoding="utf-8"))), ["requirements.txt"])
+            # the same content with the other line endings, as another checkout has it
+            other = b"\r\n" if b"\r\n" not in requirements.read_bytes() else b"\n"
+            requirements.write_bytes(b"requests>=2\nnumpy\n".replace(b"\n", other))
+            self.assertEqual(self.run_choice("1"), [])  # still answered
 
     def test_no_console_means_not_now(self):
         def closed(_question: str) -> str:

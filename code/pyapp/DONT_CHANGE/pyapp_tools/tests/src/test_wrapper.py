@@ -460,7 +460,7 @@ class WrapperTests(unittest.TestCase):
                 raise ValueError("worker broke")
 
             def child(queue):
-                print("child output")
+                print("child output", flush=True)  # written before the parent prints below
                 queue.put("from child")
 
             if __name__ == "__main__":
@@ -470,7 +470,7 @@ class WrapperTests(unittest.TestCase):
                 queue = mp.Queue()
                 process = mp.Process(target=child, args=(queue,))
                 process.start()
-                print("queue", queue.get(timeout=30))
+                print("queue " + queue.get(timeout=30))  # one write: no output in between
                 process.join(30)
                 print("child exit", process.exitcode)
                 with mp.Pool(1) as pool:

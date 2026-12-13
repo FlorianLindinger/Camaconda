@@ -2,6 +2,666 @@
 ================= CAMACONDA ================
 ============================================
 
+"""2026-12-08 14:33:31 [Problem] Can't connect to video:2: FlyCapture found 0 camera(s), no camera with index 0
+Try another camera or COM port or replug the cable.
+No OpenGL_accelerate module loaded: No module named 'OpenGL_accelerate'
+Connected to FLIR / Point Grey camera Blackfly BFLY-U3-23S6M SN 15223290 (index 0, flycapture)
+Traceback (most recent call last):
+File 
+output = self.step()
+^^^^^^^^^^^
+self._draw_fit_overlay(rgb)
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+output = self.step()
+^^^^^^^^^^^
+self._draw_fit_overlay(rgb)
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:22:47 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:22:47 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:23:36 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:23:37 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:23:37 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:00 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:01 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:02 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:02 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:03 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:03 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+
+2026-12-08 16:31:04 [Error] Error in step
+Traceback (most recent call last):
+File qt_helpers.py", line 2953, in run
+output = self.step()
+^^^^^^^^^^^
+File "\code\src\core\acquisition.py", line 591, in step
+self._draw_fit_overlay(rgb)
+File "\code\src\core\acquisition.py", line 1242, in _draw_fit_overlay
+self._overlay = build_two_tone_fit_ellipse_overlay(
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+File "\code\src\analysis\processing.py", line 899, in build_two_tone_fit_ellipse_overlay
+cv2.ellipse(
+cv2.error: OpenCV(5.1.0) :-1: error: (-5:Bad argument) in function 'ellipse'
+> Overload resolution failed:
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+> - Can't parse 'axes'. Sequence item with index 0 has a wrong type
+> - ellipse() takes at most 5 arguments (9 given)
+"""
+
+
 --- High: does it work correctly? ---
 
 add screenshot to readme

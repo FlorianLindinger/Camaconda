@@ -9,13 +9,18 @@ The first versioned release; it contains every change below.
 
 ### 2026-12-08
 
+- The launcher's own tests pass inside an app made from the template: the settings tests use a copy of the default settings, the example-app test runs the template's copy of the example, and the multiprocessing test no longer depends on how the processes' output interleaves.
+- The answers to the package-file offers are kept in `code/pyapp/package_files_seen.json` (committed, kept by launcher updates) instead of per PC in `generated/`, with project-relative file names and line-ending-independent hashes: other PCs and checkouts are not asked again. Answers saved in `generated/` before are asked once more.
+- The dev tool `test` (the launcher's own tests) is no longer in the developer menu; `pyapp_tools/tests/run_all.bat` still runs it (`COMMAND_LINE_ONLY`).
+- The project `.gitignore` also ignores `.pytest_cache/` (pytest's cache, e.g. from `run-tests`).
 - The no-terminal splash stays until the app's first window shows (or the app ends, at most
   `SPLASH_APP_WINDOW_WAIT_SECONDS` = 30 s after it started) instead of closing at the handoff: the
   watchdog writes `app-window-shown` into the run folder (`APP_WINDOW_SHOWN_FILE_NAME`).
 - The dev tool `run-tests` follows the project's own pytest configuration (`pytest.ini`,
   `[tool.pytest...]` in `pyproject.toml`, `tox.ini`, `setup.cfg`) and runs pytest from the project
-  folder; without pytest in the app's packages, uv adds it for that run only. The `"tests"` hook
-  and the `"checks"` workflow run the same way.
+  folder; without pytest in the app's packages, uv adds it for that run only. It always passes
+  `--ignore` for `code/pyapp`, so a configuration without `testpaths` does not collect the
+  launcher's own tests. The `"tests"` hook and the `"checks"` workflow run the same way.
 - An app ending with exit code 0 but without the launcher's report (for example `os._exit(0)`)
   counts as a normal end, with a note in the log; other such ends name `os._exit()` as a cause.
 - The icon generator replaces the template's own shipped icons without asking, for example after
@@ -27,9 +32,14 @@ The first versioned release; it contains every change below.
 - README: a "Move an existing app" section. LICENSE.md: no longer calls the project a template
   and no longer calls the backend files dual-licensed.
 - New dev tool `check-migration` (`scripts/dev_tools/migration.py`): pip installs from the app's
-  code, `os._exit()`, tests that `run-tests` would miss, and Ruff/Pyrefly settings in the project's
-  configuration that would check the launcher; it offers to add the launcher's exclude there.
-  Setup runs it once per project folder (`generated/migration_checked.txt`) and shows only findings.
+  code, `os._exit()`, tests that `run-tests` would miss, and checker settings in the project or
+  code folder (`pyproject.toml`, `ruff.toml`, `pyrefly.toml`, mypy, Pyright) that would check the
+  launcher. For Ruff and Pyrefly it offers to add the launcher's exclude, with paths relative to
+  that file. Setup runs it once per project folder (`generated/migration_checked.txt`) and shows
+  only findings.
+- The app checks (`check-pyrefly`, the `"pyrefly"` hook, the `"checks"` workflow) exclude the
+  launcher's folders also when the project's own Pyrefly configuration does not; they then need
+  Pyrefly 1.5 or newer (fetched through uv when the installed one is older).
 - New `git_hooks` choice `"pyrefly"`: Pyrefly errors (not warnings) in the app's files before each
   commit, with the app's environment and the project's `pyrefly-baseline.json` if there is one. The
   hooks use the uv the launcher found (`tmp/runtime.cmd`) to fetch Ruff and Pyrefly.

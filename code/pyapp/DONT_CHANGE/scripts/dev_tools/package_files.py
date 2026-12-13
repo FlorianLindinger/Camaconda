@@ -50,7 +50,9 @@ from pyapp.DONT_CHANGE.scripts.errors import SetupError
 # Where to look, and for which names (exact names, then requirements*.txt).
 SEARCH_FOLDERS = (paths.PYTHON_SCRIPTS_DIR, paths.SHORTCUT_OUTPUT_DIR)  # code/ and the project folder
 FILE_NAMES = ("pyproject.toml", "Pipfile", "setup.cfg", "environment.yml", "environment.yaml", "requirements.in")
-STATE_PATH = Path(paths.GENERATED_DIR) / "package_files_seen.json"  # "don't ask again", per PC
+# The answers, committed next to developer_settings.py so other PCs aren't asked again.
+STATE_PATH = Path(paths.PACKAGE_FILES_SEEN_PATH)
+PROJECT_DIR = Path(paths.SHORTCUT_OUTPUT_DIR)  # the answers name files relative to it
 
 Found = List[Tuple[Path, List[str]]]  # (file, its packages)
 
@@ -266,14 +268,23 @@ def replacement_plan(current: Sequence[str], offered: Sequence[str], in_file: Se
 
 
 def fingerprint(found: Found) -> Dict[str, str]:
-    """{file: hash of its content}: "don't ask again" lasts until a file changes."""
+    """{file: hash of its content}: an answer lasts until a file changes.
+
+    Files are named relative to the project folder (others by their full path) and hashed
+    with LF line endings, so the answers fit every checkout of the project.
+    """
     result: Dict[str, str] = {}
     for path, packages in found:
         try:
-            data = path.read_bytes()
+            data = path.read_bytes().replace(b"\r\n", b"\n")
         except OSError:
             data = "\n".join(packages).encode("utf-8")
-        result[os.path.normcase(str(path))] = hashlib.sha256(data).hexdigest()[:16]
+        try:
+            name = path.resolve().relative_to(PROJECT_DIR.resolve()).as_posix()
+        except ValueError:
+            name = path.as_posix()
+        # lower case, not normcase: that would turn the slashes into backslashes on Windows
+        result[name.lower()] = hashlib.sha256(data).hexdigest()[:16]
     return result
 
 

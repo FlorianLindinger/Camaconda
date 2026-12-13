@@ -104,6 +104,7 @@ PROTECTED_PATHS = [
 # A version that looked for one elsewhere would not find it, without any error:
 PROTECTED_PROJECT_FILES = [
     "developer_settings.py",                      # the app's whole configuration
+    "package_files_seen.json",                    # answers to the package-file offers (committed)
     "generated\\uv.lock",                         # the locked package versions (committed)
     "generated\\.python-version",                 # the chosen Python (committed)
     "generated\\shortcuts_created_by_setup.json", # else old shortcuts are no longer removed
@@ -312,6 +313,8 @@ PROTECTED_BASELINE_PATH = make_abs("data\\protected_baseline.json")
 # settings files
 
 DEV_SETTINGS_PATH = BACKEND_DIR + "\\developer_settings.py"
+# Answers to Setup's offers of the packages in requirements.txt, pyproject.toml, ... (committed).
+PACKAGE_FILES_SEEN_PATH = BACKEND_DIR + "\\package_files_seen.json"
 DEV_SETTINGS_DIR = BACKEND_DIR
 DEFAULT_SETTINGS_PATH = DATA_DIR + "\\developer_settings_default.py"  # defaults for missing settings
 

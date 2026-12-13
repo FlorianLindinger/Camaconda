@@ -37,6 +37,8 @@ I'd go with option 1. It keeps the helpful first-time questions for a new migrat
 Should I build option 1 in the template and copy it into Camaconda: commit the package-file answers with paths relative to the project?
 """
 
+do i have run app tests pre commit hook?
+
 ## 1. Release validation and publishing
 
 - Ask AI if it can improve presentation somewhere

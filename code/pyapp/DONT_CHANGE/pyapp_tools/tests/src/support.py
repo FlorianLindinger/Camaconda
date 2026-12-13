@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from unittest import mock
 
-from project_location import CODE, DONT_CHANGE
+from project_location import DONT_CHANGE
 
 # isort: split
 
@@ -30,14 +30,16 @@ def load_settings_file(path: Path):
 
 @contextlib.contextmanager
 def temporary_settings(transform: Optional[Callable[[str], str]] = None):
-    """Yield (settings path, loader) for a temporary copy that config and scripts/env read and write.
+    """Yield (settings path, loader) for a temporary copy of the default settings that config and scripts/env use.
 
     transform(text) -> text changes the copy first. pyproject.toml and uv.lock also point into the
     temporary folder, so nothing in the checkout is touched.
     """
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "developer_settings.py"
-        shutil.copyfile(CODE / "pyapp" / "developer_settings.py", path)
+        # The template's defaults, not the project's own file: the tests expect the template's
+        # values (program_name, titles) also when they run inside an app made from it.
+        shutil.copyfile(DONT_CHANGE / "data" / "developer_settings_default.py", path)
         if transform is not None:
             text = path.read_bytes().decode("utf-8")
             path.write_bytes(transform(text).encode("utf-8"))

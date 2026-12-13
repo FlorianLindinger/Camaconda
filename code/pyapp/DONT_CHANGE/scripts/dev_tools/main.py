@@ -151,7 +151,7 @@ COMMANDS = {
 }
 
 
-# Every command, in the order and groups of the menu.
+# Every command except COMMAND_LINE_ONLY, in the order and groups of the menu.
 MENU_GROUPS = (
     (
         "Packages",
@@ -182,12 +182,13 @@ MENU_GROUPS = (
             "clean",
             "remove-shortcuts",
             "make-self-contained",
-            "test",
             "update-launcher",
         ),
     ),
     ("GitHub", ("report-problem", "request-feature", "check-for-updates")),
 )
+# Template development, not the app's: run by DONT_CHANGE/pyapp_tools/tests/run_all.bat.
+COMMAND_LINE_ONLY = ("test",)
 SUBMENU_GROUPS = {
     "compilation": (
         (
