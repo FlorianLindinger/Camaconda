@@ -1,62 +1,122 @@
-# Agent instructions
+# AGENTS.md
 
-Where a repository documents its own conventions (for example in CONTRIBUTING.md, or the entry format of a maintained, non-empty CHANGELOG.md), those take precedence over these defaults. To learn a changelog's format, read only its newest few entries, not the whole file. When rules conflict, preserving behavior wins over a clean diagnostic run.
+## This app
 
-## Scope and safety
+Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
-- Limit changes and checks to the requested scope. Do not modify unrelated files or make unrelated cleanups.
-- Treat notebooks as out of scope unless they are explicitly named.
-- Do not revert, stage, or commit changes you did not make.
-- Preserve each file's encoding and line endings.
-- Keep temporary artifacts temporary. Put disposable scripts, previews, snapshots, and test logs in the project's `tmp/` folder when it exists and Git ignores its contents (check with `git check-ignore`); otherwise use the system temporary directory. Keep them only if the user asks.
-- Tests that create files write them to pytest's `tmp_path` (or `tempfile`), never into the repository.
-- If a request is ambiguous or contradicts itself, take the most likely reading, state the assumption and how to reverse it, and proceed.
+- **Layout:** [README.md, "Code layout"](README.md#code-layout). `code/main.py` starts the GUI;
+  `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
+  moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable widgets
+  in `qt_helpers.py`).
+- **Cameras:** one folder per type in `code/cameras`; read
+  [code/cameras/README.md](code/cameras/README.md) first. A new type starts as a copy of
+  `code/cameras/template_company_series/`. A type's extra packages are declared in its
+  `camera.py` (`pip_requirements`) and installed on demand, not in `developer_settings.py`.
+- **Settings:** the app's own constants (paths, colors, update rates) are in `code/src/config.py`.
+  There is no `code/settings.py` (`user_settings_path = ""`). Per-PC GUI state and camera
+  calibration are in `code/src/local_data/` (not in Git).
+- **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
+  versions. Do not raise `python_version`.
+- **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
+  display needed. The full suite takes about 5 minutes (mostly `test_gui.py`); run one file or test
+  while working, e.g.
+  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui.py -k status_bar`.
+  (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
+- **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly", "tests"]`: Ruff and Pyrefly (strict preset in
+  `pyproject.toml`) on each commit, the full test suite on each push.
 
-## Environment
+## PyApp-Template
 
-- Use the project's Python environment. If a tool is missing there, look for an existing installation, such as one bundled with an editor extension, before reporting it as missing.
-- Do not install dependencies into the project or global environment, and do not weaken checker settings.
-- If the project has no environment, or a check needs a different Python version (for example, a failing CI matrix entry), create a throwaway virtual environment in the system temporary directory.
+Guidance for AI coding agents working in a project made from PyApp-Template. The template turns a
+Python script or GUI into a Windows app: Setup creates shortcuts, and a launcher installs uv, the
+pinned Python and the locked packages, runs the app and writes logs and crash reports.
+[README.md](README.md) explains it for people.
 
-## Code
+### Where to edit
 
-- Target the Python versions specified in the project's configuration. If none are specified, keep existing compatibility code.
-- Follow the project's linter, formatter, and type-checker configuration (for example Ruff, Pyrefly, or mypy). If the project configures none, use Ruff's defaults and Pyrefly's `default` preset where they are available.
-- Preserve runtime behavior, public APIs, numerical results, and return types (for example scalar versus array results) unless explicitly requested otherwise.
-- Prefer small, direct changes. Reuse existing helpers; introduce abstractions only when they reduce meaningful duplication or complexity. Avoid speculative features.
-- Module layout: public functions and classes come first. Private helpers (names starting with `_`) that are only used within that module go at the bottom, below a `# --- Private helpers ---` comment. Exception: anything needed while the module is imported (decorators, base classes, default argument values, module-level constants built from a helper) must be defined before its first use. Apply this to new and modified code; do not reorder untouched code just to comply.
-- Prefer `pathlib.Path` in new or already-modified code. Keep accepting `str` paths where public APIs do today.
-- Fix genuine problems using accurate annotations where needed. Do not add `Any`, casts, ignores, or `noqa` comments solely to silence diagnostics.
-- Use `@overload` only when distinct input types materially change the return type and a simpler annotation cannot express the relationship.
-- If a fix requires uncertain behavior changes or disproportionate complexity, leave it unchanged and explain the remaining diagnostic.
+| Path | What it is |
+| --- | --- |
+| `code/main.py` and other modules in `code/` | The app. `main_script_path` in `developer_settings.py` names the main file. |
+| `code/settings.py` | Optional settings for the people using the app, read with `import settings`. Not for the app's own configuration. |
+| `code/pyapp/developer_settings.py` | The app's name, Python version, packages and behavior. Each setting is documented in the file. |
+| `code/tests/` | The app's tests (`test_*.py`, pytest or unittest). |
+| `code/pyapp/icons/icon.png` | The source image for every icon. |
+| `code/pyapp/compilation/` | Optional `.exe` builds: `settings.json` (data files, hidden imports, plugins) and `presets.json`. |
 
-## Verification
+Do not edit these:
 
-- For diagnostic fixes, run the relevant checks before and after editing, on the scope the project documents. Report findings outside that scope as pre-existing instead of fixing them.
-- Keep verification proportional to the change. For presentation-only edits (formatting, labels, styling), run focused tests for the affected output and one representative rendering when useful. Run broader suites only when calculations, shared behavior, or a failure justify them. Do not repeat checks unless a later change affects what they verify.
-- When a CI job fails, reproduce it with that job's interpreter and the dependency versions it resolves before changing code; the cause is often a dependency version rather than the Python version.
-- When fixing a bug, add a regression test where the project keeps its tests. Check existing tests first and extend the closest relevant one where practical. Avoid tests that merely repeat the implementation.
-- Review the final diff for unintended changes before finishing.
+- `code/pyapp/DONT_CHANGE/` is the launcher. Updates replace the whole folder, so any change is
+  lost. If the launcher seems to be the problem, report it instead of patching it
+  (`code/pyapp/report/Report PyApp-Template problem.cmd`). Only in the PyApp-Template repository
+  itself is the launcher edited: then follow `code/pyapp/DONT_CHANGE/AGENTS.md`.
+- `code/pyapp/generated/` is written by the launcher. `pyproject.toml` is regenerated from
+  `developer_settings.py`, and `uv.lock` changes only through the package tools below.
 
-## Documentation
+### Commands
 
-- Use the docstring style the project already uses or configures (for example Ruff's `pydocstyle` convention); otherwise use NumPy style. In any style, keep parameters easy to scan near the top:
-  1. A one-line summary (at most about 80 characters).
-  2. Optionally, at most three lines on what the function is for.
-  3. A parameter section (`Parameters` in NumPy style, `Args:` in Google style) with one entry per parameter: the name on its own line (add the type only if it is not annotated), then one short line saying what it does and its default effect. Use a second line only for a constraint the caller must know (units, valid range, required pairing).
-  4. `Returns` and `Raises` sections when they are not obvious from the signature.
-  5. Anything longer (algorithm details, edge cases, layout descriptions) goes in a final notes section (`Notes` in NumPy style), kept to the few points a caller needs. Implementation details belong in comments next to the code, not in the docstring.
-- Keep docstrings short: aim for 30 lines or fewer for public functions. Do not record history ("previously", "no longer", "now") in docstrings; that belongs in the changelog.
-- Add comments only where they add information beyond the code: non-obvious logic, assumptions, constraints, and pitfalls. Explain why rather than restating what.
-- Keep existing documentation accurate when modifying code. Bring a docstring up to this convention when you substantially change that function; do not rewrite untouched docstrings unless asked.
+Run these from the repository root in `cmd` or PowerShell. Set `PYAPP_ENTRYPOINT_NO_PAUSE=1` first,
+otherwise each command waits for Enter at the end. A tool that asks a question treats closed
+input as "cancel", so pass the arguments it needs.
 
-## Reporting
+| Task | Command |
+| --- | --- |
+| Add packages | `code\pyapp\DONT_CHANGE\B\run.bat dev add requests "numpy>=2"` |
+| Remove packages | `code\pyapp\DONT_CHANGE\B\run.bat dev remove requests` |
+| Show packages and anything that differs from `uv.lock` | `code\pyapp\DONT_CHANGE\B\run.bat dev list-packages` |
+| Make the environment match `uv.lock` | `code\pyapp\DONT_CHANGE\B\run.bat dev sync` |
+| Run the app's tests (arguments go to pytest/unittest) | `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests -v` |
+| Lint, format check and type-check the app (Ruff, Pyrefly) | `code\pyapp\DONT_CHANGE\B\run.bat dev check-ruff-pyrefly` |
+| Run the app once, without the launcher | `code\pyapp\generated\.venv\Scripts\python.exe code\main.py` |
+| Show uv, Python, environment, shortcuts and errors the launcher ignored | `code\pyapp\DONT_CHANGE\B\run.bat dev status` |
+| Regenerate the icons from `icon.png` | `code\pyapp\DONT_CHANGE\B\run.bat icons` |
+| Recreate the shortcuts (after moving the folder or changing shortcut settings or icons) | `code\pyapp\DONT_CHANGE\B\run.bat setup` |
 
-- Keep completion reports proportional: what changed, relevant verification, and unresolved issues.
-- Report only checks that actually ran, with the exact checker configuration. Distinguish existing failures from new ones, and code problems from missing dependencies.
+`code\pyapp\Open Developer Tools Menu.cmd` lists every tool and runs one when given its name;
+[code/pyapp/README.md](code/pyapp/README.md#developer-tools) describes them. The app's Python is
+`code\pyapp\generated\.venv\Scripts\python.exe`. If it is missing, run `setup` first.
 
-## Local changelog
+### Checking your work
 
-- After completing a task that changed files, append one concise, dated entry to `AGENT_CHANGELOG.local.md` in the repository root. Do not create an entry when no files were changed.
-- Summarize modified files, significant changes, checks performed, results, and unresolved issues. Preserve previous entries and avoid unnecessary detail. Append without reading the existing entries; read them only when asked about past work.
-- Keep this file local. In a Git repository, ensure it is excluded through `.git/info/exclude`, without modifying the project's `.gitignore`.
+- Run the app's tests and `check-ruff-pyrefly` after a change. Add or extend a test in
+  `code/tests/` for a fixed bug.
+- A GUI app started directly keeps running until its window is closed, so do not start it from a
+  command that must return. Test the logic in `code/tests/` instead.
+- When the app failed: read the newest file in `crash logs/` (the full traceback, with the
+  app's last output) and in `logs/` (everything it printed, also without a console) before
+  guessing. Beside a crash log, `<its name>_variables.txt` has the variable values of the failing
+  functions (written when at most 1 MB). Both folders are next to this file unless `log_path` /
+  `crash_log_path` say otherwise.
+  Launcher-side problems that were ignored on purpose are in `code\pyapp\DONT_CHANGE\tmp\diagnostics.log`.
+
+### Rules
+
+- **Packages:** they go in the `packages` block of `developer_settings.py`, either through
+  `dev add` / `dev remove` or by editing the block. Never `pip install` or `uv pip install`
+  into the environment: such a package is not recorded, and the next exact sync removes it.
+- **Only when asked:** `dev change-python` (and `python_version`), `dev make-self-contained`,
+  `dev update-launcher`, `dev remove-shortcuts` and `compile-app`. They replace
+  folders, the environment or the shortcuts, and some ask questions.
+- **Launcher helpers:** prefer `import pyapp_api` over writing your own Windows code: `notify`,
+  `on_stop` (save on Stop, close, sign-out or shutdown), `set_progress`, dialogs (`message_box`,
+  `ask_yes_no`), `keep_awake`, `minimize_to_tray` / `close_to_tray`, `confirm_close` / `on_close`,
+  `reset_window_placement`, `instance_count` / `on_new_start`, `report_error`, `report_issue`,
+  `open_log`, `restart`, `check_for_update`, `add_packages` / `remove_packages` and more. Every
+  function is safe without the launcher. See [the README's list](README.md#the-pyapp_api-helpers).
+  `notify` and the package functions take a while; call them from a background thread in a GUI.
+- **Values from the launcher:** read them with a fallback, e.g.
+  `os.environ.get("PROGRAM_NAME", "My App")` or `os.environ.get("ICON_PATH")`, so the app also
+  runs with plain `python main.py`. The README section "Talking to the launcher" lists every variable.
+- **Imports and paths:** the `code` folder is always on the import path. Don't assume a
+  particular working folder; build paths from `__file__` instead.
+- **Output:** use `print` (or logging to stdout/stderr); the launcher writes it to the log. Do not
+  write your own log files next to the launcher's, and do not catch and hide exceptions just to
+  avoid the crash report.
+- **Compiled builds:** missing data files or dynamically imported packages go into
+  `code/pyapp/compilation/settings.json` (`include_data_files`, `include_packages`, ...), not
+  into code workarounds.
+- **Platform:** the launcher is Windows only. Keep `.cmd` and `.bat` files with CRLF line endings.
+- **Git hooks:** `git_hooks` in `developer_settings.py` runs checks before commits and pushes (the
+  leak check by default). Fix what they report; do not use `--no-verify` unless asked.
+- **Git:** commit `code/pyapp/generated/uv.lock`, `.python-version` and
+  `auto_generated_icons.json` together with the change that produced them. Never commit
+  `generated/.venv`, `generated/browser_terminal_key.txt`, `logs/`, `crash logs/` or `code/pyapp/compilation/output/`.

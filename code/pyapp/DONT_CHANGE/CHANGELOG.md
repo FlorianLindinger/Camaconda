@@ -9,6 +9,13 @@ The first versioned release; it contains every change below.
 
 ### 2026-12-14
 
+- The root `AGENTS.md` starts with an empty "This app" section for the app's own rules; the
+  template's part follows under "PyApp-Template", so it can be replaced with a newer copy. Setup
+  never overwrites an existing `AGENTS.md`: move your own notes into "This app" to use this.
+
+- AGENTS.md: an orientation section (where the code map is, which Python runs the tools), a
+  checklist for removing a setting, and the variable-values file beside crash logs.
+
 - The crash window shows a numbered menu ("What now?") instead of a line of letter choices: open
   the crash log, open or copy the variable values, copy the report, report the problem, report it
   to PyApp-Template, and restart the app. Enter still closes the window. The missing-package menu

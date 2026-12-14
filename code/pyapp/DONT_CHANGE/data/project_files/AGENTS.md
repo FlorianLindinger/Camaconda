@@ -1,11 +1,20 @@
 # AGENTS.md
 
+## This app
+
+<!-- What an AI agent should know about this app that the rest of this file does not say: what it
+does, where its main parts are, its own rules and pitfalls, how long its tests take. Delete this
+comment when you fill it in. The section below comes from PyApp-Template: keep it unchanged, so it
+can be replaced with a newer copy from the template. -->
+
+## PyApp-Template
+
 Guidance for AI coding agents working in a project made from PyApp-Template. The template turns a
 Python script or GUI into a Windows app: Setup creates shortcuts, and a launcher installs uv, the
 pinned Python and the locked packages, runs the app and writes logs and crash reports.
 [README.md](README.md) explains it for people.
 
-## Where to edit
+### Where to edit
 
 | Path | What it is |
 | --- | --- |
@@ -25,7 +34,7 @@ Do not edit these:
 - `code/pyapp/generated/` is written by the launcher. `pyproject.toml` is regenerated from
   `developer_settings.py`, and `uv.lock` changes only through the package tools below.
 
-## Commands
+### Commands
 
 Run these from the repository root in `cmd` or PowerShell. Set `PYAPP_ENTRYPOINT_NO_PAUSE=1` first,
 otherwise each command waits for Enter at the end. A tool that asks a question treats closed
@@ -48,7 +57,7 @@ input as "cancel", so pass the arguments it needs.
 [code/pyapp/README.md](code/pyapp/README.md#developer-tools) describes them. The app's Python is
 `code\pyapp\generated\.venv\Scripts\python.exe`. If it is missing, run `setup` first.
 
-## Checking your work
+### Checking your work
 
 - Run the app's tests and `check-ruff-pyrefly` after a change. Add or extend a test in
   `code/tests/` for a fixed bug.
@@ -56,10 +65,12 @@ input as "cancel", so pass the arguments it needs.
   command that must return. Test the logic in `code/tests/` instead.
 - When the app failed: read the newest file in `crash logs/` (the full traceback, with the
   app's last output) and in `logs/` (everything it printed, also without a console) before
-  guessing. Both folders are next to this file unless `log_path` / `crash_log_path` say otherwise.
+  guessing. Beside a crash log, `<its name>_variables.txt` has the variable values of the failing
+  functions (written when at most 1 MB). Both folders are next to this file unless `log_path` /
+  `crash_log_path` say otherwise.
   Launcher-side problems that were ignored on purpose are in `code\pyapp\DONT_CHANGE\tmp\diagnostics.log`.
 
-## Rules
+### Rules
 
 - **Packages:** they go in the `packages` block of `developer_settings.py`, either through
   `dev add` / `dev remove` or by editing the block. Never `pip install` or `uv pip install`
