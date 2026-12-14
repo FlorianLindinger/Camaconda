@@ -20,6 +20,10 @@ The first versioned release; it contains every change below.
 
 - Prompts drop the leading "?"; menus ask "Choose a number (Enter = ...)".
 
+- The jump list's "Minimize to tray" hides the terminal and the app's own windows together, behind
+  one tray icon; restoring brings them all back, the app's window in front. Before, it hid only the
+  terminal (or, without one, the app's first window).
+
 - Removed the setting `replace_minimize_with_minimize_to_system_tray`: the jump list's "Minimize
   to tray" does this on request. Delete the line from `developer_settings.py`.
 

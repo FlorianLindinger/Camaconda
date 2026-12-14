@@ -59,6 +59,36 @@ class TrayLogicTests(unittest.TestCase):
         controller._tick()
         self.assertTrue(controller.hidden)
 
+    def test_extra_windows_go_to_the_tray_and_come_back_with_the_terminal(self):
+        controller, user, _shell, _owner, _stop = self.controller()
+        controller.notify = False
+        visible = {123: True, 200: True, 300: False}  # 300: already hidden by the app itself
+        user.IsWindow.return_value = True
+        user.IsWindowVisible.side_effect = visible.__getitem__
+        user.IsIconic.return_value = False
+        controller.extra_windows = [200, 300]
+        controller.minimize()
+        self.assertIn(mock.call(200, tray.SW_HIDE), user.ShowWindow.call_args_list)
+        self.assertNotIn(mock.call(300, tray.SW_HIDE), user.ShowWindow.call_args_list)
+        visible.update({123: False, 200: False})
+        user.reset_mock()
+        controller.restore()
+        self.assertEqual(
+            user.ShowWindow.call_args_list, [mock.call(123, tray.SW_RESTORE), mock.call(200, tray.SW_SHOWNA)]
+        )
+        user.SetForegroundWindow.assert_called_with(200)  # the app's window ends up in front
+        self.assertFalse(controller.hidden)
+        # Shown again from elsewhere (e.g. instance_policy "focus" on the app's window): the rest follows.
+        visible.update({123: True, 200: True})
+        controller.minimize()
+        visible.update({123: False, 200: True})
+        user.reset_mock()
+        controller._tick()
+        self.assertFalse(controller.hidden)
+        self.assertEqual(
+            user.ShowWindow.call_args_list, [mock.call(123, tray.SW_SHOWNA), mock.call(200, tray.SW_SHOWNA)]
+        )
+
     def test_without_notify_the_window_hides_into_the_tray_silently(self):
         controller, user, shell, _owner, _stop = self.controller()
         controller.notify = False  # notify_when_hidden_in_tray = False, or minimize_to_tray(notify=False)

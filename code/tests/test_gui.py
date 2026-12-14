@@ -2658,13 +2658,14 @@ def test_3d_plot_popup_opens_on_click_and_leaves_right_drag_available(
 def test_status_bar_keeps_summary_of_multiline_log(window: "MainWindow"):
     terminal = window.output_terminal
     assert terminal is not None
+    # Only the first line goes to the status bar, shortened to 24 characters.
     terminal.log(
-        "[Warning] Restore failed\nSupported signatures:\n  Qt.setValue(val: int)"
+        "[Warning] Restore of the settings failed\n"
+        "Supported signatures:\n  Qt.setValue(val: int)"
     )
     run_events_for(0.1)
-    assert len(window.status_message.text()) == 24
-    assert window.status_message.text().endswith("...")
-    assert window.status_message.toolTip().endswith("[Warning] Restore failed")
+    assert window.status_message.text() == "[Warning] Restore of ..."
+    assert window.status_message.toolTip() == "[Warning] Restore of the settings failed"
     assert window.status_message.isHidden()  # the open sidebar shows messages
     window.sidebar.set_expanded_state(False)
     run_events_for(0.1)

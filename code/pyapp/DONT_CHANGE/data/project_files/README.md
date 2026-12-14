@@ -722,10 +722,10 @@ launch: external console close notifications cannot cancel closing for a prompt 
 `"block"` disables conhost's Close command; Ctrl+C, the Stop shortcut, program completion and
 Task Manager still work. The defaults preserve existing behavior.
 
-The jump list's **Minimize to tray** hides the window into the system tray while the app keeps
-running: the native terminal, or without a terminal the app's first window. Its tray icon is beside
-the clock, possibly inside the hidden-icons arrow: click it or its notification to restore the
-window, or right-click for **Restore / Stop program**. Restoring removes the tray icon. Stop affects
+The jump list's **Minimize to tray** hides the app's windows into the system tray while it keeps
+running: the native terminal together with the app's own windows, behind one tray icon. Its icon is
+beside the clock, possibly inside the hidden-icons arrow: click it or its notification to restore the
+windows, or right-click for **Restore / Stop program**. Restoring removes the tray icon. Stop affects
 only that run and allows opted-in cleanup before the usual `stop_timeout_seconds` close period. A
 Windows tray notification explains where the window went, until the window was restored once
 (`notify_when_hidden_in_tray`). Windows notification settings / Do not disturb can suppress the

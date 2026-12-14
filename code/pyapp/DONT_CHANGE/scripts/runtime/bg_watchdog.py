@@ -331,9 +331,10 @@ def listen_for_tray_requests(
     """The jump list's "Minimize to tray": hide this run's window into the tray on request.
 
     scripts/actions/tray_program.py sets a named event per watchdog; this thread waits on it (no
-    polling). The window is the terminal, or without one the app's first window; the browser
-    terminal is left alone, since hiding the browser would hide every tab. Returns the list that
-    collects the tray controllers it creates; the caller closes them at the end of the run.
+    polling). All of the run's windows go behind one tray icon: the terminal and the app's own
+    windows, or without a terminal just the app's windows. The browser terminal is left alone,
+    since hiding the browser would hide every tab. Returns the list that collects the tray
+    controllers it creates; the caller closes them at the end of the run.
     """
     created: List[Any] = []
     entries = settings.taskbar_jump_list
@@ -357,22 +358,25 @@ def listen_for_tray_requests(
         note_ignored("create the minimize-to-tray request event")
         return created
 
-    def window() -> int:
+    def windows() -> List[int]:
+        """The run's visible windows; the first one carries the tray icon."""
+        from pyapp.DONT_CHANGE.scripts.desktop.windows_focus import app_windows
+
+        found = app_windows(process_tree([child.pid])) if child is not None else []
         if launch_mode in ("conhost", "wt"):
             from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import terminal_window
 
-            return terminal_window() or 0
-        from pyapp.DONT_CHANGE.scripts.desktop.windows_focus import app_windows
-
-        windows = app_windows(process_tree([child.pid])) if child is not None else []
-        return windows[0] if windows else 0
+            terminal = terminal_window() or 0
+            found = ([terminal] if terminal else []) + [hwnd for hwnd in found if hwnd != terminal]
+        return found
 
     def run() -> None:
         while kernel.WaitForSingleObject(handle, 0xFFFFFFFF) == 0:  # WAIT_OBJECT_0; the event resets itself
             try:
-                hwnd = window()
-                if not hwnd:
+                found = windows()
+                if not found:
                     continue
+                hwnd = found[0]
                 tray = next((t for t in created if t.target == hwnd and t.thread.is_alive()), None)
                 if tray is None:
                     tray = MinimizeToTray(hwnd, settings.program_name, paths.ICON_PATH, on_stop, note_ignored)
@@ -380,6 +384,7 @@ def listen_for_tray_requests(
                     tray.notify = settings.notify_when_hidden_in_tray
                     tray.start()
                     created.append(tray)
+                tray.extra_windows = found[1:]
                 tray.request_minimize()
             except Exception:
                 note_ignored("minimize to tray from the jump list")
