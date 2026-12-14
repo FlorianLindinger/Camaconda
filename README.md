@@ -29,8 +29,9 @@ saturation, and saves snapshots, recordings and CSV logs.
 - **Views:** full or zoomed image, ROI view, mean and maximum profiles, time-resolved
   metrics with up to 24 h of history, 3D surface, live difference against a reference,
   stability analysis and M² caustic measurement.
-- **Capture:** TIFF snapshots with raw data and metadata, raw TIFF recordings with an
-  optional color MP4, annotated screenshots, CSV data logs and stability reports.
+- **Capture:** snapshots (TIFF, PNG, NumPy or CSV) with raw data and metadata, raw TIFF
+  recordings with an optional color MP4, annotated screenshots, and long-term runs and logs
+  as CSV.
 - **Safety aids:** high-power banner and notifications, saturated-pixel highlighting,
   optional automatic exposure reduction.
 - **Cameras:** FLIR Boson, FLIR/Point Grey machine-vision cameras, generic Windows video
@@ -154,7 +155,9 @@ of Python (normally 64-bit); request the 64-bit control from DataRay if necessar
 
 ### Adding a camera type
 
-See [code/cameras/README.md](code/cameras/README.md) for the architecture.
+The full checklist (required and optional members, registration, testing) is in
+[the template's README](code/cameras/template_company_series/README.md); the architecture
+is in [code/cameras/README.md](code/cameras/README.md). In short:
 
 1. Copy [the camera template](code/cameras/template_company_series/) to
    `code/cameras/<company>_<series>/` and adapt `settings.py` and `camera.py`. For vendor
@@ -162,8 +165,10 @@ See [code/cameras/README.md](code/cameras/README.md) for the architecture.
 2. Optionally implement pixel size, exposure and gain control (`set_exposure`,
    `set_gain`, `minimum_exposure()`), `is_connected()`, `run_self_correction()` and
    `control_settling_frames`.
-3. Keep `tested_on_hardware = False` until the type has run on real hardware.
-4. Add a test to `code/tests/test_cameras.py`; a fake device is sufficient.
+3. Register it: decorate the class with `@register_camera`, import it in the folder's
+   `__init__.py` and add the folder to the list in `code/cameras/__init__.py`.
+4. Keep `tested_on_hardware = False` until the type has run on real hardware.
+5. Add a test to `code/tests/test_cameras.py`; a fake device is sufficient.
 
 ## User guide
 
@@ -173,7 +178,7 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
 | --- | --- |
 | Ctrl+S | Save snapshot |
 | Ctrl+R | Start or stop recording |
-| Ctrl+L | Start or stop data log |
+| Ctrl+L | Start or stop long-term log |
 | Ctrl+B | Take background |
 | Ctrl+P | Reset the peak line of the power bar |
 | Ctrl+Alt+click on the image | Mark or unmark a dead pixel |
@@ -183,24 +188,25 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
 - Tabs can be dragged to reorder them, split the workspace or group them with other
   tabs. Hover over a tab for a description. Right-click a tab to hide it; the
   hidden-tabs button next to the tabs restores it. The layout is remembered.
-- The sidebar is organized into **Camera**, **Image**, **Measurement**, **Metrics**,
-  **Capture**, **Top & bottom bars** and **Advanced**. The search field shows only matching
-  settings.
+- The sidebar is organized into **Camera**, **Image**, **Display**, **Fit**, **Metrics**,
+  **Long-term**, **Capture**, **Top & bottom bars** and **Advanced**. The search field
+  shows only matching settings. Groups of up to three settings inside a section stay open.
+  The mouse wheel only scrolls: it never changes a setting or zooms a line plot.
 - **Important** at the top of the sidebar holds copies of frequently used settings
-  (exposure, gain, background subtraction, averaging, analyzed region, color map, visual
-  gain). Choose its contents and order under
+  (camera, exposure, gain, background, averaging, analyzed region, color map, visual
+  gain); settings shown on a bar are left out. Choose its contents and order under
   **Advanced → Interface → Important settings…**. **Recently used** lists the last
   changed settings.
 - The **Messages** area below the sidebar shows program output. When launched through PyApp,
   printed lines and Python log messages use `print_prefix` and `print_postfix` from the developer
-  settings. Lines scroll sideways by default. **Wrap** enables wrapping and **Clear** empties the panel.
+  settings. It starts three lines high. Lines scroll sideways by default. **Wrap** enables wrapping and **Clear** empties the panel.
 - Settings, layouts, ROI and marker positions and the camera selection are stored in
   `code/src/local_data/gui_state.ini`. **Advanced** offers export and import of settings
   profiles and a reset on the next start.
 
 ### Image and analyzed region
 
-- **Analyzed region (for all)** selects what the fit, profiles and metrics use:
+- **Analyzed region** selects what the fit, profiles and metrics use:
   **Zoomed** (default) uses the visible part of the image; **ROI** uses the red rectangle
   and adds the *ROI View* tab; **Full** uses the whole image. Zoom with the mouse wheel or a
   pinch gesture, pan by dragging, and double-click to show the whole image.
@@ -227,7 +233,7 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
 - **Averaging:** **Camera → Average frames** applies a moving average before display,
   analysis and saving. The fit, metrics and profiles have additional averaging settings.
   Changes of exposure or gain reset the averages.
-- **Dead pixels:** under **Advanced → Camera → Dead Pixels**, **Detect in Background** finds
+- **Dead pixels:** under **Advanced → Dead Pixels**, **Detect in Background** finds
   defective pixels and Ctrl+Alt+click marks or unmarks one. Marked pixels are replaced by
   the median of their neighbors. **Show Correction…** displays the current frame before and
   after correction and their difference.
@@ -237,9 +243,9 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
 
 ### Fit and measurements
 
-- The Gaussian fit runs whenever a visible overlay, readout, plot, log or stability run
+- The Gaussian fit runs whenever a visible overlay, readout, plot, log or long-term run
   needs it. **Symmetric Gaussian** fits a circular spot. Width and center limits,
-  intensity limits and the maximum fit rate are configurable under **Measurement → Fit**.
+  intensity limits and the maximum fit rate are configurable under **Fit**.
 - **D4σ** (ISO 11146 second moments) and **D80** (diameter enclosing 80 % of the
   background-corrected signal) are computed independently of the fit.
 - *Which width to use:* the Gaussian fit is robust against noise and background offsets
@@ -247,8 +253,10 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
   arbitrary beam shapes and M² measurements, but is sensitive to noise, background and a
   too small ROI. D80 is useful for flat-top, multimode or irregular beams where a Gaussian
   model does not apply.
-- **Measurement quality** in the top bar summarizes active checks (clipping, background,
-  calibration, fit error, fit limits, ROI size). Hover over it for details.
+- **Quality problems** in the top bar names the first problem the active checks found
+  (clipping, background, calibration, fit error, fit limits, ROI size) and turns red. Hover
+  over it for all of them and what to change.
+- Positions (fit center, peak pixel, markers) are shown in µm once a pixel size is set.
 
 ### Top and bottom bars
 
@@ -256,24 +264,28 @@ Each readout and button can be placed in the **Top** bar, the **Bottom** bar or 
 **Off** under **Top & bottom bars**. By default, the top bar shows the fit center, fit
 widths and measurement quality, and the bottom bar shows the ROI peak, mean and integrated
 power, the camera frame rate and the fit rate. Hover over a readout for its description.
-Values close to a fit limit are highlighted. The frame rate turns red when processing,
-not the camera, limits it; the reason is shown on hover. Font size (default 11 pt) and
+The frame rate turns red when processing, not the camera, limits it; the reason and what
+could make it faster are shown on hover. Further buttons: report a problem, average
+frames and auto-lower exposure; recording shows a camera, and a red square while it runs. Font size (default 11 pt) and
 update rate are adjustable. Right-click the readouts to copy them.
 
 ### Panels
 
 - **Metrics** plots widths, power and positions over time. Choose the plots under
   **Metrics** in the sidebar, which also sets the maximum redraw rate (and shows the
-  achieved rate), the history length and the side of the y-axis labels. The tab header
+  achieved rate), and the history length. The y-axis values are on the right. The tab header
   provides pinned values, maximum and minimum tracking, automatic or fixed y ranges, the
   x range, **Arrange** and **Reset**. **Record while not shown** keeps collecting
   history while the tab is hidden or the window is minimized.
 - **Profile Mean** and **Profile Max** show horizontal and vertical profiles with the
-  fitted Gaussian, with similar axis controls in the tab header.
+  fitted Gaussian, with similar axis controls in the tab header. **Keep as Reference**
+  remembers the current profiles and draws them for comparison (**Show Reference**).
 - **3D** shows the ROI as a rotatable OpenGL surface (requires PyOpenGL), optionally with
   the fitted Gaussian.
-- **Stability** records selected quantities for a set duration and reports mean, standard
-  deviation, peak-to-peak, drift and pointing; results are saved as CSV.
+- **Long-term** records the quantities chosen under **Long-term → Run** for a set duration
+  (empty: until stopped), optionally one sample per interval and with a video, and reports
+  mean, standard deviation, peak-to-peak, drift and pointing; the samples (with date and
+  time) and statistics are saved as CSV.
 - **M²** measures a caustic. Enter each camera position and click **Capture Point**; the
   ISO 11146 hyperbola fit gives M², waist diameter and position, Rayleigh length,
   divergence and astigmatism, and reports how many more positions ISO 11146 requires.
@@ -285,13 +297,14 @@ update rate are adjustable. Right-click the readouts to copy them.
 ### Power warnings
 
 - The banner appears when the peak exceeds **Advanced → Warnings → High power warning [%]**
-  (default 99 %). At 100 % the application also tints the background red, requests
+  (default 99 %) and tints the background red. At 100 % the application also requests
   taskbar attention and shows a desktop notification.
 - The output reports how long and how high the power exceeded the limit. Disable these
-  messages with **Advanced → Disable high power messages**.
+  messages with **Advanced → Warnings → Disable high power messages for this camera**.
 - **Disable high power banner for this camera** turns off the banner, tint and
-  notifications for the current camera. The setting is stored in the camera's
-  `limits.json`; `POWER_WARNING_ENABLED` in a camera type's `settings.py` sets the default.
+  notifications for the current camera. The warning level and both choices are stored in
+  the camera's `limits.json`; `POWER_WARNING_ENABLED` in a camera type's `settings.py`
+  sets the default.
 - **Camera → Auto-lower exposure** (off by default) shortens the exposure when the peak
   exceeds a target level.
 
@@ -299,23 +312,31 @@ update rate are adjustable. Right-click the readouts to copy them.
 
 All relative paths are saved under `captures/`, which Explorer shows with its own icon.
 
-- **Snapshot** (Ctrl+S) saves the averaged image. TIFF files contain a color preview, the
-  raw camera values, an optional background-subtracted page and the settings as metadata.
-  PNG files store the color image with metadata in a separate JSON file. An annotated
-  screenshot of the visible panel can be saved as well.
-- **Recording** (Ctrl+R) saves a raw TIFF with all bits or a color MP4, with an optional
-  maximum length and frame decimation. **Also save a color MP4** (on by default) writes a
-  color MP4 alongside each raw TIFF recording. Changes of camera, exposure, gain,
-  orientation or frame format end the recording.
-- **Data log** (Ctrl+L) writes selected metrics to CSV at a fixed interval.
-- On Windows, active captures keep the computer awake, and finished recordings, stability
-  runs and timed logs raise a notification when started through the launcher.
+- **Snapshot** (Ctrl+S) saves the image averaged over **Average over [s]** (default 1 s).
+  TIFF files contain a color preview, the raw camera values, an optional
+  background-subtracted page and the settings as metadata. Other formats: TIFF + PNG, PNG,
+  raw-only TIFF, NumPy `.npz` and CSV; PNG, NumPy and CSV store the settings in a JSON
+  file beside them.
+- **Screenshot** saves the visible panels with the measurement details below, by default
+  together with a snapshot.
+- **Recording** (Ctrl+R) saves a raw TIFF with all bits (by default with a color MP4
+  beside it), a color MP4 or a color AVI, with optional averaging, maximum length (empty:
+  until stopped) and frame decimation. Changes of camera, exposure, gain, orientation or
+  frame format end the recording.
+- Snapshot, screenshot, recording and long-term files each have their own path and
+  **If the name is taken** choice.
+- **Long-term → Log** (Ctrl+L) writes selected metrics to CSV every 0.1 s by default, until
+  stopped or for a set time.
+- On Windows, active captures keep the computer awake. Through the launcher, the taskbar
+  button shows the progress of long measurements, and recordings, long-term runs and logs
+  that end by themselves raise a notification (stopping one by hand does not).
 
 ### Troubleshooting
 
-- **Advanced → Troubleshooting → Camera diagnostics** reports the received format, value
-  range, timing and whether the camera or the processing limits the frame rate.
-- **Advanced → Troubleshooting → Report a Problem or Request a Feature** opens a prefilled
+- **Advanced → Camera diagnostics** reports the camera, its serial number, the received
+  format, value range, timing and whether the camera or the processing limits the frame
+  rate, as text to select and copy.
+- **Advanced → Report a Problem or Request a Feature** (also a bar button) opens a prefilled
   GitHub issue draft when Camaconda runs through the launcher. Review it for private
   information before submitting.
 - Common messages:
@@ -365,7 +386,7 @@ settings = video["settings"]  # camera settings at the start
 
 ### Converting a raw TIFF recording to MP4
 
-Enable **Capture → Also save a color MP4** to obtain an MP4 automatically. To convert an
+Choose **Capture → Recording → Raw TIFF + color MP4** to obtain an MP4 automatically. To convert an
 existing recording:
 
 ```python
@@ -404,7 +425,7 @@ The bars and Metrics show **ROI sum** in k% (kilopercent). It is the sum of the
 camera-range percentage for each pixel in the analyzed region. For example, 10
 pixels at 100% sum to 1 k%, or one thousand percentage points.
 
-Data logs, stability runs and M² sessions are CSV files with a header row, for example
+Long-term logs and runs and M² sessions are CSV files with a header row, for example
 `pandas.read_csv("captures/logs/log.csv", parse_dates=["time"])`. For compatibility, CSV
 headings use the word *power* for camera power in percent; integrated ROI power is given in
 %·px/1000.

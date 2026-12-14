@@ -112,7 +112,8 @@ class Camera:
     warn_after_no_frames_s: ClassVar[float] = 1.0
     reconnect_after_no_frames_s: ClassVar[float] = 5.0
     max_power_allowed_percent: float = 99.0
-    power_warning_enabled: bool = True
+    power_warning_enabled: bool = True  # banner, red window and system alert
+    power_messages_enabled: bool = True  # "Power above ... %" messages in the output
     run_self_correction_every_s: float = 0.0
     prefer_device_path: ClassVar[bool] = False
     source_identity: str = ""

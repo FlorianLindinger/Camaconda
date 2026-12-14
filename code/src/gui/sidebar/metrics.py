@@ -1,4 +1,4 @@
-"""Sidebar "Metrics" and "Stability" sections: which plots and quantities to show."""
+"""Sidebar "Metrics" and "Long-term → Run" sections: plots and recorded quantities."""
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
@@ -7,26 +7,23 @@ from typing import TYPE_CHECKING
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 from src import config
 from src.analysis import stability
-from src.gui.plots import (
-    ANGLE_PLOT_LABELS,
-    METRIC_LABELS,
-    SIZE_PLOT_LABELS,
-    Y_AXIS_SIDES,
-)
+from src.gui.file_naming import FILE_NAMING
+from src.gui.plots import ANGLE_PLOT_LABELS, METRIC_LABELS, SIZE_PLOT_LABELS
 from src.gui.qt_helpers import (
     Checkbox,
     CollapsibleSection,
+    FilePathSelector,
     FloatSelector,
     IntSelector,
-    RadioButtons,
 )
+from src.gui.sidebar.saving import file_naming_dropdown
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
 
 
 class MetricsControls:
-    """Metrics plot and stability run choices; changes go to ``window``."""
+    """Metrics plot and long-term run choices; changes go to ``window``."""
 
     def __init__(self, window: MainWindow) -> None:
         s = window.settings
@@ -71,16 +68,6 @@ class MetricsControls:
         self.redraw_fps_label.setToolTip(
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )
-        self.y_axis_side = RadioButtons(
-            lambda side: window.roi_metrics_plot_widget.set_y_axis_side(side),
-            button_labels=list(Y_AXIS_SIDES),
-            columns=len(Y_AXIS_SIDES),
-            start_value=Y_AXIS_SIDES.index("Right"),
-            label="Y axis values",
-            label_pos="top",
-        )
-        self.y_axis_side.setObjectName("metrics_y_axis_side")
-        self.y_axis_side.setToolTip("Which side of the plots shows the y axis values")
         # off at the start: plots that rarely matter and cost space or CPU
         hidden_at_start = {
             *SIZE_PLOT_LABELS,
@@ -109,6 +96,7 @@ class MetricsControls:
             )
             checkbox.setObjectName(f"stability_{key}")
             self.stability_checkboxes[key] = checkbox
+        self._build_run_settings()
 
     def metrics_section(self) -> CollapsibleSection:
         rate_row = QWidget()
@@ -120,23 +108,55 @@ class MetricsControls:
             "Metrics",
             rate_row,
             self.metrics_avg_selector,
-            self.y_axis_side,
-            CollapsibleSection("Plots", *self.metric_checkboxes.values()),
-            self.normalize_d80,
+            CollapsibleSection(
+                "Plots", *self.metric_checkboxes.values(), self.normalize_d80
+            ),
             expanded=False,
             tooltip="The Metrics tab: which plots it shows and how often it redraws",
         )
 
     def show_redraw_rate(self, fps: float | None) -> None:
         """The current Metrics redraw rate next to its limit."""
-        text = "now: —" if fps is None else f"now: {fps:.1f}"
+        text = "now: —" if fps is None else f"now: {fps:.0f}"
         if self.redraw_fps_label.text() != text:
             self.redraw_fps_label.setText(text)
 
-    def stability_section(self) -> CollapsibleSection:
+    def run_section(self) -> CollapsibleSection:
+        """The "Run" part of the Long-term section (the Long-term tab's settings)."""
         return CollapsibleSection(
-            "Stability",
-            *self.stability_checkboxes.values(),
-            expanded=False,
-            tooltip="What a stability run records, plots and summarizes",
+            "Run",
+            CollapsibleSection("Quantities", *self.stability_checkboxes.values()),
+            self.run_every_selector,
+            self.run_record_checkbox,
+            self.run_path_selector,
+            self.run_naming_dropdown,
+            tooltip="A run in the Long-term tab: plots and statistics (mean, spread, "
+            "drift) of the chosen quantities, saved as CSV at its end",
         )
+
+    def _build_run_settings(self) -> None:
+        self.run_every_selector = FloatSelector(
+            None, start_value=0.0, min_float=0.0, max_float=3600.0, step=0.1,
+            decimals=2, label="Sample every [s]", empty_at_minimum=True,
+        )  # fmt: skip
+        self.run_every_selector.setObjectName("stability_every_s")
+        self.run_every_selector.setToolTip(
+            "Keep one sample per this many seconds. Empty: every sample "
+            f"(about {1 / config.METRICS_COLLECT_PERIOD_S:.0f} per second)."
+        )
+        self.run_record_checkbox = Checkbox(label="Also Record Video")
+        self.run_record_checkbox.setObjectName("stability_record_video")
+        self.run_record_checkbox.setToolTip(
+            "Record a video for the length of the run, with the Capture → Recording "
+            "settings"
+        )
+        self.run_path_selector = FilePathSelector(
+            start_value="run", label="Select Path", placeholder_text="Run file (.csv)"
+        )
+        self.run_path_selector.setObjectName("stability_path")
+        self.run_path_selector.setToolTip(
+            "Relative paths are saved in captures/long-term. The statistics go into "
+            "a second file ending in _stats.csv."
+        )
+        self.run_naming_dropdown = file_naming_dropdown("stability_file_naming")
+        self.run_naming_dropdown.set(FILE_NAMING["time"])

@@ -57,6 +57,13 @@ class DataLogger:
     def running(self) -> bool:
         return self._file is not None
 
+    @property
+    def progress(self) -> float | None:
+        """Fraction of the duration logged; None when logging until stopped."""
+        if not self.running or not self._duration_s:
+            return None
+        return min(1.0, (time.monotonic() - self._start) / self._duration_s)
+
     def start(
         self,
         path: Path,

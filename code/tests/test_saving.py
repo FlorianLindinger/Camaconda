@@ -36,6 +36,31 @@ def test_snapshot_formats(tmp_path: Path, fmt: SnapshotFormat):
             # Windows Explorer: Properties > Details > Comments
             comment = bytes(preview.tags[0x9C9C].value).decode("utf-16-le")
             assert comment.startswith("Camaconda snapshot. Page 1: color")
+    if fmt is SnapshotFormat.RAW_TIFF:
+        with tifffile.TiffFile(path) as tif:
+            np.testing.assert_array_equal(tif.pages[0].asarray(), RAW)
+            np.testing.assert_array_equal(tif.pages[1].asarray(), MINUS)
+    if fmt is SnapshotFormat.TIFF_PNG:
+        assert path.with_suffix(".png").is_file()
+    if fmt is SnapshotFormat.NUMPY:
+        with np.load(path) as data:
+            np.testing.assert_array_equal(data["raw"], RAW)
+            np.testing.assert_array_equal(data["raw_minus_background"], MINUS)
+    if fmt is SnapshotFormat.CSV:
+        np.testing.assert_array_equal(np.loadtxt(path, delimiter=","), MINUS)
+    sidecar = path.with_name(path.name + ".json")
+    has_room = fmt in (
+        SnapshotFormat.TIFF,
+        SnapshotFormat.TIFF_PNG,
+        SnapshotFormat.RAW_TIFF,
+    )
+    assert sidecar.exists() != has_room
+
+
+def test_tiff_and_png_snapshots_share_a_free_name(tmp_path: Path):
+    (tmp_path / "snap.png").touch()  # only the PNG name is taken
+    path = save_snapshot(tmp_path / "snap", SnapshotFormat.TIFF_PNG, RGB, RAW, None, {})
+    assert path.name == "snap_0.tif" and path.with_suffix(".png").is_file()
 
 
 def test_unique_path_does_not_overwrite(tmp_path: Path):
@@ -109,15 +134,31 @@ def test_raw_recording_can_also_write_an_mp4(tmp_path: Path):
     recorder = VideoRecorder()
     path = recorder.start(
         tmp_path / "rec",
-        RecordingFormat.RAW_TIFF,
+        RecordingFormat.RAW_TIFF_MP4,
         PowerScale(0.0, 1.0),
         fps=10,
-        also_mp4=True,
     )
     for i in range(3):
         recorder.add(np.full((4, 6), i, np.uint16), np.zeros((4, 6, 3), np.uint8))
     recorder.stop()
     assert path.suffix == ".tif" and path.with_suffix(".mp4").is_file()
+
+
+def test_recording_averages_the_last_frames(tmp_path: Path):
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "rec",
+        RecordingFormat.RAW_TIFF,
+        PowerScale(0.0, 1.0),
+        fps=10,
+        average_frames=2,
+    )
+    for i in range(3):
+        recorder.add(np.full((4, 6), 2 * i, np.uint16), np.zeros((4, 6, 3), np.uint8))
+    recorder.stop()
+    with tifffile.TiffFile(path) as tif:
+        means = [float(page.asarray().mean()) for page in tif.pages]
+    assert means == [0.0, 1.0, 3.0]  # each frame: the mean of the last two
 
 
 def test_recording_stops_after_max_seconds(tmp_path: Path):
@@ -135,6 +176,18 @@ def test_recording_stops_after_max_seconds(tmp_path: Path):
         time.sleep(0.01)
     assert not recorder.is_recording
     recorder.stop()
+    assert recorder.completed  # it ended by itself, not by the user
+
+
+def test_recording_stopped_early_is_not_completed(tmp_path: Path):
+    recorder = VideoRecorder()
+    recorder.start(
+        tmp_path / "rec", RecordingFormat.COLOR_AVI, PowerScale(0, 1), 30, 60
+    )
+    recorder.add(RAW, np.zeros((16, 16, 3), np.uint8))
+    recorder.stop()
+    assert not recorder.completed
+    assert (tmp_path / "rec.avi").is_file()
 
 
 def test_background_save_failure_preserves_previous_file(
@@ -189,7 +242,7 @@ def test_camera_calibration_is_isolated_for_two_units(
     reconnected.source_identity = first.source_identity
     load_camera_limits(reconnected)
     load_camera_limits(second)
-    assert reconnected.max_power_allowed_percent == 99  # the default: not kept
+    assert reconnected.max_power_allowed_percent == 83  # remembered per unit
     assert reconnected.run_self_correction_every_s == 45
     assert second.max_power_allowed_percent == 99
     np.testing.assert_array_equal(load_background(first), frame)
@@ -219,6 +272,24 @@ def test_camera_limits_can_override_the_backend_power_warning_default(
     path.write_text('{"power_warning_enabled": true}', encoding="utf-8")
     load_camera_limits(camera)
     assert camera.power_warning_enabled
+
+
+def test_power_warning_level_and_messages_are_remembered_per_camera(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import Camera
+    from src import config
+    from src.core.saving import load_camera_limits, save_camera_limits
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    camera = Camera()
+    camera.max_power_allowed_percent = 80.0
+    camera.power_messages_enabled = False
+    save_camera_limits(camera)
+    again = Camera()
+    load_camera_limits(again)
+    assert again.max_power_allowed_percent == 80.0
+    assert not again.power_messages_enabled
 
 
 def test_stop_without_waiting_returns_while_the_queue_is_full(

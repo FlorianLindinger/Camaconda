@@ -69,7 +69,7 @@ class PlotMenus:
 
     def _add_region_menu(self, menu: QMenu) -> None:
         radio = self._window.display_controls.roi_mode_radio
-        region = menu.addMenu("Analyzed region (for all)")
+        region = menu.addMenu("Analyzed region")
         for mode, label in ROI_MODE_LABELS:
             action = region.addAction(label)
             action.setCheckable(True)

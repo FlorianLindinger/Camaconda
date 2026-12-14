@@ -7,6 +7,7 @@ from typing import TypeVar
 from PySide6.QtCore import QEvent, QObject, QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 from src.gui.qt_helpers import (
+    Button,
     Checkbox,
     CollapsibleSection,
     Dropdown,
@@ -14,6 +15,7 @@ from src.gui.qt_helpers import (
     GuiStateStore,
     IntSelector,
     RadioButtons,
+    SourceDropdown,
     ValueWidget,
 )
 
@@ -171,7 +173,8 @@ class ImportantSettings(QObject):
         )
         self._copies: list[tuple[QWidget, Callable[[], None]]] = []
         self._rows: list[QWidget] = []
-        self._settings: dict[str, _Copyable] = {}
+        self._settings: dict[str, _Important] = {}
+        self._hidden: frozenset[str] = frozenset()
         self._sync_timer = QTimer(self)
         self._sync_timer.setInterval(300)
         self._sync_timer.timeout.connect(self._sync)
@@ -181,12 +184,18 @@ class ImportantSettings(QObject):
     def copies(self) -> list[QWidget]:
         return [copy for copy, _sync in self._copies]
 
+    def set_hidden(self, names: frozenset[str]) -> None:
+        """Leave out these chosen settings (e.g. those the bars show already)."""
+        if names != self._hidden:
+            self._hidden = names
+            self._rebuild()
+
     def watch(self, content: QWidget) -> None:
         """Find the settings inside ``content`` (the sidebar's column) by name."""
         self._settings = {
             widget.objectName(): widget
             for widget in content.findChildren(QWidget)
-            if isinstance(widget, _COPYABLE)
+            if isinstance(widget, _IMPORTANT)
             and widget.objectName()
             and not self.section.isAncestorOf(widget)
         }
@@ -216,9 +225,9 @@ class ImportantSettings(QObject):
         self._copies = []
         for name in self.names:
             original = self._settings.get(name)
-            if original is None:
-                continue  # e.g. a setting of an older version
-            copy, sync = _copy_setting(original)
+            if original is None or name in self._hidden:
+                continue  # e.g. a setting of an older version, or one on a bar
+            copy, sync = _copy_important(original)
             copy.setToolTip(original.toolTip())
             self.section.add(copy)
             self._rows.append(copy)
@@ -237,6 +246,9 @@ class ImportantSettings(QObject):
 
 _Copyable = Checkbox | FloatSelector | IntSelector | Dropdown | RadioButtons
 _COPYABLE = (Checkbox, FloatSelector, IntSelector, Dropdown, RadioButtons)
+#: the Important section also copies the camera choice and buttons
+_Important = _Copyable | SourceDropdown | Button
+_IMPORTANT = (*_COPYABLE, SourceDropdown, Button)
 _V = TypeVar("_V")
 _W = TypeVar("_W", bound=QWidget)
 
@@ -318,7 +330,29 @@ def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
     return number, sync_number
 
 
-def _setting_label(setting: _Copyable) -> str:
+def _copy_important(original: _Important) -> tuple[QWidget, Callable[[], None]]:
+    """Like `_copy_setting`, also for the camera choice and buttons."""
+    if isinstance(original, Button):
+        button = Button(original.widget.click, original.widget.text())
+
+        def sync_button() -> None:
+            source, target = original.widget, button.widget
+            target.setEnabled(source.isEnabled())
+            if target.text() != source.text():
+                target.setText(source.text())
+            if target.styleSheet() != source.styleSheet():
+                target.setStyleSheet(source.styleSheet())
+
+        return button, sync_button
+    if isinstance(original, SourceDropdown):
+        source = SourceDropdown(
+            original.list_function, original.set_and_trigger, original.empty_text
+        )
+        return source, partial(_follow, source, original)
+    return _copy_setting(original)
+
+
+def _setting_label(setting: _Important) -> str:
     """The label a setting shows, else its object name in words."""
     if setting.label is not None and setting.label.text():
         return setting.label.text()

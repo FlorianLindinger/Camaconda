@@ -107,7 +107,7 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
     try:
         window.show()
         window.docks["diff"].raise_()
-        window.save_controls.snapshot_avg_selector.set_and_trigger(3)
+        window.save_controls.snapshot_seconds_selector.set_and_trigger(0.5)
         window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
         deadline = time.monotonic() + 10
         while (
@@ -122,7 +122,8 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
             QTest.qWait(100)
         reference = read_diff_tiff(cache)
         assert reference.source is None
-        assert reference.frame.info["averaged_frames"] == 3
+        count = reference.frame.info["averaged_frames"]
+        assert isinstance(count, int) and count > 1  # all frames of 0.5 s
         assert present(reference.frame.raw).shape == (512, 640)
     finally:
         window.close()

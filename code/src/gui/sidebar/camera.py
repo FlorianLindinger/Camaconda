@@ -28,6 +28,7 @@ class CameraControls:
             on_change=window._on_source_selected,
             empty_text="No camera selected",
         )
+        self.source_dropdown.setObjectName("camera_source")  # for its copies
         self.source_dropdown.restore_closed_state = False
         self.source_dropdown.setToolTip(
             "Camera to use. The type is detected from the device; "
@@ -44,7 +45,10 @@ class CameraControls:
             label="Self-correction [s]",
             restore_closed_state=False,
         )
-        self.correction_interval_selector.setToolTip("0 disables scheduled correction.")
+        self.correction_interval_selector.setToolTip(
+            "Run the camera's flat-field (self) correction every this many seconds; "
+            "0 disables scheduled correction. Remembered per camera unit."
+        )
         self.correction_interval_selector.hide()
         self.pixel_size_selector = FloatSelector(
             window._on_pixel_size_change, start_value=0.0, min_float=0.0,
@@ -69,8 +73,7 @@ class CameraControls:
             "The camera's real exposure time in its own unit (see the label); only for "
             "cameras that support it. Remembered per camera unit. A typed value is "
             "applied with Enter or when leaving the field; the slider (logarithmic, over "
-            "the camera's range), arrow keys and the mouse wheel over the field apply at "
-            "once."
+            "the camera's range) and the arrow keys apply at once."
         )
         self.gain_selector = FloatSelector(
             lambda v: window._on_camera_control("gain", v), start_value=1.0,
@@ -132,6 +135,7 @@ class CameraControls:
             self.exposure_selector,
             self.gain_selector,
             self.pixel_size_selector,
+            self.correction_interval_selector,
             self.camera_avg_selector,
             CollapsibleSection(
                 "Auto exposure",
@@ -190,6 +194,7 @@ class CameraControls:
         self.take_bg_button = Button(
             window._on_take_background_click, "Take Background"
         )
+        self.take_bg_button.setObjectName("take_background")  # for its copies
         self.take_bg_button.setToolTip(
             "Block the beam! Averages the frames of 'Average over' and saves them as "
             "background (Ctrl+B)"

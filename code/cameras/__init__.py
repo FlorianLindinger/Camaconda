@@ -2,7 +2,7 @@
 
 A video device goes to the type whose ``device_name_hints`` match its name; the type with
 ``is_fallback = True`` (``generic``) takes every device nobody else claimed.
-To add a camera type, see README.md "Adding a camera".
+To add a camera type, see README.md "Adding or changing a camera".
 """
 
 # One folder per camera type (camera.py + settings.py). Add new ones to this list.

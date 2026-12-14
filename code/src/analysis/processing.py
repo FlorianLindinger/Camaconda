@@ -488,7 +488,7 @@ def beam_contours(
         islands smaller than 1 % of the largest outline are left out (noise). Empty
         when the peak is within 8 noise σ (of the border) of the baseline: no beam.
     """
-    data = np.nan_to_num(np.asarray(image, dtype=np.float32))
+    data = _nan_to_num(np.asarray(image, dtype=np.float32))
     if min(data.shape[:2], default=0) < 3:
         return tuple(() for _ in fractions)
     smooth = cv2.GaussianBlur(data, (0, 0), 1.0)  # one-pixel noise makes ragged lines
@@ -585,8 +585,12 @@ def find_peak(image: np.ndarray, blur_px: float = 0.0) -> tuple[int, int]:
     """
     data = np.asarray(image, dtype=np.float32)
     if blur_px > 0 and min(data.shape[:2]) > 1:
-        data = cv2.GaussianBlur(np.nan_to_num(data), (0, 0), float(blur_px))
-    index = int(np.nanargmax(data)) if np.isfinite(data).any() else 0
+        data = cv2.GaussianBlur(_nan_to_num(data), (0, 0), float(blur_px))
+    # argmax is far faster than nanargmax and agrees with it when it lands on a
+    # finite value (it would stop at a NaN or +inf)
+    index = int(np.argmax(data)) if data.size else 0
+    if data.size and not np.isfinite(data.flat[index]):
+        index = int(np.nanargmax(data)) if np.isfinite(data).any() else 0
     y, x = divmod(index, data.shape[1])
     return x, y
 
@@ -1054,3 +1058,12 @@ def draw_grid_lines_inplace(
 # --- Private helpers ---
 
 _lut_cache: dict[str, np.ndarray] = {}
+
+
+def _nan_to_num(data: np.ndarray) -> np.ndarray:
+    """``np.nan_to_num(data)``, returning ``data`` itself when all values are finite."""
+    # a NaN or inf makes the sum non-finite; a sum that overflows only takes the
+    # slower path, which gives the same result. Much cheaper than nan_to_num's copy.
+    if np.isfinite(data.sum()):
+        return data
+    return np.nan_to_num(data)

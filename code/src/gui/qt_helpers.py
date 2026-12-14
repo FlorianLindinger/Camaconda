@@ -859,14 +859,24 @@ class OutputTerminal(QWidget):
         if self.wrap_button.isChecked() != wrap:
             self.wrap_button.setChecked(wrap)
 
+    def height_for_lines(self, lines: int) -> int:
+        """Height of the whole terminal (title row included) showing ``lines`` lines."""
+        header = self.clear_button.sizeHint().height()
+        layout = self.layout()
+        spacing = max(0, layout.spacing()) if layout is not None else 0
+        return header + spacing + self._text_height(lines)
+
     def _update_minimum_height(self) -> None:
         """Reserve full text lines even when the horizontal scrollbar appears."""
+        self.widget.setMinimumHeight(self._text_height(self.min_lines))
+
+    def _text_height(self, lines: int) -> int:
         line = self.widget.fontMetrics().lineSpacing()
         frame = 2 * self.widget.frameWidth() + 2 * int(
             self.widget.document().documentMargin()
         )
         scrollbar = self.widget.horizontalScrollBar().sizeHint().height()
-        self.widget.setMinimumHeight(line * self.min_lines + frame + scrollbar)
+        return line * lines + frame + scrollbar
 
     def _on_message_scroll(self, value: int) -> None:
         self._follow_messages = value == self.widget.verticalScrollBar().maximum()
@@ -1093,7 +1103,13 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
 
 
 class CollapsibleSection(ValueWidget[bool, QToolButton]):
-    """Titled group of widgets that folds away with a click. ``get()`` = expanded."""
+    """Titled group of widgets that folds away with a click. ``get()`` = expanded.
+
+    Nested in another section, a group of at most `FIXED_MAX_ENTRIES` entries stays
+    open (folding so few settings away saves no room) unless ``foldable``.
+    """
+
+    FIXED_MAX_ENTRIES = 3
 
     def __init__(
         self,
@@ -1101,9 +1117,11 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
         *widgets: QWidget | QLayout,
         expanded: bool = True,
         tooltip: str | None = None,
+        foldable: bool = False,
     ) -> None:
         super().__init__(trigger_on_restored_state=False)
         self.setObjectName(f"section_{title}")
+        self._foldable = foldable  # stays foldable however few entries it has
         self.title = title
         self.toggle = QToolButton()
         self.toggle.setText(literal_ampersands(title))
@@ -1117,7 +1135,9 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
             self.toggle.setToolTip(tooltip)
         self.toggle.toggled.connect(self._apply_expanded)
         self.widget = self.toggle
+        self.fixed = False  # always open, see the class docstring
         self.content = QWidget()
+        self.content.setObjectName("section_content")
         self.content_layout = QVBoxLayout(self.content)
         self.content_layout.setContentsMargins(6, 0, 0, 2)
         self.content_layout.setSpacing(2)
@@ -1132,7 +1152,7 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
     def add(self, *widgets: QWidget | QLayout) -> None:
         for widget in widgets:
             if isinstance(widget, CollapsibleSection):
-                widget._style_header(nested=True)
+                widget._nest()
             if isinstance(widget, QWidget):
                 self.content_layout.addWidget(widget)
             else:
@@ -1144,11 +1164,34 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
             if isinstance(value, str)
             else bool(value)
         )
+        if self.fixed:
+            expanded = True
         self.toggle.setChecked(expanded)
         self._apply_expanded(expanded)
 
     def get(self) -> bool:
-        return self.toggle.isChecked()
+        return self.fixed or self.toggle.isChecked()
+
+    def _nest(self) -> None:
+        """Style as a group inside another section; few entries stay open."""
+        self._style_header(nested=True)
+        # a line along the left edge shows which settings belong to the group
+        self.content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.content.setStyleSheet(
+            "QWidget#section_content { border-left: 2px solid palette(mid); }"
+        )
+        self.content_layout.setContentsMargins(8, 2, 0, 4)
+        if self._foldable or self.content_layout.count() > self.FIXED_MAX_ENTRIES:
+            return
+        self.fixed = True
+        self.set(True)
+        self.toggle.setCheckable(False)
+        self.toggle.setArrowType(Qt.ArrowType.NoArrow)
+        self.toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        self.toggle.setStyleSheet(
+            "QToolButton { background: transparent; color: palette(window-text); "
+            "border: none; font-weight: 600; padding: 4px 0 0 0; text-align: left; }"
+        )
 
     def _style_header(self, *, nested: bool) -> None:
         background = "window" if nested else "midlight"
@@ -1162,9 +1205,10 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
         )
 
     def _apply_expanded(self, expanded: bool) -> None:
-        self.toggle.setArrowType(
-            Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
-        )
+        if not self.fixed:
+            self.toggle.setArrowType(
+                Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
+            )
         self.content.setVisible(bool(expanded))
 
 
@@ -2414,7 +2458,7 @@ class SidebarWindow(QMainWindow):
         splitter.setStretchFactor(0, 1)
         splitter.setStretchFactor(1, 0)
         self.sidebar.column_layout.addWidget(splitter, 1)
-        splitter.setSizes([650, 155])
+        splitter.setSizes([650, self.output_terminal.height_for_lines(3)])
 
 
 class ImageWindow(SidebarWindow):
@@ -2619,6 +2663,9 @@ class _PopupComboBox(QComboBox):
         if self.before_popup is not None:
             self.before_popup()
         super().showPopup()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        event.ignore()  # scrolling past it must never change the choice
 
 
 class _NoWheelSlider(QSlider):

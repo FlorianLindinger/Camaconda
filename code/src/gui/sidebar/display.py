@@ -171,7 +171,7 @@ class DisplayControls:
             button_labels=[label for _mode, label in ROI_MODE_LABELS],
             columns=len(ROI_MODE_LABELS),
             start_value=RoiMode.ZOOMED,
-            label="Analyzed region (for all)",
+            label="Analyzed region",
             label_pos="top",
         )
         self.roi_mode_radio.setObjectName("roi_mode")

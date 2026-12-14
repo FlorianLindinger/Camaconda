@@ -1,8 +1,7 @@
-"""Sidebar "Save" section: snapshot and recording settings."""
+"""Sidebar "Capture" section: snapshot, screenshot and recording settings."""
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
-from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from src.core.saving import RecordingFormat, SnapshotFormat
@@ -13,6 +12,7 @@ from src.gui.qt_helpers import (
     CollapsibleSection,
     Dropdown,
     FilePathSelector,
+    FloatSelector,
     IntSelector,
 )
 
@@ -20,43 +20,53 @@ if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
 
 #: file endings stripped from a chosen save path before the format's own is added
-SNAPSHOT_ENDINGS = (
-    [fmt.ending for fmt in SnapshotFormat]
-    + [fmt.ending for fmt in RecordingFormat]
-    + [".csv"]
+SNAPSHOT_ENDINGS = list(
+    dict.fromkeys(
+        [ending for fmt in SnapshotFormat for ending in fmt.endings]
+        + [fmt.ending for fmt in RecordingFormat]
+        + [".mp4", ".csv"]
+    )
 )
 
 
 class SaveControls:
-    """Snapshot and recording buttons and their settings."""
+    """Snapshot, screenshot and recording buttons and their settings."""
 
     def __init__(self, window: MainWindow) -> None:
         self._build_snapshot(window)
+        self._build_screenshot(window)
         self._build_recording(window)
 
-    def section(self, data_log: Callable[[], CollapsibleSection]) -> CollapsibleSection:
-        """The "Capture" sidebar section; ``data_log`` makes its last part."""
+    def section(self) -> CollapsibleSection:
+        """The "Capture" sidebar section."""
         return CollapsibleSection(
             "Capture",
             CollapsibleSection(
                 "Snapshot",
                 self.snapshot_button,
-                self.snapshot_avg_selector,
+                self.snapshot_seconds_selector,
                 self.snapshot_format_dropdown,
                 self.snapshot_path_selector,
                 self.file_naming_dropdown,
                 self.screenshot_checkbox,
             ),
             CollapsibleSection(
+                "Screenshot",
+                self.screenshot_button,
+                self.screenshot_path_selector,
+                self.screenshot_naming_dropdown,
+                self.screenshot_snapshot_checkbox,
+            ),
+            CollapsibleSection(
                 "Recording",
                 self.record_button,
                 self.record_format_dropdown,
-                self.record_mp4_checkbox,
+                self.record_average_selector,
                 self.record_seconds_selector,
                 self.record_every_selector,
                 self.record_path_selector,
+                self.record_naming_dropdown,
             ),
-            data_log(),
             expanded=False,
         )
 
@@ -67,16 +77,23 @@ class SaveControls:
         self.snapshot_button.setToolTip(
             "Save the averaged image in the chosen format (Ctrl+S)"
         )
-        self.snapshot_avg_selector = IntSelector(
-            None, label="Avgs. for Snapshot", start_value=1, min_int=1, max_int=999
+        self.snapshot_seconds_selector = average_seconds_selector(
+            "snapshot_average_s", 1.0
         )
-        self.snapshot_avg_selector.setObjectName("snapshot_average_frames")
+        self.snapshot_seconds_selector.setToolTip(
+            "Average the frames of this many seconds (at least one frame). Also for "
+            "the snapshot saved with a screenshot and the Diff tab's live reference."
+        )
         self.snapshot_format_dropdown = Dropdown(
             [fmt.label for fmt in SnapshotFormat], on_select_function=lambda _v: None
         )
         self.snapshot_format_dropdown.setObjectName("snapshot_format")
         self.snapshot_format_dropdown.setToolTip(
-            "TIFF holds a color preview plus the raw data"
+            "The TIFFs hold the raw camera counts (and the counts minus the background "
+            "when it is subtracted). NumPy: the same as arrays 'raw' and "
+            "'raw_minus_background'. CSV: the analyzed counts (minus the background "
+            "when it is subtracted). PNG, NumPy and CSV get the settings in a .json file "
+            "beside them."
         )
         self.snapshot_path_selector = FilePathSelector(
             start_value="snapshot",
@@ -87,19 +104,36 @@ class SaveControls:
         self.snapshot_path_selector.setToolTip(
             "Relative paths are saved in captures/snapshots"
         )
-        self.file_naming_dropdown = Dropdown(
-            tuple(FILE_NAMING.values()), lambda _v: None, "If the name is taken", "top"
-        )
-        self.file_naming_dropdown.setObjectName("file_naming")
-        self.file_naming_dropdown.setToolTip(
-            "Snapshots, screenshots, recordings and logs: add a number or the date and "
-            "time to the name, replace the old file, or ask for a name each time"
-        )
+        self.file_naming_dropdown = file_naming_dropdown("file_naming")
         self.screenshot_checkbox = Checkbox(label="Also Save Annotated Screenshot")
         self.screenshot_checkbox.setObjectName("save_screenshot")
         self.screenshot_checkbox.setToolTip(
             "Also save a PNG of the visible main panel and power bar with measurement "
+            "details below (Screenshot settings)"
+        )
+
+    def _build_screenshot(self, window: MainWindow) -> None:
+        self.screenshot_button = Button(window._on_screenshot_click, "Save Screenshot")
+        self.screenshot_button.setToolTip(
+            "Save a PNG of the visible main panel and power bar with measurement "
             "details below"
+        )
+        self.screenshot_path_selector = FilePathSelector(
+            start_value="screenshot",
+            label="Select Path",
+            placeholder_text="Screenshot path",
+        )
+        self.screenshot_path_selector.setObjectName("screenshot_path")
+        self.screenshot_path_selector.setToolTip(
+            "Relative paths are saved in captures/screenshots"
+        )
+        self.screenshot_naming_dropdown = file_naming_dropdown("screenshot_file_naming")
+        self.screenshot_snapshot_checkbox = Checkbox(
+            label="Also Save Snapshot", start_value=True
+        )
+        self.screenshot_snapshot_checkbox.setObjectName("screenshot_with_snapshot")
+        self.screenshot_snapshot_checkbox.setToolTip(
+            "Also save the camera image with the Snapshot settings"
         )
 
     def _build_recording(self, window: MainWindow) -> None:
@@ -111,21 +145,24 @@ class SaveControls:
         self.record_format_dropdown.setObjectName("recording_format")
         self.record_format_dropdown.setToolTip(
             "Raw TIFF keeps all bits of the camera (read it e.g. with Python's "
-            "tifffile). Color MP4 records the image as shown and is small."
+            "tifffile). The color videos record the image as shown and are small; "
+            "'+ color MP4' writes one beside the TIFF to watch in any video player."
         )
-        self.record_mp4_checkbox = Checkbox(
-            label="Also save a color MP4", start_value=True
+        self.record_average_selector = average_seconds_selector(
+            "recording_average_s", 0.0
         )
-        self.record_mp4_checkbox.setObjectName("recording_also_mp4")
-        self.record_mp4_checkbox.setToolTip(
-            "With Raw TIFF: also write the image as shown to an MP4 of the same name, "
-            "to watch the recording in any video player"
+        self.record_average_selector.setToolTip(
+            "Each recorded frame is the mean of the frames of the last this many "
+            "seconds (0 = no extra averaging)"
         )
-        self.record_seconds_selector = IntSelector(
-            None, label="Max. length [s] (0 = no limit)", start_value=60, min_int=0,
-            max_int=24 * 3600,
+        self.record_seconds_selector = FloatSelector(
+            None, start_value=0.0, min_float=0.0, max_float=7 * 24 * 3600.0, step=10,
+            decimals=1, label="Max. length [s]", empty_at_minimum=True,
         )  # fmt: skip
-        self.record_seconds_selector.setObjectName("recording_max_s")
+        self.record_seconds_selector.setObjectName("recording_max_length_s")
+        self.record_seconds_selector.setToolTip(
+            "The recording stops by itself after this time. Empty: until stopped."
+        )
         self.record_every_selector = IntSelector(
             None, label="Keep every n-th frame", start_value=1, min_int=1, max_int=10000
         )
@@ -139,3 +176,27 @@ class SaveControls:
         self.record_path_selector.setToolTip(
             "Relative paths are saved in captures/recordings"
         )
+        self.record_naming_dropdown = file_naming_dropdown("recording_file_naming")
+
+
+def file_naming_dropdown(name: str) -> Dropdown:
+    """The "If the name is taken" choice of one kind of saved file."""
+    dropdown = Dropdown(
+        tuple(FILE_NAMING.values()), lambda _v: None, "If the name is taken", "top"
+    )
+    dropdown.setObjectName(name)
+    dropdown.setToolTip(
+        "Add a number or the date and time to the name, replace the old file, or ask "
+        "for a name each time"
+    )
+    return dropdown
+
+
+def average_seconds_selector(name: str, seconds: float) -> FloatSelector:
+    """An "Average over [s]" field like the background's."""
+    selector = FloatSelector(
+        None, start_value=seconds, min_float=0.0, max_float=600.0, step=0.5,
+        decimals=1, label="Average over [s]",
+    )  # fmt: skip
+    selector.setObjectName(name)
+    return selector

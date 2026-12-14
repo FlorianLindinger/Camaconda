@@ -67,7 +67,7 @@ from src.core.acquisition import (
     MetricsLoop,
 )
 from src.core.log import PROBLEM
-from src.core.saving import notify_saved
+from src.core.saving import notify_saved, unique_path
 from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_helpers import (
@@ -87,10 +87,13 @@ log = logging.getLogger(__name__)
 #: a point of the 3D view (scene units) and an axis label at one
 _Point3 = tuple[ArrayLike, ArrayLike, ArrayLike]
 _Label = tuple[_Point3, str]
+START_RUN_TEXT = "Start Long-term Run"
+STOP_RUN_TEXT = "Stop Long-term Run"
+LONG_TERM_FOLDER = "long-term"  # in config.CAPTURES_DIR
 
 
 class StabilityPanel(QWidget):
-    """Records pointing, signal and width for a set time and shows statistics."""
+    """Long-term run: records pointing, signal and width and shows statistics."""
 
     activity_changed = Signal(bool)
 
@@ -108,21 +111,26 @@ class StabilityPanel(QWidget):
         self._pixel_size_um: float | None = None  # at the start of the run
         self.quantities: tuple[str, ...] = stability.DEFAULT_QUANTITIES
         self._was_running = False
+        #: seconds between kept samples (0: all); set by the main window
+        self.sample_every: Callable[[], float] = lambda: 0.0
+        #: (path without ending, overwrite) for a new run; None cancels the start
+        self.output_target: Callable[[], tuple[Path, bool] | None] = _default_target
+        self._target: tuple[Path, bool] | None = None
         self._refresh_timer = QTimer(self, interval=500)
         self._refresh_timer.timeout.connect(self.refresh)
         self.duration_selector = FloatSelector(
-            None, start_value=5.0, min_float=0.05, max_float=24 * 60, step=1, decimals=2,
-            label="Duration [min]",
+            None, start_value=5.0, min_float=0.0, max_float=7 * 24 * 60, step=1,
+            decimals=2, label="Duration [min]", empty_at_minimum=True,
         )  # fmt: skip
         self.duration_selector.setObjectName("stability_duration_min")
         self.duration_selector.setToolTip(
-            "How long to record (fractions of a minute work too)"
+            "How long to record (fractions of a minute work too). Empty: until stopped."
         )
-        self.start_button = Button(self._on_start_stop, "Start Stability Run")
+        self.start_button = Button(self._on_start_stop, START_RUN_TEXT)
         self.start_button.setToolTip(
-            "Records the quantities chosen in the sidebar (Stability) every "
-            f"{config.METRICS_COLLECT_PERIOD_S:.2g} s. At the end the samples and statistics "
-            "are saved as CSV in captures/stability."
+            "Records the quantities chosen in the sidebar (Long-term → Run) every "
+            f"{config.METRICS_COLLECT_PERIOD_S:.2g} s or at the chosen interval. At "
+            "the end the samples (with date and time) and statistics are saved as CSV."
         )
         self.progress_label = QLabel("")
         self.stats_label = QLabel("Start a run to see statistics.")
@@ -142,6 +150,8 @@ class StabilityPanel(QWidget):
             key: MetricTimePlot(label, color=color, show_xlabel=True)
             for (key, label, _unit), color in zip(stability.QUANTITIES, self.COLORS)
         }
+        for plot in self.plots.values():
+            plot.show_values_right()
         controls = ScrollingRow()  # scrolls: the tab can get narrow
         controls.addWidget(self.duration_selector)
         controls.addWidget(self.start_button)
@@ -174,13 +184,16 @@ class StabilityPanel(QWidget):
     def refresh(self) -> None:
         """Refresh progress and finish the run even when no camera frames arrive."""
         if self.run.running and self.run.progress >= 1:
-            self.run.stop()
+            self.run.stop(completed=True)
         running = self.run.running
         if running:
-            remaining = (1 - self.run.progress) * self.run.duration_s
-            self.progress_label.setText(
-                f"{self.run.progress * 100:.0f} %, {remaining:.0f} s left"
-            )
+            elapsed = time.time() - self.run.start_time
+            if self.run.duration_s > 0:
+                remaining = (1 - self.run.progress) * self.run.duration_s
+                text = f"{self.run.progress * 100:.0f} %, {remaining:.0f} s left"
+            else:
+                text = f"{elapsed:.0f} s, until stopped"
+            self.progress_label.setText(text)
         series, units = stability.convert(
             self.run.series(stability.sample_key(k) for k in self.quantities),
             self.quantities,
@@ -212,35 +225,44 @@ class StabilityPanel(QWidget):
         if self._was_running:
             self.stop()
             return
+        self._target = self.output_target()
+        if self._target is None:
+            return
         self._pixel_size_um = self._settings.pixel_size_um
         self._update_titles()
-        self.run.start(self.duration_selector.get() * 60)
+        self.run.start(self.duration_selector.get() * 60, self.sample_every())
         self._was_running = True
         self.activity_changed.emit(True)
         self._refresh_timer.start()
-        self.start_button.widget.setText("Stop Stability Run")
+        self.start_button.widget.setText(STOP_RUN_TEXT)
         for plot in self.plots.values():
             plot.reset_history()
 
     def _finish(self, series: dict[str, np.ndarray], units: dict[str, str]) -> None:
-        self.start_button.widget.setText("Start Stability Run")
-        self.progress_label.setText("finished")
-        if not len(series["t"]):
+        self.start_button.widget.setText(START_RUN_TEXT)
+        self.progress_label.setText("finished" if self.run.completed else "stopped")
+        if not len(series["t"]) or self._target is None:
             return
-        name = f"stability_{datetime.now():%Y-%m-%d_%H-%M-%S}.csv"
-        path = stability.save_csv(
-            config.CAPTURES_DIR / "stability" / name,
-            series,
-            units,
-            stability.statistics(series, units),
-        )
-        log.info(f"Saved stability data {path} (+ _stats.csv)")
+        base, overwrite = self._target
+        try:
+            path = stability.save_csv(
+                unique_path(base, ".csv", overwrite),
+                series,
+                units,
+                stability.statistics(series, units),
+                self.run.start_time,
+            )
+        except OSError as error:
+            log.error(f"Could not save the long-term run: {error}")
+            return
+        log.info(f"Saved long-term run {path} (+ _stats.csv)")
         samples = len(series["t"])
-        notify_saved(
-            "Stability run finished",
-            "1 sample saved" if samples == 1 else f"{samples:,} samples saved",
-            path,
-        )
+        if self.run.completed:  # stopped by hand: the user is there already
+            notify_saved(
+                "Long-term run finished",
+                "1 sample saved" if samples == 1 else f"{samples:,} samples saved",
+                path,
+            )
         missing = [
             stability.LABELS[key]
             for key in self.quantities
@@ -1376,6 +1398,11 @@ class M2Panel(QWidget):
 
 
 # --- Private helpers ---
+
+
+def _default_target() -> tuple[Path, bool]:
+    stamp = f"{datetime.now():%Y-%m-%d_%H-%M-%S}"
+    return config.CAPTURES_DIR / LONG_TERM_FOLDER / f"run_{stamp}", False
 
 
 @dataclass(frozen=True)

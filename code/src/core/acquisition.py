@@ -101,6 +101,9 @@ class CameraHandler:
         # the next frame, read on a helper thread while the loop processes this one
         self._reader: ThreadPoolExecutor | None = None
         self._read_ahead: Future[np.ndarray | None] | None = None
+        #: the last frame read ahead was already there when it was asked for (the
+        #: processing is slower than the camera); None: it was not read ahead
+        self.frame_was_waiting: bool | None = None
         self._reconnect_identity: tuple[str, str] | None = None
         self._run_started: float | None = None
         self.reset_run_reminder()
@@ -315,6 +318,7 @@ class CameraHandler:
         if camera is None:
             return None
         pending, self._read_ahead = self._read_ahead, None
+        self.frame_was_waiting = None if pending is None else pending.done()
         image = pending.result() if pending is not None else camera.read()
         if image is not None and config.CAMERA_READ_AHEAD and camera.read_ahead:
             if self._reader is None:
@@ -335,8 +339,9 @@ class CameraHandler:
 class SnapshotRequest:
     path_without_ending: Path
     fmt: SnapshotFormat
-    frames: int
+    frames: int | None  # None: average until ``until`` (perf_counter time)
     overwrite: bool
+    until: float = 0.0
     average: FrameAccumulator = field(init=False)
 
     def __post_init__(self) -> None:
@@ -420,6 +425,7 @@ class AcquisitionLoop:
         self._next_connect_try = 0.0  # time.monotonic()
         self._next_minimized_check = 0.0  # time.monotonic()
         self._shown_message: tuple[str, str] | None = None  # no-camera image text
+        self._display_rgb: np.ndarray | None = None  # last colored image
         self._last_connected_source = ""
         self._applied_controls: dict[str, float] = {}  # confirmed by the camera
         # name -> (value, perf_counter time of the next try) after a failed write
@@ -451,6 +457,9 @@ class AcquisitionLoop:
         # processing limits the frame rate (diagnostics)
         self.read_waits: tuple[float, ...] = ()
         self._read_waits: deque[float] = deque(maxlen=120)
+        #: per frame read ahead: it had arrived before the loop asked for it
+        self.frames_waiting: tuple[bool, ...] = ()
+        self._frames_waiting: deque[bool] = deque(maxlen=120)
         self._last_read: float | None = None
         self._background_problem = ""
         self._clipped_until = 0
@@ -458,6 +467,7 @@ class AcquisitionLoop:
         self._overlay_failed = False
         self._frame_capture: FrameCapture | None = None
         self._diff_capture: FrameAccumulator | None = None
+        self._diff_until = 0.0  # end of a timed diff reference (perf_counter)
         self._saturation_notified = False
         # start time, peak %, limit, below the limit since (None: still above)
         self._power_episode: tuple[float, float, float, float | None] | None = None
@@ -502,12 +512,21 @@ class AcquisitionLoop:
         fmt: SnapshotFormat,
         frames: int,
         overwrite: bool,
+        *,
+        seconds: float | None = None,
     ) -> None:
+        """Average the next ``frames`` frames, or with ``seconds`` all frames that
+        arrive within that time (at least one), and save them."""
         if isinstance(self.camera.camera, FileCamera):
-            frames = 1
-        self._snapshot_request = SnapshotRequest(
-            path_without_ending, fmt, max(1, frames), overwrite
-        )
+            frames, seconds = 1, None
+        if seconds is None:
+            request = SnapshotRequest(
+                path_without_ending, fmt, max(1, frames), overwrite
+            )
+        else:
+            until = time.perf_counter() + max(0.0, float(seconds))
+            request = SnapshotRequest(path_without_ending, fmt, None, overwrite, until)
+        self._snapshot_request = request
 
     def request_frame_capture(
         self, frames: int, path_without_ending: Path | None = None
@@ -520,13 +539,21 @@ class AcquisitionLoop:
     def cancel_frame_capture(self) -> None:
         self._frame_capture = None
 
-    def request_diff_reference(self, frames: int) -> bool:
-        """Start averaging a reference if a camera is supplying frames."""
+    def request_diff_reference(
+        self, frames: int, *, seconds: float | None = None
+    ) -> bool:
+        """Start averaging a reference if a camera is supplying frames.
+
+        With ``seconds``: all frames that arrive within that time (at least one).
+        """
         if self.shared.diff_frame.get() is None or self._diff_capture is not None:
             return False
+        offline = isinstance(self.camera.camera, FileCamera)
+        timed = seconds is not None and not offline
         self._diff_capture = FrameAccumulator(
-            1 if isinstance(self.camera.camera, FileCamera) else max(1, frames)
+            None if timed else 1 if offline else max(1, frames)
         )
+        self._diff_until = time.perf_counter() + max(0.0, seconds or 0.0)
         return True
 
     def request_background(self, seconds: float) -> BackgroundRequest | None:
@@ -614,11 +641,14 @@ class AcquisitionLoop:
             max_percent,
             camera.max_power_allowed_percent,
             enabled=camera.power_warning_enabled,
+            messages=camera.power_messages_enabled,
         )
         if offline is None:
             if self._last_read is not None:
                 self._intervals.append(captured_at - self._last_read)
                 self._read_waits.append(captured_at - read_started)
+                if self.camera.frame_was_waiting is not None:
+                    self._frames_waiting.append(self.camera.frame_was_waiting)
             self._last_read = captured_at
         if self._settling:
             self._settling -= 1
@@ -628,6 +658,7 @@ class AcquisitionLoop:
             minimum = float(raw.min())
             self.intervals = tuple(self._intervals)
             self.read_waits = tuple(self._read_waits)
+            self.frames_waiting = tuple(self._frames_waiting)
         self.shared.power_scale.set(scale)
         if offline is None:
             self.last_raw = raw  # before the correction, for its preview
@@ -799,8 +830,13 @@ class AcquisitionLoop:
             digital_gain=settings.digital_gain,
         )
         colormap = settings.colormap
-        # the colored image is only needed on screen and for video recordings
-        if settings.image_shown or self.recorder.is_recording:
+        # the colored image is only needed on screen and for video recordings; the
+        # screen skips frames while it has not taken the last one (a camera faster
+        # than the display, or a slow PC), which saves coloring and overlays
+        shown = settings.image_shown and not self.shared.display_rgb.unread(
+            self._display_rgb
+        )
+        if shown or self.recorder.is_recording:
             rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
             signature = (
                 camera.calibration_key,
@@ -846,6 +882,7 @@ class AcquisitionLoop:
                     rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6
                 )
             self.shared.display_rgb.set(rgb)
+            self._display_rgb = rgb
 
         if offline:
             offline.fresh = False
@@ -894,6 +931,8 @@ class AcquisitionLoop:
         self._intervals.clear()
         self.read_waits = ()
         self._read_waits.clear()
+        self.frames_waiting = ()
+        self._frames_waiting.clear()
         self._last_read = None
         self._background_problem = ""
         self._camera_average_length = None
@@ -1060,6 +1099,7 @@ class AcquisitionLoop:
             scope,
             corrected=minus_bg,
             clipped=self.frame_info is not None and self.frame_info.clipped_window,
+            last=request.frames is None and time.perf_counter() >= request.until,
         ):
             self._snapshot_request = None
             log.log(PROBLEM, "Snapshot cancelled: measurement settings changed")
@@ -1216,7 +1256,10 @@ class AcquisitionLoop:
         scope: tuple[object, ...],
     ) -> None:
         assert frame.raw is not None
-        if not capture.add(frame.raw, (*scope, frame.info), corrected=frame.corrected):
+        last = capture.frames is None and time.perf_counter() >= self._diff_until
+        if not capture.add(
+            frame.raw, (*scope, frame.info), corrected=frame.corrected, last=last
+        ):
             self._diff_capture = None
             self.signals.diff_reference_finished.emit(
                 None, "Camera or background settings changed during averaging."
@@ -1794,12 +1837,17 @@ class AcquisitionLoop:
         return True
 
     def _track_power(
-        self, max_percent: float, limit: float, *, enabled: bool = True
+        self,
+        max_percent: float,
+        limit: float,
+        *,
+        enabled: bool = True,
+        messages: bool = True,
     ) -> None:
         """Report signal above the allowed maximum.
 
-        ``enabled``: the camera's high signal banner and alert are on. The messages in
-        the output follow ``Settings.print_power_warnings`` on their own.
+        ``enabled``: the camera's high signal banner and alert are on. ``messages``:
+        its "Power above ... %" messages in the output (independent of ``enabled``).
         """
         if not enabled:
             self._saturation_notified = False
@@ -1808,7 +1856,7 @@ class AcquisitionLoop:
             self.signals.power_saturated.emit(max_percent)
         elif max_percent < 99:
             self._saturation_notified = False
-        if not self.settings.print_power_warnings:
+        if not messages:
             self._power_episode = None  # a later episode starts with a message again
             return
         now = time.time()
@@ -1914,7 +1962,9 @@ class AcquisitionLoop:
         status = Status(
             max_percent=max_percent,
             fps=self._fps,
-            fps_limit=frame_rate_limit(self._intervals, self._read_waits),
+            fps_limit=frame_rate_limit(
+                self._intervals, self._read_waits, self._frames_waiting
+            ),
             fit_fps=self.shared.fit_fps.get() if self.settings.fit_enabled else None,
             fit_summary=fit_summary,
             fit_limits=fit_limits,
@@ -1964,7 +2014,13 @@ class AcquisitionLoop:
             log.info(f"Recorded {recorder.frames_written} frames{dropped}")
         if path.exists() and (recorder.error is None or recorder.frames_written):
             self.signals.print_html.emit(saved_path_html(path))
-        if recorder.error is None and recorder.frames_written and path.is_file():
+        # a system notification only for a recording that ended by itself (max length)
+        if (
+            recorder.completed
+            and recorder.error is None
+            and recorder.frames_written
+            and path.is_file()
+        ):
             count = recorder.frames_written
             notify_saved(
                 "Recording finished",
@@ -2397,32 +2453,57 @@ class StabilityRun:
 
     def __init__(self):
         self.running = False
-        self.duration_s = 0.0
-        self.start_time = 0.0
+        self.duration_s = 0.0  # 0: until stopped
+        self.every_s = 0.0  # 0: keep every sample
+        self.start_time = 0.0  # time.time() at the start
+        self.completed = False  # ended by its duration, not stopped
         self.samples: list[MetricSample] = []
         self._lock = threading.Lock()
 
-    def start(self, duration_s: float) -> None:
+    def start(self, duration_s: float, every_s: float = 0.0) -> None:
+        """Record from now on for ``duration_s`` (0: until stopped).
+
+        Parameters
+        ----------
+        duration_s
+            Length of the run in seconds; 0 records until `stop`.
+        every_s
+            Keep at most one sample per this many seconds; 0 keeps every sample.
+        """
         with self._lock:
             self.samples = []
             self.duration_s = float(duration_s)
+            self.every_s = float(every_s)
             self.start_time = time.time()
+            self.completed = False
             self.running = True
 
-    def stop(self) -> None:
+    def stop(self, *, completed: bool = False) -> None:
+        """End the run; ``completed``: its duration is over (not stopped early)."""
         with self._lock:
+            if self.running:
+                self.completed = completed
             self.running = False
 
     def add(self, now: float, sample: MetricSample) -> None:
         with self._lock:
             if not self.running:
                 return
-            self.samples.append({**sample, "t": now - self.start_time})
-            if now - self.start_time >= self.duration_s:
+            t = now - self.start_time
+            # the first sample at or after each multiple of every_s
+            if (
+                not self.samples
+                or self.every_s <= 0
+                or t // self.every_s > self.samples[-1]["t"] // self.every_s
+            ):
+                self.samples.append({**sample, "t": t})
+            if 0 < self.duration_s <= t:
                 self.running = False
+                self.completed = True
 
     @property
     def progress(self) -> float:
+        """Fraction of the duration done; 0 for a run until stopped."""
         if self.duration_s <= 0:
             return 0.0
         elapsed = time.time() - self.start_time if self.running else self.duration_s
@@ -2468,7 +2549,11 @@ def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.n
     return image
 
 
-def frame_rate_limit(intervals: Iterable[float], read_waits: Iterable[float]) -> str:
+def frame_rate_limit(
+    intervals: Iterable[float],
+    read_waits: Iterable[float],
+    frames_waiting: Iterable[bool] = (),
+) -> str:
     """Whether the camera or the processing limits the frame rate, with the numbers.
 
     Parameters
@@ -2477,15 +2562,28 @@ def frame_rate_limit(intervals: Iterable[float], read_waits: Iterable[float]) ->
         Recent times between frames [s].
     read_waits
         Time spent waiting inside the camera's ``read()`` for those frames [s].
+    frames_waiting
+        Per frame read ahead: whether it had already arrived when the loop asked.
+
+    Notes
+    -----
+    A frame that already waits when the loop is ready for it means the processing
+    is slower than the camera. Cameras without read-ahead fall back to the share of
+    each frame period spent waiting inside ``read()``.
     """
     intervals, read_waits = list(intervals), list(read_waits)
+    waiting = list(frames_waiting)
     if not intervals or not read_waits:
         return "waiting for frames"
     period = sum(intervals) / len(intervals)
     wait = sum(read_waits) / len(read_waits)
     numbers = (
-        f"{1000 * wait:.1f} of {1000 * period:.1f} ms per frame waiting for the camera"
+        f"{1000 * wait:.0f} of {1000 * period:.0f} ms per frame waiting for the camera"
     )
+    if len(waiting) >= _MIN_FRAMES_FOR_WAITING_SHARE:
+        share = sum(waiting) / len(waiting)
+        numbers = f"{share:.0%} of frames were already waiting, {numbers}"
+        return f"processing ({numbers})" if share >= 0.5 else f"camera ({numbers})"
     # reading blocks for a good share of each frame only when the camera is slower
     return f"camera ({numbers})" if wait >= 0.3 * period else f"processing ({numbers})"
 
@@ -2494,6 +2592,7 @@ def frame_rate_limit(intervals: Iterable[float], read_waits: Iterable[float]) ->
 
 
 _CONNECTING = ("Connecting...", "")
+_MIN_FRAMES_FOR_WAITING_SHARE = 10  # read-ahead frames before judging by them
 # a fit this close to a center limit [px] or a width limit [fraction] is "near" it
 _FIT_LIMIT_CENTER_MARGIN_PX = 0.5
 _FIT_LIMIT_WIDTH_MARGIN = 0.01

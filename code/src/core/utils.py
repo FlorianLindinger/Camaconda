@@ -35,6 +35,29 @@ class LockedValue(Generic[T]):
             return previous
 
 
+class WatchedValue(LockedValue[T]):
+    """``LockedValue`` that also tells the producer whether its value was read."""
+
+    def __init__(self, value: T):
+        super().__init__(value)
+        self._unread = False
+
+    def get(self) -> T:
+        with self._lock:
+            self._unread = False
+            return self._value
+
+    def set(self, value: T) -> None:
+        with self._lock:
+            self._value = value
+            self._unread = True
+
+    def unread(self, value: object) -> bool:
+        """True while ``value`` is still in the box and nobody has read it."""
+        with self._lock:
+            return self._unread and self._value is value
+
+
 @contextmanager
 def suppress_print():
     """Silence ``print()`` calls made by the current thread (e.g. chatty camera SDKs).

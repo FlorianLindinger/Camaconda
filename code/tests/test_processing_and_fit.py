@@ -17,11 +17,17 @@ from src.analysis.processing import (
     downscaled_to_full_px,
     draw_crosshairs,
     draw_fit_guides,
+    find_peak,
     full_to_downscaled_px,
     log_color_levels,
     orient,
 )
-from src.core.utils import LockedValue, com_port_sort_key, suppress_print
+from src.core.utils import (
+    LockedValue,
+    WatchedValue,
+    com_port_sort_key,
+    suppress_print,
+)
 
 from tests.helpers import present
 
@@ -208,6 +214,28 @@ def test_beam_contours_follow_the_fwhm_and_1_over_e2_of_a_gaussian():
     assert np.sqrt(cv2.contourArea(max(shifted, key=cv2.contourArea)) / np.pi) == (
         pytest.approx(radius_wide, abs=0.5)
     )
+    with_nan = beam.copy()
+    with_nan[0, 0] = np.nan  # a NaN counts as 0, as before the finite shortcut
+    zeroed = beam.copy()
+    zeroed[0, 0] = 0
+    for got, expected in zip(
+        beam_contours(with_nan, (0.5,))[0], beam_contours(zeroed, (0.5,))[0]
+    ):
+        np.testing.assert_array_equal(got, expected)
+
+
+def test_find_peak_skips_nan_and_infinite_values():
+    image = np.zeros((10, 10), np.float32)
+    image[5, 4] = 7
+    assert find_peak(image) == (4, 5)
+    image[0, 0] = np.nan  # ignored, not the "largest" value
+    assert find_peak(image) == (4, 5)
+    assert find_peak(np.full((3, 3), np.nan)) == (0, 0)
+    image[1, 1] = np.inf
+    assert find_peak(image) == (1, 1)
+    assert find_peak(np.full((3, 3), -np.inf)) == (0, 0)  # nothing finite
+    image[1, 1] = 0
+    assert find_peak(image, 1.0) == (4, 5)  # blurred: the NaN counts as 0
 
 
 def test_crosshairs_span_the_image_with_their_own_dash_pattern():
@@ -265,6 +293,11 @@ def test_fit_summary_texts():
 def test_utils():
     box = LockedValue(1)
     assert box.swap(2) == 1 and box.get() == 2
+    image, other = object(), object()
+    watched: WatchedValue[object | None] = WatchedValue(None)
+    watched.set(image)
+    assert watched.unread(image) and not watched.unread(other)
+    assert watched.get() is image and not watched.unread(image)
     assert sorted(["COM10", "COM2", "/dev/ttyUSB0"], key=com_port_sort_key) == [
         "/dev/ttyUSB0",
         "COM2",

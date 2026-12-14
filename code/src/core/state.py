@@ -15,7 +15,7 @@ from PySide6.QtCore import QObject, Signal
 from src import config
 from src.analysis.processing import ColormapMode, FitSummary, PowerScale
 from src.core.diff_reference import DiffFrame
-from src.core.utils import LockedValue
+from src.core.utils import LockedValue, WatchedValue
 
 FitIntensityBounds = tuple[
     tuple[float | None, float | None],
@@ -98,7 +98,6 @@ class Settings:
     image_shown: bool = True
     fit_warning_percent: float = config.FIT_ERROR_THRESHOLDS[0]
     correct_dead_pixels: bool = True
-    print_power_warnings: bool = True  # "Signal above ... %" messages in the output
     metrics_average_frames: int = 1
     stability_enabled: bool = False
     stability_quantities: frozenset[str] = frozenset()  # see stability.QUANTITIES
@@ -241,8 +240,8 @@ class SharedData:
     display_frame: LockedValue[np.ndarray | None] = field(
         default_factory=_box
     )  # before colors
-    display_rgb: LockedValue[np.ndarray | None] = field(
-        default_factory=_box
+    display_rgb: WatchedValue[np.ndarray | None] = field(
+        default_factory=lambda: WatchedValue(None)
     )  # main view
     diff_frame: LockedValue[DiffFrame | None] = field(default_factory=_box)
     background_subtracted: LockedValue[bool] = field(

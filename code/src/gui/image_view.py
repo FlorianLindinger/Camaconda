@@ -6,13 +6,24 @@ from enum import IntEnum
 
 import matplotlib.colors
 import numpy as np
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QEvent,
+    QLineF,
+    QPoint,
+    QPointF,
+    QRect,
+    QRectF,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QContextMenuEvent,
     QCursor,
     QFont,
+    QFontMetrics,
     QKeyEvent,
     QMouseEvent,
     QNativeGestureEvent,
@@ -1172,56 +1183,36 @@ def draw_edge_numbers(
     """
     if screen.isEmpty() or image.isEmpty():
         return
-    um = pixel_size_um or 1.0
-    # from here on in µm (or px without a pixel size); "scale": screen px per unit
-    image = QRectF(
-        image.x() * um, image.y() * um, image.width() * um, image.height() * um
-    )
-    # vertical value = top_value - scene y (top_value None: value = scene y)
-    top_value = image_height * um if image_height is not None else None
-    scale = screen.width() / image.width()
     painter.save()
     font = QFont(painter.font())
     font.setPointSize(7)
     painter.setFont(font)
-    metrics = painter.fontMetrics()
-    # about one number per 70 screen pixels, at round pixel values
-    step = _nice_length(70 / scale)
-    if not pixel_size_um:
-        step = max(step if scale < 70 else 1.0, 1.0)  # whole pixels
-    divisor, suffix = (1000.0, " mm") if pixel_size_um and step >= 1000 else (1.0, "")
-    if pixel_size_um and not suffix:
-        suffix = " µm"
-    for axis in ("x", "y"):
-        if axis == "x":
-            low, high = image.left(), image.right()
-        elif top_value is None:
-            low, high = image.top(), image.bottom()
-        else:
-            low, high = top_value - image.bottom(), top_value - image.top()
-        value = np.ceil(low / step) * step
-        first = True
-        while value <= high:
-            # the unit once per axis, on its first number
-            text = f"{round(value / divisor, 9):g}" + (suffix if first else "")
-            first = False
-            if axis == "x":
-                x = screen.left() + (value - image.left()) * scale
-                point = QPointF(
-                    x - metrics.horizontalAdvance(text) / 2,
-                    screen.bottom() - metrics.descent() - 4,
-                )
-                tick = (QPointF(x, screen.bottom()), QPointF(x, screen.bottom() - 3))
-            else:
-                scene_y = value if top_value is None else top_value - value
-                y = screen.top() + (scene_y - image.top()) * scale
-                point = QPointF(screen.left() + 5, y + metrics.ascent() / 2 - 1)
-                tick = (QPointF(screen.left(), y), QPointF(screen.left() + 3, y))
-            for color, offset in ((QColor(0, 0, 0, 200), 1), (QColor("white"), 0)):
-                painter.setPen(color)
-                painter.drawText(point + QPointF(offset, offset), text)
-            painter.drawLine(*tick)
-            value += step
+    # the layout only changes with the view, so repaints reuse it (it takes most of
+    # the time when computed for every frame)
+    device = painter.device()
+    key = (
+        screen.getRect(),
+        image.getRect(),
+        pixel_size_um,
+        image_height,
+        font.key(),
+        device.logicalDpiX() if device is not None else 0,
+    )
+    labels = _edge_label_cache.get(key)
+    if labels is None:
+        labels = _edge_labels(
+            painter.fontMetrics(), screen, image, pixel_size_um, image_height
+        )
+        if len(_edge_label_cache) >= _EDGE_LABEL_CACHE_SIZE:
+            _edge_label_cache.clear()
+        _edge_label_cache[key] = labels
+    shadow, white = QColor(0, 0, 0, 200), QColor("white")
+    for text, shadow_point, point, tick in labels:
+        painter.setPen(shadow)
+        painter.drawText(shadow_point, text)
+        painter.setPen(white)
+        painter.drawText(point, text)
+        painter.drawLine(*tick)
     painter.restore()
 
 
@@ -1269,6 +1260,7 @@ def draw_image_grid(
     painter.save()
     painter.setPen(pen)
     # only the indices inside the drawn part (many lines when zoomed in)
+    lines: list[QLineF] = []
     for axis in ("x", "y"):
         start, low, high = (
             (image_rect.left(), draw_rect.left(), draw_rect.right())
@@ -1280,13 +1272,10 @@ def draw_image_grid(
         for i in range(first, stop + 1):
             value = start + i * spacing
             if axis == "x":
-                painter.drawLine(
-                    QPointF(value, draw_rect.top()), QPointF(value, draw_rect.bottom())
-                )
+                lines.append(QLineF(value, draw_rect.top(), value, draw_rect.bottom()))
             else:
-                painter.drawLine(
-                    QPointF(draw_rect.left(), value), QPointF(draw_rect.right(), value)
-                )
+                lines.append(QLineF(draw_rect.left(), value, draw_rect.right(), value))
+    painter.drawLines(lines)  # one call: much faster than one per line
     painter.restore()
 
 
@@ -1294,6 +1283,10 @@ def draw_image_grid(
 
 _FIT_IN_VIEW_DELAY_MS = 16  # fit the image to a resized view this much later
 _MAX_HIGHLIGHTED_PIXELS = 5000  # more circles would only slow down drawing
+_EDGE_LABEL_CACHE_SIZE = 8  # edge number layouts kept (one per view and size)
+# text, shadow and text position, tick
+_EdgeLabel = tuple[str, QPointF, QPointF, tuple[QPointF, QPointF]]
+_edge_label_cache: dict[tuple[object, ...], list[_EdgeLabel]] = {}
 
 
 def _is_touchpad_scroll(event: QWheelEvent) -> bool:
@@ -1309,6 +1302,60 @@ def _is_touchpad_scroll(event: QWheelEvent) -> bool:
     delta = event.angleDelta()
     # touchpads report pixels or fractions of a 120-unit notch, and sideways movement
     return not event.pixelDelta().isNull() or delta.x() != 0 or delta.y() % 120 != 0
+
+
+def _edge_labels(
+    metrics: QFontMetrics,
+    screen: QRectF,
+    image: QRectF,
+    pixel_size_um: float | None,
+    image_height: float | None,
+) -> list[_EdgeLabel]:
+    """Text, shadow and text position, and tick of each ``draw_edge_numbers`` label."""
+    labels: list[_EdgeLabel] = []
+    um = pixel_size_um or 1.0
+    # from here on in µm (or px without a pixel size); "scale": screen px per unit
+    image = QRectF(
+        image.x() * um, image.y() * um, image.width() * um, image.height() * um
+    )
+    # vertical value = top_value - scene y (top_value None: value = scene y)
+    top_value = image_height * um if image_height is not None else None
+    scale = screen.width() / image.width()
+    # about one number per 70 screen pixels, at round pixel values
+    step = _nice_length(70 / scale)
+    if not pixel_size_um:
+        step = max(step if scale < 70 else 1.0, 1.0)  # whole pixels
+    divisor, suffix = (1000.0, " mm") if pixel_size_um and step >= 1000 else (1.0, "")
+    if pixel_size_um and not suffix:
+        suffix = " µm"
+    for axis in ("x", "y"):
+        if axis == "x":
+            low, high = image.left(), image.right()
+        elif top_value is None:
+            low, high = image.top(), image.bottom()
+        else:
+            low, high = top_value - image.bottom(), top_value - image.top()
+        value = np.ceil(low / step) * step
+        first = True
+        while value <= high:
+            # the unit once per axis, on its first number
+            text = f"{round(value / divisor, 9):g}" + (suffix if first else "")
+            first = False
+            if axis == "x":
+                x = screen.left() + (value - image.left()) * scale
+                point = QPointF(
+                    x - metrics.horizontalAdvance(text) / 2,
+                    screen.bottom() - metrics.descent() - 4,
+                )
+                tick = (QPointF(x, screen.bottom()), QPointF(x, screen.bottom() - 3))
+            else:
+                scene_y = value if top_value is None else top_value - value
+                y = screen.top() + (scene_y - image.top()) * scale
+                point = QPointF(screen.left() + 5, y + metrics.ascent() / 2 - 1)
+                tick = (QPointF(screen.left(), y), QPointF(screen.left() + 3, y))
+            labels.append((text, point + QPointF(1, 1), point, tick))
+            value += step
+    return labels
 
 
 def _length_text(um: float) -> str:

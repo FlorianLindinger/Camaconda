@@ -2,11 +2,25 @@
 ================= CAMACONDA ================
 ============================================
 
+look at chat fully "Camaconbda TODO.md..."
 
-
-
+also have print pwoer warning setting in cameras
 
 -----------------------------
+
+add a way to go to cameras folder? maybe not
+
+test adding a camera manually
+
+test with reset gui
+
+test wincam
+
+thing of splace screen names
+
+optimite important settings
+
+test on slow pc
 
 think aobut default bar values
 

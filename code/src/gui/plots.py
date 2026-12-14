@@ -39,8 +39,8 @@ from src.gui.qt_helpers import (
 )
 
 PLOT_HELP = (
-    "Mouse wheel: zoom (over an axis: only that axis) | drag: move | "
-    "right-click or double-click: plot menu | the 'A' button: automatic limits"
+    "Drag: move | right-click or double-click: plot menu with exact axis limits | "
+    "the 'A' button: automatic limits"
 )
 PROFILE_PLOT_HELP = (
     "Right-click or double-click: plot menu with exact axis limits | "
@@ -68,8 +68,6 @@ ANGLE_PLOT_LABELS = {
 FIT_ANGLE_DIMMED_PEN = "#808080"  # the angle of a symmetric fit isn't fitted
 #: highest/lowest-value lines of the metric plots: (light theme, dark theme)
 EXTREME_LINE_COLORS = {"max": ("#d0021b", "#ff5c5c"), "min": ("#0a5ad6", "#5ca8ff")}
-#: where the metric plots show their y axis values (index = the sidebar choice)
-Y_AXIS_SIDES = ("Left", "Right", "Both")
 METRIC_LABELS = {
     "width": "Average fit width",
     "max": "Peak power",
@@ -226,11 +224,17 @@ class LivePlot(pg.PlotWidget):
             limits.update(yMin=None, yMax=None, maxYRange=None)
         self.setLimits(**limits)
 
+    def show_values_right(self) -> None:
+        """The y axis values on the right, beside the newest values of time plots."""
+        item = self.plot_item
+        item.showAxis("left", False)
+        item.showAxis("right", True)
+        item.getAxis("right").setStyle(showValues=True)
+
     def wheelEvent(self, ev: QWheelEvent) -> None:
-        if self._metrics_controls:
-            ev.accept()
-        else:
-            super().wheelEvent(ev)
+        # no zoom: the wheel scrolls the page around the plot (touchpads look like
+        # wheels on some laptops); the axis limits are in the plot menu
+        ev.ignore()
 
 
 class MetricTimePlot(LivePlot):
@@ -536,10 +540,18 @@ class MetricsTimePlots(QWidget):
             ("max", "Peak power [%]", self.max_plot),
             ("mean", "Mean power [%]", self.mean_plot),
             ("sum", METRIC_LABELS["sum"], self.int_plot),
-            ("x", "Fit center horizontal [px]", self.position_plots["fit_x"]),
-            ("y", "Fit center vertical [px]", self.position_plots["fit_y"]),
-            ("peak_x", "Peak pixel horizontal [px]", self.position_plots["peak_x"]),
-            ("peak_y", "Peak pixel vertical [px]", self.position_plots["peak_y"]),
+            ("x", f"{METRIC_LABELS['fit_x']} [px]", self.position_plots["fit_x"]),
+            ("y", f"{METRIC_LABELS['fit_y']} [px]", self.position_plots["fit_y"]),
+            (
+                "peak_x",
+                f"{METRIC_LABELS['peak_x']} [px]",
+                self.position_plots["peak_x"],
+            ),
+            (
+                "peak_y",
+                f"{METRIC_LABELS['peak_y']} [px]",
+                self.position_plots["peak_y"],
+            ),
             ("fit_error", "Gaussian fit error [%]", self.fit_error_plot),
             *(
                 (key, label, self.size_plots[key])
@@ -592,25 +604,13 @@ class MetricsTimePlots(QWidget):
             axis.label.document().setDocumentMargin(0)
             plot.installEventFilter(self)
         self.set_x_axis_visible(False)
-        self.set_y_axis_side(Y_AXIS_SIDES.index("Right"))
+        for plot in self._metric_plots.values():
+            plot.show_values_right()
+        self._axis_width_timer.start()
 
     def show_redraw_rate(self, fps: float | None) -> None:
         """Show the plots' redraw rate; None: not measured yet."""
-        self.fps_label.setText("— FPS" if fps is None else f"{fps:.1f} FPS")
-
-    def set_y_axis_side(self, side: int | None) -> None:
-        """Values on the left, right or both sides (index into `Y_AXIS_SIDES`)."""
-        name = Y_AXIS_SIDES[side if side is not None else 1]
-        for plot in self._metric_plots.values():
-            item = plot.plot_item
-            for axis_name, shown in (
-                ("left", name in ("Left", "Both")),
-                ("right", name in ("Right", "Both")),
-            ):
-                item.showAxis(axis_name, shown)
-                if shown:
-                    item.getAxis(axis_name).setStyle(showValues=True)
-        self._axis_width_timer.start()
+        self.fps_label.setText("— FPS" if fps is None else f"{fps:.0f} FPS")
 
     def set_x_axis_visible(self, visible: bool) -> None:
         for plot in self._metric_plots.values():
@@ -904,6 +904,10 @@ class MetricsTimePlots(QWidget):
                     f"{SIZE_PLOT_LABELS[key]} [{unit}]"
                 )
                 plot.reset_history()
+            for key, plot in self.position_plots.items():
+                title = f"{METRIC_LABELS[key]} [{unit}]"
+                self.plot_docks[plot].setWindowTitle(title)
+                plot.reset_history()
             self.plot_docks[self.avg_plot].setWindowTitle(f"Avg width [{unit}]")
             self.avg_plot.reset_history()
             self._size_plot_unit = unit
@@ -912,7 +916,7 @@ class MetricsTimePlots(QWidget):
         for plot, data in zip(self.plots, values):
             show(plot, data)
         for key, plot in self.position_plots.items():
-            show(plot, series[f"{key}_px"])
+            show(plot, series[f"{key}_px"] * (pixel_size_um or 1.0))
         for key, plot in self.size_plots.items():
             if plot in self._shown_plots:
                 scale = pixel_size_um or 1.0
@@ -1018,6 +1022,9 @@ class ProfilePlot(LivePlot):
             self.plot([], [], name=name) for name in ("horizontal", "vertical")
         ]
         self.fit_curves = [self.plot([], []) for _ in range(2)]
+        # remembered profiles to compare with; named in the legend while shown
+        self.reference_curves = [self.plot([], []) for _ in range(2)]
+        self._reference_shown = False
         # 1/e² points of each fit curve; added without a name: not in the legend
         self.fit_e2_points = [pg.ScatterPlotItem(size=7) for _ in range(2)]
         for points in self.fit_e2_points:
@@ -1050,10 +1057,12 @@ class ProfilePlot(LivePlot):
             color = curve.opts["pen"].color()
             points.setPen(pg.mkPen(color))
             points.setBrush(pg.mkBrush(color))
+        for reference, curve in zip(self.reference_curves, self.curves):
+            color = curve.opts["pen"].color()
+            reference.setPen(
+                pg.mkPen(color, width=1.5, style=Qt.PenStyle.DashDotDotLine)
+            )
         self.legend.update()
-
-    def wheelEvent(self, ev: QWheelEvent) -> None:
-        ev.accept()  # no zoom in profiles (touchpads look like wheels on some laptops)
 
     def update_plot(self, x_values: ArrayLike, y_values: ArrayLike) -> None:
         signals = tuple(
@@ -1063,7 +1072,7 @@ class ProfilePlot(LivePlot):
         if length:
             fit_signals = tuple(
                 values
-                for curve in self.fit_curves
+                for curve in (*self.fit_curves, *self.reference_curves)
                 if (values := curve.getData()[1]) is not None
             )
             self.set_signal_limits(
@@ -1119,6 +1128,26 @@ class ProfilePlot(LivePlot):
                 curve.setData(_centered(values), values)
                 points.setData(*_e2_points(values, baseline))
 
+    def set_reference(
+        self, x_values: ArrayLike | None = None, y_values: ArrayLike | None = None
+    ) -> None:
+        """Show these profiles as reference curves; no values hide them."""
+        shown = x_values is not None or y_values is not None
+        if shown != self._reference_shown:
+            names = ("horizontal reference", "vertical reference")
+            for curve, name in zip(self.reference_curves, names):
+                if shown:
+                    self.legend.addItem(curve, name)
+                else:
+                    self.legend.removeItem(curve)
+            self._reference_shown = shown
+        for curve, values in zip(self.reference_curves, (x_values, y_values)):
+            if values is None:
+                curve.setData([], [])
+            else:
+                values = np.asarray(values, dtype=np.float64)
+                curve.setData(_centered(values), values)
+
     def auto_y(self) -> None:
         self.enableAutoRange(axis="y")
 
@@ -1126,7 +1155,7 @@ class ProfilePlot(LivePlot):
         """Fit the y axis to the shown profiles and lines once, then keep it."""
         values = [
             np.asarray(data, dtype=np.float64)
-            for curve in (*self.curves, *self.fit_curves)
+            for curve in (*self.curves, *self.fit_curves, *self.reference_curves)
             if (data := curve.getData()[1]) is not None
         ]
         values.append(

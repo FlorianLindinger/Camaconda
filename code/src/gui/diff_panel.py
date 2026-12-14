@@ -9,10 +9,7 @@ from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
-    QHBoxLayout,
     QLabel,
     QPushButton,
     QVBoxLayout,
@@ -29,6 +26,7 @@ from src.core.diff_reference import (
 )
 from src.gui.comparison_dialog import ComparisonDialog
 from src.gui.image_view import ImageView
+from src.gui.qt_helpers import Dropdown, FloatSelector, ScrollingRow
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
 
@@ -40,13 +38,13 @@ class DiffPanel(QWidget):
         self,
         acquisition: AcquisitionLoop,
         cache: Path,
-        average_count: Callable[[], int],
+        average_seconds: Callable[[], float],
         capture_active: Callable[[bool], None],
     ) -> None:
         super().__init__()
         self._acquisition = acquisition
         self._cache = cache
-        self._average_count = average_count
+        self._average_seconds = average_seconds
         self._capture_active = capture_active
         self._capturing = False
         self._last_frame: DiffFrame | None = None
@@ -55,32 +53,41 @@ class DiffPanel(QWidget):
 
         self.use_live_button = QPushButton("Use Live")
         self.use_live_button.setToolTip(
-            "Average the next frames using Avgs. for Snapshot"
+            "Average the live frames for the Snapshot's 'Average over' time and use "
+            "them as the reference"
         )
         self.use_live_button.clicked.connect(self._use_live)
         self.load_button = QPushButton("Load TIFF…")
+        self.load_button.setToolTip("Use a saved TIFF as the reference")
         self.load_button.clicked.connect(self._choose_file)
         self.comparison: ComparisonDialog | None = None
-        self.compare_button = QPushButton("Compare saved TIFFs…")
+        self.compare_button = QPushButton("Compare TIFFs…")
+        self.compare_button.setToolTip("Compare two saved TIFFs side by side")
         self.compare_button.clicked.connect(self._compare_saved)
         self.reload_button = QPushButton("Reload")
+        self.reload_button.setToolTip("Read the reference TIFF again")
         self.reload_button.clicked.connect(self.reload)
-        self.clear_button = QPushButton("Clear Reference")
+        self.clear_button = QPushButton("Clear")
+        self.clear_button.setToolTip("Forget the reference")
         self.clear_button.clicked.connect(self._clear_reference)
 
-        self.mode = QComboBox()
-        self.mode.addItems(["Signed", "Absolute"])
-        self.mode.setToolTip("Signed shows increases in red and decreases in blue")
-        self.mode.currentIndexChanged.connect(self._redraw)
-        self.span = QDoubleSpinBox()
-        self.span.setRange(0, 1e12)
-        self.span.setDecimals(2)
+        self._mode = Dropdown(
+            ["Signed", "Absolute"],
+            lambda _v: self._redraw(),
+            restore_closed_state=False,
+        )
+        self.mode = self._mode.widget
+        self._mode.setToolTip("Signed shows increases in red and decreases in blue")
+        self._span = FloatSelector(
+            lambda _v: self._redraw(), start_value=0, min_float=0, max_float=1e12,
+            decimals=2, label="Span", restore_closed_state=False,
+        )  # fmt: skip
+        self.span = self._span.widget
         self.span.setSpecialValueText("Auto")
         self.span.setSuffix(" counts")
-        self.span.setToolTip(
-            "Magnitude at full color. Auto uses the largest difference."
+        self._span.setToolTip(
+            "Difference at full color. Auto uses the largest difference."
         )
-        self.span.valueChanged.connect(self._redraw)
         self.plain_corrected = QCheckBox("TIFF already background-subtracted")
         self.plain_corrected.toggled.connect(self._change_plain_basis)
 
@@ -101,26 +108,24 @@ class DiffPanel(QWidget):
         self.image.set_zoom_enabled(True)
 
         layout = QVBoxLayout(self)
-        tools = QHBoxLayout()
-        for button in (
+        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setSpacing(2)
+        tools = ScrollingRow()  # one row; scrolls when the tab gets narrow
+        for widget in (
             self.use_live_button,
             self.load_button,
             self.reload_button,
             self.clear_button,
+            self._mode,
+            self._span,
+            self.compare_button,
         ):
-            tools.addWidget(button)
-        tools.addStretch()
-        tools.addWidget(self.compare_button)
-        layout.addLayout(tools)
+            tools.addWidget(widget)
+        tools.row.addStretch()
+        layout.addWidget(tools)
         layout.addWidget(self.source_label)
         layout.addWidget(self.plain_corrected)
         layout.addWidget(self.notice)
-        colors = QHBoxLayout()
-        colors.addWidget(self.mode)
-        colors.addWidget(QLabel("Color span"))
-        colors.addWidget(self.span)
-        colors.addStretch()
-        layout.addLayout(colors)
         layout.addWidget(self.summary)
         layout.addWidget(self.image, 1)
 
@@ -184,13 +189,15 @@ class DiffPanel(QWidget):
             self.load_reference(Path(selected))
 
     def _use_live(self) -> None:
-        count = self._average_count()
-        if self._capturing or not self._acquisition.request_diff_reference(count):
+        seconds = self._average_seconds()
+        if self._capturing or not self._acquisition.request_diff_reference(
+            1, seconds=seconds
+        ):
             return
         self._capturing = True
         self._capture_active(True)
         self._update_controls()
-        self._warn(f"Averaging {count} live {'frame' if count == 1 else 'frames'}…")
+        self._warn(f"Averaging the live frames of {seconds:g} s…")
 
     @Slot(object, str)
     def _on_captured(self, frame: DiffFrame | None, error: str) -> None:

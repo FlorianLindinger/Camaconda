@@ -17,7 +17,7 @@ from src.gui.qt_helpers import (
 
 
 class ProfilePanel(QWidget):
-    """Profile plot with redraw rate, frame averaging, fit, max tracking and pin.
+    """Profile plot with frame averaging, fit, max tracking, pin and a reference.
 
     Parameters
     ----------
@@ -61,6 +61,23 @@ class ProfilePanel(QWidget):
         self.redraw_rate.widget.setSpecialValueText("Unlimited")
         self.redraw_rate.setObjectName(f"{key}_redraw_fps")
         self.redraw_rate.setToolTip("Limit how often the profiles are redrawn")
+        # set in the plot menu only: hidden, but kept for it and the saved settings
+        self.redraw_rate.setParent(self)
+        self.redraw_rate.hide()
+        self._shown: tuple[np.ndarray, np.ndarray] | None = None  # [%], last drawn
+        self._reference: tuple[np.ndarray, np.ndarray] | None = None
+        self.reference_button = QPushButton("Keep as Reference")
+        self.reference_button.setToolTip(
+            "Remember the current profiles and draw them dash-dotted to compare; "
+            "click again to replace them"
+        )
+        self.reference_button.clicked.connect(self.keep_reference)
+        self.show_reference = Checkbox(
+            lambda _shown: self._draw_reference(), label="Show Reference"
+        )
+        self.show_reference.setObjectName(f"{key}_show_reference")
+        self.show_reference.setToolTip("Show or hide the remembered profiles")
+        self.show_reference.setEnabled(False)
         self.average_frames = IntSelector(
             on_average_changed,
             start_value=1,
@@ -82,11 +99,6 @@ class ProfilePanel(QWidget):
                     self.plot.fix_y,
                     "Fit the y axis to the current profiles once and keep it",
                 ),
-                (
-                    "Reset",
-                    self.plot.reset_history,
-                    "Clear the profiles and the pin and max lines",
-                ),
             ),
         )
         # most used on the left: a narrow tab scrolls and shows those first
@@ -94,9 +106,10 @@ class ProfilePanel(QWidget):
             pin,
             track,
             self.show_fit,
+            self.reference_button,
+            self.show_reference,
             self.axis_buttons,
             self.average_frames,
-            self.redraw_rate,
         )
         for control in controls:
             header.addWidget(control)
@@ -139,7 +152,29 @@ class ProfilePanel(QWidget):
                 to_percent(self._reduce(model, axis=1)),
                 baseline,
             )
-        self.plot.update_plot(to_percent(horizontal), to_percent(vertical))
+        self._shown = (
+            np.asarray(to_percent(horizontal), dtype=np.float64),
+            np.asarray(to_percent(vertical), dtype=np.float64),
+        )
+        self.plot.update_plot(*self._shown)
+
+    def keep_reference(self) -> None:
+        """Remember the drawn profiles as the reference and show it."""
+        if self._shown is None:
+            return
+        self._reference = self._shown
+        self.show_reference.setEnabled(True)
+        if self.show_reference.get():
+            self._draw_reference()
+        else:
+            self.show_reference.set_and_trigger(True)
+
+    def _draw_reference(self) -> None:
+        reference = self._reference if self.show_reference.get() else None
+        if reference is None:
+            self.plot.set_reference()
+        else:
+            self.plot.set_reference(*reference)
 
 
 # --- Private helpers ---

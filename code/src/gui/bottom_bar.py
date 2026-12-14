@@ -55,7 +55,7 @@ BOTTOM_READOUTS = {
     "fit_fps": "Fit FPS",
     "x_marker": "X marker position (horizontal, vertical)",
     "circle_marker": "Circle marker position (horizontal, vertical)",
-    "quality": "Measurement quality",
+    "quality": "Measurement quality problems",
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
 #: start placements (unlisted readouts start "Off"): the fitted beam position and
@@ -75,6 +75,8 @@ DEFAULT_READOUT_PLACES = {
 #: background controls at the bottom
 DEFAULT_BUTTON_PLACES = {
     "help": _BOTTOM,
+    "report": _BOTTOM,
+    "averaging": _BOTTOM,
     "background": _BOTTOM,
     "subtract": _BOTTOM,
     "snapshot": _TOP,
@@ -95,6 +97,9 @@ FIT_BOTTOM_VALUES = {
 }
 BOTTOM_BUTTONS = {
     "help": "Help",
+    "report": "Report a problem or request a feature",
+    "averaging": "Average frames",
+    "auto_exposure": "Auto-lower exposure",
     "background": "Take background",
     "subtract": "Subtract background",
     "snapshot": "Snapshot",
@@ -105,12 +110,22 @@ BOTTOM_BUTTONS = {
     "measure": "Measure distance",
     "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
 }
+#: object names of the sidebar settings the bar buttons stand for: the Important
+#: section leaves out those shown on a bar
+BAR_BUTTON_SETTINGS = {
+    "background": "take_background",
+    "subtract": "subtract_background",
+    "exposure": "camera_exposure",
+    "visual_gain": "digital_gain",
+    "averaging": "camera_average_frames",
+    "auto_exposure": "auto_lower_exposure",
+}
 BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
 #: combined into one readout ("ROI max/mean/sum: ...") when more than one is shown
 ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
-QUALITY_ISSUE_COLOR = "#e8a100"
-QUALITY_OK = "OK"  # the quality readout's text while no check reports a problem
+QUALITY_ISSUE_COLOR = "#e5484d"
+QUALITY_OK = "None"  # the quality readout's text while no check reports a problem
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
 DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round fit
 
@@ -175,8 +190,8 @@ def readout_values(
             "fit_average": ("Avg", (short + long) / 2, unit),
             "fit_ellipticity": ("Fit ellipticity", fit.ellipticity, ""),
             "fit_angle": ("Fit angle", fit.angle_deg, "°"),
-            "fit_x": ("Fit H", fit.center_x_px, "px"),
-            "fit_y": ("Fit V", flip_y(fit.center_y_px, height), "px"),
+            "fit_x": ("Fit H", fit.center_x_px * scale, unit),
+            "fit_y": ("Fit V", _scaled(flip_y(fit.center_y_px, height), scale), unit),
         }
     scale = pixel_size_um or 1.0
     unit = "µm" if pixel_size_um is not None else "px"
@@ -208,15 +223,15 @@ def readout_values(
             roi_sum / config.PERCENT_PER_KILOPERCENT if roi_sum is not None else None,
             "k%",
         ),
-        "peak_x": ("Peak H", peak_x, "px"),
-        "peak_y": ("Peak V", flip_y(peak_y, height), "px"),
+        "peak_x": ("Peak H", _scaled(peak_x, scale), unit),
+        "peak_y": ("Peak V", _scaled(flip_y(peak_y, height), scale), unit),
     }
     for key, text in (("x_marker", "X H/V"), ("circle_marker", "O H/V")):
         if key in marker_positions:
             x, y = marker_positions[key]
-            power_values[key] = (text, f"{round(x)}/{round(y)}", "px")
+            power_values[key] = (text, f"{x * scale:.0f}/{y * scale:.0f}", unit)
     if quality is not None:
-        power_values["quality"] = ("Quality", quality[0], "")
+        power_values["quality"] = ("Quality problems", quality[0], "")
     rates: dict[str, Readout] = {"fps": ("FPS", status.fps, "")}
     if fit_enabled:
         rates["fit_fps"] = ("Fit FPS", status.fit_fps, "")
@@ -229,7 +244,6 @@ def readout_segments(
     enabled: Collection[str],
     *,
     force_fit_error: bool = False,
-    limit_reasons: Iterable[str] = (),
     fit_error_thresholds: Iterable[float] = config.FIT_ERROR_THRESHOLDS,
     dimmed: Mapping[str, str] | None = None,
     fps_limit: str = "",
@@ -247,8 +261,6 @@ def readout_segments(
         Keys switched on for this bar.
     force_fit_error
         Show the fit error even if not enabled (fit readouts need it).
-    limit_reasons
-        Why the fit is near a limit; shown only with fit readouts in this bar.
     fit_error_thresholds
         Where the fit error color changes.
     dimmed
@@ -266,15 +278,6 @@ def readout_segments(
     thresholds = tuple(fit_error_thresholds)
     result = ReadoutSegments()
     fit_keys = FIT_BOTTOM_VALUES | {"fit_error"}
-    has_fit = force_fit_error or any(key in enabled for key in fit_keys)
-    limit_reasons = tuple(limit_reasons) if has_fit else ()
-    limit_color = config.FIT_ERROR_COLORS[-1] if limit_reasons else None
-    if limit_reasons:
-        warning = "Near fit limit"
-        help_lines = [_fit_limit_help(reason) for reason in limit_reasons]
-        result.details.append(warning)
-        result.details.extend(help_lines)
-        result.fit.append((warning, limit_color, True, "\n".join(help_lines)))
     roi_shown = [
         key
         for key in ROI_SIGNAL_READOUTS
@@ -301,7 +304,7 @@ def readout_segments(
         tooltip = f"{BOTTOM_READOUTS[key]}: {reading}{note}"
         if key == "roi_sum":
             tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
-        color = limit_color if key in FIT_BOTTOM_VALUES else None
+        color = None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)
         badge = bool(color)
@@ -456,10 +459,8 @@ def format_bottom_value(value: float | None, digits: int = 3) -> str:
     return format(rounded, f".{max(0, digits - 1 - rounded.adjusted())}f")
 
 
-# --- Private helpers ---
-
-
-def _fit_limit_help(reason: str) -> str:
+def fit_limit_help(reason: str) -> str:
+    """What to change when the fit is near ``reason``, a reason of ``Status.fit_limits``."""
     if reason == "ROI edge":
         return "Center near ROI edge. Enable Fit → Allow center outside ROI, or resize the ROI."
     if reason == "ROI width":
@@ -472,10 +473,19 @@ def _fit_limit_help(reason: str) -> str:
     return f"Width near the numeric limit. Change Fit → {setting}."
 
 
+# --- Private helpers ---
+
+
+def _scaled(value: float | None, scale: float) -> float | None:
+    return None if value is None else value * scale
+
+
 def _displayed(key: str, value: float | str | None, unit: str = "") -> str:
     """The value as shown: 3 significant digits (fit error 2); px widths drop zeros."""
     if isinstance(value, str):
         return value
+    if key in BOTTOM_RATE_READOUTS:  # whole frames per second
+        return "" if value is None or not isfinite(value) else f"{value:.0f}"
     displayed = format_bottom_value(value, 2 if key == "fit_error" else 3)
     if (
         unit == "px"

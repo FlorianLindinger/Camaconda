@@ -231,6 +231,32 @@ def test_loop_colors_the_image_only_while_it_is_shown(
     loop.shutdown()
 
 
+def test_loop_colors_no_new_image_until_the_last_one_was_taken(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    frames = [np.full((8, 10), 15 + i, np.uint16) for i in range(5)]
+    loop, _settings, shared = make_loop(monkeypatch, frames)
+    colored: list[np.ndarray] = []
+    original = acquisition.apply_colormap
+
+    def counting(*args: Any, **kwargs: Any) -> np.ndarray:
+        colored.append(original(*args, **kwargs))
+        return colored[-1]
+
+    monkeypatch.setattr(acquisition, "apply_colormap", counting)
+    loop.step()  # connects
+    loop.step()
+    count = len(colored)
+    assert count >= 1
+    loop.step()  # the screen has not taken the last image: no coloring
+    assert len(colored) == count
+    taken = shared.display_rgb.get()
+    loop.step()
+    assert len(colored) == count + 1
+    assert shared.display_rgb.get() is not taken
+    loop.shutdown()
+
+
 def make_loop(
     monkeypatch: pytest.MonkeyPatch, frames: Iterable[np.ndarray]
 ) -> tuple[AcquisitionLoop, Settings, SharedData]:
@@ -375,16 +401,15 @@ def test_power_banner_and_power_messages_are_disabled_separately(
     capsys: pytest.CaptureFixture[str],
     qapp: QApplication,
 ):
-    loop, settings, _shared = make_loop(monkeypatch, [])
+    loop, _settings, _shared = make_loop(monkeypatch, [])
     alerts: list[float] = []
     loop.signals.power_saturated.connect(alerts.append)
     loop._track_power(101, 99, enabled=False)  # banner off: the message stays
     assert not alerts
     assert "Power above 99 %" in capsys.readouterr().out
 
-    settings.print_power_warnings = False
     loop._power_episode = None
-    loop._track_power(101, 99, enabled=True)  # messages off: the alert stays
+    loop._track_power(101, 99, enabled=True, messages=False)  # the alert stays
     assert alerts == [101]
     assert "Power above" not in capsys.readouterr().out
     loop.shutdown()
@@ -989,6 +1014,9 @@ def test_camera_average_applies_to_snapshot_and_recorded_raw_tiff(
     loop.step()
     loop.shutdown()
 
+    assert notices == []  # stopped (here by the shutdown): no notification
+    loop.recorder.completed = True  # as if it reached its maximum length
+    loop._on_recording_finished(video)
     assert notices == [("Recording finished", "1 frame saved", video)]
     np.testing.assert_array_equal(
         tifffile.imread(video), np.full_like(first, 12.5, dtype=np.float32)

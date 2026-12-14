@@ -47,7 +47,7 @@ DataRay, HIKMICRO and Seek types) were written from the vendors' documentation a
    `list_sources()` and open them again with `from_key()`.
 3. **Install and set-up entries**: when a camera with one of a type's `usb_vendor_ids` is
    plugged in and its packages or vendor software are missing, the dropdown ends with
-   *Install support: ...* or *Set up ...*. *Advanced → List installs for all camera types*
+   *Install support: ...* or *Set up ...*. *Advanced → Camera list → List installs for all camera types*
    shows them for every type (network cameras have no USB ID).
 
 ## Python packages of a camera type

@@ -2,6 +2,7 @@
 
 import csv
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
 
@@ -140,16 +141,34 @@ def save_csv(
     series: Mapping[str, np.ndarray],
     units: Mapping[str, str],
     rows: Sequence[StabilityStatistics],
+    start_time: float | None = None,
 ) -> Path:
-    """Samples and statistics as two CSV files (``path`` and ``path``_stats.csv)."""
+    """Samples and statistics as two CSV files (``path`` and ``path``_stats.csv).
+
+    Parameters
+    ----------
+    path
+        The samples file; the statistics go beside it, ending in _stats.csv.
+    series
+        "t" [s since the start] and the quantities, as from `convert`.
+    units
+        Unit of each quantity, for the column titles.
+    rows
+        The statistics, as from `statistics`.
+    start_time
+        Unix time of t = 0; adds a first column with the local date and time.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
     keys = [k for k in series if len(series[k])]
+    header = ["t [s]" if k == "t" else _column(k, units.get(k, "")) for k in keys]
+    columns: list[Iterable[object]] = [series[k] for k in keys]
+    if start_time is not None and len(series.get("t", ())):
+        header.insert(0, "date and time")
+        columns.insert(0, [_local_time(start_time + t) for t in series["t"]])
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(
-            ["t [s]" if k == "t" else _column(k, units.get(k, "")) for k in keys]
-        )
-        writer.writerows(zip(*(series[k] for k in keys)))
+        writer.writerow(header)
+        writer.writerows(zip(*columns))
     stats_path = path.with_name(path.stem + "_stats.csv")
     if rows:
         with stats_path.open("w", newline="", encoding="utf-8") as f:
@@ -169,6 +188,10 @@ def save_csv(
 
 
 # --- Private helpers ---
+
+
+def _local_time(unix_time: float) -> str:
+    return datetime.fromtimestamp(unix_time).isoformat(sep=" ", timespec="milliseconds")
 
 
 def _column(key: str, unit: str) -> str:

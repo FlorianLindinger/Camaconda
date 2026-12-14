@@ -223,7 +223,7 @@ taskbar_jump_list = {
     "open_code": "off",
     "logs": "off",
     "crash_logs": "off",
-    "project_folder": "off",
+    "project_folder": "on",
     "folder": "on",
     "SEPARATOR_1": "auto",
     "minimize_to_tray": "off",

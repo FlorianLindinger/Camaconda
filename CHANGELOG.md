@@ -4,6 +4,41 @@
 
 ### 2026-12-14
 
+- Sidebar: Display, Fit and Long-term (Run and Log, formerly Stability and Data log) are
+  sections of their own; Advanced starts with Report a Problem, then Camera power scale,
+  Dead pixels and Camera diagnostics as their own groups; Self-correction moved to Camera.
+  Nested groups have a line along their left edge; groups of up to three settings stay open.
+- The mouse wheel never changes a setting (also in the Important copies, bars and tabs) and
+  no line plot zooms with it.
+- Snapshots average over seconds (default 1 s) and offer TIFF + PNG, raw-only TIFF, NumPy
+  and CSV. Screenshot, recording, log and long-term run each have their own path and "If
+  the name is taken". Recording: format choice replaces "Also save a color MP4" (also color
+  AVI), averaging window (default 0 s), empty maximum length = until stopped (default).
+- Long-term run: duration may be empty (until stopped), sample interval, optional video,
+  date-and-time column, saved in captures/long-term; log every 0.1 s by default.
+- Recordings, runs and logs stopped by hand no longer raise a Windows notification. Through
+  the launcher the taskbar button shows their progress; notifications and the taskbar
+  flash use PyApp.
+- High power: warning level and "Disable high power messages for this camera" are
+  remembered per camera; the window turns red whenever the high power banner shows.
+- Camera diagnostics: selectable text updated at most 5 times per second, serial number
+  always included; the reconnect, copy and acquisition-check buttons are gone.
+- Bars: "Quality problems" (red, first problem plus count), no "Near fit limit"; positions
+  in µm with a pixel size; whole-number FPS with speed tips on hover; new report, average
+  frames and auto-exposure buttons; recording shows a camera and a red stop square.
+  Frame-rate limit detection also uses whether frames were already waiting.
+- Metrics: y values always on the right (also in the Long-term tab); redraw rate averaged
+  and updated at the bar rate. Profiles: Max FPS (plot menu only, default 30) and Reset
+  removed from the tab; Keep as Reference with Show Reference. Diff tab: one compact row.
+- Compare saved TIFFs: its mode dropdown ignores the mouse wheel. The FPS hover tips are
+  ordered by the effect measured with the simulated camera (fit, Metrics, profiles, averaging).
+- Faster: the image is colored (with its contours and crosshairs) only once the screen has
+  taken the previous one, so frames a fast camera or a slow PC cannot show cost nothing; the
+  brightest-pixel search and beam contours skip a full-image NaN copy (about 3x faster on a
+  5 MP frame); edge numbers and grid lines redraw about 3x faster. Results are unchanged.
+- Important settings include the camera and Take Background and leave out settings shown
+  on a bar. The messages pane starts three lines high.
+
 - The default color map shows its top 1% in white. Saturation highlighting also uses white.
 - PyApp sets the main window icon automatically. The bars and Metrics report ROI sum in k%.
 

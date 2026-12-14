@@ -56,6 +56,7 @@ from src.gui.qt_helpers import (
     ButtonsOrMenu,
     Checkbox,
     ChoiceHeader,
+    CollapsibleSection,
     ColoredProgressBar,
     FloatSelector,
     IntSelector,
@@ -795,7 +796,9 @@ def test_tabs_messages_and_status_bar(
     assert not window.menuBar().isVisible()
     window.resize(2400, window.height())  # room for every readout
     # the simulated beam may exceed the power limit: no message in between
-    window.advanced_controls.disable_power_messages_checkbox.set_and_trigger(True)
+    from cameras import Camera
+
+    monkeypatch.setattr(Camera, "power_messages_enabled", False)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["metrics"].raise_()
     run_events_for(1.5)
@@ -827,7 +830,7 @@ def test_tabs_messages_and_status_bar(
     run_events_for(4.5)
     assert not window.stability_panel.run.running
     assert "Peak power" in window.stability_panel.stats_label.text()
-    assert len(list((tmp_path / "stability").glob("*.csv"))) == 2
+    assert len(list((tmp_path / "long-term").glob("*.csv"))) == 2
 
 
 def test_peak_hold_and_reset(window: "MainWindow"):
@@ -872,14 +875,19 @@ def test_completed_stability_and_timed_log_link_to_saved_data(
     monkeypatch.setattr("src.gui.panels.notify_saved", records(notices))
     monkeypatch.setattr("src.gui.sidebar.data_log.notify_saved", records(notices))
     panel = window.stability_panel
+    panel._on_start_stop()  # stopped by hand: saved, but no notification
+    panel.run.add(panel.run.start_time, {"max": 10.0})
+    panel._on_start_stop()
+    assert notices == [] and list((tmp_path / "long-term").glob("run_*.csv"))
     panel._on_start_stop()
     panel.run.add(panel.run.start_time, {"max": 10.0})
     panel.run.add(panel.run.start_time + panel.run.duration_s, {"max": 11.0})
     panel.refresh()
     assert len(notices) == 1
     title, message, path = notices[0]
-    assert (title, message) == ("Stability run finished", "2 samples saved")
+    assert (title, message) == ("Long-term run finished", "2 samples saved")
     assert isinstance(path, Path) and path.is_file()
+    assert path.read_text(encoding="utf-8").startswith("date and time,t [s],")
     controls = window.data_log_controls
     controls.log_duration_selector.set(1)
     controls.toggle()
@@ -896,7 +904,9 @@ def test_completed_stability_and_timed_log_link_to_saved_data(
     controls.logger._start -= 61
     controls.tick()
     assert not controls.logger.running
-    assert notices[1:] == [("Data log finished", "1 row saved", controls.logger.path)]
+    assert notices[1:] == [
+        ("Long-term log finished", "1 row saved", controls.logger.path)
+    ]
     assert present(controls.logger.path).is_file()
 
 
@@ -912,7 +922,7 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
         run_events_for(0.1)
     assert window.acquisition.camera.connected
     window.save_controls.screenshot_checkbox.set(False)
-    window.save_controls.snapshot_avg_selector.set(10)
+    window.save_controls.snapshot_seconds_selector.set(0.5)
     window._on_record_click()
     window._on_snapshot_click()
     assert calls == [True]
@@ -1346,7 +1356,7 @@ def test_snapshot_and_screenshot_paths(
 def test_screenshot_without_camera_saves_a_standalone_png(
     window: "MainWindow", tmp_path: Path
 ):
-    window.save_controls.snapshot_path_selector.set(str(tmp_path / "beam"))
+    window.save_controls.screenshot_path_selector.set(str(tmp_path / "beam_screen"))
     scale = window._bar_scale[BarPlacement.BOTTOM]  # 11 pt bars by default
     assert window.status_digital_gain_selector.width() == round(280 * scale)
     assert not window.status_screenshot_button.isHidden()
@@ -1365,7 +1375,8 @@ def test_screenshot_with_camera_also_saves_a_snapshot(
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.save_controls.snapshot_path_selector.set("beam")
     window.save_controls.snapshot_format_dropdown.set(SnapshotFormat.TIFF.label)
-    window.save_controls.snapshot_avg_selector.set(2)
+    window.save_controls.snapshot_seconds_selector.set(0)
+    window.save_controls.screenshot_path_selector.set("beam_screen")
     window.save_controls.screenshot_checkbox.set(True)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 10
@@ -1643,15 +1654,20 @@ def test_status_snapshot_button_uses_snapshot_settings(
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     assert window.acquisition.camera.connected
-    monkeypatch.setattr(window.acquisition, "request_snapshot", records(requests))
+
+    def request(*args: object, **kwargs: object) -> None:
+        requests.append((*args, kwargs))
+
+    monkeypatch.setattr(window.acquisition, "request_snapshot", request)
     window.save_controls.snapshot_path_selector.set("beam")
-    window.save_controls.snapshot_avg_selector.set(3)
+    window.save_controls.screenshot_path_selector.set("beam_screen")
+    window.save_controls.snapshot_seconds_selector.set(3)
     window.save_controls.screenshot_checkbox.set(also_screenshot)
     window.status_snapshot_button.widget.click()
     assert len(requests) == 1
     assert (tmp_path / "screenshots" / "beam_screen.png").is_file() == also_screenshot
     assert requests[0][0] == tmp_path / "snapshots" / "beam"
-    assert requests[0][2] == 3
+    assert requests[0][-1] == {"seconds": 3}
     assert not window.status_snapshot_button.widget.isEnabled()
     assert not window.save_controls.snapshot_button.widget.isEnabled()
     window._on_action_finished("snapshot")
@@ -1757,22 +1773,42 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         window.camera_controls.two_photon_checkbox,
     ):
         assert colors.isAncestorOf(control)
-    assert sections["Image"].isAncestorOf(window.display_controls.roi_mode_radio)
+    assert sections["Display"].isAncestorOf(window.display_controls.roi_mode_radio)
     for control in (
         window.dead_pixel_controls.dead_correct_checkbox,
         window.camera_controls.zero_level_selector,
     ):
         assert sections["Advanced"].isAncestorOf(control)
     assert list(sections) == [
-        "Camera", "Image", "Measurement", "Metrics", "Capture",
+        "Camera", "Image", "Display", "Fit", "Metrics", "Long-term", "Capture",
         "Top & bottom bars", "Advanced",
     ]  # fmt: skip
     for control in (
         window.save_controls.snapshot_button,
+        window.save_controls.screenshot_button,
         window.save_controls.record_button,
-        window.data_log_controls.log_button,
     ):
         assert sections["Capture"].isAncestorOf(control)
+    for control in (
+        window.data_log_controls.log_button,
+        window.metrics_controls.run_every_selector,
+    ):
+        assert sections["Long-term"].isAncestorOf(control)
+    assert sections["Camera"].isAncestorOf(
+        window.camera_controls.correction_interval_selector
+    )
+    advanced = window.advanced_controls
+    layout = sections["Advanced"].content_layout
+    assert present(layout.itemAt(0)).widget() is advanced.report_button  # on top
+    assert not advanced.diagnostics.fixed  # a nested group with one long entry
+    orientation = next(
+        section
+        for section in sections["Image"].findChildren(CollapsibleSection)
+        if section.title == "Orientation"
+    )
+    assert orientation.fixed and orientation.get()  # two entries: always open
+    orientation.set(False)
+    assert orientation.get() and not orientation.content.isHidden()
     assert not window.advanced_controls.diagnostics.get()
     assert not window.display_controls.digital_gain_selector.isHidden()
     assert window.display_controls.cmap_use_current_button.isHidden()
@@ -1860,11 +1896,22 @@ def test_dragging_a_tab_out_shows_the_tab_shown_before_it(window: "MainWindow"):
 def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     window: "MainWindow",
 ):
+    from src.gui.bottom_bar import BAR_BUTTON_SETTINGS
     from src.gui.main_window import IMPORTANT_SETTINGS
 
     important = window.important_settings
-    assert len(important.copies) == len(IMPORTANT_SETTINGS)  # every default exists
+    places = window.bar_controls.button_places
+    on_bars = {
+        name
+        for key, name in BAR_BUTTON_SETTINGS.items()
+        if places[key].get() != BarPlacement.OFF
+    }
+    assert on_bars and on_bars <= set(IMPORTANT_SETTINGS)
+    # every default exists; those on a bar are left out
+    assert len(important.copies) == len(IMPORTANT_SETTINGS) - len(on_bars)
     assert set(IMPORTANT_SETTINGS) <= set(important.labels())
+    places["exposure"].set_and_trigger(BarPlacement.OFF)
+    assert len(important.copies) == len(IMPORTANT_SETTINGS) - len(on_bars) + 1
     important.set_names(["colormap", "camera_exposure"])
     assert len(important.copies) == 2
     assert window.gui_state.string_list("sidebar/important") == [
@@ -1924,7 +1971,7 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
         {label.text() for label in present(copy.parentWidget()).findChildren(QLabel)}
         for copy in copies
     ]
-    assert "Image › Display" in captions[0]  # Show Ruler
+    assert "Display" in captions[0]  # Show Ruler
     assert any("Image › Orientation" in texts for texts in captions)  # Mirror
     assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
     ruler_copy.widget.click()  # changing the copy changes the setting
@@ -2341,21 +2388,21 @@ def test_metrics_axis_controls_apply_to_all_plots(window: "MainWindow"):
 def test_metrics_x_axes_align_with_different_y_tick_widths(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.docks["metrics"].raise_()
-    window.metrics_controls.y_axis_side.set_and_trigger(0)  # left
     narrow, wide = metrics.avg_plot, metrics.max_plot
     run_events_for(0.2)
+    assert not narrow.getAxis("left").isVisible()  # values always on the right
     # Reserve extra tick-label space without depending on when offscreen Qt paints.
-    wide.getAxis("left").setWidth(120)
+    wide.getAxis("right").setWidth(120)
     run_events_for(0.2)
-    assert narrow.getAxis("left").minimumWidth() < wide.getAxis("left").minimumWidth()
+    assert narrow.getAxis("right").minimumWidth() < wide.getAxis("right").minimumWidth()
     narrow_view = narrow.getViewBox().sceneBoundingRect()
     wide_view = wide.getViewBox().sceneBoundingRect()
     assert narrow_view.left() == pytest.approx(wide_view.left())
     assert narrow_view.width() == pytest.approx(wide_view.width())
     for plot in (narrow, wide):
-        axis = plot.getAxis("left")
-        assert axis.geometry().right() == pytest.approx(
-            plot.getViewBox().geometry().left()
+        axis = plot.getAxis("right")
+        assert axis.geometry().left() == pytest.approx(
+            plot.getViewBox().geometry().right()
         )
     assert metrics.set_custom_x_range(-15, -3)
     assert wide.viewRange()[0] == pytest.approx(narrow.viewRange()[0])
@@ -2412,7 +2459,7 @@ def test_bottom_bar_order_moves_readouts_across_groups(
     )
     window._edit_bottom_order()
     assert window.status_readouts.text().startswith(
-        "ROI mean: 15.0 %  |  Fit err: 10 %  |  Minor: 4 px  |  FPS: 22.0  |  D80: 61 px"
+        "ROI mean: 15.0 %  |  Fit err: 10 %  |  Minor: 4 px  |  FPS: 22  |  D80: 61 px"
     )
     assert window.gui_state.value("bottom_bar/readout_order", type=list) == order
 
@@ -2555,6 +2602,61 @@ def test_metrics_wheel_does_not_zoom_plot_or_axes(window: "MainWindow"):
             assert y_range == pytest.approx((5, 8))
 
 
+def test_no_setting_or_line_plot_changes_on_wheel(window: "MainWindow"):
+    """The wheel scrolls: it never changes a setting or zooms a line plot."""
+    from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QSlider
+    from src.gui.plots import LivePlot
+
+    for section in window.findChildren(CollapsibleSection):
+        section.set(True)
+    for key in ("averaging", "auto_exposure", "exposure"):
+        window.bar_controls.button_places[key].set_and_trigger(BarPlacement.BOTTOM)
+    window.diff_panel.compare_button.click()  # its dialog too
+    run_events_for(0.1)
+
+    def wheel_on(widget: QWidget) -> None:
+        for delta in (QPoint(0, -120), QPoint(0, 120)):
+            QApplication.sendEvent(
+                widget,
+                QWheelEvent(
+                    QPointF(5, 5), QPointF(widget.mapToGlobal(QPoint(5, 5))),
+                    QPoint(), delta, Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase,
+                    False,
+                ),
+            )  # fmt: skip
+
+    inputs = window.findChildren(QComboBox) + window.findChildren(QAbstractSpinBox)
+    inputs += window.findChildren(QSlider)
+    assert len(inputs) > 50  # the sidebar, its Important copies, bars and tabs
+    for widget in inputs:
+        widget.setEnabled(True)
+        if isinstance(widget, QComboBox):
+            if widget.count() < 2:
+                widget.addItems(["a", "b", "c"])
+            widget.setCurrentIndex(1)
+            before = widget.currentIndex()
+            wheel_on(widget)
+            assert widget.currentIndex() == before, widget.objectName()
+        else:
+            before = widget.text() if isinstance(widget, QAbstractSpinBox) else None
+            value = widget.value() if isinstance(widget, QSlider) else None
+            wheel_on(widget)
+            if isinstance(widget, QSlider):
+                assert widget.value() == value
+            else:
+                assert widget.text() == before, widget.objectName()
+    plots = window.findChildren(LivePlot)
+    assert len(plots) > 20  # Metrics, profiles, Long-term and M²
+    for plot in plots:
+        view_box = plot.getViewBox()
+        view_box.setRange(xRange=(0, 10), yRange=(0, 10), padding=0)
+        ranges = view_box.viewRange()
+        wheel_on(plot.viewport())
+        assert view_box.viewRange() == ranges
+    present(window.diff_panel.comparison).close()
+
+
 @pytest.mark.parametrize("key", ["profile", "profile_max", "metrics", "stability"])
 def test_plot_popup_uses_live_sidebar_controls(
     window: "MainWindow", key: str, monkeypatch: pytest.MonkeyPatch
@@ -2593,7 +2695,7 @@ def test_plot_popup_uses_live_sidebar_controls(
         region = next(
             action.menu()
             for action in settings.actions()
-            if action.text() == "Analyzed region (for all)"
+            if action.text() == "Analyzed region"
         )
         full = next(action for action in region.actions() if action.text() == "Full")
         assert full.isChecked() == (not window.settings.use_roi)
@@ -2735,16 +2837,16 @@ def test_bottom_readouts_are_built_without_a_window():
     )
     assert "fit_fps" not in values and "quality" not in values
     assert values["d80"] == ("D80", 20.0, "µm")
-    assert values["x_marker"] == ("X H/V", "4/6", "px")
+    assert values["x_marker"] == ("X H/V", "9/11", "µm")  # positions in µm too
     segments = readout_segments(
         values, ["fps", "clipped", "d80", "frame_max"], {"clipped", "d80", "fps"}
     )
     assert [text for text, *_ in segments.general] == [
-        "FPS: 30.0",
+        "FPS: 30",
         "Clipped: 3 px (1 %)",
         "D80: 20.0 µm",
     ]
-    assert [text for text, *_ in segments.rates] == ["FPS: 30.0"]
+    assert [text for text, *_ in segments.rates] == ["FPS: 30"]
     # each readout has its own hover text
     assert segments.general[2][3] == "D80: 20.0 µm"
     assert segments.details == [
@@ -2886,7 +2988,7 @@ def test_peak_coordinate_plots_track_extremes_and_pin_first_value(window: "MainW
     keys = (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)
     series = {key: np.array([0.0]) for key in keys}
     series["peak_x_px"], series["peak_y_px"] = np.array([70.0]), np.array([30.0])
-    metrics.update_plot(series)
+    metrics.update_plot(series, pixel_size_um=2.0)
 
     series = {key: np.array([0.0, 1.0, 2.0]) for key in keys}
     series["peak_x_px"] = np.array([70.0, np.nan, 82.0])
@@ -2902,7 +3004,8 @@ def test_peak_coordinate_plots_track_extremes_and_pin_first_value(window: "MainW
         np.testing.assert_allclose(present(plot.curve.getData()[1]), expected)
         assert plot.curve.opts["connect"] == "finite"
 
-    for key, pin, low, high in (("peak_x", 70, 70, 82), ("peak_y", 30, 22, 30)):
+    # positions in µm with the pixel size
+    for key, pin, low, high in (("peak_x", 140, 140, 164), ("peak_y", 60, 44, 60)):
         plot = metrics.position_plots[key]
         assert plot.has_pin() and plot._pin.value() == pin
         assert plot._extremes["min"].line.value() == low
@@ -3003,17 +3106,17 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
     )
     window._refresh_bottom_bar()
     fit = window.status_readouts
-    assert "Near fit limit" in fit.text() and "Fit err: 12 %" in fit.text()
-    assert "Near fit limit" not in window.top_readouts.text()  # only with fit values
-    hover = fit.fit_segments[0][3]  # the warning's own hover text
+    assert "Fit err: 12 %" in fit.text()
+    assert "fit limit" not in fit.text()  # the quality readout reports it
+    window._refresh_health()
+    hover = window._quality[1]
     assert "Fit → Min width [px]" in hover
     assert "Fit → Max width [µm]" in hover
     assert "Fit → Allow center outside ROI" in hover
     assert "Fit → Allow widths larger than ROI" in hover
-    assert [color for _, color, *_ in fit.fit_segments][:3] == [
-        config.FIT_ERROR_COLORS[3],
+    assert [color for _, color, *_ in fit.fit_segments][:2] == [
         config.FIT_ERROR_COLORS[2],
-        config.FIT_ERROR_COLORS[3],
+        None,  # no extra color for fit limits
     ]
     for key in ("fit_minor", "fit_major", "fit_average"):
         window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.OFF)
@@ -3475,7 +3578,7 @@ def test_sidebar_section_order_moves_actual_widgets(
     monkeypatch.setattr(
         main_window,
         "edit_item_order",
-        returns(["Measurement", "Camera"]),
+        returns(["Measurement", "Camera"]),  # "Measurement": an older name of Fit
     )
     window._edit_sidebar_order()
     layout = present(window.sidebar.widget()).layout()
@@ -3483,14 +3586,11 @@ def test_sidebar_section_order_moves_actual_widgets(
     assert _widget_at(layout, 0) is window.active_modes.section  # always first
     assert _widget_at(layout, 1) is window.important_settings.section
     assert _widget_at(layout, 2) is window.recent_settings.section
-    assert _widget_at(layout, 3).objectName() == "section_Measurement"
+    assert _widget_at(layout, 3).objectName() == "section_Fit"
     assert _widget_at(layout, 4).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
     assert isinstance(saved_order, list)
-    assert saved_order[:2] == [
-        "Measurement",
-        "Camera",
-    ]
+    assert saved_order[:2] == ["Fit", "Camera"]
 
 
 def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
@@ -3720,6 +3820,8 @@ def test_file_naming_options(
     base = tmp_path / "shot"
     dropdown = window.save_controls.file_naming_dropdown
     assert window._output_target(base, ".tif") == (base, False)
+    replace = FILE_NAMING["replace"]  # a choice of its own, e.g. the recording's
+    assert window._output_target(base, ".tif", naming=replace) == (base, True)
     dropdown.set(FILE_NAMING["replace"])
     assert window._output_target(base, ".tif") == (base, True)
     dropdown.set(FILE_NAMING["time"])
@@ -3732,6 +3834,27 @@ def test_file_naming_options(
     assert window._output_target(base, ".tif") == (tmp_path / "x", True)
     monkeypatch.setattr(QFileDialog, "getSaveFileName", returns(("", "")))
     assert window._output_target(base, ".tif") is None
+
+
+def test_edge_numbers_follow_the_pixel_size_on_an_unchanged_view(
+    qapp: QApplication,
+):
+    from PySide6.QtCore import QRectF
+    from PySide6.QtGui import QImage, QPainter
+    from src.gui.image_view import draw_edge_numbers
+
+    def drawn(pixel_size_um: float | None) -> QImage:
+        image = QImage(300, 200, QImage.Format.Format_RGB32)
+        image.fill(Qt.GlobalColor.black)
+        with QPainter(image) as painter:
+            draw_edge_numbers(
+                painter, QRectF(image.rect()), QRectF(0, 0, 60, 40), pixel_size_um, 40
+            )
+        return image
+
+    pixels = drawn(None)
+    assert drawn(2.0) != pixels  # µm labels, not the remembered pixel labels
+    assert drawn(None) == pixels
 
 
 def test_ruler_ticks_span_the_displayed_distance(qapp: QApplication):
@@ -4295,8 +4418,23 @@ def test_diagnostics_names_what_limits_the_frame_rate():
     from src.core.acquisition import frame_rate_limit as _rate_limit
 
     assert _rate_limit((), ()) == "waiting for frames"
-    assert _rate_limit((0.04, 0.04), (0.03, 0.03)).startswith("camera (30.0 of 40.0 ms")
+    assert _rate_limit((0.04, 0.04), (0.03, 0.03)).startswith("camera (30 of 40 ms")
     assert _rate_limit((0.04,), (0.001,)).startswith("processing")
+    # frames already waiting when read: the camera delivers faster than we process
+    waiting = (True,) * 6 + (False,) * 4
+    assert _rate_limit((0.04,) * 10, (0.03,) * 10, waiting).startswith("processing")
+
+
+def test_frame_rate_hover_suggests_what_to_change(window: "MainWindow"):
+    window.docks["metrics"].raise_()
+    run_events_for(0.1)
+    window._last_status = Status(fps=20, fps_limit="camera (30 of 40 ms)")
+    assert window._speed_tips() == ""  # the camera limits: nothing to change here
+    window._last_status = Status(fps=20, fps_limit="processing (60 %)")
+    window.camera_controls.camera_avg_selector.set_and_trigger(5)
+    tips = window._speed_tips()
+    assert "Metrics → Max redraw FPS" in tips and "average fewer frames" in tips
+    assert "3D" not in tips  # only for what is in use
 
 
 def test_camera_diagnostics(window: "MainWindow"):
@@ -4307,25 +4445,18 @@ def test_camera_diagnostics(window: "MainWindow"):
     panel.set(True)
     deadline = time.monotonic() + 10
     while (
-        not panel.run.isEnabled()
-        or "Received:" not in panel.report.toPlainText()
+        "Received:" not in panel.report.toPlainText()
         # the first frames also wait for the window to settle
         or "Limited by: camera" not in panel.report.toPlainText()
     ):
         assert time.monotonic() < deadline
         run_events_for(0.1)
-    assert "Serial:" not in panel.report.toPlainText()
-    panel.serial.setChecked(True)
-    assert "Serial:" in panel.report.toPlainText()
-    panel.run.click()
-    run_events_for(3.6)
-    assert "Shape and dtype unchanged" in panel.result.text()
-    panel.refresh()
-    panel.reconnect.click()
-    deadline = time.monotonic() + 10
-    while "Reconnected" not in panel.result.text():
-        assert time.monotonic() < deadline, panel.result.text()
-        run_events_for(0.1)
+    assert "Serial:" in panel.report.toPlainText()  # always included
+    assert panel.timer.interval() >= 200  # at most 5 updates per second
+    panel.report.selectAll()  # while the user copies, the text stays
+    text = panel.report.toPlainText()
+    run_events_for(0.5)
+    assert panel.report.toPlainText() == text
     panel.set(False)
     panel.refresh()
     assert not window.settings.diagnostics_visible

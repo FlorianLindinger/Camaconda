@@ -1,4 +1,4 @@
-"""Sidebar "Advanced" section: warning level, camera list, debug and GUI settings."""
+"""Sidebar "Advanced" section: feedback, camera calibration, warnings and GUI settings."""
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pyapp_api
 from cameras import Camera
-from PySide6.QtWidgets import QFileDialog, QLabel, QMessageBox
+from PySide6.QtWidgets import QFileDialog, QMessageBox
 from src import config
 from src.gui.qt_helpers import (
     Button,
@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
 
 log = logging.getLogger(__name__)
+
+REPORT_TEXT = "Report a Problem or Request a Feature…"
 
 
 class AdvancedControls:
@@ -41,14 +43,11 @@ class AdvancedControls:
             restore_closed_state=False,
         )
         self.max_power_selector.setToolTip(
-            "Red banner above this peak power. Not remembered: every connection "
-            "starts at the camera's own level (MAX_POWER_ALLOWED_PERCENT in its "
-            "settings.py, normally 99 %)."
+            "Red banner and window above this peak power. Remembered for the connected "
+            "camera (its default: MAX_POWER_ALLOWED_PERCENT in its settings.py, "
+            "normally 99 %)."
         )
         self.max_power_selector.setEnabled(False)
-        self.max_power_note = QLabel("Not remembered: resets to the camera's level.")
-        self.max_power_note.setWordWrap(True)
-        self.max_power_note.setEnabled(False)  # grey: a note, not a control
         self.disable_power_warning_checkbox = Checkbox(
             window._set_power_warning_disabled,
             "Disable high power banner for this camera",
@@ -58,18 +57,18 @@ class AdvancedControls:
         self.disable_power_warning_checkbox.setToolTip(
             "No red banner, red window and system alert at high power for the "
             "connected camera; remembered for it. The messages in the output follow "
-            "'Disable high power messages'."
+            "their own setting."
         )
         self.disable_power_messages_checkbox = Checkbox(
-            lambda disabled: setattr(
-                window.settings, "print_power_warnings", not disabled
-            ),
-            "Disable high power messages",
+            window._set_power_messages_disabled,
+            "Disable high power messages for this camera",
+            restore_closed_state=False,
         )
-        self.disable_power_messages_checkbox.setObjectName("disable_power_messages")
+        self.disable_power_messages_checkbox.setEnabled(False)
         self.disable_power_messages_checkbox.setToolTip(
-            "No 'Power above ... %' and 'Power was above ...' messages in the "
-            "output (all cameras). The banner follows its own setting."
+            "No 'Power above ... %' and 'Power was above ...' messages in the output "
+            "for the connected camera; remembered for it. The banner follows its own "
+            "setting."
         )
         self.hide_integrated_camera = Checkbox(
             label="Hide integrated cameras", start_value=False
@@ -114,9 +113,7 @@ class AdvancedControls:
             lambda: window.gui_state.reset(), "Reset GUI on Next Start"
         )
         self.reset_gui_button.setToolTip("Start with default settings next time")
-        self.report_button = Button(
-            window._report_problem, "Report a Problem or Request a Feature…"
-        )
+        self.report_button = Button(window._report_problem, REPORT_TEXT)
         launched = pyapp_api.launched()
         self.report_button.setEnabled(launched)
         self.report_button.setToolTip(
@@ -128,20 +125,17 @@ class AdvancedControls:
         )
 
     def section(self) -> CollapsibleSection:
-        # camera first, then the camera list, the interface, and tools for problems
+        # feedback on top, then the camera's calibration, warnings, the interface
         window = self._window
         return CollapsibleSection(
             "Advanced",
-            CollapsibleSection(
-                "Camera",
-                window.camera_controls.calibration_section(),
-                window.dead_pixel_controls.section(),
-                window.camera_controls.correction_interval_selector,
-            ),
+            self.report_button,
+            window.camera_controls.calibration_section(),
+            window.dead_pixel_controls.section(),
+            self.diagnostics,
             CollapsibleSection(
                 "Warnings",
                 self.max_power_selector,
-                self.max_power_note,
                 self.disable_power_warning_checkbox,
                 self.disable_power_messages_checkbox,
                 self.simulate_warning_checkbox,
@@ -161,7 +155,6 @@ class AdvancedControls:
                 Button(self.load_gui_profile, "Load GUI Settings…"),
                 self.reset_gui_button,
             ),
-            CollapsibleSection("Troubleshooting", self.diagnostics, self.report_button),
             expanded=False,
         )
 

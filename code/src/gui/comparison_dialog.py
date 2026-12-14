@@ -5,7 +5,6 @@ from pathlib import Path
 from PySide6.QtCore import QIODevice, QSaveFile, Qt, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
-    QComboBox,
     QDialog,
     QFileDialog,
     QHBoxLayout,
@@ -16,6 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from src.core.comparison_report import comparison_report
+from src.gui.qt_helpers import Dropdown
 
 
 class ComparisonDialog(QDialog):
@@ -41,8 +41,11 @@ class ComparisonDialog(QDialog):
             row.addWidget(button)
             row.addWidget(label, 1)
             layout.addLayout(row)
-        self.mode = QComboBox()
-        self.mode.addItems(["Peak-normalized", "Absolute counts"])
+        # a Dropdown ignores the mouse wheel: scrolling never changes the mode
+        mode = Dropdown(
+            ["Peak-normalized", "Absolute counts"], restore_closed_state=False
+        )
+        self.mode = mode.widget
         self.register = QCheckBox("Align centroids for plots")
         self.run = QPushButton("Compare")
         self.export = QPushButton("Save HTML…")
@@ -52,7 +55,7 @@ class ComparisonDialog(QDialog):
         self.run.clicked.connect(self._compare)
         self.export.clicked.connect(self._save)
         row = QHBoxLayout()
-        for widget in (self.mode, self.register, self.run, self.export):
+        for widget in (mode, self.register, self.run, self.export):
             row.addWidget(widget)
         layout.addLayout(row)
         self.status = QLabel()
