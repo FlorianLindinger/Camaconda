@@ -1,4 +1,4 @@
-"""Sidebar "Colors" and "Display" sections: colormap, analyzed region, overlays."""
+"""Sidebar "Color map" and "Display" sections: colormap, analyzed region, overlays."""
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
@@ -29,6 +29,8 @@ class RoiMode(IntEnum):
     ZOOMED = 2  # the visible part of the zoomable full image
 
 
+#: "Signal bar colors" choices; the first follows the image's color map
+POWER_BAR_FILLS = ("Image color map", "Single color by level")
 ROI_MODE_LABELS = (
     (RoiMode.ROI, "ROI"),
     (RoiMode.FULL, "Full"),
@@ -46,7 +48,7 @@ class DisplayControls:
 
     def colors_section(self) -> CollapsibleSection:
         return CollapsibleSection(
-            "Colors",
+            "Color map",
             self.digital_gain_selector,
             self.colormap_dropdown,
             self.cmap_radio,
@@ -70,6 +72,7 @@ class DisplayControls:
             self.show_x_checkbox,
             self.show_circle_checkbox,
             self.highlight_saturated_checkbox,
+            self.saturation_percent_selector,
             *self.beam_contour_checkboxes.values(),
             *self.crosshair_checkboxes.values(),
             self.d4s_ellipse_checkbox,
@@ -86,7 +89,7 @@ class DisplayControls:
         self.colormap_dropdown = Dropdown(
             window._colormap_entries(),
             on_select_function=window._on_colormap_change,
-            label="Colors",
+            label="Color map",
         )
         combo = self.colormap_dropdown.widget
         combo.textActivated.connect(window._on_colormap_change)
@@ -111,7 +114,7 @@ class DisplayControls:
         self.cmap_radio.setObjectName("colormap_mode")
         self.cmap_radio.setToolTip(
             "Image maps colors to the current image minimum and maximum. "
-            "100% maps to 0–100% signal. Custom uses your limits."
+            "100% maps to 0–100% power. Custom uses your limits."
         )
         self.log_colors_checkbox = Checkbox(
             window._on_log_colors_change, "Logarithmic colors"
@@ -119,7 +122,7 @@ class DisplayControls:
         self.log_colors_checkbox.setObjectName("colormap_log")
         self.log_colors_checkbox.setToolTip(
             "Spread the colors over three decades below the color maximum (1000:1), "
-            "to see faint wings and side lobes. Image, ROI view, signal bar and saved "
+            "to see faint wings and side lobes. Image, ROI view, power bar and saved "
             "color images; measurements and raw data are unaffected."
         )
         self.cmap_min_selector = FloatSelector(
@@ -134,12 +137,19 @@ class DisplayControls:
             select_all_on_focus=True,
         )  # fmt: skip
         self.cmap_max_selector.setObjectName("colormap_max")
-        self.power_bar_colormap = Checkbox(
+        self.power_bar_colormap = Dropdown(
+            POWER_BAR_FILLS,
             lambda _: window._update_power_palette(),
-            "Match signal bar to image colors",
-            start_value=True,
+            label="Power bar colors",
+            label_pos="top",
         )
-        self.power_bar_colormap.setObjectName("power_bar_image_colors")
+        self.power_bar_colormap.setObjectName("power_bar_fill")
+        self.power_bar_colormap.setToolTip(
+            f"{POWER_BAR_FILLS[0]}: the bar shows the image's color map, so the "
+            "color at the peak level is the color of the brightest image pixel.\n"
+            f"{POWER_BAR_FILLS[1]}: the whole bar takes one color from blue (low) "
+            "to red (high) by the peak power, independent of the color map."
+        )
         self.cmap_range_label = QLabel("Current full range: —")
         self.cmap_roi_range_label = QLabel("Current ROI range: —")
         self.cmap_use_current_button = Button(
@@ -160,7 +170,7 @@ class DisplayControls:
             window._set_roi_mode,
             button_labels=[label for _mode, label in ROI_MODE_LABELS],
             columns=len(ROI_MODE_LABELS),
-            start_value=RoiMode.ROI,
+            start_value=RoiMode.ZOOMED,
             label="Analyzed region (for all)",
             label_pos="top",
         )
@@ -194,8 +204,18 @@ class DisplayControls:
         )
         self.highlight_saturated_checkbox.setObjectName("highlight_saturated")
         self.highlight_saturated_checkbox.setToolTip(
-            "Pixels at or above 100 % of the camera's full scale in pink (the camera "
-            "frame as the signal bar sees it). Saved images are unaffected."
+            "Pixels at or above the 'Saturated at' level in white (the camera frame as "
+            "the power bar sees it). Saved images are unaffected."
+        )
+        self.saturation_percent_selector = FloatSelector(
+            lambda v: setattr(window.settings, "saturation_percent", float(v)),
+            start_value=99.0, min_float=1.0, max_float=100.0, step=0.5, decimals=1,
+            label="Saturated at [%]",
+        )  # fmt: skip
+        self.saturation_percent_selector.setObjectName("saturation_percent")
+        self.saturation_percent_selector.setToolTip(
+            "Power (% of the camera's full scale, as in the power bar) from which "
+            "'Highlight saturated pixels' colors a pixel. 100 % = only clipped pixels."
         )
         settings = window.settings
 
@@ -210,7 +230,9 @@ class DisplayControls:
             (0.5, "Beam contour 50 % (FWHM)", "white"),
             (0.135, "Beam contour 13.5 % (1/e²)", "orange"),
         ):
-            checkbox = Checkbox(lambda v, f=fraction: show_contour(f, v), label)
+            checkbox = Checkbox(
+                lambda v, f=fraction: show_contour(f, v), label, start_value=True
+            )
             checkbox.setObjectName(f"show_beam_contour_{round(fraction * 1000)}")
             checkbox.setToolTip(
                 f"Outline ({color}) of the measured beam in the analyzed region where "
@@ -223,7 +245,7 @@ class DisplayControls:
         tips = {
             "peak": "Red solid lines through the brightest pixel of the analyzed "
             "region (after the peak blur).",
-            "centroid": "Cyan dashed lines through the D4σ signal centroid.",
+            "centroid": "Cyan dashed lines through the D4σ power centroid.",
             "fit": "White dotted lines through the Gaussian fit's center (runs the fit).",
         }
         for key, label in (
@@ -272,12 +294,13 @@ class DisplayControls:
             "Camera → Pixel size."
         )
         self.edge_numbers_checkbox = Checkbox(
-            image_view.set_edge_numbers, "Coordinates on edges"
+            image_view.set_edge_numbers, "Coordinates on edges", start_value=True
         )
         self.edge_numbers_checkbox.setObjectName("show_edge_numbers")
         self.edge_numbers_checkbox.setToolTip(
-            "Coordinates along the top and left edges of the image: µm or mm from the "
-            "image origin when the pixel size is set, else image pixels"
+            "Coordinates along the bottom and left edges of the image: µm or mm from "
+            "the bottom-left corner when the pixel size is set, else image pixels. "
+            "Vertical positions everywhere grow upward from the bottom edge."
         )
         self.d4s_ellipse_checkbox = Checkbox(
             lambda v: setattr(s, "show_d4s_ellipse", v),
@@ -292,7 +315,7 @@ class DisplayControls:
         )
         self.d80_circle_checkbox.setObjectName("show_d80_circle")
         self.d80_circle_checkbox.setToolTip(
-            "Circle around the centroid holding 80 % of the signal, magenta"
+            "Circle around the centroid holding 80 % of the power, magenta"
         )
         self.peak_blur_selector = FloatSelector(
             lambda v: setattr(s, "peak_blur_px", float(v)), start_value=0.0,
@@ -301,6 +324,6 @@ class DisplayControls:
         self.peak_blur_selector.setObjectName("peak_blur_px")
         self.peak_blur_selector.setToolTip(
             "Smooth the image (Gaussian σ in pixels) before looking for the brightest "
-            "pixel: for the peak markers and the peak position and signal metrics. "
+            "pixel: for the peak markers and the peak position and power metrics. "
             "0 = the brightest single pixel."
         )

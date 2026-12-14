@@ -138,8 +138,8 @@ def print_error(msg: Any, file: Optional[TextIO] = None) -> None:
 
 
 def ask(question: str) -> str:
-    """Ask for an answer on the same line."""
-    return input(styled("?", ANSI_HEADING) + " " + styled(question.rstrip(), ANSI_BOLD) + " ")
+    """Ask for an answer on the same line, after the question in bold."""
+    return input(styled(question.rstrip(), ANSI_BOLD) + " ")
 
 
 def wait_for_enter(message: str = "Press Enter to close this window.") -> None:

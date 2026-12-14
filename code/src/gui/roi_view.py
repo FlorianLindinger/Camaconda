@@ -197,6 +197,7 @@ class RoiView(QLabel):
                     QRectF(pixmap.rect()),
                     QRectF(x, y, rw, rh),
                     settings.pixel_size_um,
+                    h,
                 )
         if ruler and not pixmap.isNull():  # Display → Show Ruler
             pixel = settings.pixel_size_um
@@ -310,17 +311,23 @@ class RoiView(QLabel):
         placement = {
             "origin": (float(x), float(y)),
             "scale": (width / rw, height / rh),
-            "thickness": overlay_thickness(pixels.shape),
         }
         if contours:
             draw_beam_contours(
                 pixels,
                 contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
+                thickness=overlay_thickness(pixels.shape, fine=True),
                 **placement,
             )
         if crosshairs:
-            draw_crosshairs(pixels, crosshairs, config.CROSSHAIR_STYLES, **placement)
+            draw_crosshairs(
+                pixels,
+                crosshairs,
+                config.CROSSHAIR_STYLES,
+                thickness=overlay_thickness(pixels.shape),
+                **placement,
+            )
         return QPixmap.fromImage(image)
 
     def _draw_fit(
@@ -351,7 +358,7 @@ class RoiView(QLabel):
                 dy * scale / 2,
                 np.degrees(angle),
                 (parse_color_to_rgb(rim), parse_color_to_rgb(dashes)),
-                thickness=thickness,
+                thickness=overlay_thickness(pixels.shape, fine=True),
             )
         if (
             settings.show_fit_minor

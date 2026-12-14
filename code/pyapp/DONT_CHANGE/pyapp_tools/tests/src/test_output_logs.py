@@ -23,7 +23,6 @@ SETTINGS = types.SimpleNamespace(
     enable_crash_log=True,
     crash_log_path="crash.txt",
     crash_log_path_is_relative_to_start_folder_if_relative=False,
-    crash_report_date_format="%Y",
 )
 
 
@@ -226,24 +225,38 @@ class VariableExportTests(unittest.TestCase):
     def test_enter_closes_without_exporting_values(self):
         with mock.patch.object(process_exit, "ask", return_value=""), mock.patch.object(
             process_exit, "save_and_open_variables"
-        ) as export:
+        ) as export, mock.patch("builtins.print"):
             process_exit.wait_for_report(self.report())
         export.assert_not_called()
 
-    def test_v_appends_to_crash_log_once_and_opens_the_file(self):
+    def test_values_go_beside_the_crash_log_not_into_it(self):
         with tempfile.TemporaryDirectory() as folder:
             log = Path(folder, "crash.txt")
             log.write_text("Original crash report", encoding="utf-8")
             report = self.report()
-            with mock.patch.object(process_exit, "ask", side_effect=["v", "v", ""]), mock.patch.object(
+            self.assertEqual(
+                process_exit.save_variables(report, str(log), auto=True), str(Path(folder, "crash_variables.txt"))
+            )
+            options = [action for action, _ in process_exit.crash_options(report, str(log))]
+            number = str(options.index("open_variables") + 1)
+            with mock.patch.object(process_exit, "ask", side_effect=[number, number, ""]), mock.patch.object(
                 process_exit.os, "startfile"
             ) as open_file, mock.patch("builtins.print"):
                 process_exit.wait_for_report(report, str(log))
-            content = log.read_text(encoding="utf-8")
-            self.assertTrue(content.startswith("Original crash report"))
+            self.assertEqual(log.read_text(encoding="utf-8"), "Original crash report")
+            content = Path(folder, "crash_variables.txt").read_text(encoding="utf-8")
             self.assertEqual(content.count("Traceback variable snapshot"), 1)
             self.assertIn("global_value = 42", content)
             self.assertEqual(open_file.call_count, 2)
+
+    def test_large_values_are_saved_only_when_asked_and_show_their_size(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(process_exit, "VARIABLES_AUTO_SAVE_BYTES", 10):
+            log = Path(folder, "crash.txt")
+            report = self.report()
+            self.assertIsNone(process_exit.save_variables(report, str(log), auto=True))
+            self.assertFalse(Path(folder, "crash_variables.txt").exists())
+            self.assertIn("MB", process_exit.variables_label(report))
+            self.assertTrue(Path(process_exit.save_variables(report, str(log)) or "").is_file())
 
     def test_export_without_crash_logging_uses_a_separate_system_temp_file(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
@@ -265,7 +278,7 @@ class VariableExportTests(unittest.TestCase):
             report = self.report()
             log = Path(folder, "crash.txt")
             process_exit.save_and_open_variables(report, str(log))
-            self.assertTrue(log.is_file())
+            self.assertTrue(process_exit.variables_file(str(log)).is_file())
             self.assertIn("could not be opened", error.call_args[0][0])
 
     def test_report_without_python_frames_keeps_the_old_prompt(self):
@@ -276,8 +289,10 @@ class VariableExportTests(unittest.TestCase):
 
     def test_missing_module_recovery_menu_can_export_before_quitting(self):
         report = self.report()
+        # The menu: add, install, find, package terminal, then the crash window's own choices.
+        number = str(4 + [action for action, _ in process_exit.crash_options(report)].index("open_variables") + 1)
         with mock.patch.object(process_exit, "local_module_exists", return_value=False), mock.patch.object(
-            process_exit, "ask", side_effect=["v", ""]
+            process_exit, "ask", side_effect=[number, ""]
         ), mock.patch.object(process_exit, "save_and_open_variables") as export, mock.patch(
             "pyapp.DONT_CHANGE.scripts.env.venv.install_problem", return_value=None
         ), mock.patch(

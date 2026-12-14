@@ -286,7 +286,7 @@ def colormap_limits(
         if color_range is None:
             raise TypeError("Custom colormaps require a minimum and maximum")
         if scale is None:
-            raise AttributeError("Absolute and custom colormaps require a signal scale")
+            raise AttributeError("Absolute and custom colormaps require a power scale")
         low, high = color_range
         vmin = float(scale.to_raw(low, background_subtracted))
         vmax = float(scale.to_raw(high, background_subtracted))
@@ -298,6 +298,7 @@ def colormap_limits(
 
 
 LOG_COLOR_DECADES = 3  # the log color scale spans 1000:1 below the color maximum
+_DEFAULT_WHITE_LEVEL = np.float32(0.99 * 255)
 #: Dropdown order favors common general-purpose palettes. RGB gradient stops are
 #: hand-tuned from vendor palette swatches.
 DEFAULT_COLORMAP_STOPS = (
@@ -389,8 +390,7 @@ def colormap_lut(name: str) -> np.ndarray:
                 np.uint8
             )
             if name == "Default":
-                # Reserve white for the top display bin, outside the gradient.
-                lut[-1] = 255
+                lut[int(np.ceil(_DEFAULT_WHITE_LEVEL)) :] = 255
         elif palette is None:
             levels = {"Gray 64": 64, "Gray 8": 8, "Green Scale": 128}.get(name)
             if levels is not None:
@@ -409,10 +409,18 @@ def colormap_lut(name: str) -> np.ndarray:
     return lut
 
 
+def colormap_indices(levels: np.ndarray, name: str) -> np.ndarray:
+    """Convert levels in [0, 255] to LUT entries, retaining the exact 99% cutoff."""
+    indices = levels.astype(np.uint8)
+    if name == "Default":
+        indices[levels >= _DEFAULT_WHITE_LEVEL] = 255
+    return indices
+
+
 def apply_colormap(
     image: ArrayLike,
     limits: tuple[float, float],
-    colormap: str = "Jet",
+    colormap: str = config.DEFAULT_COLORMAP,
     log_scale: bool = False,
 ) -> np.ndarray:
     """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax).
@@ -428,7 +436,7 @@ def apply_colormap(
     np.clip(scaled, 0.0, 255.0, out=scaled)
     if log_scale:
         log_color_levels(scaled)
-    return cv2.applyColorMap(scaled.astype(np.uint8), colormap_lut(colormap))
+    return cv2.applyColorMap(colormap_indices(scaled, colormap), colormap_lut(colormap))
 
 
 def log_color_levels(levels: np.ndarray) -> np.ndarray:
@@ -527,7 +535,8 @@ def draw_beam_contours(
             np.round((c.reshape(-1, 2) - offset + 0.5) * factor - 0.5).astype(np.int32)
             for c in level
         ]
-        for line_color, width in (((0, 0, 0), thickness + 2), (color, thickness)):
+        rim_width = thickness + int(thickness > 1)
+        for line_color, width in (((0, 0, 0), rim_width), (color, thickness)):
             cv2.polylines(image, shown, True, line_color, width, cv2.LINE_AA)
 
 
@@ -909,13 +918,10 @@ def valid_fit_geometry(
     )
 
 
-def overlay_thickness(shape: Sequence[int]) -> int:
-    """Line width [px] for annotations drawn into an image of ``shape``.
-
-    One rule for every overlay: about 1/240 of the shorter side, at least 1 px, so
-    lines look alike whatever the camera resolution or the ROI view's size.
-    """
-    return max(1, round(min(shape[:2]) / 240))
+def overlay_thickness(shape: Sequence[int], *, fine: bool = False) -> int:
+    """Scale strokes by the shorter image side, with finer fit and contour outlines."""
+    reference = 480 if fine else 240
+    return max(1, round(min(shape[:2]) / reference))
 
 
 def draw_fit_ellipse(
@@ -949,7 +955,8 @@ def draw_fit_ellipse(
     ys = center_y + ex * np.sin(angle) + ey * np.cos(angle)
     points = np.round(np.column_stack((xs, ys)) * (1 << shift)).astype(np.int32)
     width = max(1, thickness)
-    cv2.polylines(image, [points[:-1]], True, colors[0], width + 2, cv2.LINE_AA, shift)
+    rim_width = width + int(width > 1)
+    cv2.polylines(image, [points[:-1]], True, colors[0], rim_width, cv2.LINE_AA, shift)
     dash = float(dash_px) if dash_px else 6.0 * width
     along = np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(xs), np.diff(ys)))))
     on = (along // dash) % 2 == 0

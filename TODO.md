@@ -2,130 +2,112 @@
 ================= CAMACONDA ================
 ============================================
 
-top default x,y of fit and avg width
-default off: full image peak signal
-defualt bottom: roi peka signla, roid avg signal, roi sum signal
-clipped off.
+mkae averages for snapshotalso in terms of seconds like bg. make it 1s default. i guess same for screencapture
 
-turn default on beam contour 50 and 13% and coordinate on edges.
+add in dropdwon more options for snapshot saving. eg also tiff+png or numpy and so on. more common ones. same for recoding and remove then the chekcbox for "also safe mp4". add averaging window setting for recording with defualt 0. make empty for no max lenth limit recording and make that defautl
 
-make the coordinates go from bottom left to bottom right. also for vertical psoiton in metircs and bars and so on
+somehow have saem name for stabitliy and data log that one uindrstands that they belong.
 
-show a tab tooltop when hoving over a tab in tab bar
+for data log make it every 0.1s default
+make it "empty" for until stopped there
+wait log and stabitliy is not same? what is point of both?
 
-remove the alignemtn tab. remove the offline tab. remove the calc tab
+make plots in stabiltiy not scrollable. i guess generally all line plots in app
 
-i want metrics to be own settings subtab
+add "if name is taken" settings also to recoding and screenshow. in gernal harmnoize setting options acreoos recodinrds and snaposhot and schreenshot and stabiltiy measurment
 
-in metrics default off: peak pixel horzonal and vertical
+have again fit stuff under own subsettiung group. smae with stabitliy. i guess stabitliy needs some more settings there like metrics has settings there. remove y axis values option in metrics and make it always right. make it also always right for stabitliy tabn
 
-when it Dsigma4 or d80 preferable over gaussian fit?
+are there more settings where i rather should set a default than give option?
 
-scrollling in setting gui was laggy. i was in metrics tab with 6 metrics runnung at 10-20 fps
+in metrics settings under plots it showse the "D80 as ...." as slightly more to left than other checkmarks"
 
-add tooltoip for "match signal bar to image colors". maybe make that more a dropdwon explaining what the tow options are instead
+remve collapsible subsubsettings if they have only 3 or less entries-> make them not collapaslbe but i guess still subsubgroup if needed for clarity
 
-is zoomed the default mode? make it if not
+make display again into a own subsetting group
 
-i guess in zoomed mode it should not call the "full image" tab "full image"
+make it also say "disavble high power messages for this camera" and make that setting also for a specfic camera
+hm actually make both be remembered settings per camera and remove the note above "Not remembered"
 
-make highlight saturewd pixels default off since the defautl cmap is hinglihgtinh it alredy
+when does it do read failures or recodigns dropped
 
-renamed "Colors" in setting to "Color map"
+make hte camera diagnsocs fierld copyable text. cant because so fast upodate i guess. make them only update u pto 5hz
 
-does hihglihgt satured pixels work? it is not white?
+remove "disconnect and reconnect" buttoin. remove "copy diagsnocs" button. ahe "include serial number" always on and remvoe settings. remove "run aquisition check"
 
-add more tooltips where you think they are usefull
+add a kind of "report a problem or reuest a feaute" as a button in bar as option defuatl on
 
-remove the measuremtn quality reporting part from the settings
+move in advanced settigns the "camera power scale" and "dead pixels" into their onw advanced settings subsetitngs. same with "camera diagnsotiscs". have report problem or requesat feaute be standalodn in advanced and ontop there
 
-rename "Disable high signal..." to "disable .... banner"
-add setting in advanced: disable high signal warning print. defautl: print should be enabled
+mkae sub sub groups and their visual sparation better visible in settings.
 
-make the "fps" red if they are limited by anything and report that thing on hover
+rename "Analyzed region (for all)" to just analyzed region. can i somehow indicate that the "average frams" in imortant settings (and i guess in camera) is only for visual disaply? is that actualyl true that all others have theior indeopendet averagaing option? how does that even worjk that metrics has different avaeraging from image and fit? is that a useful settings to have all independent or should i jsut have a main averaging setting except for short captues liek bg and screenshow which eitehr way go by secoinds and not number? 
+but eg profiles also have averaging option. not sure what i should do. 
 
-in top and bottom bar cna i have individual hover messages and not just summary for whole bar?
+is it everywhere it toolstips and labels clear enought that values are after bg substraciton if that enabled? 
 
-report the metrics fps next to setting the max metrics fps. Remove the setting and implementation for metrics fps in the bars
+i guess for stabity measurment i want option of take every n-th value. but how does it actually work atm that it gets fit res a different times than normal res? and i guess i want global time and date in them. is stabitliy a good name? it is basicalyl long term measurment
 
-have the "Near fit limits" warning only on bars that have fit stuff on them
+replace "rec" with camera symbol and stop with red square liek camera stop
 
-x range button in metric appears with "..."
-rename "reset all" to reset
+in stabiltiy i also want option to record images with
 
-make appearance of all buttons same in all tabs. eg the fix button is different to "Auto Y"
+is there any way i can deal with camera self auto temp calibration like in boson that it wouod not destory a longterm measuremtn? no correciton is also not correct
 
-reorder the within tabs settings by most likely needed regularly on left so that in case of not enought space they still shwo them. I guess the metrics fps should still be on left always and the max fps should be not there
+when i press stop recording or stop stabitlyi run. then it should not report to dwindos notifcation. only when finsiht itself. change the appearnce in taskbar during those loinger measuremnt and maybe even as progess if possible. does it use the tempalte for all windwiows notificaiton adn taskabr alerting and all?
 
-remove shortcuts for ctrl H.
+should i keep a blur for peak option?
 
-check if dead pixel with ctrl + click is problamtic. maybe rarer shortuct
-add in settings a button to show 3 images as image popup with all dead pixels with the current iamge as input. the comparsion of orignal image and after dead pixel and the difference.
+i guess i want a test that no setting in scroll changeable and no line graph is scroll zoomable
 
-make it combin in the bars: roi max mean and sum into sioemthing more comaprct if multiple enabled
+make profile max fps defautl 30
 
-i guess i want to rename signal back to power where that was changed
+it always says 3 diamter wwindwo crosses roi edge. why?
 
-any imporvemtn ideas for settings gui and settings in genral?
+do fit pos also in µm if pixel size given
+same as peak pos and similar. i guess everything
 
-default measure disanc button off and zoom roi +- off. 
+at what point is the interface getting red? shouild it do that for all banner staring values?
 
-show how to convert tiff to mp4 movie in readme
+is fit fast enough to follow movement? cna i make it faster?
 
-add setting to save recodrds also as mp4. default on
+auto exposure settingh and toggle for bottom bar?
 
-add an important settings subsetting section and fill it with reasonable defaults. in advanced add a way to change what is in important settings and their order
+rename in top bar: "Quality" to "Quality problems". dont write "OpenCV units" there. make text there generally showert. remove the "Near fit limits" option since that is now covered by Quality. Shouldnt quitly report be red if problem?
 
-change "record while minimized" to "record while not shown"
+make it update the metriocs fps as rarely as the bar ones. do they all properly average?
 
-it faisl to give GUI the right icon
+remove all changeing values with scrolling. eg in color map dropdown
+
+add a smarter way for it to knwo if its camera limited or cpu limited. cant it tell if frame is waiting in buffer to be proecessed when next arrives?
+also make good suggestiosn how to get faster dependign on settings like averaging decrease if not 1 or i guess metrics or soemthing. test what actually helps for this
+
+show all fps numbers without decimal and rounden
+
+remove max fps and clear from profile tabs. add a rememerber button (think of best name). that rememerb current one and plots it in grapjh. add a way to disable and enble with chekcbox and to recpature htat
+
+make button ui in diff tab cleaner. i guess more comapct
+
+mkae it not show specific settings in important settings if they are on bars. add an averaging option to bottom bar with default on. add take bg to important settigns. add camera selector to important settings 
+
+make default message size only 3 lines
+
+make it non wrap message defautl
 
 
 
-copy reasonable buttons from metrics also to profile tabs. are there other good transfers between any tabs?
 
-rename "3d heights map" to 3D
-
-put metrics as default second tab and 3d before m2
-
-what does readoutorder do and do i need the setting?
-
-add a measuremnet quilty option offered to top and bottom bar. default on ontop. there it should briefly say the problems and more detail under tooltip on it
-
-why warning: Connected to OpenCV camera 1
-2026-12-13 23:08:31 [Warning] No camera serial number. Preferences depend on the device path or source and may change after reconnecting.
-First time with generic camera: camera exposure set to its minimum (-13 OpenCV units).
-2026-12-13 23:08:37 [Warning] Skipping fit overlay (639.4766584691054, 76.49966783619331, 142710.6815433813, 103.61611977582805, -0.2816714116614848): invalid or impractical ellipse geometry
-2026-12-13 23:08:41 [Warning] Skipping fit overlay (398.91992812122896, 123.52265945933635, 64345318.24523626, 112.6734316907359, -0.4065053707180795): invalid or impractical ellipse geometry
-2026-12-13 23:08:51 [Warning] Signal above 99 %: 99.2 %
-2026-12-13 23:08:51 [Warning] Signal was above 99 % for 0.0 s, highest: 99.2 %
+-----------------------------
 
 think aobut default bar values
 
-make hidden tabs leftbound button
-
-make top bottom bar defautl 11pt
-
-do i still ned "?" button
+do i still need "?" button
 
 review sideclikc options in metrix and full image and general
 
-option in metrix to have labs on lefr right and both. default right 
-
-for metrics arrage it shoudl orefer 3 ontop of each otehr over 2 on left and one tall on right. kind of prefer symmetry generally
-
-add next to the output terminal clear button a toggle line break buztton. default line break
-
 think about: "Check conditions" button
 
-change the color of max min fixed lines in metrics to stikc out more
-
-the background grid in metrics is glitchy loking by doing small movements
-
-change the readme to be professional
 is it ready for PR to main and first release?
-
-create a captures folder icon to replace the default folder icon
 
 commit with appropriate commit message and merge with pr to main
 does disconnecting the Boson work?

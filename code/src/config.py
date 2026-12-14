@@ -39,7 +39,6 @@ CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 LOCAL_DATA_DIR = SRC_DIR / "local_data"
 GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
 CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
-ICON_PATH = SRC_DIR / "gui" / "icon.png"
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -47,6 +46,11 @@ ICON_PATH = SRC_DIR / "gui" / "icon.png"
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
+PERCENT_PER_KILOPERCENT = 1_000
+ROI_SUM_UNIT_TOOLTIP = (
+    "Sum of the camera-range percentages for all pixels in the analyzed region. "
+    "1 k% (kilopercent) equals 1,000 percentage points, for example 10 pixels at 100%."
+)
 
 # sidebar
 SIDEBAR_MAX_WIDTH_PX = 400  # wider only spreads the settings out
@@ -67,8 +71,8 @@ FIT_ELLIPSE_COLORS = ("black", "white")
 # model-free size overlays (RGB), drawn over a black outline
 D4S_OVERLAY_COLOR = (0, 220, 255)  # D4σ ellipse and centroid
 D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
-# pixels at or above 100 % of the camera's full scale (Display → Highlight saturated)
-SATURATED_COLOR = (255, 0, 160)
+# pixels at or above the saturation level (Display → Highlight saturated, Saturated at)
+SATURATED_COLOR = (255, 255, 255)
 # measured beam contours: (fraction of the peak above the baseline, RGB)
 BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
 # crosshairs across the image: RGB and dash length in px (0 = solid)

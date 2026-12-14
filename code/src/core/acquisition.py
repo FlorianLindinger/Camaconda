@@ -132,7 +132,7 @@ class CameraHandler:
             zero, full = camera.zero_level, camera.full_scale
             if not np.isfinite((zero, full)).all() or full <= zero:
                 raise ValueError(
-                    f"Invalid camera signal scale: 0%={zero}, 100%={full}. "
+                    f"Invalid camera power scale: 0%={zero}, 100%={full}. "
                     "Use finite endpoints with full scale above zero."
                 )
         except Exception as e:
@@ -443,7 +443,8 @@ class AcquisitionLoop:
         self._settling = 0
         self._sequence = 0
         self.frame_info: FrameInfo | None = None
-        self.alignment_peak: tuple[int, int] | None = None
+        #: the last camera frame before the dead pixel correction (unoriented)
+        self.last_raw: np.ndarray | None = None
         self.intervals: tuple[float, ...] = ()
         self._intervals: deque[float] = deque(maxlen=120)
         # time spent inside camera.read() per frame: shows whether the camera or the
@@ -629,7 +630,8 @@ class AcquisitionLoop:
             self.read_waits = tuple(self._read_waits)
         self.shared.power_scale.set(scale)
         if offline is None:
-            raw = self._correct_dead_pixels(raw)
+            self.last_raw = raw  # before the correction, for its preview
+            raw = self.correct_dead_pixels(raw)
         camera_average_frames = 1 if offline else settings.camera_average_frames
         if camera_average_frames != self._camera_average_length:
             self._camera_average.reset()
@@ -683,8 +685,6 @@ class AcquisitionLoop:
                 self.shared.fit_result.set(None)
                 self.shared.fit_limit_result.set(None)
                 self.shared.beam_sizes.set(None)
-            self.alignment_peak = None
-            self.shared.alignment_center.set(None)
             self._analysis_average.reset()
             self._metrics_average.reset()
             self._analysis_scope = analysis_scope
@@ -745,7 +745,6 @@ class AcquisitionLoop:
             or settings.logging_enabled
             or settings.stability_enabled
             or settings.visible_size_readouts
-            or settings.alignment_method == "Centroid"
         ):
             count = 1 if offline else settings.metrics_average_frames
             if count != self._metrics_average_length:
@@ -817,16 +816,17 @@ class AcquisitionLoop:
             )
             self.recording_signature = signature
             self.recorder.add(oriented_raw, rgb, signature=signature)
+            saturation_raw = float(scale.to_raw(settings.saturation_percent))
             annotations = ImageAnnotations(
                 peak_xy=self._crosshair_peak(power_roi, bounds, settings),
                 contours=self._beam_contours(display_frame, bounds),
                 saturated=(
                     (
-                        raw >= camera.full_scale
+                        raw >= saturation_raw
                         if offline
-                        else orient(raw >= camera.full_scale, rotation, mirror)
+                        else orient(raw >= saturation_raw, rotation, mirror)
                     )
-                    if settings.highlight_saturated and raw_max >= camera.full_scale
+                    if settings.highlight_saturated and raw_max >= saturation_raw
                     else None
                 ),
             )
@@ -873,6 +873,7 @@ class AcquisitionLoop:
                 two_photon=two_photon,
                 power_roi=power_roi,
                 clipped_pixels=(clipped, raw.size),
+                frame_height=display_frame.shape[0],
             )
 
     def reset_display(self, title: str = "", detail: str = "") -> None:
@@ -889,7 +890,6 @@ class AcquisitionLoop:
         self._background_rejected = False
         self._camera_average.reset()
         self.frame_info = None
-        self.alignment_peak = None
         self.intervals = ()
         self._intervals.clear()
         self.read_waits = ()
@@ -909,7 +909,6 @@ class AcquisitionLoop:
         self.shared.diff_frame.set(None)
         self.shared.profiles.set(None)
         self._profile_averages.clear()
-        self.shared.alignment_center.set(None)
         self.shared.fit_job.set(None)
         self.shared.fit_result.set(None)
         self.shared.fit_limit_result.set(None)
@@ -1416,7 +1415,6 @@ class AcquisitionLoop:
 
     def _control_changed(self, camera: Camera) -> None:
         self._measurement_state += 1
-        self.alignment_peak = None
         self._settling = max(0, camera.control_settling_frames)
         self._camera_average_length = None
         self._profile_averages.clear()
@@ -1424,7 +1422,6 @@ class AcquisitionLoop:
         self.shared.latest_metrics.set(None)
         self.shared.beam_sizes.set(None)
         self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
-        self.shared.alignment_center.set(None)
         self.shared.fit_job.set(None)
         self.shared.fit_result.set(None)
         self.shared.fit_limit_result.set(None)
@@ -1447,11 +1444,16 @@ class AcquisitionLoop:
                 conditions[f"{name}_unit"] = unit
         return conditions
 
-    def _correct_dead_pixels(self, raw: np.ndarray) -> np.ndarray:
-        """Replace marked dead/hot pixels by the median of their neighbors."""
+    def correct_dead_pixels(
+        self, raw: np.ndarray, *, force: bool = False
+    ) -> np.ndarray:
+        """Replace marked dead/hot pixels by the median of their neighbors.
+
+        ``force``: also while Correct Dead Pixels is off (for a preview).
+        """
         camera = self.camera.camera
         pixels = camera.dead_pixels if camera is not None else ()
-        if not self.settings.correct_dead_pixels or not pixels:
+        if not (force or self.settings.correct_dead_pixels) or not pixels:
             return raw
         rows, cols = np.asarray(pixels, dtype=np.intp).T
         inside = (rows < raw.shape[0]) & (cols < raw.shape[1])
@@ -1720,7 +1722,7 @@ class AcquisitionLoop:
                 rgb,
                 annotations.contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
-                thickness=overlay_thickness(rgb.shape),
+                thickness=overlay_thickness(rgb.shape, fine=True),
             )
         points = annotations.crosshairs(
             settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
@@ -1739,20 +1741,26 @@ class AcquisitionLoop:
         if not settings.fit_enabled or fit is None:
             return
         try:
-            self._render_fit(rgb, fit)
+            if not self._render_fit(rgb, fit):
+                return  # no clear beam: an implausible fit is expected, not an error
         except (ValueError, OverflowError, TypeError, cv2.error) as error:
-            if not self._overlay_failed:
-                log.warning("Skipping fit overlay %s: %s", fit[1:6], error)
+            if not self._overlay_failed:  # a plausible fit that failed to draw: a bug
+                log.warning(
+                    "Couldn't draw the fit overlay (x, y, dx, dy, angle %s): %s",
+                    fit[1:6],
+                    error,
+                )
             self._overlay_failed = True
         else:
             self._overlay_failed = False
 
-    def _render_fit(self, rgb: np.ndarray, fit: FitResult) -> None:
+    def _render_fit(self, rgb: np.ndarray, fit: FitResult) -> bool:
+        """Draw the fit into ``rgb``; False, drawing nothing, for an implausible fit."""
         settings = self.settings
         _amp, x, y, d_x, d_y, angle_rad, *_ = fit
         angle_deg = math.degrees(angle_rad)
         if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
-            raise ValueError("invalid or impractical ellipse geometry")
+            return False
         thickness = overlay_thickness(rgb.shape)
         if (
             settings.show_fit_minor
@@ -1781,23 +1789,28 @@ class AcquisitionLoop:
                 d_y / 2,
                 angle_deg,
                 self._fit_colors,
-                thickness=thickness,
+                thickness=overlay_thickness(rgb.shape, fine=True),
             )
+        return True
 
     def _track_power(
         self, max_percent: float, limit: float, *, enabled: bool = True
     ) -> None:
-        """Report signal above the allowed maximum when warnings are enabled."""
+        """Report signal above the allowed maximum.
+
+        ``enabled``: the camera's high signal banner and alert are on. The messages in
+        the output follow ``Settings.print_power_warnings`` on their own.
+        """
         if not enabled:
             self._saturation_notified = False
-            if self._power_episode is not None:
-                self._end_power_episode(time.time())
-            return
-        if max_percent >= 100 and not self._saturation_notified:
+        elif max_percent >= 100 and not self._saturation_notified:
             self._saturation_notified = True
             self.signals.power_saturated.emit(max_percent)
         elif max_percent < 99:
             self._saturation_notified = False
+        if not self.settings.print_power_warnings:
+            self._power_episode = None  # a later episode starts with a message again
+            return
         now = time.time()
         episode = self._power_episode
         if episode is not None and episode[2] != limit:
@@ -1806,7 +1819,7 @@ class AcquisitionLoop:
         if max_percent > limit:
             if episode is None:
                 self._power_episode = (now, max_percent, limit, None)
-                log.warning(f"Signal above {limit:g} %: {max_percent:.1f} %")
+                log.warning(f"Power above {limit:g} %: {max_percent:.1f} %")
             else:
                 start, peak, _limit, _below = episode
                 self._power_episode = (start, max(peak, max_percent), limit, None)
@@ -1826,7 +1839,7 @@ class AcquisitionLoop:
         start, peak, limit, below_since = episode
         end = below_since if below_since is not None else end
         log.warning(
-            f"Signal was above {limit:g} % for {end - start:.1f} s, "
+            f"Power was above {limit:g} % for {end - start:.1f} s, "
             f"highest: {peak:.1f} %"
         )
 
@@ -1862,6 +1875,7 @@ class AcquisitionLoop:
         two_photon: bool,
         power_roi: np.ndarray,
         clipped_pixels: tuple[int, int] | None = None,
+        frame_height: int | None = None,
     ) -> None:
         fit_summary = None
         fit_limits = ()
@@ -1896,7 +1910,6 @@ class AcquisitionLoop:
             x, y, *_ = roi_rect
             peak_x += max(0, x)
             peak_y += max(0, y)
-        self.alignment_peak = (peak_x, peak_y)
         color_low, color_high = scale.to_percent(color_limits, background_subtracted)
         status = Status(
             max_percent=max_percent,
@@ -1910,8 +1923,9 @@ class AcquisitionLoop:
             low_percent=float(p05),
             high_percent=float(p95),
             mean_percent=mean,
-            roi_sum_percent=mean * roi.size / 1000.0,
+            roi_sum_percent=mean * power_roi.size,
             peak_xy_px=(peak_x, peak_y),
+            frame_height_px=frame_height,
             peak_hold_percent=self._peak_hold,
             d4s_px=(
                 sizes["d4s_minor_px"],
@@ -2158,12 +2172,7 @@ class MetricsLoop:
         log_or_stability = settings.logging_enabled or self.stability.running
         if not collect_history:
             self._history_gap = True
-        if not (
-            collect_history
-            or log_or_stability
-            or settings.visible_size_readouts
-            or settings.alignment_method == "Centroid"
-        ):
+        if not (collect_history or log_or_stability or settings.visible_size_readouts):
             self.shared.beam_sizes.set(None)
             return
         captured = self.shared.metrics_frame.get()
@@ -2175,12 +2184,6 @@ class MetricsLoop:
         captured_at, frame, metadata = captured
         self._last_sample_time = captured_at
         sample = self._sample(frame)
-        if settings.alignment_method == "Centroid":
-            self.shared.alignment_center.set(
-                (captured_at, sample["centroid_x_px"], sample["centroid_y_px"])
-                if sample and "centroid_x_px" in sample
-                else None
-            )
         if sample is None:
             return
         if "file_frame" in metadata and (collect_history or log_or_stability):
@@ -2245,10 +2248,14 @@ class MetricsLoop:
         subtracted = self.shared.background_subtracted.get()
         peak_x, peak_y = find_peak(roi, settings.peak_blur_px)
         peak = roi[peak_y, peak_x]
+        # sampled positions count upward from the frame's bottom row (as shown)
+        height = frame.shape[0]
         sample = {
             "max": float(scale.to_percent(peak, subtracted)),
             "peak_x_px": float(x1 + peak_x) if np.isfinite(peak) else np.nan,
-            "peak_y_px": float(y1 + peak_y) if np.isfinite(peak) else np.nan,
+            "peak_y_px": float(height - 1 - (y1 + peak_y))
+            if np.isfinite(peak)
+            else np.nan,
             "mean": float(scale.to_percent(roi.mean(dtype=np.float64), subtracted)),
             "pixels": float(roi.size),
         }
@@ -2265,7 +2272,7 @@ class MetricsLoop:
                 float(np.arange(roi.shape[1]) @ x_weights) / total + x1
             )
             sample["centroid_y_px"] = (
-                float(np.arange(roi.shape[0]) @ y_weights) / total + y1
+                height - 1 - (float(np.arange(roi.shape[0]) @ y_weights) / total + y1)
             )
             if um is not None:
                 sample["centroid_x_um"] = sample["centroid_x_px"] * um
@@ -2285,14 +2292,14 @@ class MetricsLoop:
                 summary = FitSummary.from_fit(fit, um)
                 sample["fit_time"] = fit_time
                 sample["fit_x_px"] = summary.center_x_px
-                sample["fit_y_px"] = summary.center_y_px
+                sample["fit_y_px"] = height - 1 - summary.center_y_px
                 sample["fit_d_px"] = float(d_avg)
                 sample["fit_d_short_px"] = summary.d_short_px
                 sample["fit_d_long_px"] = summary.d_long_px
                 if um is not None:
                     sample["width_um"] = d_avg * um
                     sample["fit_x_um"] = fit[1] * um
-                    sample["fit_y_um"] = fit[2] * um
+                    sample["fit_y_um"] = sample["fit_y_px"] * um
                     sample["fit_d_short_um"] = summary.d_short_px * um
                     sample["fit_d_long_um"] = summary.d_long_px * um
                 sample["fit_ellipticity"] = summary.ellipticity

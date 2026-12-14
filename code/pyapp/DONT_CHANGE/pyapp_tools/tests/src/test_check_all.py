@@ -397,6 +397,21 @@ class CheckAllTests(unittest.TestCase):
         code, ran = self.run_main({"Leak check": 1}, ["--pushing"])
         self.assertEqual((code, ran), (1, ["Leak check"]))
 
+    def test_a_markdown_only_push_skips_ruff_pyrefly_and_the_tests(self):
+        refs = f"refs/heads/x new refs/heads/x old\nrefs/heads/y new2 refs/heads/y {tool.NO_COMMIT}\n"
+        cases = {
+            "TODO.md\n": True,
+            "TODO.md\nscripts/config.py\n": False,
+            "": False,  # Git could not tell: check everything
+        }
+        for names, expected in cases.items():
+            with self.subTest(names=names), mock.patch.object(tool, "git", return_value=names):
+                self.assertEqual(tool.only_markdown_pushed(refs), expected)
+        with mock.patch.object(tool, "only_markdown_pushed", return_value=True):
+            code, ran = self.run_main({}, ["--pushing"])
+        self.assertEqual(code, 0)
+        self.assertEqual(ran, [step.label for step in tool.STATIC_STEPS if step is not VERIFY])
+
     def test_missing_ruff_or_pyrefly_skips_verification(self):
         code, _ = self.run_main({"Verify launcher (Ruff, Pyrefly)": tool.SKIPPED}, [])
         self.assertEqual(code, 0)

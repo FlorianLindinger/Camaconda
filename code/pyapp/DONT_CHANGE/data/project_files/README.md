@@ -678,7 +678,6 @@ All in `developer_settings.py`. Mistakes are reported with the setting's name wh
 | `confirm_on_close` | `"close"` everywhere; `"block"` for conhost; `"prompt"` / `"hide"` for the browser |
 | `allow_minimize`, `allow_maximize` | Permit classic-console minimize/maximize actions; independent of hiding caption buttons |
 | `wrap_terminal_output` | Wrap terminal output (default `True`); browser gear menu can change it live. Native `False` can overwrite the rightmost column; browser `False` uses horizontal scrolling up to 1,000 columns. Logs retain full lines. |
-| `replace_minimize_with_minimize_to_system_tray` | Hide the minimized native terminal from the taskbar into the system tray; a Windows notification explains it until the window was restored once |
 | `highlight_on_success`, `highlight_on_failure` | Steady green/red taskbar indicator while the completion window stays open |
 | `taskbar_flash_on_success`, `taskbar_flash_on_failure` | Windows taskbar attention flashing until the terminal is activated |
 | `have_running_animation_in_taskbar` | Moving indeterminate taskbar progress indicator while the app runs (without a terminal: on the app's own windows) |
@@ -690,16 +689,18 @@ All in `developer_settings.py`. Mistakes are reported with the setting's name wh
 | `notify_when_hidden_in_tray` | The Windows notification that explains the tray icon when a window is hidden into the tray, until it was restored once (`False`: silently; API: `minimize_to_tray(notify=False)`, `close_to_tray(notify=False)`) |
 | `close_app_window_to_tray` | The X of the app's first window hides it into the system tray instead of ending the app; Stop still ends it (also `pyapp_api.close_to_tray()`) |
 | `restart_after_crash` | Start the app again after a crash, up to this many times in a row (`0`: never) |
-| `taskbar_jump_list` | Entries in the right-click menu (jump list) of the app's taskbar button: `"START_MODES"` (the other enabled ways to start; Windows adds the button's own below the list), `"SEPARATOR"`, `"settings"`, `"open_code"`, `"logs"`, `"project_folder"`, `"folder"`, `"minimize_to_tray"`, `"always_on_top"` (on/off for the running app's windows), `"restart"`, `"report_problem"`, `"request_feature"`, `"check_for_updates"`, ...; run Setup to apply |
+| `hide_root_items` | Windows hidden attribute for files and folders directly in the project root. Set a name to `True` to hide it or `False` to show it, then run Setup. For example, `{".github": True, "AGENTS.md": False}`. |
+| `taskbar_jump_list` | Entries in the taskbar button's right-click menu, in dictionary order. Example `{"logs": "auto", "SEPARATOR_1": "auto", "terminal": "on"}`. Use `"on"` to show an available action and `"off"` to hide it. Shortcut entries also accept `"auto"` to follow the corresponding shortcut setting, and separators accept `"auto"` to divide visible groups. Give each separator a unique key (`"SEPARATOR_1"`, `"SEPARATOR_2"`, etc.). Setup collapses adjacent separators and removes separators at either end. Windows adds the button's own launch mode below the menu. Run Setup to apply changes. |
 | `issue_log_lines` | How many of the app's last printed lines `pyapp_api.report_issue()` can include, kept in memory (also with logs off); `0`: none |
 | `app_window_title_bar` | Title bar of the app's windows: `"dark"` (default), `"light"`, `"windows"` (follows Windows' app mode), `""` leaves it |
-| `jump_list_labels` | Titles in the jump list by entry, e.g. `{"settings": "Edit settings"}`; by default shortcuts show their name without `program_name` |
+| `jump_list_labels` | Titles by entry, including each launch mode (`"terminal"`, `"no_terminal"`, `"browser_terminal"`). An empty or omitted title uses the default, which follows the shortcut name without `program_name` where available. |
 | `title_after_success`, `title_after_failure`, `title_after_keyboard_interrupt` | Completion titles evaluated as f-strings directly in developer settings |
 | `sound_after_success`, `sound_after_failure` | WAV paths used by `play_sound_after_*`; `""` disables, environment variables expand |
 | `windows_notification_on_success`, `windows_notification_on_failure` | Windows completion notification switches, including runs that close immediately |
 | `windows_notification_title`, `windows_notification_message_on_*` | Use f-strings for the program name; optional runtime fields: `{outcome}`, `{message}`, `{log_path}`, `{crash_log_path}` |
 | `browser_terminal_address` | The browser terminal's address (`""`: automatic and stable) |
 | `print_prefix`, `input_prefix` | Timestamps or other text before each line |
+| `print_postfix`, `input_postfix` | Text at the end of each printed line and after each input prompt; `log_*` variants for the log |
 | `log_path`, `crash_log_path` | Log locations; both accept date codes |
 | `stop_timeout_seconds` | How long the app gets to close before it is terminated |
 | `execution_timeout_seconds` | The longest one run may take before it is stopped and counted as a failure (default `None`: no limit) |
@@ -721,20 +722,15 @@ launch: external console close notifications cannot cancel closing for a prompt 
 `"block"` disables conhost's Close command; Ctrl+C, the Stop shortcut, program completion and
 Task Manager still work. The defaults preserve existing behavior.
 
-With `replace_minimize_with_minimize_to_system_tray = True`, minimizing the native terminal
-(including `start_minimized`) hides its window while the app continues running. Its tray icon
-is beside the clock, possibly inside the hidden-icons arrow: click it or its notification to
-restore the window, or right-click for **Restore / Stop program**. Restoring removes the tray
-icon; the next minimize recreates it before hiding the window. Stop affects only that run
-and allows opted-in cleanup before the usual `stop_timeout_seconds` close period. A Windows tray
-notification explains where the window went on minimize, until the window was restored once,
-independently of completion
-notification switches and without needing PowerShell or a Start Menu shortcut. Windows notification
-settings / Do not disturb can suppress the banner. The icon is created before hiding; startup
-failure leaves normal minimize behavior, and controller cleanup restores a hidden window. Explorer
-restart restores the window, with a fresh icon created only on the next minimize. WT gets a dedicated window; browser and
-GUI-created windows are untouched. `allow_minimize=False` still disables normal conhost minimize
-actions, and `hide_minimize_button=True` removes the button route. The default is `False`.
+The jump list's **Minimize to tray** hides the window into the system tray while the app keeps
+running: the native terminal, or without a terminal the app's first window. Its tray icon is beside
+the clock, possibly inside the hidden-icons arrow: click it or its notification to restore the
+window, or right-click for **Restore / Stop program**. Restoring removes the tray icon. Stop affects
+only that run and allows opted-in cleanup before the usual `stop_timeout_seconds` close period. A
+Windows tray notification explains where the window went, until the window was restored once
+(`notify_when_hidden_in_tray`). Windows notification settings / Do not disturb can suppress the
+banner. Explorer restart restores the window. The browser terminal is left alone, since hiding the
+browser would hide every tab.
 
 Taskbar indicators affect native conhost/WT terminals; they do not modify the shared browser window
 or windows created by your GUI code. Activity is cleared at completion (including Ctrl+C); steady
@@ -783,8 +779,12 @@ Settings marked `[bootstrap]` are read before any Python exists, so keep them on
   app does not end normally and something was written to it.
 - **Crash log:** the error report, written after every failure and Ctrl+C, followed by the app's
   installed packages with their versions and everything the app printed.
-- **Sending a crash to you:** the crash window offers *c* to copy the report (on by default,
-  `crash_report_copy_button`) and *i* to open a prefilled issue on `github_repository`: by default the
+- **Variable values:** the values of the variables in the failing functions go into a separate file
+  beside the crash log (`crash_log_..._variables.txt`), not into the crash log itself, because they
+  can contain passwords or personal data. Larger than 1 MB, they are saved only when chosen in the
+  crash window, which shows their size.
+- **Sending a crash to you:** the crash window's numbered menu offers to copy the report (on by default,
+  `crash_report_copy_button`) and to open a prefilled issue on `github_repository`: by default the
   GitHub repository of the project's git remote, or one you name (`"you/your-app"`, or any `https://` issue
   form). GitHub gets the forms in `.github/ISSUE_TEMPLATE`. `problem_reports` and `feature_requests`
   switch each kind off everywhere it is offered ([what reports need](#reports-and-update-checks)).
@@ -808,7 +808,7 @@ of it goes through one repository, `github_repository`.
   ships. They have the fields that the reports fill in. Without them, GitHub opens a blank issue.
 - **A public repository.** The people reporting also need a GitHub account. They see and can edit
   everything before they submit; nothing is sent by itself.
-- **Where it is offered:** the crash window (*i*), the jump list (`"report_problem"`,
+- **Where it is offered:** the crash window, the jump list (`"report_problem"`,
   `"request_feature"`), `code/pyapp/report/` and `pyapp_api.report_issue()`. Set `problem_reports` or
   `feature_requests` to `False` to switch a kind off everywhere it is offered; the `.cmd` files in
   `report/` then say so.

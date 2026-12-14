@@ -168,7 +168,7 @@ def test_power_scale_round_trips():
 def test_apply_colormap_matches_opencv():
     image = np.arange(256 * 4, dtype=np.int32).reshape(4, 256) // 4 * 3 + 1000
     limits = colormap_limits(image, ColormapMode.RELATIVE, None, False, None)
-    rgb = apply_colormap(image, limits)
+    rgb = apply_colormap(image, limits, "Jet")
     gray = ((image - image.min()) / (image.max() - image.min()) * 255).astype(np.uint8)
     expected = cv2.cvtColor(
         cv2.applyColorMap(gray, cv2.COLORMAP_JET), cv2.COLOR_BGR2RGB
@@ -308,9 +308,9 @@ def test_stability_statistics(tmp_path: Path):
     assert units == {"max": "%", "fit_x": "µm", "fit_y": "µm"}
     assert series["fit_x"][0] == pytest.approx(2 * (100 + np.cos(0)))
     rows = {r["quantity"]: r for r in statistics(series, units)}
-    assert rows["Peak signal"]["mean"] == pytest.approx(50, abs=0.2)
+    assert rows["Peak power"]["mean"] == pytest.approx(50, abs=0.2)
     assert rows["Pointing (radial RMS)"]["unit"] == "µm"
-    assert "Peak signal [%]" in statistics_text(list(rows.values()))
+    assert "Peak power [%]" in statistics_text(list(rows.values()))
     save_csv(tmp_path / "run.csv", series, units, list(rows.values()))
     assert "Max power" in (tmp_path / "run_stats.csv").read_text(encoding="utf-8")
     # without a pixel size the lengths stay in pixels (the fit plots used to stay empty)
@@ -384,6 +384,18 @@ def test_size_overlays_draw_d4s_ellipse_centroid_and_d80_circle():
     assert tuple(blank[40, 40]) == d4s  # centroid at (50 - 30, 40 - 20) x 2
 
 
+def test_default_colormap_turns_white_at_99_percent_of_its_range():
+    from src.analysis.processing import apply_colormap
+
+    raw = np.array([[10, 108.99, 109, 109.50, 110, 120]])
+    default = apply_colormap(raw, (10, 110))
+    np.testing.assert_array_equal(
+        np.all(default == 255, axis=-1), [[False, False, True, True, True, True]]
+    )
+    jet = apply_colormap(raw, (10, 110), "Jet")
+    assert not np.any(np.all(jet == 255, axis=-1))
+
+
 def test_colormap_luts():
     from src.analysis.processing import COLORMAPS, colormap_lut
 
@@ -394,8 +406,10 @@ def test_colormap_luts():
     default = colormap_lut("Default")[:, 0, :]
     assert next(iter(COLORMAPS)) == "Default"
     np.testing.assert_array_equal(default[0], [0, 0, 0])
-    np.testing.assert_array_equal(np.all(default == 255, axis=1).nonzero()[0], [255])
-    np.testing.assert_array_equal(default[245:255], np.tile([189, 50, 221], (10, 1)))
+    np.testing.assert_array_equal(
+        np.all(default == 255, axis=1).nonzero()[0], [253, 254, 255]
+    )
+    np.testing.assert_array_equal(default[245:253], np.tile([189, 50, 221], (8, 1)))
     assert np.all(default[:4] == default[:4, :1])  # gray until 1.5 %
     assert default[23, 2] > default[23, 0]
 
@@ -627,9 +641,23 @@ def test_fit_ellipse_is_a_dashed_rim_around_the_fit():
     ys, xs = np.nonzero(changed)
     # on the outline only: the center and the far corners stay untouched
     assert not changed[30, 40] and not changed[0, 0]
-    assert (np.hypot(xs - 40, ys - 30) <= 25).all()  # semi-major axis + rim
-    # dark rim and bright (anti-aliased) dashes
-    assert (image == 0).all(axis=2).any() and (image > 200).all(axis=2).any()
+    assert (np.hypot(xs - 40, ys - 30) <= 22).all()  # semi-major axis plus antialiasing
+    assert (image < 35).all(axis=2).any() and (image > 200).all(axis=2).any()
+
+
+def test_beam_contour_stays_thin_on_a_small_camera_frame():
+    from src.analysis.processing import draw_beam_contours, overlay_thickness
+
+    image = np.full((512, 640, 3), 100, dtype=np.uint8)
+    contour = np.array([[[100, 100]], [[300, 100]], [[300, 300]], [[100, 300]]])
+    draw_beam_contours(
+        image,
+        [[contour]],
+        [(255, 160, 0)],
+        thickness=overlay_thickness(image.shape, fine=True),
+    )
+    changed_rows = np.flatnonzero(np.any(image[:, 200] != 100, axis=1))
+    np.testing.assert_array_equal(changed_rows, [99, 100, 101, 299, 300, 301])
 
 
 def test_frame_log_skips_cached_and_repeated_measurements(
@@ -682,43 +710,3 @@ def test_repeated_positions_do_not_inflate_caustic_coverage():
     assert "at least 10" in text
     d[z == 50] = np.nan
     assert "2 positions" in results_text({"X": fit}, z, len(z), {"X": d})
-
-
-def test_thin_lens_image_and_object_pixel():
-    from src.analysis.optics import thin_lens_image
-
-    image = thin_lens_image(100.0, 150.0)  # 2f-like: real, inverted, enlarged
-    assert image.image_distance_mm == pytest.approx(300.0)
-    assert image.magnification == pytest.approx(-2.0)
-    assert image.object_pixel_um(5.86) == pytest.approx(2.93)
-    magnifier = thin_lens_image(100.0, 50.0)  # inside f: virtual and upright
-    assert magnifier.image_distance_mm == pytest.approx(-100.0)
-    assert magnifier.magnification == pytest.approx(2.0)
-    for f, s_o in ((100.0, 100.0), (0.0, 50.0), (100.0, 0.0), (float("nan"), 1.0)):
-        with pytest.raises(ValueError):
-            thin_lens_image(f, s_o)
-
-
-def test_thin_lens_from_any_two_known_values():
-    from src.analysis import optics
-
-    def distances(image: optics.ThinLensImage) -> tuple[float, float, float]:
-        return image.focal_length_mm, image.object_distance_mm, image.image_distance_mm
-
-    expected = pytest.approx((100.0, 150.0, 300.0))
-    assert distances(optics.thin_lens_object(100.0, 300.0)) == expected
-    assert distances(optics.thin_lens_focal_length(150.0, 300.0)) == expected
-    assert distances(optics.thin_lens_for_magnification(100.0, -2.0)) == expected
-    enlarging, reducing = optics.thin_lens_for_track(100.0, 450.0)
-    assert distances(enlarging) == expected
-    assert distances(reducing) == pytest.approx((100.0, 300.0, 150.0))
-    assert enlarging.object_to_image_mm == pytest.approx(450.0)
-    assert len(optics.thin_lens_for_track(100.0, 400.0)) == 1  # 2f-2f
-    for solve, args in (
-        (optics.thin_lens_for_track, (100.0, 399.0)),  # shorter than 4f
-        (optics.thin_lens_object, (100.0, 50.0)),  # would need a virtual object
-        (optics.thin_lens_for_magnification, (-100.0, 2.0)),
-        (optics.thin_lens_focal_length, (150.0, -150.0)),
-    ):
-        with pytest.raises(ValueError):
-            solve(*args)

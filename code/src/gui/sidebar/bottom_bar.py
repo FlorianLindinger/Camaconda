@@ -4,7 +4,6 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QApplication
 from src.gui.bottom_bar import (
     BAR_PLACEMENTS,
     BOTTOM_BUTTONS,
@@ -26,6 +25,9 @@ if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
 
 SECTION_TITLE = "Top & bottom bars"
+
+
+BAR_FONT_SIZE_PT = 11
 
 
 class BarControls:
@@ -109,7 +111,7 @@ class BarControls:
     def _font_size_selector(self, bar: str, name: str) -> IntSelector:
         selector = IntSelector(
             self._window._on_bottom_settings_change,
-            start_value=QApplication.font().pointSize(),
+            start_value=BAR_FONT_SIZE_PT,
             min_int=7,
             max_int=32,
             label=f"{bar} font size [pt]",

@@ -11,9 +11,9 @@ LENGTH = "length"  # unit placeholder: µm with a pixel size, else px
 
 #: (key, label, unit) of the quantities a stability run can record
 QUANTITIES = (
-    ("max", "Peak signal", "%"),
-    ("mean", "Mean signal", "%"),
-    ("sum", "Integrated ROI signal", "%·px/1000"),
+    ("max", "Peak power", "%"),
+    ("mean", "Mean power", "%"),
+    ("sum", "Integrated ROI power", "%·px/1000"),
     ("fit_x", "Fit center x", LENGTH),
     ("fit_y", "Fit center y", LENGTH),
     ("fit_d", "Fit diameter", LENGTH),
@@ -157,9 +157,9 @@ def save_csv(
             writer.writeheader()
             # Preserve quantity names consumed by existing CSV readers.
             legacy = {
-                "Peak signal": "Max power",
-                "Mean signal": "Mean power",
-                "Integrated ROI signal": "Sum power",
+                "Peak power": "Max power",
+                "Mean power": "Mean power",
+                "Integrated ROI power": "Sum power",
             }
             for row in rows:
                 writer.writerow(

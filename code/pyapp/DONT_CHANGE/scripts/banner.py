@@ -169,8 +169,8 @@ def version_label(version: str) -> str:
     return "v" + version if version[:1].isdigit() else version
 
 
-def print_banner() -> None:
-    """Print the program name in the banner font, once per process and window; never raises."""
+def print_banner(*, show_version: bool = True) -> None:
+    """Print the program name and optionally its version once per process and window."""
     global _shown
     if _shown:
         return
@@ -191,7 +191,7 @@ def print_banner() -> None:
             rows = plain  # too wide for the window
         elif not _can_show("".join({character for row in rows for character in row if ord(character) > 127})):
             rows = plain  # the window's font would show the block characters as boxes
-        version = app_version_text(s)
+        version = app_version_text(s) if show_version else ""
         if version:
             rows = [*rows, version_label(version)]
         print("\n".join(rows) + "\n", flush=True)

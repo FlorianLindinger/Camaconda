@@ -231,15 +231,15 @@ show a window.
 
 ## Exporting traceback variables
 
-At an application traceback's close prompt, type `v` to save its local/global variable snapshot
-and open it as text; Enter still closes the window. The missing-package recovery menu accepts
-`v` too. It works through the classic console and the browser terminal's normal input.
-If a crash log was written, the snapshot is appended there once; otherwise an explicit export
-creates a separate `pyapp-variables-*.txt` file in the system temporary folder. Repeating `v`
-opens the saved file again. Automatically closing windows do not acquire an extra prompt.
+After a crash with a crash log, the local/global variable snapshot is saved beside it as
+`<crash log name>_variables.txt` when it is at most 1 MB (`VARIABLES_AUTO_SAVE_BYTES` in
+`scripts/runtime/process_exit.py`); a larger one is saved only when chosen. The crash window's
+numbered menu opens it or copies it to the clipboard; so does the missing-package recovery menu.
+Without a crash log, choosing it creates a separate `pyapp-variables-*.txt` file in the system
+temporary folder. Automatically closing windows do not acquire an extra prompt.
 
 Values are captured in the temporary traceback JSON while the Python frames are still available;
-ordinary terminal output and crash logs do not include the variable section unless requested.
+ordinary terminal output and crash logs never include the variable section.
 The snapshot lists locals/globals per traceback frame, including visible exception chains,
 exception-group children, and captured worker-thread/shutdown errors. Values are **not redacted**.
 Python representations are bounded (40 container items, 4096 string/custom-representation

@@ -532,7 +532,8 @@ class CircleMarkerItem(XMarkerItem):
 class ImageView(QGraphicsView):
     """Image with ROI rectangle, markers, grid and ruler.
 
-    Ctrl+click emits ``pixel_ctrl_clicked(x, y)`` (image pixel), e.g. to mark dead pixels.
+    Ctrl+Alt+click emits ``pixel_ctrl_clicked(x, y)`` (image pixel), to mark dead
+    pixels: rare enough not to happen while dragging the ROI or a marker.
     With zoom enabled (:meth:`set_zoom_enabled`) the mouse wheel and pinch zoom, and
     dragging or two-finger scrolling moves the image.
     """
@@ -841,9 +842,12 @@ class ImageView(QGraphicsView):
             self._skip_context_menu = True  # this right click only ends measuring
             event.accept()
             return
+        dead_pixel_keys = (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier
+        )
         if (
             event.button() == Qt.MouseButton.LeftButton
-            and event.modifiers() & Qt.KeyboardModifier.ControlModifier
+            and event.modifiers() & dead_pixel_keys == dead_pixel_keys
         ):
             point = self.mapToScene(event.position().toPoint())
             self.pixel_ctrl_clicked.emit(int(point.x()), int(point.y()))
@@ -1015,7 +1019,7 @@ class ImageView(QGraphicsView):
         self.roi.set_roi_geometry(x, y, w, h)
 
     def _draw_edge_numbers(self, painter: QPainter) -> None:
-        """Pixel coordinates along the top and left edges of the visible image."""
+        """Coordinates along the bottom and left edges of the visible image."""
         img_rect = self.img_item.sceneBoundingRect()
         on_screen = self.viewportTransform().mapRect(img_rect)
         visible = on_screen.intersected(QRectF(self.viewport().rect()))
@@ -1024,7 +1028,9 @@ class ImageView(QGraphicsView):
         shown = self.viewportTransform().inverted()[0].mapRect(visible)
         painter.save()
         painter.resetTransform()
-        draw_edge_numbers(painter, visible, shown, self._pixel_size_um)
+        draw_edge_numbers(
+            painter, visible, shown, self._pixel_size_um, img_rect.height()
+        )
         painter.restore()
 
     def _draw_highlighted_pixels(self, painter: QPainter) -> None:
@@ -1154,12 +1160,15 @@ def draw_edge_numbers(
     screen: QRectF,
     image: QRectF,
     pixel_size_um: float | None = None,
+    image_height: float | None = None,
 ):
-    """Coordinates along the top and left edges of ``screen``.
+    """Coordinates along the bottom and left edges of ``screen``.
 
     ``image`` is the part of the image (in image pixels) that ``screen`` shows.
     With ``pixel_size_um`` the numbers are distances from the image origin in µm,
     or in mm once the spacing reaches 1 mm; else image pixels.
+    ``image_height`` (whole image, pixels): the origin is the bottom-left corner and
+    vertical values grow upward; None counts from the top of ``image``'s frame.
     """
     if screen.isEmpty() or image.isEmpty():
         return
@@ -1168,6 +1177,8 @@ def draw_edge_numbers(
     image = QRectF(
         image.x() * um, image.y() * um, image.width() * um, image.height() * um
     )
+    # vertical value = top_value - scene y (top_value None: value = scene y)
+    top_value = image_height * um if image_height is not None else None
     scale = screen.width() / image.width()
     painter.save()
     font = QFont(painter.font())
@@ -1182,11 +1193,12 @@ def draw_edge_numbers(
     if pixel_size_um and not suffix:
         suffix = " µm"
     for axis in ("x", "y"):
-        low, high = (
-            (image.left(), image.right())
-            if axis == "x"
-            else (image.top(), image.bottom())
-        )
+        if axis == "x":
+            low, high = image.left(), image.right()
+        elif top_value is None:
+            low, high = image.top(), image.bottom()
+        else:
+            low, high = top_value - image.bottom(), top_value - image.top()
         value = np.ceil(low / step) * step
         first = True
         while value <= high:
@@ -1197,11 +1209,12 @@ def draw_edge_numbers(
                 x = screen.left() + (value - image.left()) * scale
                 point = QPointF(
                     x - metrics.horizontalAdvance(text) / 2,
-                    screen.top() + metrics.ascent() + 1,
+                    screen.bottom() - metrics.descent() - 4,
                 )
-                tick = (QPointF(x, screen.top()), QPointF(x, screen.top() + 3))
+                tick = (QPointF(x, screen.bottom()), QPointF(x, screen.bottom() - 3))
             else:
-                y = screen.top() + (value - image.top()) * scale
+                scene_y = value if top_value is None else top_value - value
+                y = screen.top() + (scene_y - image.top()) * scale
                 point = QPointF(screen.left() + 5, y + metrics.ascent() / 2 - 1)
                 tick = (QPointF(screen.left(), y), QPointF(screen.left() + 3, y))
             for color, offset in ((QColor(0, 0, 0, 200), 1), (QColor("white"), 0)):

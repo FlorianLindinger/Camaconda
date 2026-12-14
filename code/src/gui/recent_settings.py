@@ -1,4 +1,4 @@
-"""The sidebar's "Recently used" section: live copies of the last changed settings."""
+"""The sidebar's "Important" and "Recently used" sections: live copies of settings."""
 
 from collections.abc import Callable
 from functools import partial
@@ -141,6 +141,98 @@ class RecentSettings(QObject):
             sync()
 
 
+class ImportantSettings(QObject):
+    """Copies of chosen sidebar settings, on top of the sidebar.
+
+    Changing a copy changes the setting itself; the copies follow changes made
+    elsewhere. The chosen names are saved in the GUI state (``sidebar/important``).
+
+    Parameters
+    ----------
+    gui_state
+        Where the choice is saved between runs.
+    defaults
+        Object names of the settings shown until the user chooses others.
+    """
+
+    _STATE_KEY = "sidebar/important"
+
+    def __init__(self, gui_state: GuiStateStore, defaults: list[str]) -> None:
+        super().__init__()
+        self._gui_state = gui_state
+        self.section = CollapsibleSection(
+            "Important",
+            tooltip="Settings you need often, copied from the sections below. "
+            "Choose them under Advanced → Interface → Important settings.",
+        )
+        saved = gui_state.value(self._STATE_KEY)
+        self.names = (
+            gui_state.string_list(self._STATE_KEY) if saved is not None else defaults
+        )
+        self._copies: list[tuple[QWidget, Callable[[], None]]] = []
+        self._rows: list[QWidget] = []
+        self._settings: dict[str, _Copyable] = {}
+        self._sync_timer = QTimer(self)
+        self._sync_timer.setInterval(300)
+        self._sync_timer.timeout.connect(self._sync)
+        self._sync_timer.start()
+
+    @property
+    def copies(self) -> list[QWidget]:
+        return [copy for copy, _sync in self._copies]
+
+    def watch(self, content: QWidget) -> None:
+        """Find the settings inside ``content`` (the sidebar's column) by name."""
+        self._settings = {
+            widget.objectName(): widget
+            for widget in content.findChildren(QWidget)
+            if isinstance(widget, _COPYABLE)
+            and widget.objectName()
+            and not self.section.isAncestorOf(widget)
+        }
+        self._rebuild()
+
+    def labels(self) -> dict[str, str]:
+        """Object name -> "Section › Setting" of every setting that can be chosen."""
+        return {
+            name: " › ".join(
+                filter(None, (_group_path(widget), _setting_label(widget)))
+            )
+            for name, widget in self._settings.items()
+        }
+
+    def set_names(self, names: list[str]) -> None:
+        """Show copies of these settings, in this order."""
+        self.names = list(names)
+        if not self._gui_state.do_not_save_on_next_close:
+            self._gui_state.setValue(self._STATE_KEY, self.names)
+        self._rebuild()
+
+    def _rebuild(self) -> None:
+        for row in self._rows:
+            self.section.content_layout.removeWidget(row)
+            row.deleteLater()
+        self._rows = []
+        self._copies = []
+        for name in self.names:
+            original = self._settings.get(name)
+            if original is None:
+                continue  # e.g. a setting of an older version
+            copy, sync = _copy_setting(original)
+            copy.setToolTip(original.toolTip())
+            self.section.add(copy)
+            self._rows.append(copy)
+            self._copies.append((copy, sync))
+        self.section.setVisible(bool(self._copies))
+        self._sync()
+
+    def _sync(self) -> None:
+        if not self.section.isVisible():
+            return
+        for _copy, sync in self._copies:
+            sync()
+
+
 # --- Private helpers ---
 
 _Copyable = Checkbox | FloatSelector | IntSelector | Dropdown | RadioButtons
@@ -154,8 +246,7 @@ def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
 
     Changing the copy changes ``original`` (with its usual effects).
     """
-    name = original.objectName().replace("_", " ").capitalize()
-    label = original.label.text() if original.label else name
+    label = _setting_label(original)
     if isinstance(original, Checkbox):
         check = Checkbox(original.set_and_trigger, label, restore_closed_state=False)
         return check, partial(_follow, check, original)
@@ -225,6 +316,13 @@ def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
         _follow(number, original)
 
     return number, sync_number
+
+
+def _setting_label(setting: _Copyable) -> str:
+    """The label a setting shows, else its object name in words."""
+    if setting.label is not None and setting.label.text():
+        return setting.label.text()
+    return setting.objectName().replace("_", " ").capitalize()
 
 
 def _group_path(widget: QWidget) -> str:

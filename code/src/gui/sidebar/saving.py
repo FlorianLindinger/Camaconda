@@ -51,6 +51,7 @@ class SaveControls:
                 "Recording",
                 self.record_button,
                 self.record_format_dropdown,
+                self.record_mp4_checkbox,
                 self.record_seconds_selector,
                 self.record_every_selector,
                 self.record_path_selector,
@@ -97,7 +98,7 @@ class SaveControls:
         self.screenshot_checkbox = Checkbox(label="Also Save Annotated Screenshot")
         self.screenshot_checkbox.setObjectName("save_screenshot")
         self.screenshot_checkbox.setToolTip(
-            "Also save a PNG of the visible main panel and signal bar with measurement "
+            "Also save a PNG of the visible main panel and power bar with measurement "
             "details below"
         )
 
@@ -109,8 +110,16 @@ class SaveControls:
         )
         self.record_format_dropdown.setObjectName("recording_format")
         self.record_format_dropdown.setToolTip(
-            "Raw TIFF keeps all bits and can be played back with the 'Video file' "
-            "camera source"
+            "Raw TIFF keeps all bits of the camera (read it e.g. with Python's "
+            "tifffile). Color MP4 records the image as shown and is small."
+        )
+        self.record_mp4_checkbox = Checkbox(
+            label="Also save a color MP4", start_value=True
+        )
+        self.record_mp4_checkbox.setObjectName("recording_also_mp4")
+        self.record_mp4_checkbox.setToolTip(
+            "With Raw TIFF: also write the image as shown to an MP4 of the same name, "
+            "to watch the recording in any video player"
         )
         self.record_seconds_selector = IntSelector(
             None, label="Max. length [s] (0 = no limit)", start_value=60, min_int=0,

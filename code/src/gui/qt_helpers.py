@@ -7,8 +7,9 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime
+from html import escape
 from pathlib import Path
 from typing import (
     Any,
@@ -762,7 +763,6 @@ class OutputTerminal(QWidget):
 
         self.widget = QTextBrowser()
         self.widget.setReadOnly(True)
-        self.widget.setLineWrapMode(QTextEdit.LineWrapMode.NoWrap)
         self._follow_messages = True
         scrollbar = self.widget.verticalScrollBar()
         scrollbar.valueChanged.connect(self._on_message_scroll)
@@ -785,6 +785,15 @@ class OutputTerminal(QWidget):
         self.clear_button.setToolTip("Clear the messages")
         self.clear_button.setAutoRaise(True)
         self.clear_button.clicked.connect(self.clear)
+        self.wrap_button = QToolButton()
+        self.wrap_button.setText("Wrap")
+        self.wrap_button.setToolTip(
+            "Wrap long messages onto the next line (off: scroll sideways)"
+        )
+        self.wrap_button.setAutoRaise(True)
+        self.wrap_button.setCheckable(True)
+        self.wrap_button.toggled.connect(self.set_line_wrap)
+        self.set_line_wrap(False)
 
         self.label = _place_label(self, self.widget, label, label_pos)
         layout = self.layout()
@@ -793,6 +802,7 @@ class OutputTerminal(QWidget):
         header.setContentsMargins(0, 0, 0, 0)
         header.addWidget(QLabel("Messages"))
         header.addStretch(1)
+        header.addWidget(self.wrap_button)
         header.addWidget(self.clear_button)
         layout.insertLayout(0, header)
 
@@ -814,7 +824,12 @@ class OutputTerminal(QWidget):
                 end = kwargs.pop("end", "\n")
                 file = kwargs.pop("file", None)
                 fl = kwargs.pop("flush", False)
-                self.log(*args, sep=sep, end=end)
+                self.log(
+                    *args,
+                    sep=" " if sep is None else sep,
+                    end="\n" if end is None else end,
+                    stream=sys.stdout if file is None else file,
+                )
                 self.builtins_original_print(
                     *args, sep=sep, end=end, file=file, flush=fl
                 )
@@ -833,6 +848,16 @@ class OutputTerminal(QWidget):
         super().changeEvent(event)
         if event.type() in (QEvent.Type.FontChange, QEvent.Type.StyleChange):
             self._update_minimum_height()
+
+    def set_line_wrap(self, wrap: bool) -> None:
+        """Wrap long lines at the widget's width, or keep them on one line."""
+        self.widget.setLineWrapMode(
+            QTextEdit.LineWrapMode.WidgetWidth
+            if wrap
+            else QTextEdit.LineWrapMode.NoWrap
+        )
+        if self.wrap_button.isChecked() != wrap:
+            self.wrap_button.setChecked(wrap)
 
     def _update_minimum_height(self) -> None:
         """Reserve full text lines even when the horizontal scrollbar appears."""
@@ -888,6 +913,7 @@ class OutputTerminal(QWidget):
         bold: bool = False,
         bg: str | None = None,
         warn: bool = False,
+        stream: object = None,
     ) -> None:
         if not self.enable_logging:
             return
@@ -900,6 +926,7 @@ class OutputTerminal(QWidget):
             if bg is None:
                 bg = "red"
 
+        prefix, postfix = _print_affixes(stream)
         lines = text.split("\n")
         show_in_status = True
         for i, line in enumerate(lines):
@@ -907,13 +934,12 @@ class OutputTerminal(QWidget):
                 break
             style = ""
             line_color = color or self._auto_color(line)
-            if re.match(r"\[(error|warning|problem)\]", line.strip().lower()):
-                line = f"{datetime.now():%Y-%m-%d %H:%M:%S} {line}"
             if line_color:
                 style += f"color: {line_color};"
             if bg:
                 style += f"background-color: {bg};"
-            html = f"<span style='{style}'>{line}</span>"
+            line_end = postfix if i < len(lines) - 1 else ""
+            html = f"<span style='{style}'>{prefix}{line}{line_end}</span>"
             if bold:
                 html = f"<b>{html}</b>"
 
@@ -1488,20 +1514,39 @@ def complete_order(saved: Iterable[str], keys: Iterable[str]) -> list[str]:
 
 
 def edit_item_order(
-    parent: QWidget, title: str, labels: Mapping[str, str], order: Iterable[str]
+    parent: QWidget,
+    title: str,
+    labels: Mapping[str, str],
+    order: Iterable[str],
+    checked: Collection[str] | None = None,
 ) -> list[str] | None:
-    """Return a reordered list of keys, or None if the dialog was cancelled."""
+    """Return a reordered list of keys, or None if the dialog was cancelled.
+
+    ``checked``: the items get check boxes (these keys checked) and only the checked
+    keys are returned.
+    """
     dialog = QDialog(parent)
     dialog.setWindowTitle(title)
-    dialog.resize(340, 440)
+    dialog.resize(420 if checked is not None else 340, 480)
     items = QListWidget()
     items.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
     for key in order:
         item = QListWidgetItem(labels[key], items)
         item.setData(Qt.ItemDataRole.UserRole, key)
+        if checked is not None:
+            item.setFlags(item.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            item.setCheckState(
+                Qt.CheckState.Checked if key in checked else Qt.CheckState.Unchecked
+            )
     items.setCurrentRow(0)
     layout = QVBoxLayout(dialog)
-    layout.addWidget(QLabel("Drag items to reorder them."))
+    layout.addWidget(
+        QLabel(
+            "Check the items to show and drag them to reorder."
+            if checked is not None
+            else "Drag items to reorder them."
+        )
+    )
     layout.addWidget(items)
     controls = QHBoxLayout()
 
@@ -1525,7 +1570,9 @@ def edit_item_order(
     layout.addWidget(buttons)
     if dialog.exec() == QDialog.DialogCode.Accepted:
         return [
-            items.item(i).data(Qt.ItemDataRole.UserRole) for i in range(items.count())
+            items.item(i).data(Qt.ItemDataRole.UserRole)
+            for i in range(items.count())
+            if checked is None or items.item(i).checkState() == Qt.CheckState.Checked
         ]
     return None
 
@@ -1688,15 +1735,14 @@ class ButtonsOrMenu(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
-        self.menu_button = QToolButton()
-        self.menu_button.setText(literal_ampersands(title))
-        self.menu_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        # push buttons, like the other tab controls (tool buttons look different)
+        self.menu_button = QPushButton(literal_ampersands(title))
         menu = QMenu(self.menu_button)
         self.menu_button.setMenu(menu)
         layout.addWidget(self.menu_button)
-        self.buttons: dict[str, QToolButton] = {}
+        self.buttons: dict[str, QPushButton] = {}
         for label, callback, tooltip in actions:
-            button = QToolButton()
+            button = QPushButton()
             button.setText(label)
             button.setToolTip(tooltip)
             button.clicked.connect(lambda _checked=False, call=callback: call())
@@ -2533,6 +2579,16 @@ def _replace_widget(
     return widget
 
 
+def _print_affixes(stream: object) -> tuple[str, str]:
+    """Read PyApp's console print formats from the stream when it supplies them."""
+    prefix = getattr(stream, "print_timestamp_format", "") or ""
+    postfix = getattr(stream, "print_postfix", "") or ""
+    if not (prefix or postfix):
+        return "", ""
+    now = datetime.now().astimezone()
+    return escape(now.strftime(prefix)), escape(now.strftime(postfix))
+
+
 class _TerminalLogHandler(logging.Handler):
     """Shows log messages in an `OutputTerminal`, colored by level (any thread)."""
 
@@ -2549,7 +2605,7 @@ class _TerminalLogHandler(logging.Handler):
             color = _WARNING_COLOR
         else:
             color = None
-        self._terminal.log(message_text(record), color=color)
+        self._terminal.log(message_text(record), color=color, stream=sys.stdout)
 
 
 class _PopupComboBox(QComboBox):

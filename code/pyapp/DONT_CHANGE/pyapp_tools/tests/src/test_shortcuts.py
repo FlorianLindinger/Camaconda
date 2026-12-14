@@ -10,7 +10,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List
+from typing import Dict, List, Tuple
 from unittest import mock
 from urllib.parse import unquote
 
@@ -96,6 +96,49 @@ class ShortcutTests(unittest.TestCase):
         ) as set_tasks:
             self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), [])
         self.assertEqual(set_tasks.call_args.args[1], [])  # an empty list removes earlier tasks
+
+    def test_jump_list_dictionary_follows_shortcuts_and_collapses_separators_per_button(self):
+        from pyapp.DONT_CHANGE.data import developer_settings_default as defaults
+        from pyapp.DONT_CHANGE.scripts.standalone import jump_list
+
+        s = SimpleNamespace(
+            **{
+                **vars(defaults),
+                "program_name": "App",
+                "stop_shortcut_name": "App (STOP)",
+                "terminal_shortcut_name": "App (Console)",
+                "no_terminal_shortcut_name": "",
+                "browser_terminal_shortcut_name": "App (Browser)",
+                "taskbar_jump_list": {
+                    "SEPARATOR_1": "auto",
+                    "browser_terminal": "auto",
+                    "settings": "off",
+                    "SEPARATOR_2": "auto",
+                    "no_terminal": "auto",
+                    "SEPARATOR_3": "on",
+                    "folder": "on",
+                    "terminal": "auto",
+                    "SEPARATOR_4": "auto",
+                    "stop": "on",
+                    "SEPARATOR_5": "auto",
+                    "restart": "off",
+                },
+                "jump_list_labels": {"terminal": "", "no_terminal": "Start silently", "browser_terminal": "Browser UI"},
+            }
+        )
+
+        def menus():
+            with mock.patch.object(jump_list, "set_tasks") as set_tasks:
+                shortcuts.sync_jump_lists(s, "app.1")
+            return [[task.title or "---" for task in call.args[1]] for call in set_tasks.call_args_list]
+
+        self.assertEqual(menus(), [["Browser UI", "---", "STOP"], ["Console", "---", "STOP"]])
+        s.taskbar_jump_list["no_terminal"] = "on"
+        s.taskbar_jump_list["SEPARATOR_4"] = "off"
+        self.assertEqual(
+            menus(),
+            [["Browser UI", "---", "Start silently", "---", "STOP"], ["Start silently", "---", "Console", "STOP"]],
+        )
 
     def test_the_jump_list_offers_the_issue_forms_only_with_a_repository(self):
         from pyapp.DONT_CHANGE.scripts.github import issues
@@ -200,6 +243,31 @@ class ShortcutTests(unittest.TestCase):
             self.assertTrue(icon.is_file(), icon)
             self.assertEqual(icon.parent, Path(pyapp_settings.DEFAULT_ICON_DIR))
 
+    def test_an_own_symbol_png_becomes_the_jump_list_icon_by_itself(self):
+        from pyapp.DONT_CHANGE.scripts.standalone import image_tools
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(shortcuts, "GENERATED_DIR", folder):
+            ico = Path(folder, "folder.ico")
+            bundled = shortcuts._task_icon("folder", str(ico))
+            self.assertEqual(Path(bundled).parent, Path(shortcuts.DEFAULT_ICON_DIR))  # no own symbol yet
+            symbol = Path(folder, "folder_symbol.png")
+            symbol.write_bytes(b"camera")
+
+            def build(output: str, base: str) -> str:
+                Path(output).write_bytes(Path(base).read_bytes())
+                return output
+
+            with mock.patch.object(image_tools, "generate_ico_from_png", side_effect=build) as generate:
+                first = shortcuts._task_icon("folder", str(ico))
+                self.assertEqual(shortcuts._task_icon("folder", str(ico)), first)  # built once
+                symbol.write_bytes(b"new camera")
+                second = shortcuts._task_icon("folder", str(ico))
+            self.assertEqual(generate.call_count, 2)
+            # A new picture gets a new path (Windows caches icons by path); the old one is removed.
+            self.assertNotEqual(first, second)
+            self.assertFalse(Path(first).exists())
+            self.assertEqual(Path(second).read_bytes(), b"new camera")
+
     def test_jump_list_labels_replace_any_title(self):
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list
 
@@ -226,7 +294,7 @@ class ShortcutTests(unittest.TestCase):
             shown = shortcuts.sync_jump_lists(s, "app.1")
         self.assertEqual(shown, ["Settings", "Logs of App", "Captures folder", "Restart App", "Start without terminal"])
 
-    def test_always_on_top_is_offered_except_in_the_browser_and_switches_all_windows(self):
+    def test_always_on_top_is_offered_except_in_the_browser_and_switches_the_app_windows_else_the_terminal(self):
         from pyapp.DONT_CHANGE.scripts.actions import always_on_top
         from pyapp.DONT_CHANGE.scripts.desktop import app_window_settings
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list
@@ -253,14 +321,34 @@ class ShortcutTests(unittest.TestCase):
             ), mock.patch.object(app_window_settings, "set_topmost") as switch:
                 self.assertIs(always_on_top.toggle([5, 6]), expected)
                 self.assertEqual(switch.call_args_list, [mock.call(5, expected), mock.call(6, expected)])
-        # The terminal goes on top first, so the app's windows end up above it.
+        # An instance with app windows switches only them; one without switches its terminal.
         records = [{"pid": 1, "console_hwnd": 9, "job": None}]
-        with mock.patch("pyapp.DONT_CHANGE.scripts.desktop.windows_focus.app_windows", return_value=[5]), mock.patch(
-            "pyapp.DONT_CHANGE.scripts.standalone.processes.process_tree", return_value={1, 2}
-        ), mock.patch.object(always_on_top.ctypes, "windll", create=True), mock.patch.object(
-            always_on_top, "_class_name", return_value=always_on_top.CLASSIC_CONSOLE_CLASS
-        ):
-            self.assertEqual(always_on_top.instance_windows(records), [9, 5])
+        cases: List[Tuple[List[int], Dict[str, List[int]]]] = [
+            ([5], {"windows": [5], "terminal": []}),
+            ([], {"windows": [], "terminal": [9]}),
+        ]
+        for app_windows, expected in cases:
+            with self.subTest(app_windows=app_windows), mock.patch(
+                "pyapp.DONT_CHANGE.scripts.desktop.windows_focus.app_windows", return_value=app_windows
+            ), mock.patch(
+                "pyapp.DONT_CHANGE.scripts.standalone.processes.process_tree", return_value={1, 2}
+            ), mock.patch.object(always_on_top.ctypes, "windll", create=True), mock.patch.object(
+                always_on_top, "_class_name", return_value=always_on_top.CLASSIC_CONSOLE_CLASS
+            ):
+                self.assertEqual(always_on_top.instance_windows(records), expected)
+        # The notification says the new state plainly.
+        self.assertEqual(
+            always_on_top.notice("App", True, "windows"),
+            (
+                "Always on top: ON",
+                "App's window now stays above all other windows. Click the same entry again to turn it off.",
+            ),
+        )
+        self.assertEqual(always_on_top.notice("App", False, "terminal")[0], "Always on top: OFF")
+        self.assertIn("App's terminal no longer stays on top", always_on_top.notice("App", False, "terminal")[1])
+        self.assertIn(
+            "is not running. Its next start opens like other windows", always_on_top.notice("App", False, "")[1]
+        )
 
     def test_restart_starts_the_clicked_buttons_way_again(self):
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list

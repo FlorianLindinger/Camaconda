@@ -46,19 +46,19 @@ from PySide6.QtWidgets import (
     QLabel,
     QMenu,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QToolButton,
     QToolTip,
     QVBoxLayout,
     QWidget,
 )
 from src import config
 from src.analysis import m2, stability
-from src.analysis.processing import colormap_lut
+from src.analysis.processing import colormap_indices, colormap_lut
 from src.analysis.second_moments import second_moment_widths
 from src.core.acquisition import (
     AcquisitionLoop,
@@ -340,10 +340,10 @@ class HeightMapPanel(QWidget):
             (
                 (name, partial(self._set_view, elev, azim), direction)
                 for name, elev, azim, direction in (
-                    ("Front", 0, -90, "Look from negative y at the x–signal plane"),
-                    ("Back", 0, 90, "Look from positive y at the x–signal plane"),
-                    ("Left", 0, 180, "Look from negative x at the y–signal plane"),
-                    ("Right", 0, 0, "Look from positive x at the y–signal plane"),
+                    ("Front", 0, -90, "Look from negative y at the x–power plane"),
+                    ("Back", 0, 90, "Look from positive y at the x–power plane"),
+                    ("Left", 0, 180, "Look from negative x at the y–power plane"),
+                    ("Right", 0, 0, "Look from positive x at the y–power plane"),
                     ("Top", 90, -90, "Look straight down at the x–y image plane"),
                 )
             ),
@@ -378,9 +378,10 @@ class HeightMapPanel(QWidget):
         ):  # fmt: skip
             control.setParent(self)
             control.hide()
-        self.options_button = QToolButton()
-        self.options_button.setText("Options")
-        self.options_button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.options_button = QPushButton("Options")
+        self.options_button.setToolTip(
+            "Colors, fit, shading, height limits and the redraw rate of the 3D view"
+        )
         views.addWidget(self.options_button)
         views.row.addStretch()
         self.height_locks = []
@@ -537,7 +538,10 @@ class HeightMapPanel(QWidget):
         low, high = limits
         normalized = np.clip((z - low) / max(high - low, 1e-12), 0, 1)
         normalized = np.nan_to_num(normalized)
-        rgb = self._lut[np.round(normalized * (len(self._lut) - 1)).astype(int)]
+        levels = normalized * (len(self._lut) - 1)
+        if colormap != "Default":
+            levels = np.round(levels)
+        rgb = self._lut[colormap_indices(levels, colormap)]
         self._colors = np.concatenate((rgb, np.ones((*rgb.shape[:2], 1))), axis=-1)
 
         width, height = int(self._columns[-1]), int(self._rows[-1])
@@ -765,7 +769,7 @@ class HeightMapPanel(QWidget):
             labels["z"].append(((x0 - margin, y1, z), _format_tick(value)))
         labels["x"].append((((x0 + x1) / 2, y0 - 3 * margin, 0), "Horizontal [px]"))
         labels["y"].append(((x1 + 3 * margin, (y0 + y1) / 2, 0), "Vertical [px]"))
-        labels["z"].append(((x0, y1, z1 + 2 * margin), "Signal [%]"))
+        labels["z"].append(((x0, y1, z1 + 2 * margin), "Power [%]"))
         items.set_labels(labels, text)
         self._update_axis_visibility()
 

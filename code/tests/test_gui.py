@@ -63,6 +63,7 @@ from src.gui.qt_helpers import (
     ScrollingRow,
     SourceDropdown,
 )
+from src.gui.sidebar.display import POWER_BAR_FILLS, RoiMode
 
 from tests.helpers import present, records, returns
 
@@ -77,17 +78,46 @@ def run_events_for(seconds: float) -> None:
     loop.exec()
 
 
+def without_fit_consumers(window: "MainWindow") -> None:
+    """Hide the fit overlay and the fit readouts placed in the bars by default."""
+    window.fit_controls.show_fit_checkbox.set_and_trigger(False)
+    for key in ("fit_x", "fit_y", "fit_average"):
+        window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.OFF)
+
+
 @pytest.fixture
 def window(qapp: QApplication, tmp_path: Path):
     from src.gui.main_window import MainWindow
 
     win = MainWindow(state_file_path=tmp_path / "state.ini")
     win.show()
+    assert win.display_controls.roi_mode_radio.get() == RoiMode.ZOOMED  # default
+    win.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ROI)  # most tests
     yield win
     win.close()
 
 
+def test_window_leaves_the_icon_to_pyapp(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path
+):
+    from unittest.mock import Mock
+
+    from src.gui.main_window import MainWindow
+
+    launcher_icon = Path(__file__).resolve().parents[1] / "pyapp" / "icons" / "icon.ico"
+    assert launcher_icon.is_file()
+    monkeypatch.setenv("ICON_PATH", str(launcher_icon))
+    set_icon = Mock()
+    monkeypatch.setattr(MainWindow, "setWindowIcon", set_icon)
+    window = MainWindow(state_file_path=tmp_path / "state.ini")
+    try:
+        set_icon.assert_not_called()
+    finally:
+        window.close()
+
+
 def test_simulated_source_runs_with_fit(window: "MainWindow"):
+    window.resize(2400, window.height())  # room for every readout
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     window.docks["profile"].raise_()
@@ -99,15 +129,17 @@ def test_simulated_source_runs_with_fit(window: "MainWindow"):
     assert window.acquisition.camera.connected
     assert window.windowTitle() == f"{config.APP_NAME}   [NOT A REAL CAMERA]"
     assert window.shared.fit_result.get() is not None
-    assert "Fit error" in window.status_readouts.toolTip()
-    assert "Frame rate limited by camera" in window.status_readouts.toolTip()  # paced
+    label = window.status_readouts
+    hover = "\n".join(s[3] for s in label.fit_segments + label.general_segments)
+    assert "Fit error" in hover
+    assert "Limited by camera" in hover  # paced
     assert window.status_readouts.text()
 
 
 def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     window: "MainWindow",
 ):
-    window.fit_controls.show_fit_checkbox.set_and_trigger(False)  # on by default
+    without_fit_consumers(window)  # on by default
     window.docks["full"].raise_()
     run_events_for(0.1)
     assert window.bar_controls.readout_places["fit_fps"].get() == BarPlacement.BOTTOM
@@ -242,7 +274,7 @@ def test_power_warning_toggle_confirms_and_restores_per_camera(
     assert checkbox.get() and not window.get_banner_showing_state()
     assert not present(window.centralWidget()).autoFillBackground()
     assert window.mode_banner.isVisible()
-    assert "HIGH SIGNAL WARNING DISABLED" in window.mode_banner.text()
+    assert "HIGH POWER BANNER DISABLED" in window.mode_banner.text()
     assert window.power_label.text() == "110.0"
     window.settings.source = "first"
     window._on_connection_lost("first")
@@ -302,7 +334,7 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     window._on_status(Status(max_percent=75))
     assert not window.get_banner_showing_state()
 
-    window.display_controls.power_bar_colormap.set_and_trigger(True)
+    window.display_controls.power_bar_colormap.set_and_trigger(POWER_BAR_FILLS[0])
     window._on_status(
         Status(
             max_percent=75,
@@ -315,7 +347,7 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     assert _rgb(image.pixelColor(0, 0)) == (255, 255, 255)
     assert _rgb(image.pixelColor(0, image.height() - 1)) == (0, 0, 0)
     assert window.power_bar.get_fill_percent() == 75
-    window.display_controls.power_bar_colormap.set_and_trigger(False)
+    window.display_controls.power_bar_colormap.set_and_trigger(POWER_BAR_FILLS[1])
     assert progress._fill_image is None
 
 
@@ -342,6 +374,8 @@ def test_roi_grid_lines_survive_pixmap_scaling(
     window.roi_view_image.setFixedSize(297, 203)
     window.display_controls.roi_same_cmap_checkbox.set(True)
     window._set_grid_lines(5)
+    window.display_controls.edge_numbers_checkbox.set_and_trigger(False)
+    window.settings.shown_contours = frozenset()
     window.settings.roi_rect = (5, 9, roi_width, roi_height)
     for marker in window.image_view.markers:
         marker.hide()
@@ -366,6 +400,8 @@ def test_roi_fit_strokes_scale_with_display_size_without_baked_overlay(
 ):
     window.display_controls.roi_same_cmap_checkbox.set(same_colors)
     window._set_grid_lines(0)
+    window.display_controls.edge_numbers_checkbox.set_and_trigger(False)
+    window.settings.shown_contours = frozenset()
     window.settings.roi_rect = (10, 10, 120, 120)
     window.settings.colormap = "Gray"
     window.settings.fit_enabled = True
@@ -491,6 +527,7 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
         first.docks["metrics"]
     )
     first.docks["metrics"].raise_()
+    first.metrics_controls.metric_checkboxes["peak_x"].set_and_trigger(True)
     first.metrics_controls.metric_checkboxes["peak_y"].set_and_trigger(False)
     metrics = first.roi_metrics_plot_widget
     for key in ("peak_x", "peak_y"):
@@ -610,6 +647,55 @@ def test_terminal_shows_log_messages_with_level_prefix_and_color(qapp: QApplicat
     assert "after close" not in terminal.widget.toHtml()
 
 
+def test_terminal_uses_pyapp_print_affixes(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    import logging
+    import re
+    from io import StringIO
+
+    runtime = (
+        Path(__file__).resolve().parents[1]
+        / "pyapp"
+        / "DONT_CHANGE"
+        / "scripts"
+        / "runtime"
+    )
+    monkeypatch.syspath_prepend(str(runtime))
+    from pyapp.DONT_CHANGE.scripts.runtime.script_wrapper import PipeSplitter
+
+    console = StringIO()
+    log_file = StringIO()
+    stdout = PipeSplitter(
+        console,
+        log_file,
+        print_timestamp_format="%Y | ",
+        print_postfix=" <done & ready>",
+        log_print_postfix=" [log]",
+    )
+    monkeypatch.setattr(sys, "stdout", stdout)
+    terminal = OutputTerminal()
+    try:
+        print("first\nsecond")
+        logging.getLogger("test_terminal").warning("camera warning")
+        print("fragment", end="")
+        terminal.log("<b>GUI-only notice</b>")
+        qapp.processEvents()
+
+        text = terminal.widget.toPlainText()
+        for message in ("first", "second", "[Warning] camera warning"):
+            expected = rf"\d{{4}} \| {re.escape(message)} <done & ready>"
+            assert re.search(expected, text)
+            assert re.search(expected, console.getvalue())
+            assert f"{message} [log]" in log_file.getvalue()
+        assert "fragment <done & ready>" not in text
+        assert "GUI-only notice <done & ready>" not in text
+        assert text.count("<done & ready>") == 3
+        assert "#f5a524" in terminal.widget.toHtml()
+    finally:
+        terminal.close()
+
+
 def test_terminal_print_hook_can_be_found_like_the_builtin(qapp: QApplication):
     # Numba's import resolves builtins.print by module and name (in-thread fit fallback)
     import builtins
@@ -707,6 +793,9 @@ def test_tabs_messages_and_status_bar(
         tab_bar.mapTo(window, QPoint()).x() > window.sidebar.mapTo(window, QPoint()).x()
     )
     assert not window.menuBar().isVisible()
+    window.resize(2400, window.height())  # room for every readout
+    # the simulated beam may exceed the power limit: no message in between
+    window.advanced_controls.disable_power_messages_checkbox.set_and_trigger(True)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["metrics"].raise_()
     run_events_for(1.5)
@@ -737,7 +826,7 @@ def test_tabs_messages_and_status_bar(
     window.stability_panel._on_start_stop()
     run_events_for(4.5)
     assert not window.stability_panel.run.running
-    assert "Peak signal" in window.stability_panel.stats_label.text()
+    assert "Peak power" in window.stability_panel.stats_label.text()
     assert len(list((tmp_path / "stability").glob("*.csv"))) == 2
 
 
@@ -840,9 +929,7 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
 def test_keep_awake_for_stability_without_camera_frames(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
-    window.fit_controls.show_fit_checkbox.set_and_trigger(
-        False
-    )  # only the run needs the fit
+    without_fit_consumers(window)  # only the run needs the fit
     calls: list[bool] = []
     monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     panel = window.stability_panel
@@ -906,9 +993,7 @@ def test_data_log_writes_csv(
     from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.fit_controls.show_fit_checkbox.set_and_trigger(
-        False
-    )  # only the log needs the fit
+    without_fit_consumers(window)  # only the log needs the fit
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.data_log_controls.log_path_selector.set("log")
     window.data_log_controls.log_interval_selector.set(0.2)
@@ -1262,7 +1347,8 @@ def test_screenshot_without_camera_saves_a_standalone_png(
     window: "MainWindow", tmp_path: Path
 ):
     window.save_controls.snapshot_path_selector.set(str(tmp_path / "beam"))
-    assert window.status_digital_gain_selector.width() == 280
+    scale = window._bar_scale[BarPlacement.BOTTOM]  # 11 pt bars by default
+    assert window.status_digital_gain_selector.width() == round(280 * scale)
     assert not window.status_screenshot_button.isHidden()
     window.status_screenshot_button.widget.click()
     from PySide6.QtGui import QImage
@@ -1433,15 +1519,22 @@ def test_sidebar_output_stops_at_one_line(window: "MainWindow"):
     assert not splitter.childrenCollapsible()
     output = window.output_terminal
     assert output is not None
+    output.log("[Warning] no date prefix")  # the launcher adds the time it is set to
+    run_events_for(0.1)
+    assert output.widget.toPlainText().splitlines()[-1] == "[Warning] no date prefix"
     output.log("Long message " * 120)
     run_events_for(0.1)
     splitter.setSizes([10000, 0])
     run_events_for(0.1)
     browser = output.widget
+    assert not output.wrap_button.isChecked()
     assert browser.horizontalScrollBar().isVisible()
     text_height = browser.viewport().height() - 2 * browser.document().documentMargin()
     assert output.min_lines == 1
     assert text_height >= browser.fontMetrics().lineSpacing()
+    output.wrap_button.click()
+    run_events_for(0.1)
+    assert not browser.horizontalScrollBar().isVisible()
 
 
 def test_metric_toggles_and_distinct_tracking_lines(window: "MainWindow"):
@@ -1469,9 +1562,9 @@ def test_metric_toggles_and_distinct_tracking_lines(window: "MainWindow"):
     high = plot._extremes["max"].line
     assert low.pen.style() == Qt.PenStyle.DotLine
     assert high.pen.style() == Qt.PenStyle.DashLine
-    # thin and translucent: the data stays readable underneath
-    assert high.pen.widthF() < _pen(plot.curve).widthF()
-    assert high.pen.color().alpha() < 255
+    # bold and opaque: easy to see over the data
+    assert high.pen.widthF() == low.pen.widthF() == 2
+    assert high.pen.color() != low.pen.color()
     assert low.label.toPlainText() == "MIN"
     assert high.label.toPlainText() == "MAX"
 
@@ -1671,7 +1764,7 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     ):
         assert sections["Advanced"].isAncestorOf(control)
     assert list(sections) == [
-        "Camera", "Image", "Measurement", "Capture",
+        "Camera", "Image", "Measurement", "Metrics", "Capture",
         "Top & bottom bars", "Advanced",
     ]  # fmt: skip
     for control in (
@@ -1724,6 +1817,7 @@ def test_tab_right_click_hides_tabs_and_lists_them_to_show_again(window: "MainWi
         return menu, actions, {a.text(): a for a in hidden.actions()}
 
     button = workspace.hidden_tabs_button
+    run_events_for(0.5)  # the new window finishes polishing its widgets first
     assert not button.isVisible()  # nothing hidden yet
     menu, actions, _hidden = menu_for(profile)
     actions["Hide Profile Mean"].trigger()
@@ -1763,6 +1857,37 @@ def test_dragging_a_tab_out_shows_the_tab_shown_before_it(window: "MainWindow"):
     assert bar.tabText(bar.currentIndex()) == full.windowTitle()
 
 
+def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
+    window: "MainWindow",
+):
+    from src.gui.main_window import IMPORTANT_SETTINGS
+
+    important = window.important_settings
+    assert len(important.copies) == len(IMPORTANT_SETTINGS)  # every default exists
+    assert set(IMPORTANT_SETTINGS) <= set(important.labels())
+    important.set_names(["colormap", "camera_exposure"])
+    assert len(important.copies) == 2
+    assert window.gui_state.string_list("sidebar/important") == [
+        "colormap",
+        "camera_exposure",
+    ]
+
+
+def test_dead_pixel_preview_shows_original_corrected_and_difference(
+    qapp: QApplication,
+):
+    from src.gui.dead_pixel_preview import DeadPixelPreview
+
+    raw = np.zeros((20, 30), np.uint16)
+    raw[4, 5] = 4000
+    corrected = raw.copy()
+    corrected[4, 5] = 0
+    dialog = DeadPixelPreview(raw, corrected, ((5, 4),), 0, False, "Gray", None)
+    pixmaps = [label.pixmap() for label in dialog.findChildren(QLabel)]
+    assert sum(not pixmap.isNull() for pixmap in pixmaps) == 3
+    dialog.close()
+
+
 def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     window: "MainWindow",
 ):
@@ -1773,7 +1898,8 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     layout = present(present(window.sidebar.widget()).layout())
     # above the sections (below Active modes), also after reordering
     assert _widget_at(layout, 0) is window.active_modes.section
-    assert _widget_at(layout, 1) is recent
+    assert _widget_at(layout, 1) is window.important_settings.section
+    assert _widget_at(layout, 2) is recent
     used = [
         window.display_controls.ruler_checkbox,
         window.display_controls.grid_lines_selector,
@@ -1817,18 +1943,6 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     assert len(window.recent_settings.copies) == 5
 
 
-def test_calc_tab_solves_from_the_chosen_known_values(window: "MainWindow"):
-    calc = window.calc_panel
-    calc.pixel.set_and_trigger(3.45)
-    assert "300 mm" in calc.result.text() and "1.725 µm" in calc.result.text()
-    calc.mode.set_and_trigger("f and object → image")
-    assert calc.inputs["track"].isVisibleTo(calc)
-    assert not calc.inputs["object"].isVisibleTo(calc)
-    assert "Solution 2" in calc.result.text()  # enlarging and reducing
-    calc.inputs["track"].set_and_trigger(100.0)
-    assert "4f" in calc.result.text()
-
-
 def test_circle_and_x_markers_can_be_shown_independently(window: "MainWindow"):
     view = window.image_view
     window.display_controls.show_x_checkbox.set_and_trigger(True)
@@ -1847,7 +1961,7 @@ def test_custom_colormap_range_can_be_replaced_by_typing(window: "MainWindow"):
     image = window._sidebar_sections["Image"]
     image.set(True)
     colors = next(
-        child for child in image.findChildren(type(image)) if child.title == "Colors"
+        child for child in image.findChildren(type(image)) if child.title == "Color map"
     )
     assert colors.isAncestorOf(window.display_controls.cmap_min_selector)
     assert colors.isAncestorOf(window.display_controls.digital_gain_selector)
@@ -2039,8 +2153,10 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
     from src import config
 
     display = window.display_controls
-    assert display.highlight_saturated_checkbox.get()  # on by default, others off
-    assert not any(c.get() for c in display.beam_contour_checkboxes.values())
+    assert display.highlight_saturated_checkbox.get()  # on by default
+    assert display.saturation_percent_selector.get() == 99.0
+    assert window.settings.saturation_percent == 99.0
+    assert all(c.get() for c in display.beam_contour_checkboxes.values())
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     for checkbox in display.beam_contour_checkboxes.values():
         checkbox.set_and_trigger(True)
@@ -2076,8 +2192,13 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
     assert not fwhm and wide
 
     camera = present(window._camera)
+    display.colormap_dropdown.set_and_trigger(
+        "Jet"
+    )  # this palette does not include white
+    assert config.SATURATED_COLOR == (255, 255, 255)
     # The beam exceeds this cutoff, while the clipped background fraction varies.
     camera.full_scale = camera.zero_level + 1
+    highlighted_pixels = None
     for highlight in (True, False):
         previous_rgb = window.shared.display_rgb.get()
         display.highlight_saturated_checkbox.set_and_trigger(highlight)
@@ -2088,10 +2209,26 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
             rgb = window.shared.display_rgb.get()
             if rgb is None or rgb is previous_rgb:
                 continue
-            has_highlight = bool(np.any(np.all(rgb == config.SATURATED_COLOR, axis=-1)))
+            if highlight:
+                highlighted_pixels = window.shared.annotations.get().saturated
+            if highlighted_pixels is None or not highlighted_pixels.any():
+                continue
+            white = np.all(rgb[highlighted_pixels] == config.SATURATED_COLOR, axis=-1)
+            has_highlight = float(white.mean()) > 0.90
             if has_highlight == highlight:
                 break
         assert has_highlight == highlight
+    # A threshold above the brightest pixel highlights nothing.
+    camera.full_scale = camera.zero_level + 10_000
+    display.highlight_saturated_checkbox.set_and_trigger(True)
+    display.saturation_percent_selector.set_and_trigger(100.0)
+    assert window.settings.saturation_percent == 100.0
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        run_events_for(0.1)
+        if window.shared.annotations.get().saturated is None:
+            break
+    assert window.shared.annotations.get().saturated is None
 
 
 def test_fit_width_inputs_default_blank_and_can_be_cleared(window: "MainWindow"):
@@ -2161,7 +2298,8 @@ def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow")
         plot.getViewBox().setXRange(-100, 100, padding=0)
         plot.getViewBox().setYRange(-100, 100, padding=0)
         assert plot.viewRange()[0] == pytest.approx((-2, 0))
-        assert plot.viewRange()[1] == pytest.approx((9.5, 20.5))
+        low, high = plot.viewRange()[1]  # the data range, up to a 10 % margin
+        assert 8.4 - 1e-9 <= low <= 9.5 and 20.5 <= high <= 21.6 + 1e-9
 
 
 def test_profile_navigation_stays_inside_data_and_y_padding(window: "MainWindow"):
@@ -2203,6 +2341,7 @@ def test_metrics_axis_controls_apply_to_all_plots(window: "MainWindow"):
 def test_metrics_x_axes_align_with_different_y_tick_widths(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.docks["metrics"].raise_()
+    window.metrics_controls.y_axis_side.set_and_trigger(0)  # left
     narrow, wide = metrics.avg_plot, metrics.max_plot
     run_events_for(0.2)
     # Reserve extra tick-label space without depending on when offscreen Qt paints.
@@ -2305,7 +2444,7 @@ def test_metrics_background_history_continues_while_hidden_and_minimized(
     )
     record = window.roi_metrics_plot_widget.background_history
     assert not record.get()
-    assert present(record.label).text() == "Record while minimized"
+    assert present(record.label).text() == "Record while not shown"
     record.set_and_trigger(True)
     window.settings.window_minimized = True
     deadline = time.monotonic() + 5
@@ -2430,7 +2569,7 @@ def test_plot_popup_uses_live_sidebar_controls(
         expected = "Show fit in profile"
     elif key == "metrics":
         plot = window.roi_metrics_plot_widget.max_plot
-        expected = "Record while minimized"
+        expected = "Record while not shown"
     else:
         plot = window.stability_panel.plots["max"]
         expected = "Duration [min]…"
@@ -2571,7 +2710,7 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window: "MainWi
             colors = [_pen(plot.curve).color().name() for plot in plots]
             assert len(set(colors)) == len(plots)
             colors_by_theme.append(colors)
-            assert metrics.max_plot._extremes["max"].line.pen.widthF() == 1
+            assert metrics.max_plot._extremes["max"].line.pen.widthF() == 2
         assert all(light != dark for light, dark in zip(*colors_by_theme))
     finally:
         QApplication.setPalette(original)
@@ -2592,21 +2731,21 @@ def test_bottom_readouts_are_built_without_a_window():
         pixel_size_um=2.0,
         normalize_d80=False,
         marker_positions={"x_marker": (4.4, 5.6)},
-        metrics_fps=None,
-        show_metrics_fps=False,
     )
-    assert "fit_fps" not in values and "metrics_fps" not in values
+    assert "fit_fps" not in values and "quality" not in values
     assert values["d80"] == ("D80", 20.0, "µm")
     assert values["x_marker"] == ("X H/V", "4/6", "px")
     segments = readout_segments(
         values, ["fps", "clipped", "d80", "frame_max"], {"clipped", "d80", "fps"}
     )
-    assert [text for text, _, _ in segments.general] == [
+    assert [text for text, *_ in segments.general] == [
         "FPS: 30.0",
         "Clipped: 3 px (1 %)",
         "D80: 20.0 µm",
     ]
-    assert [text for text, _, _ in segments.rates] == ["FPS: 30.0"]
+    assert [text for text, *_ in segments.rates] == ["FPS: 30.0"]
+    # each readout has its own hover text
+    assert segments.general[2][3] == "D80: 20.0 µm"
     assert segments.details == [
         "Clipped pixels (full image, at or above 100 %): 3 px (1 %)",
         "D80: 20.0 µm",
@@ -2619,7 +2758,7 @@ def test_bottom_readouts_are_built_without_a_window():
     segments = readout_segments(
         angles, list(angles), set(angles), dimmed={"fit_angle": "not fitted"}
     )
-    assert [color for _, color, _ in segments.fit] == [DIMMED_COLOR]
+    assert [color for _, color, *_ in segments.fit] == [DIMMED_COLOR]
     assert segments.details[0] == "Fit angle: 0 ° (not fitted)"
     status = Status(d4s_px=(4.0, 8.0, 30.0))
     values = readout_values(
@@ -2628,10 +2767,62 @@ def test_bottom_readouts_are_built_without_a_window():
         pixel_size_um=None,
         normalize_d80=False,
         marker_positions={},
-        metrics_fps=None,
-        show_metrics_fps=False,
     )
     assert values["d4s_angle"] == ("D4σ angle", 30.0, "°")
+
+
+def test_bar_readouts_merge_roi_power_flag_limits_and_count_y_upward():
+    from src.gui.bottom_bar import (
+        LIMITED_FPS_COLOR,
+        QUALITY_ISSUE_COLOR,
+        readout_segments,
+        readout_values,
+    )
+
+    status = Status(
+        fps=30,
+        roi_power_range_percent=(0.5, 60.0),
+        roi_sum_percent=3_690_000,
+        peak_xy_px=(3, 2),
+        frame_height_px=10,
+    )
+    details = "Measurement quality\nFit error high"
+    values = readout_values(
+        status,
+        fit_enabled=False,
+        pixel_size_um=None,
+        normalize_d80=False,
+        marker_positions={},
+        quality=("Fit error high", details),
+    )
+    assert values["peak_y"][1] == 7  # row 2 of 10, counted from the bottom
+    keys = ["fps", "roi_max", "roi_sum", "quality"]
+    fps, roi, quality = readout_segments(
+        values, keys, set(keys), fps_limit="processing (5 of 40 ms)",
+        quality_details=details,
+    ).general  # fmt: skip
+    assert fps[1] == LIMITED_FPS_COLOR and "Limited by processing" in fps[3]
+    assert roi[0] == "ROI max/sum: 60.0 % · 3690 k%"
+    assert "1 k% (kilopercent)" in roi[3]
+    sum_only = readout_segments(values, ["roi_sum"], {"roi_sum"}).general[0]
+    assert (
+        sum_only[0] == "ROI sum: 3690 k%" and "1,000 percentage points" in sum_only[3]
+    )
+    assert quality[1] == QUALITY_ISSUE_COLOR and quality[3] == details
+    fps = readout_segments(values, ["fps"], {"fps"}, fps_limit="camera").general[0]
+    assert fps[1] is None and "Limited by camera" in fps[3]
+
+
+def test_steady_metric_y_range_and_symmetric_plot_columns():
+    from src.core.utils import flip_y
+    from src.gui.plots import _plot_columns, _steady_range
+
+    assert _steady_range((0, 10), (2, 8)) == (0, 10)  # small change: kept
+    assert _steady_range((0, 100), (2, 8)) == pytest.approx((1.4, 8.6))
+    assert _steady_range((3, 10), (2, 8)) == pytest.approx((1.4, 8.6))
+    assert _plot_columns(3, 2.0) == 1  # three stacked, not two plus one
+    assert _plot_columns(4, 2.0) == 2
+    assert flip_y(0, 10) == 9 and flip_y(None, 10) is None
 
 
 def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
@@ -2648,7 +2839,7 @@ def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
         "1235",
     ]
     assert format_bottom_value(123.45, 2) == "120"
-    window.fit_controls.show_fit_checkbox.set_and_trigger(False)  # no fit, no Fit FPS
+    without_fit_consumers(window)  # no fit, no Fit FPS
     window.bar_controls.rate.set_and_trigger(5)
     window.bar_controls.readout_places["roi_mean"].set_and_trigger(BarPlacement.BOTTOM)
     window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
@@ -2733,8 +2924,16 @@ def test_metrics_width_in_px_reset_and_markers_in_y_range(window: "MainWindow"):
     series["fit_d_short_px"] = np.array([10.0, 12.0])
     series["fit_d_long_px"] = np.array([20.0, 22.0])
     series["max"] = np.array([50.0, 60.0])
+    series["mean"] = np.array([25.0, 45.0])
+    series["pixels"] = np.array([10_000.0, 20_000.0])
     metrics.update_plot(series)
     np.testing.assert_allclose(present(metrics.avg_plot.curve.getData()[1]), [15, 17])
+    np.testing.assert_allclose(present(metrics.int_plot.curve.getData()[1]), [250, 900])
+    sum_dock = metrics.plot_docks[metrics.int_plot]
+    assert (
+        sum_dock.windowTitle() == "ROI sum [k%]"
+        and "1,000 percentage points" in sum_dock.toolTip()
+    )
     assert metrics.plot_docks[metrics.avg_plot].windowTitle() == "Avg width [px]"
 
     metrics.track_max_button.setChecked(True)
@@ -2791,20 +2990,26 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
 def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainWindow"):
     from src.analysis.processing import FitSummary
 
+    for key in ("fit_x", "fit_y", "fit_average"):  # the top bar: no fit readouts
+        window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.OFF)
     window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     window.bar_controls.readout_places["fit_error"].set_and_trigger(BarPlacement.OFF)
+    window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.TOP)
     window._last_status = Status(
+        fps=20,
         fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.12), None),
         fit_limits=("min width [px]", "ROI edge", "ROI width", "max width [µm]"),
     )
     window._refresh_bottom_bar()
     fit = window.status_readouts
     assert "Near fit limit" in fit.text() and "Fit err: 12 %" in fit.text()
-    assert "Fit → Min width [px]" in fit.toolTip()
-    assert "Fit → Max width [µm]" in fit.toolTip()
-    assert "Fit → Allow center outside ROI" in fit.toolTip()
-    assert "Fit → Allow widths larger than ROI" in fit.toolTip()
-    assert [color for _, color, _ in fit.fit_segments][:3] == [
+    assert "Near fit limit" not in window.top_readouts.text()  # only with fit values
+    hover = fit.fit_segments[0][3]  # the warning's own hover text
+    assert "Fit → Min width [px]" in hover
+    assert "Fit → Max width [µm]" in hover
+    assert "Fit → Allow center outside ROI" in hover
+    assert "Fit → Allow widths larger than ROI" in hover
+    assert [color for _, color, *_ in fit.fit_segments][:3] == [
         config.FIT_ERROR_COLORS[3],
         config.FIT_ERROR_COLORS[2],
         config.FIT_ERROR_COLORS[3],
@@ -3236,7 +3441,7 @@ def test_disconnect_warning_uses_top_banner_and_clears_on_reconnection(
     window._on_source_changed(camera)
     assert not window.get_banner_showing_state()
     window._on_status(Status(max_percent=125))
-    assert window.get_banner_text().startswith("HIGH SIGNAL")
+    assert window.get_banner_text().startswith("HIGH POWER")
     assert window.top_banner.styleSheet() == red_style
 
 
@@ -3275,9 +3480,10 @@ def test_sidebar_section_order_moves_actual_widgets(
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
     assert _widget_at(layout, 0) is window.active_modes.section  # always first
-    assert _widget_at(layout, 1) is window.recent_settings.section
-    assert _widget_at(layout, 2).objectName() == "section_Measurement"
-    assert _widget_at(layout, 3).objectName() == "section_Camera"
+    assert _widget_at(layout, 1) is window.important_settings.section
+    assert _widget_at(layout, 2) is window.recent_settings.section
+    assert _widget_at(layout, 3).objectName() == "section_Measurement"
+    assert _widget_at(layout, 4).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
     assert isinstance(saved_order, list)
     assert saved_order[:2] == [
@@ -3311,8 +3517,9 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
 def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWindow"):
     window.bar_controls.button_places["background"].set_and_trigger(BarPlacement.OFF)
     window.bar_controls.button_places["record"].set_and_trigger(BarPlacement.BOTTOM)
-    exposure_width = window.status_exposure_selector.width()
     base = window._bar_base_point_size
+    window.bar_controls.bottom_font_size.set_and_trigger(base)
+    exposure_width = window.status_exposure_selector.width()
     window.bar_controls.bottom_font_size.set_and_trigger(2 * base)
     assert window.status_exposure_selector.width() == round(2 * exposure_width)
     window.bar_controls.bottom_font_size.set_and_trigger(12)
@@ -3369,9 +3576,8 @@ def test_bottom_bar_hides_help_and_rates_before_message(
         and window.statusBar().isAncestorOf(item)
     )
     width_for_message = controls + 40 + window.status_message.sizeHint().width() + 5
-    width_for_message += window.quality_button.sizeHint().width() + 5
     labels = window.status_readouts
-    width_for_message += labels.segment_width([("Max: 50.0 %", None, False)])
+    width_for_message += labels.segment_width([("Max: 50.0 %", None, False, "")])
     monkeypatch.setattr(window, "width", lambda: width_for_message)
     window._refresh_bottom_bar()
     assert "FPS:" not in labels.text()
@@ -3606,6 +3812,8 @@ def test_bottom_zoom_buttons_zoom_roi_or_view_and_hide_in_full(window: "MainWind
     window.docks["full"].raise_()
     run_events_for(0.2)
     window.display_controls.roi_mode_radio.set_and_trigger(0)  # ROI
+    assert "zoom" not in window._update_bottom_controls()  # off by default
+    window.bar_controls.button_places["zoom"].set_and_trigger(BarPlacement.BOTTOM)
     assert "zoom" in window._update_bottom_controls()
     view.set_roi_rect((100, 80, 200, 160))
     window._zoom_region(2.0)
@@ -4082,49 +4290,6 @@ def test_camera_pairing_requires_confirmation_and_remembers_serial(
     assert question.call_count == 2 and select.call_count == 2
 
 
-def test_alignment_target_and_quality(
-    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
-):
-    from dataclasses import replace
-
-    window.sidebar.set_expanded_state(False)
-    window.quality_button.click()
-    assert window.sidebar.is_expanded()
-    assert window._sidebar_sections["Measurement"].get()
-    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-    window._show_alignment()
-    panel = window.alignment_panel
-    panel.method.setCurrentText("Centroid")
-    deadline = time.monotonic() + 10
-    while panel._current() is None and time.monotonic() < deadline:
-        run_events_for(0.1)
-    assert window.settings.alignment_method == "Centroid"
-    panel.refresh()
-    panel.set_button.click()
-    target = present(panel._target())
-    panel.method.setCurrentText("Peak")
-    assert panel._target() is None
-    panel.method.setCurrentText("Centroid")
-    assert panel._target() == target
-    moved = replace(target, x=target.x + 3, y=target.y - 4)
-    monkeypatch.setattr(panel, "_current", returns(moved))
-    panel.tolerance.setValue(4 * (target.pitch or 1))
-    panel.refresh()
-    assert panel.state.text() == "Outside tolerance"
-    assert f"Radial {5 * (target.pitch or 1):.3f}" in panel.readout.text()
-    monkeypatch.setattr(
-        panel, "_current", returns(replace(moved, mirror=not moved.mirror))
-    )
-    panel.refresh()
-    assert panel.canvas.target is None
-    assert "geometry changed" in panel.state.text()
-    panel.clear_button.click()
-    assert panel._target() is None
-    window.docks["full"].raise_()
-    run_events_for(0.1)
-    assert not window.settings.alignment_method
-
-
 def test_diagnostics_names_what_limits_the_frame_rate():
     from src.core.acquisition import frame_rate_limit as _rate_limit
 
@@ -4140,11 +4305,15 @@ def test_camera_diagnostics(window: "MainWindow"):
     assert not panel.get()
     panel.set(True)
     deadline = time.monotonic() + 10
-    while not panel.run.isEnabled() or "Received:" not in panel.report.toPlainText():
+    while (
+        not panel.run.isEnabled()
+        or "Received:" not in panel.report.toPlainText()
+        # the first frames also wait for the window to settle
+        or "Limited by: camera" not in panel.report.toPlainText()
+    ):
         assert time.monotonic() < deadline
         run_events_for(0.1)
     assert "Serial:" not in panel.report.toPlainText()
-    assert "Limited by: camera" in panel.report.toPlainText()  # paced simulated beam
     panel.serial.setChecked(True)
     assert "Serial:" in panel.report.toPlainText()
     panel.run.click()

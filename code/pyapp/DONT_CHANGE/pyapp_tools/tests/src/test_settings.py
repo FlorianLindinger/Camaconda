@@ -46,6 +46,45 @@ class ValidationTests(unittest.TestCase):
             ), self.assertRaisesRegex(SettingsError, name):
                 config.validate(load())
 
+    def test_hide_root_items_requires_root_names_and_booleans(self):
+        with support.temporary_settings(append(['hide_root_items = {"AGENTS.md": False, ".github": True}'])) as (
+            _,
+            load,
+        ):
+            config.validate(load())
+        for entries in (
+            {"../outside": True},
+            {"sub\\file": False},
+            {"C:relative": True},
+            {".. ": True},
+            {"file": "yes"},
+        ):
+            with self.subTest(entries=entries), support.temporary_settings(
+                append([f"hide_root_items = {entries!r}"])
+            ) as (_, load), self.assertRaisesRegex(SettingsError, "hide_root_items"):
+                config.validate(load())
+
+    def test_jump_list_dictionary_and_mode_labels_are_validated(self):
+        for entries, labels, invalid in (
+            (
+                {"no_terminal": "auto", "SEPARATOR_2": "auto", "logs": "off", "always_on_top": "on"},
+                {"terminal": ""},
+                "",
+            ),
+            ({"always_on_top": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
+            ({"START_MODES": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
+            ({"SEPARATOR_0": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
+            ({"logs": True}, {"terminal": ""}, "taskbar_jump_list"),
+            ({"logs": "auto"}, {"terminal": " "}, "jump_list_labels"),
+        ):
+            lines = [f"taskbar_jump_list = {entries!r}", f"jump_list_labels = {labels!r}"]
+            with self.subTest(entries=entries, labels=labels), support.temporary_settings(append(lines)) as (_, load):
+                if invalid:
+                    with self.assertRaisesRegex(SettingsError, invalid):
+                        config.validate(load())
+                else:
+                    config.validate(load())
+
     def test_github_repository_and_app_version_are_checked(self):
         for lines, problem in (
             (['github_repository = "github.com/you/app"'], "github_repository"),
@@ -228,7 +267,6 @@ class ValidationTests(unittest.TestCase):
             'main_script_path = "notes.txt"',
             'main_environment = {"A": 1}',
             'packages = ["requests", "  "]',
-            "crash_report_date_format = 5",
         ]
         with support.temporary_settings(append(bad)) as (_, load), self.assertRaises(SettingsError) as raised:
             config.validate(load())

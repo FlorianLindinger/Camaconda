@@ -436,15 +436,22 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertFalse((run / "traceback.json.background").exists())
 
-    def test_log_and_print_prefixes(self):
+    def test_log_and_print_prefixes_and_postfixes_also_for_native_output(self):
         folder = Path(self.temporary_folder())
         log = folder / "log.txt"
         code, output, _ = self.run_app(
-            "print('hello')\n", log_path=str(log), print_prefix="P| ", log_print_prefix="L| "
+            "import os, time\nprint('hello')\nos.write(1, b'native\\n')\ntime.sleep(0.2)\nprint('end')\n",
+            log_path=str(log),
+            native_output=str(log) + ".output.log",
+            print_prefix="P| ",
+            log_print_prefix="L| ",
+            print_postfix=" |P",
+            log_print_postfix=" |L",
         )
         self.assertEqual(code, 0)
-        self.assertIn("P| hello", output)
-        self.assertIn("L| hello", log.read_text(encoding="utf-8"))
+        for word in ("hello", "native", "end"):
+            self.assertIn(f"P| {word} |P", output)
+            self.assertIn(f"L| {word} |L", log.read_text(encoding="utf-8"))
 
     # --- Scenarios app authors commonly hit (multiprocessing, crash kinds, live log) ---
 

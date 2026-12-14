@@ -267,7 +267,7 @@ name when the app starts.
 | `start_with_windows` | Start at Windows sign-in |
 | `log_path`, `crash_log_path`, `print_prefix` | Where logs go; timestamps before each line |
 | `taskbar_jump_list` | Entries in the taskbar button's right-click menu |
-| `replace_minimize_with_minimize_to_system_tray`, `close_app_window_to_tray` | Hide into the tray instead of the taskbar |
+| `close_app_window_to_tray` | The X hides the app's window into the tray instead of closing it |
 | `git_hooks`, `github_actions` | Checks before commits and pushes; GitHub workflows |
 
 [Runtime settings](code/pyapp/DONT_CHANGE/docs/RUNTIME_SETTINGS.md) explains the working folder,
@@ -279,7 +279,7 @@ Ctrl+C, the tray, taskbar indicators, notifications and Windows Startup in detai
   console, plus the launcher's notes on how the run started and ended.
 - **Crash log:** the error report after every failure and Ctrl+C, with the installed packages and
   everything the app printed.
-- **Sending a crash:** the crash window offers *c* to copy the report and *i* to open a prefilled
+- **Sending a crash:** the crash window offers to copy the report and to open a prefilled
   issue on GitHub. Variable values are never included, and the user sees the text before sending.
 
 If your app needs a real console instead of logged output, set `enable_log_for_terminal_start = False`.

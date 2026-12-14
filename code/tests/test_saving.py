@@ -105,6 +105,21 @@ def test_raw_recording_is_replayable(tmp_path: Path):
         np.testing.assert_array_equal(first_frame.asarray(), np.full((4, 5), 0))
 
 
+def test_raw_recording_can_also_write_an_mp4(tmp_path: Path):
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "rec",
+        RecordingFormat.RAW_TIFF,
+        PowerScale(0.0, 1.0),
+        fps=10,
+        also_mp4=True,
+    )
+    for i in range(3):
+        recorder.add(np.full((4, 6), i, np.uint16), np.zeros((4, 6, 3), np.uint8))
+    recorder.stop()
+    assert path.suffix == ".tif" and path.with_suffix(".mp4").is_file()
+
+
 def test_recording_stops_after_max_seconds(tmp_path: Path):
     recorder = VideoRecorder()
     recorder.start(

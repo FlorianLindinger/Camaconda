@@ -8,6 +8,7 @@ from PySide6.QtGui import QContextMenuEvent, QFont, QImage, QMouseEvent
 from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
 from src.analysis.processing import (
     PowerScale,
+    colormap_indices,
     colormap_lut,
     linearize_two_photon,
     log_color_levels,
@@ -99,7 +100,7 @@ class PowerColumn(QWidget):
         self.bar.set_markers(bar_markers)
         text = [
             "Brightest pixel. Double click, right click or Ctrl+P resets the peak.",
-            "Signal is a percentage of the configured camera range. It does not measure optical power in watts.",
+            "Power is a percentage of the configured camera range, not optical power in watts.",
             *notes,
         ]
         if status.max_percent is not None:
@@ -148,7 +149,7 @@ class PowerColumn(QWidget):
         levels = np.clip((signal - low) * (255 / (high - low)), 0, 255)
         if status.colormap_log:
             log_color_levels(levels)
-        indices = levels.astype(np.uint8)
+        indices = colormap_indices(levels, status.colormap_name)
         rgb = colormap_lut(status.colormap_name)[indices, 0, :]
         progress.set_fill_image(
             QImage(rgb.tobytes(), 1, rows, 3, QImage.Format.Format_RGB888).copy()

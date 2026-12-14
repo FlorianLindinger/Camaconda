@@ -44,6 +44,25 @@ class HiddenCachesTests(unittest.TestCase):
             self.assertFalse(_is_hidden(deeper), "only the listed folders are checked, without a walk")
             self.assertFalse(_is_hidden(normal))
 
+    def test_root_visibility_hides_and_unhides_only_configured_items(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            github = root / ".github"
+            github.mkdir()
+            tracked = root / ".gitignore"
+            tracked.touch()
+            nested = github / ".gitignore"
+            nested.touch()
+            with mock.patch.object(hidden_caches.paths, "SHORTCUT_OUTPUT_DIR", str(root)):
+                hidden_caches.apply_root_visibility({".github": True, ".gitignore": True, "pyproject.toml": True})
+                self.assertTrue(_is_hidden(github))
+                self.assertTrue(_is_hidden(tracked))
+                self.assertFalse(_is_hidden(nested))
+                self.assertFalse((root / "pyproject.toml").exists())
+                hidden_caches.apply_root_visibility({".gitignore": False})
+                self.assertFalse(_is_hidden(tracked))
+                self.assertTrue(_is_hidden(github))
+
     def test_missing_folders_and_failures_never_raise(self):
         with mock.patch.object(hidden_caches, "_parents", return_value=["Z:\\does\\not\\exist"]):
             hidden_caches.hide_cache_folders()

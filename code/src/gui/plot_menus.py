@@ -139,11 +139,11 @@ class PlotMenus:
                 menu, "Metrics average frames", metrics_controls.metrics_avg_selector
             )
             _add_plot_setting(
-                menu, "Max redraw FPS (0 = unlimited)", metrics.redraw_rate
+                menu, "Max redraw FPS (0 = unlimited)", metrics_controls.redraw_rate
             )
             _add_plot_setting(menu, "Show X axis", metrics.show_x_axis)
             _add_plot_setting(
-                menu, "Record while minimized", metrics.background_history
+                menu, "Record while not shown", metrics.background_history
             )
             _add_plot_setting(
                 menu, "D80 as 1/e² diameter", metrics_controls.normalize_d80

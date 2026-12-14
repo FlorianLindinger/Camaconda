@@ -62,6 +62,9 @@ STATIC_STEPS = (
 )
 # The pre-push hook's steps.
 STEPS = (*STATIC_STEPS, Step("Tests", [sys.executable, "-B", "-X", "utf8", str(TEST_RUNNER), "-q", "-j", "0"]))
+# Skipped by the hook when a push changes only Markdown files (e.g. TODO.md): neither reads them.
+# The full check still runs them.
+NOT_FOR_TEXT_ONLY_PUSHES = (VERIFY_LAUNCHER.label, "Tests")
 # Never in the hook: each takes minutes and needs internet, too slow for every push.
 SLOW_STEPS = (
     Step(
@@ -120,6 +123,24 @@ def refs_of_current_branch() -> str:
     # Without a remote branch, the leak check compares with everything that is on any remote.
     remote = git("rev-parse", "@{upstream}").strip() or NO_COMMIT
     return f"refs/heads/{branch} {local} refs/heads/{branch} {remote}\n"
+
+
+def only_markdown_pushed(refs: str) -> bool:
+    """True when every file the pushed commits change is a .md file; False when unsure."""
+    changed: List[str] = []
+    for line in refs.splitlines():
+        fields = line.split()
+        if len(fields) != 4 or fields[1] == NO_COMMIT:
+            continue  # a deleted branch changes no files
+        local, remote = fields[1], fields[3]
+        if remote == NO_COMMIT:
+            # A new branch: the files of its commits that no remote has yet.
+            names = git("log", "--name-only", "--format=", local, "--not", "--remotes")
+        else:
+            names = git("diff", "--name-only", remote, local)
+        changed += [name for name in names.splitlines() if name.strip()]
+    # Nothing found also means Git could not tell (e.g. an unknown remote commit): check everything.
+    return bool(changed) and all(name.lower().endswith(".md") for name in changed)
 
 
 # A traceback line (File "D:\x\test_a.py", line 12) or a diagnostic (app.py:12:5: ... / --> app.py:12:5).
@@ -292,10 +313,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     # A push watched in a terminal shows each step as it finishes; editors (VS Code) get no extra
     # lines, so that a failure still starts with the "Push blocked: ..." line they display.
     live = arguments.pushing and _ui.interactive()
+    text_only = arguments.pushing and only_markdown_pushed(refs)
     if live:
         _ui.heading("Checks before the push")
     for step in steps:
         started = time.monotonic()
+        if text_only and step.label in NOT_FOR_TEXT_ONLY_PUSHES:
+            results.append([step.label, "skipped (only .md files changed)", ""])
+            if live:
+                _ui.done(step.label, True, 0.0, "skipped: only .md files changed")
+            continue
         if live:
             _ui.progress(f"  » {step.label} ...")
         selected = step

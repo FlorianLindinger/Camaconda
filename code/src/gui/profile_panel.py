@@ -7,7 +7,13 @@ from numpy.typing import ArrayLike
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 from src import config
 from src.gui.plots import ProfilePlot
-from src.gui.qt_helpers import Checkbox, FloatSelector, IntSelector, ScrollingRow
+from src.gui.qt_helpers import (
+    ButtonsOrMenu,
+    Checkbox,
+    FloatSelector,
+    IntSelector,
+    ScrollingRow,
+)
 
 
 class ProfilePanel(QWidget):
@@ -34,10 +40,11 @@ class ProfilePanel(QWidget):
         self.plot = ProfilePlot()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
-        header = ScrollingRow(align_right=True)  # scrolls: the tab can get narrow
+        header = ScrollingRow()  # scrolls: the tab can get narrow
         self.show_fit = Checkbox(on_fit_toggled, label="Show Fit", start_value=True)
         name = "profile_show_fit" if key == "profile" else "profile_max_show_fit"
         self.show_fit.setObjectName(name)
+        self.show_fit.setToolTip("Dashed profiles of the Gaussian fit (runs the fit)")
         pin = _toggle_button("📌", "Pin the current profile peaks")
         pin.toggled.connect(self.plot.set_pin_lines_enabled)
         track = _toggle_button(
@@ -53,6 +60,7 @@ class ProfilePanel(QWidget):
         )
         self.redraw_rate.widget.setSpecialValueText("Unlimited")
         self.redraw_rate.setObjectName(f"{key}_redraw_fps")
+        self.redraw_rate.setToolTip("Limit how often the profiles are redrawn")
         self.average_frames = IntSelector(
             on_average_changed,
             start_value=1,
@@ -64,9 +72,35 @@ class ProfilePanel(QWidget):
         self.average_frames.setToolTip(
             "Average the horizontal and vertical profiles over acquired frames."
         )
-        controls = (self.redraw_rate, self.average_frames, self.show_fit, track, pin)
+        # the same buttons as in Metrics; separate while the row has room
+        self.axis_buttons = ButtonsOrMenu(
+            "Axes",
+            (
+                ("Auto Y", self.plot.auto_y, "Fit the y axis to the profiles"),
+                (
+                    "Fix Y",
+                    self.plot.fix_y,
+                    "Fit the y axis to the current profiles once and keep it",
+                ),
+                (
+                    "Reset",
+                    self.plot.reset_history,
+                    "Clear the profiles and the pin and max lines",
+                ),
+            ),
+        )
+        # most used on the left: a narrow tab scrolls and shows those first
+        controls = (
+            pin,
+            track,
+            self.show_fit,
+            self.axis_buttons,
+            self.average_frames,
+            self.redraw_rate,
+        )
         for control in controls:
             header.addWidget(control)
+        header.row.addStretch()
         layout.addWidget(header)
         layout.addWidget(self.plot, 1)
 

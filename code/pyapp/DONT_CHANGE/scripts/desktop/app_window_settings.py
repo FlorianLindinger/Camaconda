@@ -311,30 +311,40 @@ def set_topmost(hwnd: int, on: bool) -> bool:
     return bool(user.SetWindowPos(hwnd, after, 0, 0, 0, 0, SWP_ORDER_ONLY))
 
 
-def on_top_at_start(setting: bool) -> bool:
-    """Whether windows start on top: the jump list's last choice on this PC, else the setting."""
-    remembered = remembered_on_top()
+ON_TOP_PARTS = ("windows", "terminal")
+
+
+def on_top_at_start(setting: bool, part: str = "windows") -> bool:
+    """Whether the app's windows or its terminal start on top.
+
+    The jump list's last choice for that part on this PC counts; without one, the setting.
+
+    Parameters
+    ----------
+    setting
+        app_window_always_on_top for "windows", always_on_top for "terminal".
+    part
+        "windows" (the app's own windows) or "terminal".
+    """
+    remembered = remembered_on_top(part)
     return setting if remembered is None else remembered
 
 
-def remembered_on_top() -> Optional[bool]:
-    """The jump list's last "Always on top (on/off)" choice on this PC; None if there was none."""
-    from pyapp.DONT_CHANGE.pyapp_settings import ALWAYS_ON_TOP_STATE_PATH
-
-    try:
-        value = json.loads(Path(ALWAYS_ON_TOP_STATE_PATH).read_text(encoding="utf-8")).get("on")
-    except (OSError, ValueError, AttributeError):
-        return None
+def remembered_on_top(part: str = "windows") -> Optional[bool]:
+    """The jump list's last "Always on top (on/off)" choice for part on this PC; None if none."""
+    value = _on_top_state().get(part)
     return value if isinstance(value, bool) else None
 
 
-def remember_on_top(on: bool) -> None:
-    """Keep the jump list's choice for the next start (generated/, not committed)."""
+def remember_on_top(on: bool, parts: Sequence[str] = ON_TOP_PARTS) -> None:
+    """Keep the jump list's choice for these parts for the next start (generated/, not committed)."""
     from pyapp.DONT_CHANGE.pyapp_settings import ALWAYS_ON_TOP_STATE_PATH
 
+    state = {key: value for key, value in _on_top_state().items() if key in ON_TOP_PARTS}
+    state.update(dict.fromkeys(parts, on))
     try:
         Path(ALWAYS_ON_TOP_STATE_PATH).parent.mkdir(parents=True, exist_ok=True)
-        Path(ALWAYS_ON_TOP_STATE_PATH).write_text(json.dumps({"on": on}) + "\n", encoding="utf-8")
+        Path(ALWAYS_ON_TOP_STATE_PATH).write_text(json.dumps(state) + "\n", encoding="utf-8")
     except OSError:
         note_ignored("remember always on top")
 
@@ -538,6 +548,16 @@ class ProgramNameTitle:
 
 
 # --- Private helpers ---
+
+
+def _on_top_state() -> Dict[str, object]:
+    from pyapp.DONT_CHANGE.pyapp_settings import ALWAYS_ON_TOP_STATE_PATH
+
+    try:
+        state = json.loads(Path(ALWAYS_ON_TOP_STATE_PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
 
 
 def _window_title(hwnd: int) -> str:

@@ -7,6 +7,56 @@ README.md ("Versions"); `LAUNCHER_VERSION` in `pyapp_settings.py` names the curr
 
 The first versioned release; it contains every change below.
 
+### 2026-12-14
+
+- The crash window shows a numbered menu ("What now?") instead of a line of letter choices: open
+  the crash log, open or copy the variable values, copy the report, report the problem, report it
+  to PyApp-Template, and restart the app. Enter still closes the window. The missing-package menu
+  offers the same choices before "Quit".
+
+- Variable values no longer go into the crash log, which people send to the developer. They are
+  saved beside it as `<crash log name>_variables.txt` right after the crash, when at most 1 MB;
+  a larger snapshot is saved only when chosen, and the menu shows its size.
+
+- Prompts drop the leading "?"; menus ask "Choose a number (Enter = ...)".
+
+- Removed the setting `replace_minimize_with_minimize_to_system_tray`: the jump list's "Minimize
+  to tray" does this on request. Delete the line from `developer_settings.py`.
+
+- Removed the setting `crash_report_date_format`; crash reports use `CRASH_REPORT_DATE_FORMAT` in
+  `pyapp_settings.py`. Delete the line from `developer_settings.py`.
+
+- `developer_settings.py`: rarely needed settings moved to ADVANCED (more package sources,
+  Ctrl+C handling, print postfixes, browser terminal address, Windows Terminal tab color, bringing
+  the window forward, the tray notification, jump list titles, hidden root items, uv and Python
+  installation, app check exclusions).
+
+- The pre-push hook skips Ruff, Pyrefly and the launcher tests when the pushed commits change only
+  `.md` files; the full check still runs them.
+
+- Setup applies the Windows hidden attribute to root entries configured in `hide_root_items`.
+  Use `True` to hide an item or `False` to make it visible again.
+
+- Setup shows the app and launcher versions on consecutive lines below the banner.
+
+- `taskbar_jump_list` uses an ordered dictionary with `"on"` and `"off"`. Shortcuts and
+  separators also accept `"auto"`. List launch modes individually and number separators. Setup collapses
+  neighboring separators after skipping hidden entries. Existing lists still work, and
+  `jump_list_labels` provides titles for the launch modes and Stop.
+
+- New settings `print_postfix`, `input_postfix`, `log_print_postfix` and `log_input_postfix`: text
+  (with date codes, like the prefixes) at the end of each printed line and after each input prompt,
+  in the window and in the log.
+
+- Output that bypasses Python's `print` (C extensions such as Qt, child processes) gets the print
+  prefix in the window too, not only in the log.
+
+- The jump list's "Always on top" switches only the app's windows when it has any, else its
+  terminal, and a notification says the new state ("Always on top: ON" / "OFF"). Its icon is a
+  larger pin without the window behind it, readable at small sizes.
+
+- The default jump list shows "Restart" and "STOP" in their own section below "Check for updates".
+
 ### 2026-12-13
 
 - The jump list's "Check for updates" shows its answer in a terminal window instead of a
@@ -16,13 +66,13 @@ The first versioned release; it contains every change below.
 
 - An app can replace a shortcut icon's symbol with its own PNG next to `icon.png`, named after
   the icon plus `_symbol` (`folder_symbol.png` for `folder.ico`). The jump list then shows that
-  shortcut's icon.
+  symbol alone, like its bundled ones (made into `generated/jump_list_icons/` by Setup).
 
 - New jump list entry `"always_on_top"` (in the default list): "Always on top (on/off)" keeps the
-  running app's windows, whatever GUI framework made them, and its classic terminal above other
-  windows, the app's windows above the terminal; a second click ends it. The last choice is
-  remembered per PC (`generated/always_on_top.json`) and wins over the settings at the next start;
-  clicked while the app is not running, it switches only that. New setting
+  running app's windows, whatever GUI framework made them, above other windows, or its classic
+  terminal when it has no window; a second click ends it. The last choice is remembered per PC,
+  separately for app windows and terminal (`generated/always_on_top.json`), and wins over the
+  settings at the next start; clicked while the app is not running, it switches only that. New setting
   `app_window_always_on_top` puts the app's windows on top from the start.
 
 - The jump list shows shortcuts without the program name ("Settings" instead of "App (Settings)").

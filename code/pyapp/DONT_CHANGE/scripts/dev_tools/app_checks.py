@@ -91,7 +91,7 @@ def _choose_level(title: str, levels: Dict[str, str]) -> Optional[str]:
     names = tuple(levels)
     while True:
         try:
-            answer = ask("Number (Enter = project, q = cancel):").strip().lower()
+            answer = ask("Choose a number (Enter = project, q = cancel):").strip().lower()
         except EOFError:
             return None
         if not answer:

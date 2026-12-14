@@ -33,6 +33,8 @@ class DeadPixelControls:
         Circles detected pixels while asking whether to mark them.
     camera
         Returns the connected camera, or None.
+    show_preview
+        Opens the before/after comparison of the current frame.
     """
 
     def __init__(
@@ -41,6 +43,7 @@ class DeadPixelControls:
         shared: SharedData,
         image_view: ImageView,
         camera: Callable[[], Camera | None],
+        show_preview: Callable[[], object] = lambda: None,
     ) -> None:
         self._settings = settings
         self._shared = shared
@@ -76,9 +79,14 @@ class DeadPixelControls:
         self.undo_dead_button.setEnabled(False)
         self.undo_dead_button.setToolTip(
             "Restore the marked pixels before the last change "
-            "(detection, clearing or Ctrl+click)"
+            "(detection, clearing or Ctrl+Alt+click)"
         )
-        self.dead_count_label = QLabel("Ctrl+click the image to mark a pixel")
+        self.preview_button = Button(show_preview, "Show Correction…")
+        self.preview_button.setToolTip(
+            "The current frame before and after replacing the marked pixels, and the "
+            "difference, side by side with the marked pixels circled"
+        )
+        self.dead_count_label = QLabel("Ctrl+Alt+click the image to mark a pixel")
         self.dead_count_label.setWordWrap(True)
 
     def section(self) -> CollapsibleSection:
@@ -89,6 +97,7 @@ class DeadPixelControls:
             self.detect_dead_button,
             self.clear_dead_button,
             self.undo_dead_button,
+            self.preview_button,
             self.dead_count_label,
         )
 
@@ -101,7 +110,7 @@ class DeadPixelControls:
         camera = self._camera()
         count = len(camera.dead_pixels) if camera is not None else 0
         self.dead_count_label.setText(
-            f"{count} pixel(s) marked. Ctrl+click the image to mark/unmark one."
+            f"{count} pixel(s) marked. Ctrl+Alt+click the image to mark/unmark one."
         )
 
     def toggle_pixel(self, x: int, y: int) -> None:

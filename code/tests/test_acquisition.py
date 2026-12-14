@@ -84,7 +84,7 @@ def test_handler_rejects_invalid_camera_power_scale(
     handler = CameraHandler(AppSignals())
     assert not handler.connect("COM9")
     assert camera.closed
-    assert "Invalid camera signal scale" in capsys.readouterr().out
+    assert "Invalid camera power scale" in capsys.readouterr().out
 
 
 def test_handler_reconnects_when_frames_stop(
@@ -312,7 +312,7 @@ def test_loop_reports_power_peak(
     for _ in range(len(values) + 1):
         loop.step()
     out = capsys.readouterr().out
-    assert "Signal above 99 %" in out
+    assert "Power above 99 %" in out
     assert "highest: 150.0 %" in out
     loop.shutdown()
 
@@ -361,7 +361,7 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     frame(50, 56, 1.0)
     frame(50, 56, 1.0 + config.BANNER_HOLD_S)
     out = capsys.readouterr().out
-    assert out.count("Signal above 56 %") == 1
+    assert out.count("Power above 56 %") == 1
     assert "above 56 % for 1.0 s, highest: 60.0 %" in out
     frame(70, 56, 10.0)
     frame(70, 88, 11.0)  # the limit moved above the signal: report with the old one
@@ -370,21 +370,23 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     loop.shutdown()
 
 
-def test_disabled_power_warning_suppresses_saturation_alerts_and_logs(
+def test_power_banner_and_power_messages_are_disabled_separately(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
     qapp: QApplication,
 ):
-    loop, _settings, _shared = make_loop(monkeypatch, [])
+    loop, settings, _shared = make_loop(monkeypatch, [])
     alerts: list[float] = []
     loop.signals.power_saturated.connect(alerts.append)
-    loop._track_power(101, 99, enabled=False)
+    loop._track_power(101, 99, enabled=False)  # banner off: the message stays
     assert not alerts
-    assert "Signal above" not in capsys.readouterr().out
+    assert "Power above 99 %" in capsys.readouterr().out
 
-    loop._track_power(101, 99, enabled=True)
+    settings.print_power_warnings = False
+    loop._power_episode = None
+    loop._track_power(101, 99, enabled=True)  # messages off: the alert stays
     assert alerts == [101]
-    assert "Signal above 99 %" in capsys.readouterr().out
+    assert "Power above" not in capsys.readouterr().out
     loop.shutdown()
 
 
@@ -660,15 +662,16 @@ def test_metrics_positions_use_full_image_coordinates_with_roi():
 
     sample = loop._sample(frame)
     assert sample is not None
-    assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
-    assert (sample["fit_x_px"], sample["fit_y_px"]) == (3.25, 6.5)
+    # y counts up from the bottom row: 9 rows, so row 6 is y = 2
+    assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 2)
+    assert (sample["fit_x_px"], sample["fit_y_px"]) == (3.25, 1.5)
     assert (sample["fit_d_short_px"], sample["fit_d_long_px"]) == (3, 4)
     assert sample["fit_error_percent"] == 1.0
     assert np.isnan(sample["fit_x_um"])
     shared.fit_result_time.set(time.time() - config.METRICS_FIT_FRESHNESS_S - 1)
     sample = present(loop._sample(frame))
     assert "fit_x_px" not in sample and "fit_y_px" not in sample
-    assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 6)
+    assert (sample["peak_x_px"], sample["peak_y_px"]) == (3, 2)
 
     # the image overlays request D4σ and D80, with centers in frame pixels
     settings.show_d4s_ellipse = settings.show_d80_circle = True
@@ -915,6 +918,9 @@ def test_power_status_reports_high_percentile_and_full_frame_mean(
     loop.step()
     assert statuses[-1].high_percent == pytest.approx(74)
     assert statuses[-1].mean_percent == pytest.approx((frame.mean() - 10) * 10)
+    assert statuses[-1].roi_sum_percent == pytest.approx(
+        ((frame.astype(float) - 10) * 10).sum()
+    )
     loop.shutdown()
 
 
@@ -1294,10 +1300,22 @@ def test_fit_overlay_contains_drawing_errors(
         patch.setattr(cv2, "polylines", fail)
         loop._draw_fit_overlay(image)
         loop._draw_fit_overlay(image)
-    assert caplog.text.count("Skipping fit overlay") == 1
+    assert caplog.text.count("Couldn't draw the fit overlay") == 1
     assert shared.fit_result.get() == fit
     loop._draw_fit_overlay(image)
     assert image.any()
+    # Without a clear beam the fit is implausible: no overlay and no warning.
+    caplog.clear()
+    blank = np.zeros_like(image)
+    for implausible in (
+        (1, 32, 32, 1e9, 30, 0, 0, 0),
+        (1, float("nan"), 32, 20, 30, 0, 0, 0),
+        (1, 32, 32, 0.1, 30, 0, 0, 0),
+    ):
+        shared.fit_result.set(implausible)
+        loop._draw_fit_overlay(blank)
+    assert not blank.any()
+    assert "fit overlay" not in caplog.text
     loop.shutdown()
 
 
@@ -1413,6 +1431,8 @@ def test_centroid_projections_preserve_offset_and_noise():
             expected = (
                 weights * (grid[5:48, 7:71] - offset)
             ).sum() / weights.sum() + offset
+            if key == "centroid_y_px":  # y counts up from the bottom row
+                expected = beam.shape[0] - 1 - expected
             assert sample[key] == pytest.approx(expected, abs=1e-10)
 
 

@@ -52,10 +52,10 @@ class DataLogControls:
         self.log_metrics_list.setObjectName("log_metrics")
         # Keep the exported CSV schema stable while using signal units in the UI.
         signal_labels = {
-            "frame_max_percent": "Full image peak signal [%]",
-            "max": "ROI peak signal [%]",
-            "mean": "ROI mean signal [%]",
-            "sum": "Integrated ROI signal [%·px/1000]",
+            "frame_max_percent": "Full image peak power [%]",
+            "max": "ROI peak power [%]",
+            "mean": "ROI mean power [%]",
+            "sum": "Integrated ROI power [%·px/1000]",
         }
         for key, label in LOG_METRICS.items():
             item = QListWidgetItem(signal_labels.get(key, label))

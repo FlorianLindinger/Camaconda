@@ -313,6 +313,32 @@ class RuntimeOptions(unittest.TestCase):
             splitter.write("next\n")
             self.assertIn("INPUT again\nPRINT next", console.getvalue())
 
+    def test_postfixes_end_each_line_and_follow_input_prompts_also_for_native_output(self):
+        with mock.patch.object(sys, "path", [str(DONT_CHANGE / "scripts" / "runtime"), *sys.path]):
+            wrapper = runpy.run_path(str(DONT_CHANGE / "scripts/runtime/script_wrapper.py"), run_name="postfix_test")
+        console, log = io.StringIO(), io.StringIO()
+        splitter = wrapper["PipeSplitter"](
+            console,
+            log,
+            "P ",
+            "L ",
+            "",
+            "",
+            print_postfix=" |p",
+            log_print_postfix=" |l",
+            input_postfix=": ",
+            log_input_postfix=":: ",
+        )
+        splitter.write("a")
+        splitter.write("b\n\nc\n")
+        splitter.write_input_prompt("name?")
+        splitter.complete_input_line("x")
+        # Native output reaches the console before its line ends; the log gets whole lines.
+        splitter.write_native(b"native\r\nhalf", "native\n")
+        splitter.write_native(b"way\n", "halfway\n")
+        self.assertEqual(console.getvalue(), "P ab |p\nP  |p\nP c |p\nname?: P native |p\r\nP halfway |p\n")
+        self.assertEqual(log.getvalue(), "L ab |l\nL  |l\nL c |l\nname?:: x\nL native |l\nL halfway |l\n")
+
 
 class CompilationTools(unittest.TestCase):
     def test_temporary_compiler_removes_only_its_target_on_success_failure_and_interrupt(self):

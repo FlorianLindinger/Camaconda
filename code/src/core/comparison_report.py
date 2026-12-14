@@ -32,7 +32,7 @@ def comparison_report(
     a, first = _load(reference)
     b, second = _load(current)
     result = compare_measurements(a, b, normalized=normalized, register=register)
-    mode = "Peak-normalized signal" if normalized else "Absolute camera counts"
+    mode = "Peak-normalized power" if normalized else "Absolute camera counts"
     method = (
         "Each plane is divided by its own positive peak after subtracting the configured raw zero "
         "(zero assumed for missing calibration or corrected planes)."

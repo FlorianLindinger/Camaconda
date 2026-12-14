@@ -824,7 +824,7 @@
   // "C:\folder\file.py:9" (the launcher's reports) and 'File "C:\folder\file.py", line 9' (Python)
   // become links; a click opens the file in the editor at that line (host.py: open_in_editor).
   const PATH_PATTERNS = [
-    /^Crash log: ((?:[A-Za-z]:\\|\\\\).+)$/g,
+    /^(?:Crash log|Variable values): ((?:[A-Za-z]:\\|\\\\).+)$/g,
     /File "((?:[A-Za-z]:|\\\\)[^"]+)", line (\d+)/g,
     /((?:[A-Za-z]:|\\\\)\\[^\s"'<>|*?:]*[^\s"'<>|*?:.,;)\]]):(\d+)/g,
   ];

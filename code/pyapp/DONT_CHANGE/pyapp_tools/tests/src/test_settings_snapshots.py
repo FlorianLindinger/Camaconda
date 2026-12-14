@@ -44,8 +44,7 @@ class SettingsSnapshotTests(unittest.TestCase):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            'program_name = "PyApp-Template"\n# IMPORTANT:\n'
-            f"replace_minimize_with_minimize_to_system_tray = {value!r}\n",
+            f'program_name = "PyApp-Template"\n# IMPORTANT:\nstart_maximized = {value!r}\n',
             encoding="utf-8",
         )
 

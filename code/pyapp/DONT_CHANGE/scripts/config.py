@@ -57,12 +57,9 @@ SHORTCUT_KINDS = (
     "open_code",
     "folder",
 )
-# taskbar_jump_list entries besides the shortcut kinds (scripts/desktop/shortcuts.py JUMP_LIST_ENTRIES).
+# Special jump list entries accepted in list-style settings from older projects.
+LEGACY_JUMP_LIST_ENTRIES = ("START_MODES", "start_modes", "SEPARATOR", "separator")
 JUMP_LIST_EXTRAS = (
-    "START_MODES",
-    "start_modes",  # older settings files
-    "SEPARATOR",
-    "separator",  # older settings files
     "project_folder",
     "minimize_to_tray",
     "report_problem",
@@ -101,7 +98,6 @@ BOOLEANS = (
     "generate_batch_shortcuts_for_args_launch",
     "start_with_windows",
     "wrap_terminal_output",
-    "replace_minimize_with_minimize_to_system_tray",
     "allow_minimize",
     "allow_maximize",
     "highlight_on_success",
@@ -138,6 +134,7 @@ BOOLEANS = (
 
 
 OUTCOMES = ("success", "failure", "keyboard_interrupt")
+PRINT_POSTFIX_SETTINGS = ("print_postfix", "input_postfix", "log_print_postfix", "log_input_postfix")
 SHORTCUT_NAME_SETTINGS = (
     "terminal_shortcut_name",
     "no_terminal_shortcut_name",
@@ -481,6 +478,11 @@ def terminal_color_code(bg: object, text: object) -> str:
     return (bg if isinstance(bg, str) and bg else "0") + (text if isinstance(text, str) and text else "7")
 
 
+def is_jump_list_separator(entry: str) -> bool:
+    """Recognize separator keys, including the original unnumbered spellings."""
+    return entry in ("SEPARATOR", "separator") or re.fullmatch(r"SEPARATOR_[1-9][0-9]*", entry) is not None
+
+
 def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
     """Raise SettingsError listing every unusable setting."""
     s = module or settings()
@@ -531,15 +533,44 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "use a list of " + ", ".join(repr(k) for k in SHORTCUT_KINDS),
     )
     need(
-        "taskbar_jump_list",
-        lambda v: isinstance(v, (list, tuple)) and all(k in (*SHORTCUT_KINDS, *JUMP_LIST_EXTRAS) for k in v),
-        "use a list of " + ", ".join(repr(k) for k in (*JUMP_LIST_EXTRAS, *SHORTCUT_KINDS)),
+        "hide_root_items",
+        lambda v: (
+            isinstance(v, dict)
+            and all(
+                isinstance(name, str)
+                and name == name.rstrip(" .")
+                and re.fullmatch(r'[^<>:"/\\|?*\x00-\x1f]+', name)
+                and isinstance(hidden, bool)
+                for name, hidden in v.items()
+            )
+        ),
+        'use root file and folder names with True or False, e.g. {".github": True, "AGENTS.md": False}',
     )
-    labelled = (*SHORTCUT_KINDS, *JUMP_LIST_EXTRAS)
+    jump_list_entries = (*SHORTCUT_KINDS, *JUMP_LIST_EXTRAS)
+    legacy_jump_list_entries = (*jump_list_entries, *LEGACY_JUMP_LIST_ENTRIES)
+    need(
+        "taskbar_jump_list",
+        lambda v: (
+            all(
+                isinstance(k, str)
+                and (k in jump_list_entries or is_jump_list_separator(k))
+                and (mode in ("on", "off") or (mode == "auto" and k not in JUMP_LIST_EXTRAS))
+                for k, mode in v.items()
+            )
+            if isinstance(v, dict)
+            else isinstance(v, (list, tuple)) and all(k in legacy_jump_list_entries for k in v)
+        ),
+        'use "on" or "off" for menu entries; "auto" is also available for shortcut entries and separators',
+    )
     need(
         "jump_list_labels",
-        lambda v: isinstance(v, dict) and all(k in labelled and isinstance(t, str) and t.strip() for k, t in v.items()),
-        'use {entry: "title"} with entries such as "settings" or "restart" and non-empty titles',
+        lambda v: (
+            isinstance(v, dict)
+            and all(
+                k in legacy_jump_list_entries and isinstance(t, str) and (t == "" or t.strip()) for k, t in v.items()
+            )
+        ),
+        'use {entry: "title"} with entries such as "terminal", "settings" or "restart"; "" uses the default',
     )
     need(
         "github_actions",
@@ -693,7 +724,7 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "input_prefix",
         "log_print_prefix",
         "log_input_prefix",
-        "crash_report_date_format",
+        *PRINT_POSTFIX_SETTINGS,
         "log_path",
         "crash_log_path",
     ):
@@ -702,9 +733,8 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
             problem = _strftime_problem(value)
             if problem:
                 problems.append(f"{name} = {value!r}: {problem}")
-    for name in ("print_prefix", "input_prefix", "log_print_prefix", "log_input_prefix"):
+    for name in ("print_prefix", "input_prefix", "log_print_prefix", "log_input_prefix", *PRINT_POSTFIX_SETTINGS):
         need(name, lambda v: isinstance(v, str), 'use a text such as "%H:%M:%S | " or "" to disable')
-    need("crash_report_date_format", lambda v: isinstance(v, str), 'use a date format such as "%Y-%m-%d %H:%M:%S"')
 
     if problems:
         raise SettingsError(

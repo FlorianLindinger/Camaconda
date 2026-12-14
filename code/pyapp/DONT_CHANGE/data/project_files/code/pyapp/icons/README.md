@@ -31,7 +31,7 @@ reuse the artwork from their jump list entries. The symbols are part of the laun
 (`../DONT_CHANGE/data/icons`). To use your own symbol, put a PNG with a transparent background
 next to `icon.png`, named after the icon plus `_symbol`: `folder_symbol.png` for `folder.ico` (for
 example a camera for a captures folder), `settings_symbol.png`, `log_symbol.png`, ... Then
-regenerate the icons and run Setup; the jump list then shows that shortcut's icon. Their size and position
+regenerate the icons and run Setup; the jump list then shows your symbol alone, like its own symbols. Their size and position
 are in `SUB_ICONS` in `../DONT_CHANGE/pyapp_settings.py`, for example
 `"settings": (0.35, "bottom right")`: the share of the icon's area the symbol covers (more than 0,
 at most 1) and its position (`"bottom right"`, `"top"`, `"center"`, `"center left"`, ...).

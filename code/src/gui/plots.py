@@ -13,7 +13,7 @@ import numpy as np
 import pyqtgraph as pg
 from numpy.typing import ArrayLike
 from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPalette, QPen, QWheelEvent
 from PySide6.QtWidgets import (
     QApplication,
@@ -66,11 +66,15 @@ ANGLE_PLOT_LABELS = {
     "d4s_angle": "D4σ angle",
 }
 FIT_ANGLE_DIMMED_PEN = "#808080"  # the angle of a symmetric fit isn't fitted
+#: highest/lowest-value lines of the metric plots: (light theme, dark theme)
+EXTREME_LINE_COLORS = {"max": ("#d0021b", "#ff5c5c"), "min": ("#0a5ad6", "#5ca8ff")}
+#: where the metric plots show their y axis values (index = the sidebar choice)
+Y_AXIS_SIDES = ("Left", "Right", "Both")
 METRIC_LABELS = {
     "width": "Average fit width",
-    "max": "Peak signal",
-    "mean": "Mean signal",
-    "sum": "Integrated ROI signal",
+    "max": "Peak power",
+    "mean": "Mean power",
+    "sum": "ROI sum [k%]",
     "fit_x": "Fit center horizontal",
     "peak_x": "Peak pixel horizontal",
     "fit_y": "Fit center vertical",
@@ -138,7 +142,7 @@ class LivePlot(pg.PlotWidget):
         text = palette.color(QPalette.ColorRole.WindowText)
         self.setBackground(palette.color(QPalette.ColorRole.Base))
         item = self.plot_item
-        for name in ("left", "bottom"):
+        for name in ("left", "right", "bottom"):
             axis = item.getAxis(name)
             axis.setPen(pg.mkPen(text))
             axis.setTextPen(pg.mkPen(text))
@@ -180,6 +184,9 @@ class LivePlot(pg.PlotWidget):
     def use_metrics_controls(self) -> None:
         self._metrics_controls = True
         self.setToolTip(METRIC_PLOT_HELP)
+        view_box = self.getViewBox()
+        if isinstance(view_box, _ManualRangeViewBox):
+            view_box.steady_auto_y = True
 
     def set_signal_limits(
         self, x_bounds: tuple[float, float] | None, signals: Iterable[np.ndarray]
@@ -203,8 +210,11 @@ class LivePlot(pg.PlotWidget):
                 padding = max(padding, abs(low) * 0.05)
             low, high = low - padding, high + padding
             view_box = self.getViewBox()
+            steady = getattr(view_box, "steady_auto_y", False)
             if view_box.autoRangeEnabled()[1]:
                 view_box.typed_y_range = False
+                if steady:  # room for the y range `_steady_range` keeps or picks
+                    low, high = _steady_range(view_box.viewRange()[1], (low, high))
             elif not self._metrics_controls or getattr(
                 view_box, "typed_y_range", False
             ):
@@ -260,14 +270,13 @@ class MetricTimePlot(LivePlot):
 
     def apply_theme(self) -> None:
         super().apply_theme()
-        text = QApplication.palette().color(QPalette.ColorRole.WindowText)
+        dark = QApplication.palette().color(QPalette.ColorRole.Base).lightness() < 128
         for kind, extreme in self._extremes.items():
-            style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
+            color = QColor(EXTREME_LINE_COLORS[kind][int(dark)])
             line = extreme.line
-            color = QColor(text)
-            color.setAlpha(150)
-            line.setPen(pg.mkPen(color, width=1, style=style))
-            line.label.setColor(text)
+            style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
+            line.setPen(pg.mkPen(color, width=2, style=style))
+            line.label.setColor(color)
 
     def update_plot(
         self, t: ArrayLike, y: ArrayLike, xlim: tuple[float, float] | None = None
@@ -471,34 +480,27 @@ class MetricsTimePlots(QWidget):
         self.pin_button.toggled.connect(self._on_pin_toggled)
         self.track_max_button.toggled.connect(partial(self._track, "max"))
         self.track_min_button.toggled.connect(partial(self._track, "min"))
-        self.redraw_rate = FloatSelector(
-            start_value=1 / config.METRICS_PLOT_REFRESH_S,
-            min_float=0,
-            max_float=240,
-            decimals=1,
-            label="Max FPS",
-        )
-        self.redraw_rate.widget.setSpecialValueText("Unlimited")
-        self.redraw_rate.setObjectName("metrics_redraw_fps")
-        self.redraw_rate.setToolTip(
-            "Limit plot redraws. History samples are collected separately."
+        self.fps_label = QLabel("— FPS")
+        self.fps_label.setObjectName("metrics_fps_label")
+        self.fps_label.setToolTip(
+            "How often the plots are redrawn. The limit is Metrics → Max redraw FPS "
+            "in the sidebar; the history is sampled separately."
         )
         self.show_x_axis = Checkbox(self.set_x_axis_visible, "Show X axis")
         self.show_x_axis.setObjectName("metrics_show_x_axis")
+        self.show_x_axis.setToolTip("Time values under every plot")
         self.background_history = Checkbox(
-            on_background_change, "Record while minimized", start_value=False
+            on_background_change, "Record while not shown", start_value=False
         )
         self.background_history.setObjectName("metrics_background_history")
         self.background_history.setToolTip(
-            "Keep collecting plot history when Metrics is hidden or Camaconda is minimized."
+            "Keep collecting plot history while the Metrics tab is not shown or "
+            "Camaconda is minimized."
         )
-        header = ScrollingRow(align_right=True)  # scrolls: the tab can get narrow
-        header.addWidget(self.redraw_rate)
-        header.addWidget(self.show_x_axis)
-        header.addWidget(self.background_history)
-        if history_control is not None:
-            header.addWidget(history_control)
-        for button in (self.track_min_button, self.track_max_button, self.pin_button):
+        # most used on the left: a narrow tab scrolls and shows those first
+        header = ScrollingRow()
+        header.addWidget(self.fps_label)
+        for button in (self.pin_button, self.track_max_button, self.track_min_button):
             header.addWidget(button)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
@@ -514,21 +516,26 @@ class MetricsTimePlots(QWidget):
                     "Fit each plot's y axis to its current data once and keep it",
                 ),
                 ("Auto X", self.auto_x, "Show the whole history again"),
-                ("X range…", self.edit_x_range, "Type the shown time span"),
+                ("X range", self.edit_x_range, "Type the shown time span"),
                 ("Arrange", self.arrange_plots, "Lay the shown plots out evenly"),
-                ("Reset all", self.reset_all, "Clear the data of every plot"),
+                ("Reset", self.reset_all, "Clear the data of every plot"),
             ),
         )
         header.addWidget(tools)
+        if history_control is not None:
+            header.addWidget(history_control)
+        header.addWidget(self.show_x_axis)
+        header.addWidget(self.background_history)
+        header.row.addStretch()
         layout.addWidget(header)
         # no tabs: a plot dropped onto another as a tab couldn't be dragged out again
         self.plot_area = DockArea(tabs=False)
         self.plot_docks: dict[MetricTimePlot, QDockWidget] = {}
         for key, title, plot in (
             ("width", "Avg width [µm]", self.avg_plot),
-            ("max", "Peak signal [%]", self.max_plot),
-            ("mean", "Mean signal [%]", self.mean_plot),
-            ("sum", "Integrated ROI signal [%·px/1000]", self.int_plot),
+            ("max", "Peak power [%]", self.max_plot),
+            ("mean", "Mean power [%]", self.mean_plot),
+            ("sum", METRIC_LABELS["sum"], self.int_plot),
             ("x", "Fit center horizontal [px]", self.position_plots["fit_x"]),
             ("y", "Fit center vertical [px]", self.position_plots["fit_y"]),
             ("peak_x", "Peak pixel horizontal [px]", self.position_plots["peak_x"]),
@@ -551,6 +558,9 @@ class MetricsTimePlots(QWidget):
             self.plot_docks[plot] = self.plot_area.add_panel(
                 f"metric_{key}", title, plot, area
             )
+            if key == "sum":
+                plot.setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
+                self.plot_docks[plot].setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
             native_menu = plot.getViewBox().getMenu(None)
             reset = native_menu.addAction("Reset this plot's data")
             reset.triggered.connect(partial(self.reset_plot, plot))
@@ -568,17 +578,39 @@ class MetricsTimePlots(QWidget):
         layout.addWidget(self.plot_scroll, 1)
         layout.addWidget(self._empty_label, 1)
         self._axis_width_timer = QTimer(self, singleShot=True)
-        self._axis_width_timer.timeout.connect(self._align_left_axes)
+        self._axis_width_timer.timeout.connect(self._align_axes)
         self._sync_visible_plots()
         for plot in self._metric_plots.values():
             left = plot.getAxis("left")
             plot.plot_item.layout.setAlignment(left, Qt.AlignmentFlag.AlignRight)
             left.geometryChanged.connect(self._axis_width_timer.start)
+            right = plot.getAxis("right")
+            plot.plot_item.layout.setAlignment(right, Qt.AlignmentFlag.AlignLeft)
+            right.geometryChanged.connect(self._axis_width_timer.start)
             axis = plot.getAxis("bottom")
             axis.setStyle(tickTextOffset=1)
             axis.label.document().setDocumentMargin(0)
             plot.installEventFilter(self)
         self.set_x_axis_visible(False)
+        self.set_y_axis_side(Y_AXIS_SIDES.index("Right"))
+
+    def show_redraw_rate(self, fps: float | None) -> None:
+        """Show the plots' redraw rate; None: not measured yet."""
+        self.fps_label.setText("— FPS" if fps is None else f"{fps:.1f} FPS")
+
+    def set_y_axis_side(self, side: int | None) -> None:
+        """Values on the left, right or both sides (index into `Y_AXIS_SIDES`)."""
+        name = Y_AXIS_SIDES[side if side is not None else 1]
+        for plot in self._metric_plots.values():
+            item = plot.plot_item
+            for axis_name, shown in (
+                ("left", name in ("Left", "Both")),
+                ("right", name in ("Right", "Both")),
+            ):
+                item.showAxis(axis_name, shown)
+                if shown:
+                    item.getAxis(axis_name).setStyle(showValues=True)
+        self._axis_width_timer.start()
 
     def set_x_axis_visible(self, visible: bool) -> None:
         for plot in self._metric_plots.values():
@@ -657,16 +689,22 @@ class MetricsTimePlots(QWidget):
         self.plot_scroll.setVisible(bool(visible))
         self._axis_width_timer.start()
 
-    def _align_left_axes(self) -> None:
-        width = max(
-            (plot.getAxis("left").minimumWidth() for plot in self._shown_plots),
-            default=0,
-        )
+    def _align_axes(self) -> None:
+        """The same gutter for the y axis values of every plot, on each side."""
         # Keep each axis free to measure its labels, and reserve the same gutter.
-        for plot in self._metric_plots.values():
-            layout = plot.plot_item.layout
-            if layout.columnMinimumWidth(0) != width:
-                layout.setColumnMinimumWidth(0, width)
+        for name, column in (("left", 0), ("right", 2)):
+            width = max(
+                (
+                    plot.getAxis(name).minimumWidth()
+                    for plot in self._shown_plots
+                    if plot.getAxis(name).isVisible()
+                ),
+                default=0,
+            )
+            for plot in self._metric_plots.values():
+                layout = plot.plot_item.layout
+                if layout.columnMinimumWidth(column) != width:
+                    layout.setColumnMinimumWidth(column, width)
 
     @property
     def plots(self) -> tuple[MetricTimePlot, ...]:
@@ -776,9 +814,8 @@ class MetricsTimePlots(QWidget):
         order = [key for key, _dock in shown]
         self._plot_order = order + [k for k in self._plot_order if k not in order]
         docks = [dock for _key, dock in shown]
-        # Give wide time traces more room than tall plots, without a sparse last column.
         aspect = self.plot_area.width() / max(1, self.plot_area.height())
-        columns = min(len(docks), max(1, round((len(docks) * aspect / 2.2) ** 0.5)))
+        columns = _plot_columns(len(docks), aspect)
         groups = [docks[index::columns] for index in range(columns)]
         area = self.plot_area
         for dock in docks:
@@ -855,11 +892,11 @@ class MetricsTimePlots(QWidget):
                 shown = keep & (t > cutoff)
             plot.update_plot(t_past[shown], data[shown])
 
-        integrated = series["mean"] * series["pixels"] / 1000.0
+        roi_sum = series["mean"] * series["pixels"] / config.PERCENT_PER_KILOPERCENT
         # average fit diameter, in px while the pixel size is unset
         width = 0.5 * (series["fit_d_short_px"] + series["fit_d_long_px"])
         width = width * (pixel_size_um or 1.0)
-        values = (width, series["max"], series["mean"], integrated)
+        values = (width, series["max"], series["mean"], roi_sum)
         unit = "µm" if pixel_size_um is not None else "px"
         if unit != self._size_plot_unit:
             for key, plot in self.size_plots.items():
@@ -973,7 +1010,7 @@ class ProfilePlot(LivePlot):
 
     def __init__(self) -> None:
         self._max_lines: list[pg.InfiniteLine] = []  # first: the base applies the theme
-        super().__init__(x_label="Relative pixel", y_label="Signal [%]")
+        super().__init__(x_label="Relative pixel", y_label="Power [%]")
         self.setToolTip(PROFILE_PLOT_HELP)
         self.getViewBox().setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
         self.legend = self.addLegend(offset=(5, 5))
@@ -1082,6 +1119,35 @@ class ProfilePlot(LivePlot):
                 curve.setData(_centered(values), values)
                 points.setData(*_e2_points(values, baseline))
 
+    def auto_y(self) -> None:
+        self.enableAutoRange(axis="y")
+
+    def fix_y(self) -> None:
+        """Fit the y axis to the shown profiles and lines once, then keep it."""
+        values = [
+            np.asarray(data, dtype=np.float64)
+            for curve in (*self.curves, *self.fit_curves)
+            if (data := curve.getData()[1]) is not None
+        ]
+        values.append(
+            np.array(
+                [
+                    line.value()
+                    for line in (*self._pins, *self._max_lines)
+                    if line.scene()
+                ],
+                dtype=np.float64,
+            )
+        )
+        finite = np.concatenate(values)
+        finite = finite[np.isfinite(finite)]
+        view_box = self.getViewBox()
+        view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
+        if finite.size:
+            low, high = float(finite.min()), float(finite.max())
+            padding = max(0.05 * (high - low), abs(high) * 0.05 if low == high else 0)
+            view_box.setYRange(low - padding, high + padding, padding=0)
+
     def set_pin_lines_enabled(self, enabled: bool) -> None:
         self._pin_enabled = bool(enabled)
         self._remove(self._pins)
@@ -1133,17 +1199,67 @@ class _ManualRangeViewBox(pg.ViewBox):
     def __init__(self) -> None:
         super().__init__()
         self.typed_y_range = False  # until y auto range is switched on again
+        #: automatic y range changes only when the data needs it (see `_steady_range`)
+        self.steady_auto_y = False
         menu = self.menu
         assert menu is not None  # made in __init__ (enableMenu is on by default)
         for field in (menu.ctrl[1].minText, menu.ctrl[1].maxText):
             field.editingFinished.disconnect(menu.yRangeTextChanged)
             field.editingFinished.connect(self._set_typed_y_range)
 
+    def setRange(
+        self,
+        rect: QRectF | None = None,
+        xRange: Sequence[float] | None = None,
+        yRange: Sequence[float] | None = None,
+        padding: float | None = None,
+        update: bool = True,
+        disableAutoRange: bool = True,
+    ) -> None:
+        # pyqtgraph's auto range calls with disableAutoRange=False
+        if self.steady_auto_y and not disableAutoRange and yRange is not None:
+            yRange = _steady_range(self.viewRange()[1], yRange)
+        super().setRange(rect, xRange, yRange, padding, update, disableAutoRange)
+
     def _set_typed_y_range(self) -> None:
         self.typed_y_range = True
         self.setLimits(yMin=None, yMax=None, maxYRange=None)
         if self.menu is not None:
             self.menu.yRangeTextChanged()
+
+
+def _plot_columns(count: int, aspect: float) -> int:
+    """Columns for ``count`` plots in an area ``aspect`` (width / height) wide.
+
+    Wide time traces get more room than tall plots. Columns of equal length win
+    (three plots: one column of three, not two plus one tall plot) unless that is
+    more than twice off the ideal number.
+    """
+    ideal = max(1.0, (count * aspect / 2.2) ** 0.5)
+    even = [n for n in range(1, count + 1) if count % n == 0]
+    best = min(even, key=lambda n: (abs(np.log(n / ideal)), n))
+    if max(best / ideal, ideal / best) <= 2:
+        return best
+    return min(count, max(1, round(ideal)))
+
+
+def _steady_range(
+    current: Sequence[float], wanted: Sequence[float]
+) -> tuple[float, float]:
+    """A y range that does not follow every small change of ``wanted``.
+
+    Redrawing the axis ticks and grid lines on each small change makes them flicker:
+    keep ``current`` while it holds ``wanted`` and is at most twice as tall, else
+    take ``wanted`` with a 10 % margin on both sides.
+    """
+    low, high = float(wanted[0]), float(wanted[1])
+    span = high - low
+    if not span > 0:
+        return low, high
+    old_low, old_high = float(current[0]), float(current[1])
+    if old_low <= low and high <= old_high and old_high - old_low <= 2 * span:
+        return old_low, old_high
+    return low - 0.1 * span, high + 0.1 * span
 
 
 def _centered(values: np.ndarray) -> np.ndarray:

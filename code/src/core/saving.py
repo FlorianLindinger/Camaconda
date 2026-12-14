@@ -357,7 +357,8 @@ class VideoRecorder:
 
     ``add`` is called with every new frame; it keeps every n-th one and stops by itself
     after ``max_seconds`` (0 = no limit). ``on_finished(path)`` is called from the writer
-    thread when the recording ends.
+    thread when the recording ends. A raw TIFF recording can write a color MP4 of the
+    same frames beside it (``also_mp4`` in `start`).
     """
 
     def __init__(self, on_finished: Callable[[Path], None] | None = None):
@@ -376,6 +377,7 @@ class VideoRecorder:
         self.frames_written = 0
         self.frames_dropped = 0
         self.error: str | None = None  # why the last recording failed, if it did
+        self.companion: VideoRecorder | None = None  # the MP4 beside a raw TIFF
 
     @property
     def is_recording(self) -> bool:
@@ -414,9 +416,24 @@ class VideoRecorder:
         overwrite: bool = False,
         info: Mapping[str, object] | None = None,
         signature: tuple[object, ...] | None = None,
+        also_mp4: bool = False,
     ) -> Path:
+        """Start writing; returns the file. ``also_mp4``: a raw TIFF gets a color MP4."""
         self.stop()
         self.path = unique_path(path_without_ending, fmt.ending, overwrite)
+        self.companion = None
+        if also_mp4 and fmt is RecordingFormat.RAW_TIFF:
+            self.companion = VideoRecorder()
+            self.companion.start(
+                self.path.with_suffix(""),
+                RecordingFormat.COLOR_MP4,
+                scale,
+                fps,
+                max_seconds,
+                every_nth,
+                overwrite=True,  # the TIFF's name is already free or chosen
+                signature=signature,
+            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fmt = fmt
         self._signature = signature
@@ -451,6 +468,8 @@ class VideoRecorder:
     ) -> None:
         if not self._accepting:
             return
+        if self.companion is not None:
+            self.companion.add(raw, rgb, signature=signature)
         if self._expired():
             self.stop(wait=False)
             return
@@ -506,6 +525,8 @@ class VideoRecorder:
             self._accepting = False
             self._stopping.set()
             thread = self._thread
+        if self.companion is not None:
+            self.companion.stop(wait=wait)
         if wait and thread is not None and thread is not threading.current_thread():
             thread.join()
 
@@ -594,6 +615,7 @@ class VideoRecorder:
 
 # --- Private helpers ---
 
+
 _BACKGROUND_KEY = "camaconda_background"
 # shown by Windows Explorer under Properties > Details > Comments
 _SNAPSHOT_COMMENT = (
@@ -605,7 +627,7 @@ _SNAPSHOT_COMMENT = (
 )
 _RECORDING_COMMENT = (
     "Camaconda raw recording: one page per frame, camera counts (dead pixels "
-    "replaced, averaged, rotated/mirrored as shown). Signal scale, frame rate and "
+    "replaced, averaged, rotated/mirrored as shown). Power scale, frame rate and "
     "settings: JSON in the description of page 1, e.g. in Python: "
     "tifffile.TiffFile(path).pages[0].description"
 )

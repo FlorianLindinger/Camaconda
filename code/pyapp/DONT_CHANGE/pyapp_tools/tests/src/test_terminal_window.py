@@ -74,6 +74,9 @@ class NativeWindow(unittest.TestCase):
                 "import sys; from pathlib import Path; from types import SimpleNamespace; "
                 f"sys.path.insert(0, {str(CODE)!r}); "
                 "from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import configure; "
+                # Not this PC's remembered jump list choice, which would win over the setting.
+                "import pyapp.DONT_CHANGE.pyapp_settings as app_settings; "
+                f"app_settings.ALWAYS_ON_TOP_STATE_PATH = {str(Path(folder) / 'always_on_top.json')!r}; "
                 "s = SimpleNamespace(terminal_opacity=0.8, always_on_top=True, "
                 "hide_minimize_button=True, hide_maximize_button=True, allow_minimize=False, allow_maximize=False, confirm_on_close='block'); "
                 "configure(s, 'conhost'); "

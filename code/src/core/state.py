@@ -70,9 +70,12 @@ class Settings:
     show_fit_center: bool = False
     show_d4s_ellipse: bool = False  # with the D4σ centroid
     show_d80_circle: bool = False
-    highlight_saturated: bool = True  # pixels at or above 100 % in a signal color
+    highlight_saturated: bool = True  # pixels at or above saturation_percent in color
+    saturation_percent: float = 99.0  # highlight threshold, % of the power scale
     #: fractions of config.BEAM_CONTOURS to outline (measured, not fitted)
-    shown_contours: frozenset[float] = frozenset()
+    shown_contours: frozenset[float] = frozenset(
+        fraction for fraction, _color in config.BEAM_CONTOURS
+    )
     crosshair_peak: bool = False
     crosshair_centroid: bool = False  # the D4σ centroid
     crosshair_fit: bool = False  # the Gaussian fit's center
@@ -90,13 +93,12 @@ class Settings:
     # camera units (see Camera.exposure_unit); None = leave the camera as it is:
     exposure: float | None = None
     gain: float | None = None
-    offline_comparison: bool = False
-    alignment_method: str = ""  # empty when the alignment tab is hidden
     diagnostics_visible: bool = False
     # Full Image or ROI View on screen: the loop colors the image only then (or to record)
     image_shown: bool = True
     fit_warning_percent: float = config.FIT_ERROR_THRESHOLDS[0]
     correct_dead_pixels: bool = True
+    print_power_warnings: bool = True  # "Signal above ... %" messages in the output
     metrics_average_frames: int = 1
     stability_enabled: bool = False
     stability_quantities: frozenset[str] = frozenset()  # see stability.QUANTITIES
@@ -121,9 +123,7 @@ class Settings:
             for key, shown in (
                 (
                     "d4s_minor",
-                    self.show_d4s_ellipse
-                    or self.crosshair_centroid
-                    or self.offline_comparison,
+                    self.show_d4s_ellipse or self.crosshair_centroid,
                 ),
                 ("d80", self.show_d80_circle),
             )
@@ -174,8 +174,9 @@ class Status:
     )
     d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
     d80_px: float | None = None
-    roi_sum_percent: float | None = None
-    peak_xy_px: tuple[int, int] | None = None
+    roi_sum_percent: float | None = None  # sum of individual pixel percentages
+    peak_xy_px: tuple[int, int] | None = None  # rows from the top, as in the array
+    frame_height_px: int | None = None  # of the analyzed frame, to show y from below
     median_percent: float | None = None  # median of the pixel sample
     low_percent: float | None = None  # 5th percentile of the pixel sample
     high_percent: float | None = None  # 95th percentile of the pixel sample
@@ -251,9 +252,6 @@ class SharedData:
         default_factory=lambda: LockedValue(PowerScale(0, 1))
     )
     profiles: LockedValue[ProfileSample | None] = field(default_factory=_box)
-    alignment_center: LockedValue[tuple[float, float, float] | None] = field(
-        default_factory=_box
-    )
     fit_job: LockedValue["FitJob | None"] = field(default_factory=_box)
     fit_result: LockedValue[FitResult | None] = field(
         default_factory=_box

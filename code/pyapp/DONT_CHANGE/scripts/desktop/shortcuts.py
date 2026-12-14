@@ -13,7 +13,7 @@ import re
 import unicodedata
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Any, Dict, Iterable, List, Optional, Protocol, Tuple, Union
+from typing import Any, Container, Dict, Iterable, List, Optional, Protocol, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import (
     BROWSER_APP_ID_SUFFIX,
@@ -24,6 +24,7 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     DEV_SETTINGS_PATH,
     ENTRY_BATCHES_DIR,
     FOLDER_ICON_PATH,
+    GENERATED_DIR,
     ICON_PATH,
     LAUNCHER_BROWSER_TERMINAL,
     LAUNCHER_NO_TERMINAL,
@@ -112,10 +113,10 @@ CONHOST_HEADLESS = "--headless"
 HEADLESS_KINDS = ("no_terminal", "settings", "logs", "crash_logs", "open_code", "folder")
 # In taskbar_jump_list besides shortcut kinds: the other enabled ways to start the app, a line
 # between groups, and the project folder in Explorer.
-JUMP_LIST_START_MODES = "START_MODES"  # upper case like SEPARATOR: it stands for several entries
-JUMP_LIST_START_MODES_SPELLINGS = (JUMP_LIST_START_MODES, "start_modes")  # older settings files
-JUMP_LIST_SEPARATOR = "SEPARATOR"  # upper case, so it stands out from the real entries
-JUMP_LIST_SEPARATORS = (JUMP_LIST_SEPARATOR, "separator")  # the lower-case spelling of older settings files
+JUMP_LIST_START_MODES = "START_MODES"  # legacy list syntax
+JUMP_LIST_START_MODES_SPELLINGS = (JUMP_LIST_START_MODES, "start_modes")
+JUMP_LIST_SEPARATOR = "SEPARATOR"
+JUMP_LIST_SEPARATORS = (JUMP_LIST_SEPARATOR, "separator")
 JUMP_LIST_PROJECT_FOLDER = "project_folder"
 # Hides the running app's window into the system tray (B\minimize_to_tray.bat; a notification when nothing runs).
 JUMP_LIST_TRAY = "minimize_to_tray"
@@ -218,12 +219,10 @@ def read_created_shortcuts() -> List[str]:
 def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[str]:
     """Write taskbar_jump_list into the right-click menu of every start shortcut's taskbar button.
 
-    Each way to start the app (terminal, no terminal, browser) has its own taskbar identity, so
-    each gets its own list: "START_MODES" stands for the other enabled ways to start (Windows lists
-    the button's own below the tasks). Switched-off shortcuts (name "") are left out. Returns the
-    titles written for the first button ([] after removing them). A shortcut is listed by its name
-    without the program name ("Settings" for "App (Settings)"); jump_list_labels overrides any title.
+    Each launch mode gets its own list in settings order. Windows shows the button's own way
+    to start separately. Return the titles written for the first non-empty menu.
     """
+    from pyapp.DONT_CHANGE.scripts.config import is_jump_list_separator
     from pyapp.DONT_CHANGE.scripts.standalone.jump_list import SEPARATOR, Task, set_tasks
 
     labels: Dict[str, str] = getattr(s, "jump_list_labels", None) or {}
@@ -233,14 +232,19 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
 
         return with_folder_name(labels[entry], getattr(s, "open_folder_path", "")) if labels.get(entry) else default
 
-    definitions = shortcut_definitions(s, app_id)
-    rows = {row[0]: row for row in definitions if row[1]}
+    configured = s.taskbar_jump_list
+    entries = list(configured.items()) if isinstance(configured, dict) else [(entry, "auto") for entry in configured]
+    forced = {entry for entry, mode in entries if mode == "on"}
+    definitions = shortcut_definitions(s, app_id, include_unnamed=forced)
+    rows = {row[0]: row for row in definitions if row[1] or row[0] in forced}
     starts = [row for row in definitions if row[0] in START_KINDS and row[1] and row[5]]
     shown: List[str] = []
     for own_kind, _name, _icon, own_launcher, own_args, own_app_id, _description in starts:
         tasks: List[Task] = []
-        for entry in s.taskbar_jump_list:
-            if entry in JUMP_LIST_SEPARATORS:
+        for entry, mode in entries:
+            if mode == "off":
+                continue
+            if is_jump_list_separator(entry):
                 if tasks and tasks[-1] != SEPARATOR:  # never first or twice in a row
                     tasks.append(SEPARATOR)
                 continue
@@ -307,9 +311,12 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
             others = [k for k in START_KINDS if k != own_kind]
             for kind in others if entry in JUMP_LIST_START_MODES_SPELLINGS else [entry]:
                 row = rows.get(kind)
-                # Never the button's own way to start: Windows always lists it below the tasks.
-                title = label(kind, _short_name(row[1], s.program_name)) if row else ""
-                if row and kind != own_kind and all(task.title != title for task in tasks):
+                # Windows always lists the button's own way to start below the tasks.
+                if row is None or kind == own_kind:
+                    continue
+                default_title = _short_name(row[1], s.program_name) or kind.replace("_", " ").capitalize()
+                title = label(kind, default_title)
+                if all(task.title != title for task in tasks):
                     _kind, _name, icon, launcher, args, _app_id, _ = row
                     arguments = " ".join(f'"{part}"' for part in (launcher, args) if part)
                     if kind in HEADLESS_KINDS:
@@ -424,12 +431,11 @@ def shortcut_targets(s: Union[ModuleType, SimpleNamespace]) -> Dict[str, str]:
 
 
 def shortcut_definitions(
-    s: Union[ModuleType, SimpleNamespace], app_id: str
+    s: Union[ModuleType, SimpleNamespace], app_id: str, *, include_unnamed: Container[str] = ()
 ) -> List[Tuple[str, str, str, str, str, Optional[str], str]]:
-    """(kind, name, icon, launcher, args, app_id, description) for every enabled shortcut.
+    """Return shortcut definitions in Setup order.
 
-    In this order, which Setup also creates and lists them in: the ways to start the app, then
-    settings, stop, logs, crash logs, the code and the app's folder.
+    Include the requested unnamed shortcuts for jump-list use when their targets are configured.
     """
     name = s.program_name
     # Without a settings file (user_settings_path empty) there is no settings shortcut.
@@ -511,11 +517,13 @@ def shortcut_definitions(
             f"Open the {name} folder",
         ),
     ]
-    return [
-        (kind, label, icon, launcher, arguments, identity, description)
-        for kind, label, icon, launcher, arguments, identity, description in definitions
-        if label
-    ]
+    available = {
+        "settings": bool(s.user_settings_path),
+        "folder": bool(s.open_folder_path),
+        "logs": bool(getattr(s, "log_path", "")),
+        "crash_logs": bool(getattr(s, "crash_log_path", "")),
+    }
+    return [row for row in definitions if row[1] or (row[0] in include_unnamed and available.get(row[0], True))]
 
 
 # --- Private helpers ---
@@ -532,9 +540,34 @@ def _short_name(name: str, program_name: str) -> str:
 def _task_icon(entry: str, fallback: str = ICON_PATH) -> str:
     """Return the bundled standalone jump list icon when available.
 
-    A shortcut icon made with the app's own symbol (icons\\folder_symbol.png for folder.ico) is used instead.
+    The app's own symbol for a shortcut icon (icons\\folder_symbol.png for folder.ico) is used
+    instead, made into an ICO of its own like the bundled ones.
     """
-    if fallback != ICON_PATH and Path(fallback).with_name(Path(fallback).stem + "_symbol.png").is_file():
-        return fallback
+    if fallback != ICON_PATH:
+        symbol = Path(fallback).with_name(Path(fallback).stem + "_symbol.png")
+        if symbol.is_file():
+            return _symbol_icon(symbol, fallback)
     path = Path(DEFAULT_ICON_DIR) / f"{entry}.ico"
     return str(path) if path.is_file() else fallback
+
+
+def _symbol_icon(symbol: Path, fallback: str) -> str:
+    """symbol as an ICO in generated\\jump_list_icons, built once per picture; fallback if that fails.
+
+    The name holds the picture's hash: Windows caches jump list icons by path.
+    """
+    from pyapp.DONT_CHANGE.scripts.standalone.image_tools import generate_ico_from_png
+
+    digest = hashlib.sha256(symbol.read_bytes()).hexdigest()[:12]
+    folder = Path(GENERATED_DIR) / "jump_list_icons"
+    path = folder / f"{symbol.stem}_{digest}.ico"
+    if not path.is_file():
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            for old in folder.glob(f"{symbol.stem}_*.ico"):
+                old.unlink()
+            generate_ico_from_png(str(path), str(symbol))
+        except Exception as error:  # a missing jump list picture must not stop Setup
+            print_warn(f'Could not make a jump list icon from "{symbol}": {error}')
+            return fallback
+    return str(path)

@@ -37,11 +37,11 @@ class AdvancedControls:
             min_float=0,
             max_float=1e6,
             decimals=2,
-            label="High signal warning [%]",
+            label="High power warning [%]",
             restore_closed_state=False,
         )
         self.max_power_selector.setToolTip(
-            "Red banner above this peak signal. Not remembered: every connection "
+            "Red banner above this peak power. Not remembered: every connection "
             "starts at the camera's own level (MAX_POWER_ALLOWED_PERCENT in its "
             "settings.py, normally 99 %)."
         )
@@ -51,12 +51,25 @@ class AdvancedControls:
         self.max_power_note.setEnabled(False)  # grey: a note, not a control
         self.disable_power_warning_checkbox = Checkbox(
             window._set_power_warning_disabled,
-            "Disable high signal warning for this camera",
+            "Disable high power banner for this camera",
             restore_closed_state=False,
         )
         self.disable_power_warning_checkbox.setEnabled(False)
         self.disable_power_warning_checkbox.setToolTip(
-            "Remember this choice for the connected camera."
+            "No red banner, red window and system alert at high power for the "
+            "connected camera; remembered for it. The messages in the output follow "
+            "'Disable high power messages'."
+        )
+        self.disable_power_messages_checkbox = Checkbox(
+            lambda disabled: setattr(
+                window.settings, "print_power_warnings", not disabled
+            ),
+            "Disable high power messages",
+        )
+        self.disable_power_messages_checkbox.setObjectName("disable_power_messages")
+        self.disable_power_messages_checkbox.setToolTip(
+            "No 'Power above ... %' and 'Power was above ...' messages in the "
+            "output (all cameras). The banner follows its own setting."
         )
         self.hide_integrated_camera = Checkbox(
             label="Hide integrated cameras", start_value=False
@@ -72,10 +85,10 @@ class AdvancedControls:
             "on USB (network cameras need this on)."
         )
         self.simulate_warning_checkbox = Checkbox(
-            lambda _v: window._update_warning_banner(), "Simulate High Signal Warning"
+            lambda _v: window._update_warning_banner(), "Simulate High Power Warning"
         )
         self.simulate_warning_checkbox.setToolTip(
-            "Show the high signal warning banner for testing"
+            "Show the high power warning banner for testing"
         )
         self.simulated_beam_checkbox = Checkbox(
             window._toggle_simulated_beam, "Debug: Simulated Beam Instead of Camera"
@@ -130,6 +143,7 @@ class AdvancedControls:
                 self.max_power_selector,
                 self.max_power_note,
                 self.disable_power_warning_checkbox,
+                self.disable_power_messages_checkbox,
                 self.simulate_warning_checkbox,
             ),
             CollapsibleSection(
@@ -141,6 +155,7 @@ class AdvancedControls:
             CollapsibleSection(
                 "Interface",
                 self.recent_settings_count,
+                Button(window._edit_important_settings, "Important settings…"),
                 Button(window._edit_sidebar_order, "Sidebar section order…"),
                 Button(self.save_gui_profile, "Save GUI Settings…"),
                 Button(self.load_gui_profile, "Load GUI Settings…"),

@@ -404,8 +404,8 @@ def _changed_conditions(live: DiffFrame, reference: DiffFrame) -> str:
         "camera": "camera",
         "exposure": "exposure",
         "gain": "gain",
-        "power_zero_level": "signal zero",
-        "power_full_scale": "signal scale",
+        "power_zero_level": "power zero",
+        "power_full_scale": "power scale",
     }
     return ", ".join(
         title

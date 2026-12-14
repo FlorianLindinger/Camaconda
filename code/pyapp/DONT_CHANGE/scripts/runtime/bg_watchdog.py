@@ -326,7 +326,6 @@ def listen_for_tray_requests(
     settings: Union[ModuleType, SimpleNamespace],
     launch_mode: str,
     child: Optional[BinaryProcess],
-    existing: Optional[Any],  # MinimizeToTray, imported only when used
     on_stop: Callable[[], None],
 ) -> List[Any]:
     """The jump list's "Minimize to tray": hide this run's window into the tray on request.
@@ -337,7 +336,11 @@ def listen_for_tray_requests(
     collects the tray controllers it creates; the caller closes them at the end of the run.
     """
     created: List[Any] = []
-    if os.name != "nt" or launch_mode == "browser" or "minimize_to_tray" not in settings.taskbar_jump_list:
+    entries = settings.taskbar_jump_list
+    tray_enabled = (
+        entries.get("minimize_to_tray", "off") != "off" if isinstance(entries, dict) else "minimize_to_tray" in entries
+    )
+    if os.name != "nt" or launch_mode == "browser" or not tray_enabled:
         return created
     import ctypes
     from ctypes import wintypes
@@ -370,8 +373,7 @@ def listen_for_tray_requests(
                 hwnd = window()
                 if not hwnd:
                     continue
-                trays = [existing] if existing is not None else []
-                tray = next((t for t in [*trays, *created] if t.target == hwnd and t.thread.is_alive()), None)
+                tray = next((t for t in created if t.target == hwnd and t.thread.is_alive()), None)
                 if tray is None:
                     tray = MinimizeToTray(hwnd, settings.program_name, paths.ICON_PATH, on_stop, note_ignored)
                     tray.minimize_on_iconic = False  # an ordinary minimize stays ordinary
@@ -708,7 +710,6 @@ def main() -> None:
     registered = False
     exit_handled = False
     child: Optional[BinaryProcess] = None
-    tray: Optional[MinimizeToTray] = None
     requested_trays: List[MinimizeToTray] = []
     power_requested = False
     from pyapp.DONT_CHANGE.scripts.standalone.power import set_awake
@@ -802,6 +803,8 @@ def main() -> None:
             "traceback_lines_after": paths.traceback_lines_after,
             "print_prefix": settings.print_prefix,
             "input_prefix": settings.input_prefix,
+            "print_postfix": settings.print_postfix,
+            "input_postfix": settings.input_postfix,
             # The browser terminal's UI request file: input() announces itself there.
             "browser_ui": os.environ.get(paths.BROWSER_UI_ENV_VAR, "") if launch_mode == "browser" else "",
             "bring_to_front_on_first_print": settings.bring_to_front_on_first_print and has_terminal,
@@ -810,6 +813,8 @@ def main() -> None:
             "stop_request": str(run_dir / paths.STOP_REQUEST_FILE_NAME),
             "log_print_prefix": settings.log_print_prefix,
             "log_input_prefix": settings.log_input_prefix,
+            "log_print_postfix": settings.log_print_postfix,
+            "log_input_postfix": settings.log_input_postfix,
             "log_path": log_path,
             # Output that bypasses Python's streams is captured here and merged into the log.
             "native_output": raw_path,
@@ -934,24 +939,7 @@ def main() -> None:
                     target=stop_from_tray, args=(child, run_dir, settings.stop_timeout_seconds), daemon=True
                 ).start()
 
-        if settings.replace_minimize_with_minimize_to_system_tray and launch_mode in ("conhost", "wt"):
-            from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import terminal_window
-            from pyapp.DONT_CHANGE.scripts.standalone.system_tray import MinimizeToTray
-
-            try:
-                hwnd = terminal_window()
-                if not hwnd:
-                    raise RuntimeError("No native terminal window was available for the system tray.")
-                tray = MinimizeToTray(hwnd, settings.program_name, paths.ICON_PATH, stop_run, note_ignored)
-                tray.notify = settings.notify_when_hidden_in_tray
-                tray.start()
-            except Exception:
-                # Minimize remains ordinary if the shell cannot provide a recovery icon.
-                note_ignored("start minimize-to-system-tray")
-                from pyapp.DONT_CHANGE.scripts.console_tools import print_warn
-
-                print_warn("Minimize to system tray is unavailable; the terminal stays accessible on the taskbar.")
-        requested_trays = listen_for_tray_requests(settings, launch_mode, child, tray, stop_run)
+        requested_trays = listen_for_tray_requests(settings, launch_mode, child, stop_run)
         # --- 7. The app runs. child.wait() returns when it has ended, with its exit code.
         execution_timer = start_execution_timer(settings, child, run_dir)
         try:
@@ -1036,10 +1024,8 @@ def main() -> None:
                 set_awake(False, False)
             except OSError:
                 note_ignored("release power request after watchdog failure")
-        if tray is not None:
+        for tray in requested_trays:
             tray.close(activate=False)
-        for extra_tray in requested_trays:
-            extra_tray.close(activate=False)
         if registered:
             registry.remove()
 

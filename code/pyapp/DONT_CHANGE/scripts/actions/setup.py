@@ -16,8 +16,8 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     LAUNCHER_VERSION,
     SHORTCUT_OUTPUT_DIR,
 )
-from pyapp.DONT_CHANGE.scripts.banner import print_banner
-from pyapp.DONT_CHANGE.scripts.config import settings, validate
+from pyapp.DONT_CHANGE.scripts.banner import print_banner, version_label
+from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings, validate
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     ANSI_GOOD,
@@ -99,10 +99,11 @@ def main() -> None:
     """Optionally prepare the environment, then create the enabled shortcuts and remove stale ones."""
     s = settings()
     validate(s)
-    print_banner()
-    print(
-        styled(f"Launcher {LAUNCHER_VERSION}. Run Setup again after moving or renaming the project folder.", ANSI_DIM)
-    )
+    print_banner(show_version=False)
+    app_version = app_version_text(s)
+    if app_version:
+        print(f"App {version_label(app_version)}")
+    print(f"Launcher {version_label(LAUNCHER_VERSION)}")
     app_id = project_app_id(s.program_name)
     targets_by_kind = shortcut_targets(s)
     definitions = shortcut_definitions(s, app_id)
@@ -243,9 +244,10 @@ def main() -> None:
     from pyapp.DONT_CHANGE.scripts.github.update_check import tell_about_update
 
     tell_about_update(s.check_for_launcher_updates)
-    from pyapp.DONT_CHANGE.scripts.hidden_caches import hide_cache_folders
+    from pyapp.DONT_CHANGE.scripts.hidden_caches import apply_root_visibility, hide_cache_folders
 
     hide_cache_folders()
+    apply_root_visibility(s.hide_root_items)
     if INSTALL_ENVIRONMENT_WHEN_GENERATING_SHORTCUTS:
         # Last, so the shortcuts exist whatever is chosen: a requirements.txt or pyproject.toml
         # that came with the app's code, with packages "packages" lacks.

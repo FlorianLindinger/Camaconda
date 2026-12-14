@@ -39,6 +39,8 @@ class DockWorkspace(DockArea):
         self._tab_press: tuple[QTabBar, QDockWidget] | None = None
         self._return_buttons: dict[QDockWidget, QToolButton] = {}
         self._dock_titles: dict[QDockWidget, QLabel] = {}
+        #: hover text of each panel's tab
+        self.tab_tooltips: dict[QDockWidget, str] = {}
         #: hidden by the app (e.g. ROI View outside ROI mode): not offered to show
         self.mode_hidden: set[QDockWidget] = set()
         self._tab_menu: QMenu | None = None
@@ -130,6 +132,11 @@ class DockWorkspace(DockArea):
             QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly
         ):
             tab_bar.installEventFilter(self)
+            for index in range(tab_bar.count()):
+                dock = self._dock_titled(tab_bar.tabText(index))
+                tip = self.tab_tooltips.get(dock, "") if dock is not None else ""
+                if tab_bar.tabToolTip(index) != tip:
+                    tab_bar.setTabToolTip(index, tip)
             if tab_bar not in self._watched_bars:
                 self._watched_bars.add(tab_bar)
                 tab_bar.currentChanged.connect(partial(self._note_shown_tab, tab_bar))
@@ -156,7 +163,7 @@ class DockWorkspace(DockArea):
         return super().event(event)
 
     def _update_hidden_tabs_button(self) -> None:
-        """ "Hidden tabs (N)" in the top right corner while any tab is hidden."""
+        """ "Hidden tabs (N)" right after the main tabs while any tab is hidden."""
         button = self.hidden_tabs_button
         count = len(self.hidden_docks())
         button.setVisible(count > 0)
@@ -164,8 +171,28 @@ class DockWorkspace(DockArea):
             return
         button.setText(f"Hidden tabs ({count})")
         button.adjustSize()
-        button.move(max(0, self.width() - button.width() - 4), 2)
+        x, y = self.width() - button.width() - 4, 2  # without tabs: top right
+        bar = self._main_tab_bar()
+        if bar is not None and bar.count():
+            last = bar.tabRect(bar.count() - 1)
+            corner = bar.mapTo(self, last.topRight())
+            y = bar.mapTo(self, last.center()).y() - button.height() // 2
+            x = min(x, corner.x() + 6)
+        button.move(max(0, x), max(0, y))
         button.raise_()
+
+    def _main_tab_bar(self) -> QTabBar | None:
+        """The tab strip of the main tab group (most tabs), if it is shown."""
+        home = self._main_tab_group()
+        for bar in self.findChildren(
+            QTabBar, options=Qt.FindChildOption.FindDirectChildrenOnly
+        ):
+            if bar.isVisible() and any(
+                self._dock_titled(bar.tabText(index)) in home
+                for index in range(bar.count())
+            ):
+                return bar
+        return None
 
     def _fill_hidden_tabs_menu(self) -> None:
         menu = self._hidden_tabs_menu

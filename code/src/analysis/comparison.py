@@ -144,7 +144,7 @@ def _signal(
     peak = float(values.max()) - zero
     if peak <= 0:
         raise ValueError(
-            "Peak normalization requires positive signal above zero in both images."
+            "Peak normalization requires positive power above zero in both images."
         )
     return (values - zero) / peak
 
@@ -160,7 +160,7 @@ def _conditions(reference: DiffFrame, current: DiffFrame) -> list[str]:
         ("gain_unit", "Gain unit"),
         ("pixel_size_um", "Pixel size"),
         ("magnification", "Magnification"),
-        ("power_zero_level", "Signal zero"),
+        ("power_zero_level", "Power zero"),
         ("power_full_scale", "Full scale"),
         ("camera_average_frames", "Camera averaging"),
         ("averaged_frames", "Capture averaging"),

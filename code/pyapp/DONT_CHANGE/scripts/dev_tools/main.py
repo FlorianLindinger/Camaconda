@@ -315,7 +315,7 @@ def _run_menu(
             number += len(group)
         print()
         try:
-            answer = ask("Number (Enter = quit):").strip()
+            answer = ask("Choose a number (Enter = quit):").strip()
         except EOFError:  # no more input: the same as pressing Enter
             return
         if not answer:

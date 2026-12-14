@@ -11,13 +11,14 @@ from decimal import Decimal
 from enum import IntEnum
 from math import isfinite
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QPainter, QPaintEvent
-from PySide6.QtWidgets import QApplication, QLabel, QMenu
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt
+from PySide6.QtGui import QColor, QContextMenuEvent, QHelpEvent, QPainter, QPaintEvent
+from PySide6.QtWidgets import QApplication, QLabel, QMenu, QToolTip
 from src import config
 from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status
+from src.core.utils import flip_y
 
 
 class BarPlacement(IntEnum):
@@ -43,30 +44,32 @@ BOTTOM_READOUTS = {
     "d4s_average": "D4σ average width",
     "d4s_angle": "D4σ angle",
     "d80": "D80",
-    "frame_max": "Full image peak signal",
+    "frame_max": "Full image peak power",
     "clipped": "Clipped pixels (full image, at or above 100 %)",
-    "roi_max": "ROI peak signal",
-    "roi_mean": "ROI mean signal",
-    "roi_sum": "Integrated ROI signal",
+    "roi_max": "ROI peak power",
+    "roi_mean": "ROI mean power",
+    "roi_sum": "ROI sum",
     "peak_x": "Peak pixel horizontal",
     "peak_y": "Peak pixel vertical",
     "fps": "Camera FPS",
     "fit_fps": "Fit FPS",
-    "metrics_fps": "Metrics redraw FPS",
     "x_marker": "X marker position (horizontal, vertical)",
     "circle_marker": "Circle marker position (horizontal, vertical)",
+    "quality": "Measurement quality",
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
-#: start placements (unlisted readouts start "Off"): the beam's signal and size on top,
-#: the update rates at the bottom; none needs the Gaussian fit, which costs CPU
+#: start placements (unlisted readouts start "Off"): the fitted beam position and
+#: size and the measurement quality on top, the ROI signal and update rates below
 DEFAULT_READOUT_PLACES = {
-    "frame_max": _TOP,
-    "clipped": _TOP,
-    "roi_max": _TOP,
-    "d4s_average": _TOP,
+    "fit_x": _TOP,
+    "fit_y": _TOP,
+    "fit_average": _TOP,
+    "quality": _TOP,
+    "roi_max": _BOTTOM,
+    "roi_mean": _BOTTOM,
+    "roi_sum": _BOTTOM,
     "fps": _BOTTOM,
     "fit_fps": _BOTTOM,
-    "metrics_fps": _BOTTOM,
 }
 #: start placements of the bar buttons: saving and measuring on top, camera and
 #: background controls at the bottom
@@ -79,8 +82,6 @@ DEFAULT_BUTTON_PLACES = {
     "exposure": _BOTTOM,
     "visual_gain": _BOTTOM,
     "record": _TOP,
-    "measure": _TOP,
-    "zoom": _TOP,
 }
 MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
 FIT_BOTTOM_VALUES = {
@@ -104,14 +105,19 @@ BOTTOM_BUTTONS = {
     "measure": "Measure distance",
     "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
 }
-BOTTOM_RATE_READOUTS = {"fps", "fit_fps", "metrics_fps"}
+BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
+#: combined into one readout ("ROI max/mean/sum: ...") when more than one is shown
+ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
+LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
+QUALITY_ISSUE_COLOR = "#e8a100"
+QUALITY_OK = "OK"  # the quality readout's text while no check reports a problem
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
 DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round fit
 
 #: (short label, value or ready text, unit)
 Readout = tuple[str, float | str | None, str]
-#: (text, color or None, drawn on a dark badge)
-Segment = tuple[str, str | None, bool]
+#: (text, color or None, drawn on a dark badge, hover text)
+Segment = tuple[str, str | None, bool, str]
 
 
 @dataclass
@@ -121,7 +127,7 @@ class ReadoutSegments:
     fit: list[Segment] = field(default_factory=list)  # left-aligned
     general: list[Segment] = field(default_factory=list)  # right of the fit group
     rates: list[Segment] = field(default_factory=list)  # dropped first if too long
-    details: list[str] = field(default_factory=list)  # hover text lines
+    details: list[str] = field(default_factory=list)  # all hover text lines
 
 
 def readout_values(
@@ -131,8 +137,7 @@ def readout_values(
     pixel_size_um: float | None,
     normalize_d80: bool,
     marker_positions: dict[str, tuple[float, float]],
-    metrics_fps: float | None,
-    show_metrics_fps: bool,
+    quality: tuple[str, str] | None = None,
 ) -> dict[str, Readout]:
     """All readouts available for ``status``, keyed as in `BOTTOM_READOUTS`.
 
@@ -147,12 +152,16 @@ def readout_values(
     normalize_d80
         Show D80 scaled to the equivalent 1/e² diameter.
     marker_positions
-        (x, y) image pixels of the shown markers ("x_marker", "circle_marker").
-    metrics_fps
-        Redraw rate of the Metrics plots.
-    show_metrics_fps
-        Include ``metrics_fps`` (only while Metrics is visible).
+        (x, y) of the shown markers ("x_marker", "circle_marker"), y from the bottom.
+    quality
+        (short text, details) of the measurement quality checks; None leaves it out.
+
+    Notes
+    -----
+    Vertical positions count upward from the bottom edge of the image
+    (``status.frame_height_px``), like the image's edge coordinates.
     """
+    height = status.frame_height_px
     fit_values: dict[str, Readout] = {}
     fit = status.fit_summary if fit_enabled else None
     if fit is not None:
@@ -167,7 +176,7 @@ def readout_values(
             "fit_ellipticity": ("Fit ellipticity", fit.ellipticity, ""),
             "fit_angle": ("Fit angle", fit.angle_deg, "°"),
             "fit_x": ("Fit H", fit.center_x_px, "px"),
-            "fit_y": ("Fit V", fit.center_y_px, "px"),
+            "fit_y": ("Fit V", flip_y(fit.center_y_px, height), "px"),
         }
     scale = pixel_size_um or 1.0
     unit = "µm" if pixel_size_um is not None else "px"
@@ -188,22 +197,27 @@ def readout_values(
     roi_range = status.roi_power_range_percent or status.roi_range_percent
     roi_max = roi_range[1] if roi_range is not None else None
     peak_x, peak_y = status.peak_xy_px or (None, None)
+    roi_sum = status.roi_sum_percent
     power_values: dict[str, Readout] = {
         "frame_max": ("Max", status.max_percent, "%"),
         "clipped": ("Clipped", clipped_text(status), ""),
         "roi_max": ("ROI max", roi_max, "%"),
         "roi_mean": ("ROI mean", status.mean_percent, "%"),
-        "roi_sum": ("ROI sum", status.roi_sum_percent, "%·px/1000"),
+        "roi_sum": (
+            "ROI sum",
+            roi_sum / config.PERCENT_PER_KILOPERCENT if roi_sum is not None else None,
+            "k%",
+        ),
         "peak_x": ("Peak H", peak_x, "px"),
-        "peak_y": ("Peak V", peak_y, "px"),
+        "peak_y": ("Peak V", flip_y(peak_y, height), "px"),
     }
     for key, text in (("x_marker", "X H/V"), ("circle_marker", "O H/V")):
         if key in marker_positions:
             x, y = marker_positions[key]
             power_values[key] = (text, f"{round(x)}/{round(y)}", "px")
+    if quality is not None:
+        power_values["quality"] = ("Quality", quality[0], "")
     rates: dict[str, Readout] = {"fps": ("FPS", status.fps, "")}
-    if show_metrics_fps:
-        rates["metrics_fps"] = ("Metrics FPS", metrics_fps, "")
     if fit_enabled:
         rates["fit_fps"] = ("Fit FPS", status.fit_fps, "")
     return {**fit_values, **size_values, **power_values, **rates}
@@ -218,8 +232,10 @@ def readout_segments(
     limit_reasons: Iterable[str] = (),
     fit_error_thresholds: Iterable[float] = config.FIT_ERROR_THRESHOLDS,
     dimmed: Mapping[str, str] | None = None,
+    fps_limit: str = "",
+    quality_details: str = "",
 ) -> ReadoutSegments:
-    """Text, color and group of each enabled readout, in ``order``.
+    """Text, color, hover text and group of each enabled readout, in ``order``.
 
     Parameters
     ----------
@@ -228,76 +244,100 @@ def readout_segments(
     order
         Readout keys in the user's order.
     enabled
-        Keys switched on in the bottom bar settings.
+        Keys switched on for this bar.
     force_fit_error
         Show the fit error even if not enabled (fit readouts need it).
     limit_reasons
-        Why the fit is near a limit; adds a warning and colors the fit readouts.
+        Why the fit is near a limit; shown only with fit readouts in this bar.
     fit_error_thresholds
         Where the fit error color changes.
     dimmed
-        Keys shown in gray -> why, added to the hover text (e.g. the fit angle of
-        a symmetric fit).
+        Keys shown in gray -> why, added to the hover text.
+    fps_limit
+        What limits the camera frame rate; "processing ..." colors the FPS red.
+    quality_details
+        Hover text of the measurement quality readout.
+
+    Notes
+    -----
+    Two or more of the ROI signal readouts merge into one, e.g. "ROI max/mean: ...".
     """
     dimmed = dimmed or {}
-    limit_reasons = tuple(limit_reasons)
     thresholds = tuple(fit_error_thresholds)
     result = ReadoutSegments()
+    fit_keys = FIT_BOTTOM_VALUES | {"fit_error"}
+    has_fit = force_fit_error or any(key in enabled for key in fit_keys)
+    limit_reasons = tuple(limit_reasons) if has_fit else ()
     limit_color = config.FIT_ERROR_COLORS[-1] if limit_reasons else None
     if limit_reasons:
         warning = "Near fit limit"
+        help_lines = [_fit_limit_help(reason) for reason in limit_reasons]
         result.details.append(warning)
-        result.details.extend(_fit_limit_help(reason) for reason in limit_reasons)
-        result.fit.append((warning, limit_color, True))
+        result.details.extend(help_lines)
+        result.fit.append((warning, limit_color, True, "\n".join(help_lines)))
+    roi_shown = [
+        key
+        for key in ROI_SIGNAL_READOUTS
+        if key in enabled and key in values and _displayed(key, values[key][1])
+    ]
+    merge_roi = len(roi_shown) > 1
     for key in order:
         if key not in values:
             continue
-        short, value, unit = values[key]
-        displayed = (
-            value
-            if isinstance(value, str)
-            else format_bottom_value(value, 2 if key == "fit_error" else 3)
-        )
-        if (
-            unit == "px"
-            and "." in displayed
-            and key in ("fit_minor", "fit_major", "fit_average", *MODEL_FREE_SIZES)
-        ):
-            displayed = displayed.rstrip("0").rstrip(".")
-        if not (displayed or key in BOTTOM_RATE_READOUTS):
-            continue
         if key not in enabled and not (key == "fit_error" and force_fit_error):
             continue
+        if merge_roi and key in ROI_SIGNAL_READOUTS:
+            if key == roi_shown[0]:
+                segment = _roi_signal_segment(values, roi_shown)
+                result.details.append(segment[3])
+                _add_segment(result, segment, is_fit=False, is_rate=False)
+            continue
+        short, value, unit = values[key]
+        displayed = _displayed(key, value, unit)
+        if not (displayed or key in BOTTOM_RATE_READOUTS):
+            continue
         reading = " ".join(filter(None, (displayed or "--", unit)))
-        # the hover text is about the beam: no frame rates
-        if key not in BOTTOM_RATE_READOUTS:
-            note = f" ({dimmed[key]})" if key in dimmed else ""
-            result.details.append(f"{BOTTOM_READOUTS[key]}: {reading}{note}")
-        text = f"{short}: {reading}"
-        is_fit = key in FIT_BOTTOM_VALUES or key == "fit_error"
+        note = f" ({dimmed[key]})" if key in dimmed else ""
+        tooltip = f"{BOTTOM_READOUTS[key]}: {reading}{note}"
+        if key == "roi_sum":
+            tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
         color = limit_color if key in FIT_BOTTOM_VALUES else None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)
-        segment: Segment = (text, color, bool(color))
+        badge = bool(color)
+        if key == "fps" and fps_limit:
+            tooltip += f"\nLimited by {fps_limit}"
+            if fps_limit.startswith("processing"):
+                color, badge = LIMITED_FPS_COLOR, False
+        if key == "quality":
+            tooltip = quality_details or tooltip
+            if value != QUALITY_OK:
+                color, badge = QUALITY_ISSUE_COLOR, False
         if key in dimmed:
-            segment = (text, DIMMED_COLOR, False)
-        # Keep leading fit readouts left-aligned while honoring custom order.
-        if is_fit and not result.general:
-            result.fit.append(segment)
-        else:
-            result.general.append(segment)
-        if key in BOTTOM_RATE_READOUTS:
-            result.rates.append(segment)
+            color, badge = DIMMED_COLOR, False
+        # the summary hover text is about the beam: no frame rates
+        if key not in BOTTOM_RATE_READOUTS:
+            result.details.append(tooltip)
+        _add_segment(
+            result,
+            (f"{short}: {reading}", color, badge, tooltip),
+            is_fit=key in fit_keys,
+            is_rate=key in BOTTOM_RATE_READOUTS,
+        )
     return result
 
 
 class BottomReadoutLabel(QLabel):
-    """The readout text: fit readouts on the left, the others right-aligned."""
+    """The readout text: fit readouts on the left, the others right-aligned.
+
+    Hovering a readout shows its own hover text.
+    """
 
     def __init__(self):
         super().__init__()
         self.fit_segments: list[Segment] = []
         self.general_segments: list[Segment] = []
+        self._hover_areas: list[tuple[QRect, str]] = []  # filled while painting
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         menu = QMenu(self)
@@ -306,14 +346,31 @@ class BottomReadoutLabel(QLabel):
         )
         menu.exec(event.globalPos())
 
+    def event(self, event: QEvent) -> bool:
+        if isinstance(event, QHelpEvent) and event.type() == QEvent.Type.ToolTip:
+            text = self.tooltip_at(event.pos())
+            if text:
+                QToolTip.showText(event.globalPos(), text, self)
+            else:
+                QToolTip.hideText()
+            return True
+        return super().event(event)
+
+    def tooltip_at(self, position: QPoint) -> str:
+        """Hover text of the readout at ``position``; '' between readouts."""
+        return next(
+            (text for rect, text in self._hover_areas if rect.contains(position)), ""
+        )
+
     def segment_width(self, segments: list[Segment]) -> int:
         advance = self.fontMetrics().horizontalAdvance
-        return sum(advance(text) + 4 * badge for text, _, badge in segments) + (
+        return sum(advance(text) + 4 * badge for text, _, badge, _ in segments) + (
             max(0, len(segments) - 1) * advance(READOUT_SEPARATOR)
         )
 
     def paintEvent(self, event: QPaintEvent) -> None:
         rect = self.contentsRect()
+        self._hover_areas = []
         with QPainter(self) as painter:
             fit_width = min(rect.width(), self.segment_width(self.fit_segments))
             fit_rect = QRectF(
@@ -338,7 +395,7 @@ class BottomReadoutLabel(QLabel):
         divider = QColor(normal)
         divider.setAlphaF(0.45)  # the bars group the readouts without competing
         x = rect.left()
-        for index, (text, color, badge) in enumerate(segments):
+        for index, (text, color, badge, tooltip) in enumerate(segments):
             if index:
                 painter.setPen(divider)
                 painter.drawText(
@@ -370,7 +427,11 @@ class BottomReadoutLabel(QLabel):
                 Qt.AlignmentFlag.AlignVCenter,
                 text,
             )
-            x += width + (4 if badge else 0)
+            full_width = width + (4 if badge else 0)
+            self._hover_areas.append(
+                (QRect(x, rect.top(), full_width, rect.height()), tooltip)
+            )
+            x += full_width
 
 
 def clipped_text(status: Status) -> str | None:
@@ -409,3 +470,49 @@ def _fit_limit_help(reason: str) -> str:
         return f"Fit is near {reason}. Change Fit → Gaussian intensity limits."
     setting = reason[0].upper() + reason[1:]
     return f"Width near the numeric limit. Change Fit → {setting}."
+
+
+def _displayed(key: str, value: float | str | None, unit: str = "") -> str:
+    """The value as shown: 3 significant digits (fit error 2); px widths drop zeros."""
+    if isinstance(value, str):
+        return value
+    displayed = format_bottom_value(value, 2 if key == "fit_error" else 3)
+    if (
+        unit == "px"
+        and "." in displayed
+        and key in ("fit_minor", "fit_major", "fit_average", *MODEL_FREE_SIZES)
+    ):
+        displayed = displayed.rstrip("0").rstrip(".")
+    return displayed
+
+
+def _roi_signal_segment(values: dict[str, Readout], keys: list[str]) -> Segment:
+    """One readout for several ROI signals, e.g. "ROI max/mean: 80.1/20.3 %"."""
+    names = "/".join(values[key][0].removeprefix("ROI ") for key in keys)
+    groups: list[tuple[str, list[str]]] = []  # neighbors with the same unit share it
+    for key in keys:
+        unit = values[key][2]
+        if groups and groups[-1][0] == unit:
+            groups[-1][1].append(_displayed(key, values[key][1]))
+        else:
+            groups.append((unit, [_displayed(key, values[key][1])]))
+    reading = " · ".join(f"{'/'.join(shown)} {unit}" for unit, shown in groups)
+    tooltip = "\n".join(
+        f"{BOTTOM_READOUTS[key]}: {_displayed(key, values[key][1])} {values[key][2]}"
+        for key in keys
+    )
+    if "roi_sum" in keys:
+        tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
+    return (f"ROI {names}: {reading}", None, False, tooltip)
+
+
+def _add_segment(
+    result: ReadoutSegments, segment: Segment, *, is_fit: bool, is_rate: bool
+) -> None:
+    # leading fit readouts stay left-aligned, whatever the custom order
+    if is_fit and not result.general:
+        result.fit.append(segment)
+    else:
+        result.general.append(segment)
+    if is_rate:
+        result.rates.append(segment)

@@ -1,6 +1,5 @@
 """Camaconda TIFF file source, timeline, and live-analysis integration."""
 
-import time
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -108,7 +107,10 @@ def test_snapshot_planes_are_used_once(tmp_path: Path, qapp: QApplication):
         assert loop.request_background(1) is None
         np.testing.assert_array_equal(shared.analysis_frame.get(), corrected)
         assert shared.background_subtracted.get()
-        np.testing.assert_array_equal(shared.annotations.get().saturated, raw >= 1000)
+        saturation_raw = 10 + 0.99 * (1000 - 10)  # the default 99 % threshold
+        np.testing.assert_array_equal(
+            shared.annotations.get().saturated, raw >= saturation_raw
+        )
         assert present(shared.diff_frame.get()).info["rotation_deg"] == 90
         metrics.step()
         first = present(shared.latest_metrics.get())
@@ -131,109 +133,3 @@ def test_reject_plain_tiff(tmp_path: Path):
         camera.open()
     assert not camera.is_connected()
     path.rename(tmp_path / "closed.tif")
-
-
-def test_offline_tab(
-    recording: Path, tmp_path: Path, qapp: QApplication, monkeypatch: pytest.MonkeyPatch
-):
-    from PySide6.QtTest import QTest
-    from src.gui.main_window import MainWindow
-
-    window = MainWindow(state_file_path=tmp_path / "state.ini")
-    window.show()
-    panel = window.offline_panel
-    try:
-        window.docks["offline"].raise_()
-        monkeypatch.setattr(
-            "src.gui.offline.QFileDialog.getOpenFileName",
-            Mock(return_value=(str(recording), "")),
-        )
-        panel.open_button.click()
-        deadline = time.monotonic() + 6
-        while panel.camera is None and time.monotonic() < deadline:
-            QTest.qWait(50)
-        assert panel.camera is not None
-        assert "OFFLINE" in window.windowTitle()
-        assert window.settings.pixel_size_um == 3.45
-        assert not window.camera_controls.take_bg_button.isEnabled()
-        assert not window.camera_controls.camera_avg_selector.isEnabled()
-        assert not window.save_controls.record_button.isEnabled()
-        panel.slider.setValue(4)
-        QTest.qWait(400)
-        assert panel.camera.index == 3 and "4 / 5" in panel.position.text()
-        assert (
-            panel.preview.isVisible()
-            and panel.preview.scene() is window.image_view.scene()
-        )
-        assert panel.preview.sceneRect().width() == 48
-        assert window.image_view.get_roi_rect() == (0, 0, 48, 32)
-        assert not panel.preview.grab().isNull()
-        np.testing.assert_array_equal(window.shared.analysis_frame.get(), 103)
-        panel.prev.click()
-        QTest.qWait(250)
-        assert panel.camera.index == 2
-        panel.play.click()
-        QTest.qWait(650)
-        assert panel.camera.index == 4 and not panel.camera.playing
-        panel.close_button.click()
-        QTest.qWait(400)
-        assert panel.camera is None and window.settings.source == ""
-        assert window.camera_controls.camera_avg_selector.isEnabled()
-    finally:
-        window.close()
-
-
-def test_snapshot_comparison_and_return_to_simulation(
-    tmp_path: Path, qapp: QApplication
-):
-    from cameras.simulated import SIMULATED_KEY
-    from PySide6.QtTest import QTest
-    from src.gui.main_window import MainWindow
-
-    y, x = np.indices((96, 128))
-    beam = 1000 * np.exp(-2 * (((x - 64) / 12) ** 2 + ((y - 48) / 8) ** 2))
-    snapshot = save_snapshot(
-        tmp_path / "spot",
-        SnapshotFormat.TIFF,
-        np.zeros((96, 128, 3), np.uint8),
-        beam + 25,
-        beam,
-        {
-            "pixel_size_um": 2,
-            "power_zero_level": 0,
-            "power_full_scale": 2000,
-            "roi_rect": [8, 8, 112, 80],
-        },
-    )
-    window = MainWindow(state_file_path=tmp_path / "state.ini")
-    window.show()
-    try:
-        window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-        window.docks["offline"].raise_()
-        panel = window.offline_panel
-        panel.open_requested.emit(str(snapshot))
-        deadline = time.monotonic() + 12
-        while (
-            "µm" not in panel.measurements.text() or "—" in panel.measurements.text()
-        ) and time.monotonic() < deadline:
-            QTest.qWait(100)
-        assert "D4σ" in panel.measurements.text()
-        assert "—" not in panel.measurements.text()
-        assert window.image_view.get_roi_rect() == (8, 8, 112, 80)
-        assert panel.corrected.isChecked()
-        np.testing.assert_allclose(present(window.shared.analysis_frame.get()), beam)
-        panel.corrected.click()
-        QTest.qWait(300)
-        np.testing.assert_allclose(
-            present(window.shared.analysis_frame.get()), beam + 25
-        )
-        panel.close_button.click()
-        deadline = time.monotonic() + 5
-        while (
-            window.acquisition.camera.source != SIMULATED_KEY
-            and time.monotonic() < deadline
-        ):
-            QTest.qWait(50)
-        assert window.acquisition.camera.source == SIMULATED_KEY
-    finally:
-        window.close()

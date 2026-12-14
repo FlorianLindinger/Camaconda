@@ -412,7 +412,7 @@ def _ask_preset() -> Optional[str]:
     print_heading("Choose a build preset")
     _print_preset_table(presets, current, numbered=True)
     print()
-    answer = ask(f"Number (Enter = {current}, q = cancel):").strip().lower()
+    answer = ask(f"Choose a number (Enter = {current}, q = cancel):").strip().lower()
     if answer in ("q", "n", "no", "cancel"):
         return None
     names = list(presets)

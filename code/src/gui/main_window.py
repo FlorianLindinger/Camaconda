@@ -83,11 +83,11 @@ from src.core.saving import (
     unique_path,
 )
 from src.core.state import AppSignals, Settings, SharedData, Status
-from src.gui.alignment import AlignmentPanel
 from src.gui.bottom_bar import (
     BOTTOM_READOUTS,
     FIT_BOTTOM_VALUES,
     MODEL_FREE_SIZES,
+    QUALITY_OK,
     READOUT_SEPARATOR,
     BarPlacement,
     BottomReadoutLabel,
@@ -95,8 +95,8 @@ from src.gui.bottom_bar import (
     readout_segments,
     readout_values,
 )
-from src.gui.calculator import LensCalculatorPanel
 from src.gui.camera_preferences import CameraPreferences
+from src.gui.dead_pixel_preview import DeadPixelPreview
 from src.gui.diff_panel import DiffPanel
 from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
@@ -106,7 +106,6 @@ from src.gui.image_view import (
     ImageView,
     distance_text,
 )
-from src.gui.offline import OfflinePanel
 from src.gui.panels import HeightMapPanel, M2Panel, StabilityPanel
 from src.gui.plot_menus import PlotMenus
 from src.gui.plots import (
@@ -127,7 +126,7 @@ from src.gui.qt_helpers import (
     complete_order,
     edit_item_order,
 )
-from src.gui.recent_settings import RecentSettings
+from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.roi_view import RoiView
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.active_modes import ActiveModes
@@ -136,7 +135,7 @@ from src.gui.sidebar.bottom_bar import BarControls
 from src.gui.sidebar.camera import CameraControls
 from src.gui.sidebar.data_log import DataLogControls
 from src.gui.sidebar.dead_pixels import DeadPixelControls
-from src.gui.sidebar.display import DisplayControls, RoiMode
+from src.gui.sidebar.display import POWER_BAR_FILLS, DisplayControls, RoiMode
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.saving import SNAPSHOT_ENDINGS, SaveControls
@@ -144,23 +143,48 @@ from src.gui.sidebar.saving import SNAPSHOT_ENDINGS, SaveControls
 log = logging.getLogger(__name__)
 
 FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long", "fit_angle"}
+#: object names of the settings in the sidebar's Important section until the user
+#: chooses others (Advanced → Interface → Important settings)
+IMPORTANT_SETTINGS = (
+    "camera_exposure",
+    "camera_gain",
+    "subtract_background",
+    "camera_average_frames",
+    "roi_mode",
+    "colormap",
+    "colormap_mode",
+    "digital_gain",
+)
+FULL_IMAGE_TITLE = "Full Image"
+ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title in Zoomed mode
+TAB_TOOLTIPS = {
+    "full": "The live camera image with the overlays chosen under Image → Display",
+    "metrics": "Beam power, size and position over time. Choose the plots in the "
+    "sidebar under Metrics.",
+    "roi": "The ROI enlarged (ROI mode only)",
+    "profile": "Horizontal and vertical profiles: mean over the analyzed region",
+    "profile_max": "Horizontal and vertical profiles: maximum over the analyzed region",
+    "stability": "Record chosen quantities over a fixed time and summarize their spread",
+    "height_map": "The analyzed region as a 3D surface",
+    "m2": "Beam quality M² from widths captured at several positions along the beam",
+    "diff": "Difference between the live image and a saved reference image",
+}
 SHORTCUT_HELP = (
     """<b>Keyboard</b><br>
 Ctrl+S: save snapshot<br>
 Ctrl+R: start/stop recording<br>
 Ctrl+L: start/stop data log<br>
 Ctrl+B: take background<br>
-Ctrl+P: reset the signal bar's peak line<br>
-Ctrl+H: show/hide sidebar<br>
+Ctrl+P: reset the power bar's peak line<br>
 Arrow keys: move the selected ROI, X, or circle (Shift: faster)<br>
 Shift+Arrow keys: move the focused slider 10 steps<br>
-Ctrl+click on the image: mark/unmark a dead pixel<br><br>
+Ctrl+Alt+click on the image: mark/unmark a dead pixel<br><br>
 <b>Plots</b><br>
 """
     + PLOT_HELP.replace(" | ", "<br>")
     + """<br><br>
 Right-click or double-click a plot for its settings. Use A to reset the axes of 2D plots.<br><br>
-<b>3D Height Map</b><br>
+<b>3D</b><br>
 Left drag rotates, right drag zooms. Front, Back, Left, Right, and Top set the view.<br><br>
 <b>Panels</b><br>
 Drag a tab out of its strip or drag a panel by its title bar to rearrange the layout.
@@ -212,7 +236,6 @@ class MainWindow(ImageWindow):
         self.power_column = self._build_power_column()
         super().__init__(
             title=config.APP_NAME,
-            icon_path=str(config.ICON_PATH),
             default_width=1600,
             default_height=900,
             default_sidebar_width=260,
@@ -261,6 +284,7 @@ class MainWindow(ImageWindow):
         )
         self._last_metrics_plot_draw_t = 0.0
         self._metrics_fps: float | None = None
+        self._metrics_fps_shown_t = 0.0
         self._tray_notification: QSystemTrayIcon | None = None
         self._saturation_tint = False
         self._banner_clear_since: float | None = None  # warning cause gone since
@@ -292,6 +316,11 @@ class MainWindow(ImageWindow):
         self._last_height_map_t = 0.0
         for splitter in self.findChildren(QSplitter):
             splitter.splitterMoved.connect(self._mark_layout_interaction)
+        # scrolling the settings: the side panels redraw less meanwhile, so the
+        # scrolling stays smooth while busy plots (Metrics) are shown
+        self.sidebar.verticalScrollBar().valueChanged.connect(
+            self._mark_layout_interaction
+        )
         # dragging a dock separator resizes docks without a splitter signal
         for dock in self.docks.values():
             dock.installEventFilter(self)
@@ -343,13 +372,11 @@ class MainWindow(ImageWindow):
             self.shared,
             self.image_view,
             lambda: None if isinstance(self._camera, FileCamera) else self._camera,
+            self._show_dead_pixel_preview,
         )
         self.save_controls = SaveControls(self)
         self.data_log_controls = DataLogControls(self)
         self.advanced_controls = AdvancedControls(self)
-        self.quality_details = QLabel()
-        self.quality_details.setWordWrap(True)
-        self.quality_details.setTextFormat(Qt.TextFormat.PlainText)
         camera = self.camera_controls
         sections = [
             camera.section(),
@@ -366,19 +393,20 @@ class MainWindow(ImageWindow):
             ),
             CollapsibleSection(
                 "Measurement",
-                self.quality_details,
-                Button(self._show_alignment, "Open Alignment"),
                 self.fit_controls.section(),
-                self.metrics_controls.metrics_section(),
                 self.metrics_controls.stability_section(),
                 expanded=False,
             ),
+            self.metrics_controls.metrics_section(),
             self.save_controls.section(self.data_log_controls.section),
             self.bar_controls.section(),
             self.advanced_controls.section(),
         ]
         self._sidebar_sections = {section.title: section for section in sections}
         self.camera_preferences = CameraPreferences(self.gui_state)
+        self.important_settings = ImportantSettings(
+            self.gui_state, list(IMPORTANT_SETTINGS)
+        )
         self.recent_settings = RecentSettings(
             self.gui_state,
             self.advanced_controls.recent_settings_count.get(),
@@ -392,7 +420,10 @@ class MainWindow(ImageWindow):
             )
         )
         self.sidebar.add(
-            self.active_modes.section, self.recent_settings.section, *sections
+            self.active_modes.section,
+            self.important_settings.section,
+            self.recent_settings.section,
+            *sections,
         )
         self._apply_sidebar_order(
             self.gui_state.string_list("sidebar/section_order", [])
@@ -405,7 +436,6 @@ class MainWindow(ImageWindow):
             "Colors": "Image",
             "Display": "Image",
             "Fit": "Measurement",
-            "Metrics": "Measurement",
             "Stability": "Measurement",
             "Save": "Capture",
         }
@@ -416,10 +446,23 @@ class MainWindow(ImageWindow):
         self.sidebar.set_section_order(
             [
                 self.active_modes.section,  # always on top
+                self.important_settings.section,
                 self.recent_settings.section,
                 *(self._sidebar_sections[key] for key in self._sidebar_order),
             ]
         )
+
+    def _edit_important_settings(self) -> None:
+        """Choose and order the settings of the sidebar's Important section."""
+        important = self.important_settings
+        labels = important.labels()
+        chosen = [name for name in important.names if name in labels]
+        rest = sorted(set(labels) - set(chosen), key=labels.__getitem__)
+        names = edit_item_order(
+            self, "Important settings", labels, [*chosen, *rest], checked=chosen
+        )
+        if names is not None:
+            important.set_names(names)
 
     def _edit_sidebar_order(self):
         labels = {name: name for name in self._sidebar_sections}
@@ -431,18 +474,7 @@ class MainWindow(ImageWindow):
             if not self.gui_state.do_not_save_on_next_close:
                 self.gui_state.setValue("sidebar/section_order", self._sidebar_order)
 
-    def _show_alignment(self) -> None:
-        dock = self.docks["alignment"]
-        if dock.isHidden():
-            self.workspace.return_to_tabs(dock)
-        dock.raise_()
-
     def _build_docks(self, diff_cache: Path):
-        self.alignment_panel = AlignmentPanel(
-            self.image_view, self.acquisition, self.gui_state
-        )
-        self.alignment_panel.demand_changed.connect(self._sync_fit_demand)
-        self.calc_panel = LensCalculatorPanel(lambda: self.settings.pixel_size_um)
         self.roi_view_image = RoiView(self.settings, self.shared, self.image_view)
         self.diff_panel = DiffPanel(
             self.acquisition,
@@ -467,16 +499,11 @@ class MainWindow(ImageWindow):
         )
         # choices made during a run apply once it has finished
         self.stability_panel.activity_changed.connect(self._on_stability_activity)
-        self._before_offline = ""
-        self.offline_panel = OfflinePanel(self.image_view, self.settings, self.shared)
-        self.offline_panel.open_requested.connect(self._open_offline)
-        self.offline_panel.close_requested.connect(self._close_offline)
-        self.signals.file_error.connect(self._offline_error)
         self.m2_panel = M2Panel(self.settings, self.acquisition)
         self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
         self.height_map_panel.install_requested.connect(
             lambda: self._install_packages(
-                ("PyOpenGL",), "the 3D Height Map. Restart Camaconda afterwards."
+                ("PyOpenGL",), "the 3D tab. Restart Camaconda afterwards."
             )
         )
         self.plot_menus = PlotMenus(self)
@@ -494,21 +521,19 @@ class MainWindow(ImageWindow):
         image_layout.replaceWidget(self.image_view, self.workspace)
         image_layout.setContentsMargins(0, 0, 0, 0)
         for key, title, widget in (
-            ("full", "Full Image", self.image_view),
+            ("full", FULL_IMAGE_TITLE, self.image_view),
+            ("metrics", "Metrics", self.roi_metrics_plot_widget),
             ("roi", "ROI View", self.roi_view_image),
             ("profile", "Profile Mean", self.profile_panels["profile"]),
             ("profile_max", "Profile Max", self.profile_panels["profile_max"]),
-            ("metrics", "Metrics", self.roi_metrics_plot_widget),
             ("stability", "Stability", self.stability_panel),
+            ("height_map", "3D", self.height_map_panel),
             ("m2", "M²", self.m2_panel),
-            ("height_map", "3D Height Map", self.height_map_panel),
             ("diff", "Diff", self.diff_panel),
-            ("offline", "Offline", self.offline_panel),
-            ("alignment", "Alignment", self.alignment_panel),
-            ("calc", "Calc", self.calc_panel),
         ):
             dock = self.workspace.add_panel(f"view_{key}", title, widget)
             dock.setTitleBarWidget(self._make_dock_title(dock))
+            self.workspace.tab_tooltips[dock] = TAB_TOOLTIPS[key]
             self.docks[key] = dock
             dock.visibilityChanged.connect(partial(self._on_dock_visibility, key))
             if key != "full":
@@ -553,13 +578,12 @@ class MainWindow(ImageWindow):
             self._visible_docks.add(key)
         else:
             self._visible_docks.discard(key)
-        if key == "alignment":
-            self.alignment_panel.set_active(visible)
         if key == "diff":
             self.diff_panel.set_active(visible)
         if key == "metrics":
             self._last_metrics_plot_draw_t = 0.0
             self._metrics_fps = None
+            self._show_metrics_fps()
             self._on_metrics_visibility()
         if key in self.profile_panels:
             self._sync_profile_averages()
@@ -580,8 +604,7 @@ class MainWindow(ImageWindow):
             ("Start/Stop Recording", "Ctrl+R", self._on_record_click),
             ("Start/Stop Data Log", "Ctrl+L", self.data_log_controls.toggle),
             ("Take Background", "Ctrl+B", self._on_take_background_click),
-            ("Reset Signal Peak Line", "Ctrl+P", self._reset_peak_hold),
-            ("Show/Hide Sidebar", "Ctrl+H", self.sidebar.toggle_expanded),
+            ("Reset Power Peak Line", "Ctrl+P", self._reset_peak_hold),
             ("Measure Distance", "M", self._toggle_measure),
         ):
             action = QAction(text, self)
@@ -611,9 +634,7 @@ class MainWindow(ImageWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.status_readouts.hide()
-        self.quality_button = QToolButton()
-        self.quality_button.setAutoRaise(True)
-        self.quality_button.clicked.connect(self._show_quality)
+        self._quality: tuple[str, str] = (QUALITY_OK, "")  # (short text, details)
         self.health_timer = QTimer(self)
         self.health_timer.timeout.connect(self._refresh_health)
         self.health_timer.start(250)
@@ -703,7 +724,6 @@ class MainWindow(ImageWindow):
             status_bar.addWidget(control)
         status_bar.addWidget(self.status_readouts, 1)
         for label in (
-            self.quality_button,
             self.status_activity,
             self.status_message,
         ):
@@ -799,6 +819,9 @@ class MainWindow(ImageWindow):
         self._set_roi_mode(self.display_controls.roi_mode_radio.get())
         self._on_stability_quantities()
         self._toggle_x_marker(self.display_controls.show_x_checkbox.get())
+        self.image_view.set_edge_numbers(
+            self.display_controls.edge_numbers_checkbox.get()
+        )
         self.fit_controls.sync_width_controls()
         self._on_metrics_history_change(
             self.metrics_controls.metrics_seconds_selector.get()
@@ -808,6 +831,9 @@ class MainWindow(ImageWindow):
         self._on_colormap_change(self.display_controls.colormap_dropdown.get())
         self._on_colormap_mode_change(self.display_controls.cmap_radio.get())
         self._on_metrics_visibility()
+        self.roi_metrics_plot_widget.set_y_axis_side(
+            self.metrics_controls.y_axis_side.get()
+        )
         self.dead_pixel_controls.update_label()
         self._sync_required_fit_error_plot()
         self._on_bottom_settings_change()
@@ -850,40 +876,15 @@ class MainWindow(ImageWindow):
         saved: dict[object, object] = selection if isinstance(selection, dict) else {}
         self._last_camera_source = str(saved.get("last_camera", ""))
         active = str(saved.get("active", ""))
-        if active.startswith("boson:") and not self.gui_state.value(
-            f"camera/pairings/{active}", False, type=bool
+        if active.startswith(FILE_PREFIX) or (
+            active.startswith("boson:")
+            and not self.gui_state.value(f"camera/pairings/{active}", False, type=bool)
         ):
             active = ""
         self._apply_camera_selection(active)
 
     def _toggle_simulated_beam(self, state: bool) -> None:
         self._on_source_selected(SIMULATED_KEY if state else self._last_camera_source)
-
-    def _open_offline(self, path: str) -> None:
-        if self._active_operations or self.acquisition.averaging_capture:
-            self.offline_panel.details.setText(
-                "Finish the active capture or log before opening a file."
-            )
-            return
-        if not self.settings.source.startswith(FILE_PREFIX):
-            self._before_offline = self.settings.source
-        key = FILE_PREFIX + path
-        self.offline_panel.hint.setText("Opening " + Path(path).name + "…")
-        if key == self.settings.source:
-            self.acquisition.request_reconnect()
-        else:
-            self._apply_camera_selection(key)
-
-    def _close_offline(self) -> None:
-        self.offline_panel.hint.setText(
-            "Open a Camaconda snapshot or raw TIFF recording."
-        )
-        self._apply_camera_selection(self._before_offline)
-
-    def _offline_error(self, key: str, message: str) -> None:
-        if self.settings.source == key:
-            self._close_offline()
-            self.offline_panel.hint.setText("Could not open or read TIFF: " + message)
 
     def _apply_camera_selection(self, key: str) -> None:
         debug_enabled = key == SIMULATED_KEY
@@ -973,6 +974,7 @@ class MainWindow(ImageWindow):
         content = self.sidebar.widget()
         assert content is not None  # the sidebar's settings column
         self.recent_settings.watch(content)
+        self.important_settings.watch(content)
         self.stability_panel.set_quantities(self.settings.stability_quantities)
         self.roi_metrics_plot_widget.set_history_window(self.settings.metrics_history_s)
         self._toggle_ruler(self.display_controls.ruler_checkbox.get())
@@ -985,15 +987,6 @@ class MainWindow(ImageWindow):
             return
         settings = self.settings
         visible = set() if settings.window_minimized else self._visible_docks
-        method = (
-            self.alignment_panel.method.currentText() if "alignment" in visible else ""
-        )
-        if method != settings.alignment_method:
-            self.shared.alignment_center.set(None)
-            settings.alignment_method = method
-        settings.offline_comparison = "offline" in visible and isinstance(
-            self._camera, FileCamera
-        )
         settings.image_shown = bool(visible.intersection((*_SCENE_DOCKS, "roi")))
         image_overlay = bool(visible.intersection(("full", "roi"))) and (
             settings.show_fit
@@ -1016,8 +1009,6 @@ class MainWindow(ImageWindow):
         )
         demand = (
             image_overlay
-            or method == "Gaussian"
-            or settings.offline_comparison
             or ("height_map" in visible and self.height_map_panel.show_fit.get())
             or profile_overlay
             or fit_plot
@@ -1051,6 +1042,11 @@ class MainWindow(ImageWindow):
         )
         self.display_controls.show_roi_checkbox.setEnabled(mode == RoiMode.ROI)
         self.display_controls.roi_same_cmap_checkbox.setEnabled(mode != RoiMode.FULL)
+        full_dock = self.docks.get("full")
+        if full_dock is not None:
+            full_dock.setWindowTitle(
+                ZOOMED_IMAGE_TITLE if mode == RoiMode.ZOOMED else FULL_IMAGE_TITLE
+            )
         roi_dock = self.docks.get("roi")
         if roi_dock is not None:
             if mode == RoiMode.ROI:
@@ -1113,6 +1109,17 @@ class MainWindow(ImageWindow):
         if self._ui_built:
             self.roi_metrics_plot_widget.set_history_window(seconds)
 
+    def _show_metrics_fps(self) -> None:
+        """The Metrics redraw rate in its tab and next to its limit in the sidebar."""
+        now = time.monotonic()
+        if not self._ui_built or (
+            self._metrics_fps is not None and now - self._metrics_fps_shown_t < 0.25
+        ):
+            return  # a few updates per second: each one repaints its widgets
+        self._metrics_fps_shown_t = now
+        self.roi_metrics_plot_widget.show_redraw_rate(self._metrics_fps)
+        self.metrics_controls.show_redraw_rate(self._metrics_fps)
+
     def _on_metrics_background_change(self, active: bool) -> None:
         was_collecting = self.settings.metrics_history_active
         self.settings.metrics_in_background = active
@@ -1143,6 +1150,25 @@ class MainWindow(ImageWindow):
         checkbox = self.metrics_controls.metric_checkboxes["fit_error"]
         self.roi_metrics_plot_widget.set_metric_visible("fit_error", checkbox.get())
 
+    def _show_dead_pixel_preview(self) -> None:
+        camera = self._camera
+        raw = self.acquisition.last_raw
+        if camera is None or isinstance(camera, FileCamera) or raw is None:
+            log.log(PROBLEM, "Connect a camera first")
+            return
+        if not camera.dead_pixels:
+            log.log(PROBLEM, "No dead pixels marked: nothing to correct")
+            return
+        DeadPixelPreview(
+            raw,
+            self.acquisition.correct_dead_pixels(raw, force=True),
+            tuple(camera.dead_pixels),
+            self.settings.rotation_deg,
+            self.settings.mirror,
+            self.settings.colormap,
+            self,
+        ).show()
+
     def _reset_peak_hold(self):
         self.acquisition.reset_peak_hold()
 
@@ -1158,28 +1184,27 @@ class MainWindow(ImageWindow):
         ):
             log.log(PROBLEM, "PyApp could not open the feedback form.")
 
-    def _show_quality(self) -> None:
-        self.sidebar.search.clear()
-        self.sidebar.set_expanded_state(True)
-        self._sidebar_sections["Measurement"].set(True)
-        self.sidebar.ensureWidgetVisible(self.quality_details)
-
     def _refresh_health(self) -> None:
         self._update_activity()
         issues = self.acquisition.quality_flags()
-        details = "\n".join(
-            f"{method} · {reason}"
-            for method, reasons in issues.items()
-            for reason in reasons
+        reasons = [reason for found in issues.values() for reason in found]
+        details = "Measurement quality\n" + (
+            "\n".join(
+                f"{method} · {reason}"
+                for method, found in issues.items()
+                for reason in found
+            )
+            or "No issues detected by the active checks."
         )
-        text = "Check conditions" if issues else "No detected issues"
+        # the bar shows each problem briefly, the hover text explains it
+        text = ", ".join(reason.split(" — ")[0] for reason in reasons) or QUALITY_OK
         if not self.acquisition.camera.connected:
             text = "Disconnected"
-        self.quality_button.setText(text)
-        self.quality_button.setToolTip(
-            details or "No issues detected by the active checks."
-        )
-        self.quality_details.setText("Measurement quality\n" + (details or text))
+        quality = (text, details)
+        if quality != self._quality:
+            self._quality = quality
+            if self.bar_controls.readout_places["quality"].get() != BarPlacement.OFF:
+                self._refresh_bottom_bar()
 
     def _update_activity(self):
         parts = []
@@ -1277,17 +1302,17 @@ class MainWindow(ImageWindow):
             for on, text in (
                 (
                     self.settings.two_photon_correction,
-                    "TWO-PHOTON CORRECTION ON: values show √signal",
+                    "TWO-PHOTON CORRECTION ON: values show √power",
                 ),
                 (isinstance(self._camera, FileCamera), "OFFLINE · Saved TIFF"),
                 (self.settings.colormap_log, "LOG COLORS ON: 1000:1 color range"),
-                (warning_disabled, "HIGH SIGNAL WARNING DISABLED"),
+                (warning_disabled, "HIGH POWER BANNER DISABLED"),
             )
             if on
         ]
         self.mode_banner.setText("     ·     ".join(modes))
         self.mode_banner.setToolTip(
-            "Re-enable the high signal warning under Advanced."
+            "Re-enable the high power banner under Advanced → Warnings."
             if warning_disabled
             else "Switch the modes off under Active modes, atop the sidebar."
         )
@@ -1370,7 +1395,8 @@ class MainWindow(ImageWindow):
     def _toggle_connection(self):
         """Disconnect (keeping the choice) or reconnect the last camera."""
         if self.settings.source.startswith(FILE_PREFIX):
-            self._close_offline()
+            self._apply_camera_selection("")
+            self._update_connect_button()
             return
         if self.settings.source:
             self._paused_source = self.settings.source
@@ -1413,7 +1439,7 @@ class MainWindow(ImageWindow):
             save_camera_limits(camera)
         except OSError as error:
             camera.zero_level, camera.full_scale = previous
-            log.error(f"Could not save the signal scale: {error}")
+            log.error(f"Could not save the power scale: {error}")
         self._load_power_scale(camera)
 
     def _reset_power_scale(self):
@@ -1474,7 +1500,8 @@ class MainWindow(ImageWindow):
 
     def _update_power_palette(self) -> None:
         self.power_column.show_fill_colors(
-            self._last_status, self.display_controls.power_bar_colormap.get()
+            self._last_status,
+            self.display_controls.power_bar_colormap.get() == POWER_BAR_FILLS[0],
         )
 
     def _update_power_markers(self, status: Status) -> None:
@@ -1483,7 +1510,7 @@ class MainWindow(ImageWindow):
             notes.append(
                 f"The gold arrow only marks a level to remember "
                 f"({100 * self._reminder_level:.1f} %); drag it by its grip. "
-                "The warning level is Advanced → Warnings → High signal warning [%]."
+                "The warning level is Advanced → Warnings → High power warning [%]."
             )
         if self._camera is not None and self._auto_exposure_available():
             notes.append(
@@ -1497,7 +1524,7 @@ class MainWindow(ImageWindow):
     def _notify_camera_run(self, camera_name: str) -> None:
         message = (
             f"{camera_name} has been acquiring continuously for 24 hours. "
-            "Minimize Camaconda to pause acquisition when Record while minimized is off "
+            "Minimize Camaconda to pause acquisition when Record while not shown is off "
             "and no capture, stability run, or log is active."
         )
         log.warning(f"{message}")
@@ -1526,8 +1553,8 @@ class MainWindow(ImageWindow):
         if self._power_warning_enabled() and QApplication.platformName() == "windows":
             QApplication.alert(self, 6000)
             self._show_tray_message(
-                "Camaconda high signal warning",
-                f"Full-frame raw signal reached {value:.1f} % of camera full scale.",
+                "Camaconda high power warning",
+                f"Full-frame raw power reached {value:.1f} % of camera full scale.",
                 QSystemTrayIcon.MessageIcon.Warning,
             )
 
@@ -1596,11 +1623,7 @@ class MainWindow(ImageWindow):
 
     def _sync_offline_controls(self, camera: Camera | None) -> None:
         file = camera if isinstance(camera, FileCamera) else None
-        changed = (self.offline_panel.camera is None) != (file is None)
-        self.offline_panel.set_camera(file)
         self._sync_fit_demand()
-        if not changed and file is None:
-            return
         controls = self.camera_controls
         dead = self.dead_pixel_controls
         for widget in (
@@ -1717,15 +1740,16 @@ class MainWindow(ImageWindow):
                 and marker.isVisible()
             ):
                 center = marker.center_in_image()
-                markers[key] = (center.x(), center.y())
+                # scene y runs down from the top edge; shown y up from the bottom row
+                height = self.image_view.img_item.sceneBoundingRect().height()
+                markers[key] = (center.x(), height - 0.5 - center.y())
         values = readout_values(
             status,
             fit_enabled=self.settings.fit_enabled,
             pixel_size_um=self.settings.pixel_size_um,
             normalize_d80=self.metrics_controls.normalize_d80.get(),
             marker_positions=markers,
-            metrics_fps=self._metrics_fps,
-            show_metrics_fps="metrics" in self._visible_docks,
+            quality=self._quality,
         )
         near_limit = (
             self.settings.fit_enabled
@@ -1778,10 +1802,9 @@ class MainWindow(ImageWindow):
                 if self.settings.symmetric_fit
                 else None
             ),
+            fps_limit=self._last_status.fps_limit,
+            quality_details=self._quality[1],
         )
-        details = segments.details
-        if "fps" in enabled and self._last_status.fps_limit:
-            details.append(f"Frame rate limited by {self._last_status.fps_limit}")
         fit_segments = segments.fit
         general_segments = segments.general
         rate_segments = segments.rates
@@ -1812,8 +1835,6 @@ class MainWindow(ImageWindow):
             area = bar.parentWidget()
             width = area.width() if area is not None else self.width()
         available = width - controls - activity - 40
-        if place == BarPlacement.BOTTOM:
-            available -= self.quality_button.sizeHint().width() + 5
         if label.segment_width(fit_segments + general_segments) + message > available:
             if "help" in shown:
                 self.status_help_button.hide()
@@ -1831,8 +1852,7 @@ class MainWindow(ImageWindow):
         label.fit_segments = fit_segments
         label.general_segments = general_segments
         segments = fit_segments + general_segments
-        label.setText(READOUT_SEPARATOR.join(text for text, _, _ in segments))
-        label.setToolTip("\n".join(details))
+        label.setText(READOUT_SEPARATOR.join(text for text, *_ in segments))
         label.setVisible(bool(segments))
         label.update()
         if place == BarPlacement.TOP:
@@ -1867,6 +1887,7 @@ class MainWindow(ImageWindow):
                 self._sync_profile_averages()
             self._last_metrics_plot_draw_t = 0.0
             self._metrics_fps = None
+            self._show_metrics_fps()
         if event.type() in THEME_REFRESH_EVENT_TYPES:
             if self._ui_built:
                 self.status_snapshot_button.widget.setIcon(
@@ -1890,7 +1911,6 @@ class MainWindow(ImageWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         try:
-            self.offline_panel.set_camera(None)
             self.diff_panel.stop()
             self.data_log_controls.stop()
             try:
@@ -1975,12 +1995,13 @@ class MainWindow(ImageWindow):
             "metrics" in visible
             and not self.roi_metrics_plot_widget.is_resizing()
             and now - self._last_metrics_plot_draw_t
-            >= _redraw_period(self.roi_metrics_plot_widget.redraw_rate.get())
+            >= _redraw_period(self.metrics_controls.redraw_rate.get())
         ):
             series = self.shared.metrics_series.get()
             if series is not None and len(series["t"]):
                 if self._last_metrics_plot_draw_t:
                     self._metrics_fps = 1 / (now - self._last_metrics_plot_draw_t)
+                    self._show_metrics_fps()
                 self._last_metrics_plot_draw_t = now
                 self.roi_metrics_plot_widget.set_fit_angle_dimmed(
                     self.settings.symmetric_fit
@@ -2147,9 +2168,10 @@ class MainWindow(ImageWindow):
         if disabled:
             answer = QMessageBox.question(
                 self,
-                "Disable high signal warning?",
-                "Disable the high signal warning for this camera? Camaconda will remember "
-                "this choice and stop alerting you about high signal.",
+                "Disable high power banner?",
+                "Disable the high power banner for this camera? Camaconda will remember "
+                "this choice and stop alerting you about high power. The messages in "
+                "the output are switched off separately.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
@@ -2440,7 +2462,7 @@ class MainWindow(ImageWindow):
             log.log(PROBLEM, f"Installing {names} failed:\n{tail}")
             return
         if "PyOpenGL" in packages:
-            log.info(f"Installed {names}. Restart Camaconda to use the 3D Height Map.")
+            log.info(f"Installed {names}. Restart Camaconda to use the 3D tab.")
         else:
             log.info(f"Installed {names}. Pick the camera in the camera dropdown.")
 
@@ -2636,6 +2658,7 @@ class MainWindow(ImageWindow):
             overwrite=overwrite,
             info=self.acquisition.snapshot_info(),
             signature=self.acquisition.recording_signature,
+            also_mp4=self.save_controls.record_mp4_checkbox.get(),
         )
         self._set_operation_active("recording", True)
         log.info(f"Recording to {path.name} ...")
@@ -2706,7 +2729,7 @@ class MainWindow(ImageWindow):
         ):
             self.set_banner_colors("#ff0000", "#ffffff")
             shown = f"{value:.1f}%" if value is not None else "(simulated)"
-            self.set_banner_text(f"HIGH SIGNAL! {shown}")
+            self.set_banner_text(f"HIGH POWER! {shown}")
         else:
             # brief dips below the limit must not make the banner flicker
             now = time.perf_counter()
@@ -2772,7 +2795,7 @@ def _camera_install_note(source: Source) -> str:
 # --- Private helpers ---
 
 # panels that show the full image's scene (the image view itself and its previews)
-_SCENE_DOCKS = ("full", "offline", "alignment")
+_SCENE_DOCKS = ("full",)
 
 
 def _fraction_or_none(percent: object) -> float | None:

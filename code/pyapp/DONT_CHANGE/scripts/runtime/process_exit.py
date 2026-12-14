@@ -52,6 +52,7 @@ try:
         in_browser_terminal,
         print_choices,
         print_error,
+        print_heading,
         print_info,
         print_success,
         print_warn,
@@ -88,6 +89,9 @@ FAILURE_COLORS = "0F"
 # Each restart inherits it, raised by one; a new start from a shortcut begins at 0.
 CRASH_RESTARTS_ENV = "PYAPP_CRASH_RESTARTS"
 RESTART_DELAY_SECONDS = 3
+# Variable values up to this size are saved beside the crash log right away; larger ones only when
+# asked, since they can be slow to open (a big array or a long text in a variable).
+VARIABLES_AUTO_SAVE_BYTES = 1_000_000
 # How this run was started, for a crash restart: (launch mode, app ID); set by main().
 _launch: Tuple[str, str] = ("conhost", "")
 
@@ -154,7 +158,9 @@ def print_report(report: Optional[Dict[str, Any]]) -> None:
         colors, width = _report_style()
         s = settings()
         link = editor_linker(getattr(s, "traceback_link_editor", "")) if _links_work() else None
-        print("\n".join(render(report, colors=colors, date_format=s.crash_report_date_format, width=width, link=link)))
+        print(
+            "\n".join(render(report, colors=colors, date_format=paths.CRASH_REPORT_DATE_FORMAT, width=width, link=link))
+        )
 
 
 def append_printed_output(crash_log: str, log_path: Optional[str]) -> None:
@@ -171,14 +177,18 @@ def append_printed_output(crash_log: str, log_path: Optional[str]) -> None:
 
 
 def print_crash_log_path(path: str) -> None:
-    """Show the saved filename, with an OSC 8 file link in Windows Terminal; other output stays plain."""
+    print_labeled_path("Crash log:", path)
+
+
+def print_labeled_path(title: str, path: str) -> None:
+    """Show a saved file, with an OSC 8 file link in Windows Terminal; other output stays plain."""
     target = Path(path).absolute()
     label = str(target)
     if _links_work():
         enable_ansi()
         label = hyperlink(label, target.as_uri())
     # The browser terminal recognizes this labeled path and opens it through its local host.
-    print(styled("Crash log:", ANSI_BOLD) + " " + label)
+    print(styled(title, ANSI_BOLD) + " " + label)
 
 
 def package_lines(report: Optional[Dict[str, Any]]) -> List[str]:
@@ -209,7 +219,7 @@ def write_crash_log(
     if message:
         lines.append(message)
     if report:
-        lines += render(report, colors=False, date_format=s.crash_report_date_format)
+        lines += render(report, colors=False, date_format=paths.CRASH_REPORT_DATE_FORMAT)
     lines.append("=" * 30)
     lines += package_lines(report)
     (Path(path).parent).mkdir(parents=True, exist_ok=True)
@@ -250,30 +260,56 @@ def local_module_exists(name: str) -> bool:
     return any((Path(root) / (name + ".py")).is_file() or (Path(root) / name).is_dir() for root in roots)
 
 
+def variables_file(crash_log: str) -> Path:
+    """Where the variable values go: beside the crash log, e.g. crash_log_..._variables.txt."""
+    path = Path(crash_log)
+    return path.with_name(path.stem + "_variables" + path.suffix)
+
+
+def save_variables(report: Dict[str, Any], crash_log: Optional[str] = None, *, auto: bool = False) -> Optional[str]:
+    """Write the variable values to their own file and return its path (None: not written).
+
+    auto: the automatic save after a crash, only beside a crash log and up to VARIABLES_AUTO_SAVE_BYTES;
+    a larger one is left for the menu, which shows its size.
+    """
+    saved = report.get("variables_saved_path")
+    if saved and Path(saved).is_file():
+        return str(saved)
+    if not report.get("variables") or (auto and not crash_log):
+        return None
+    text = variable_dump(report)
+    report["variables_size"] = len(text.encode("utf-8", "backslashreplace"))
+    if auto and report["variables_size"] > VARIABLES_AUTO_SAVE_BYTES:
+        return None
+    # Without crash logging, system temp rather than the launcher's short-lived run folder.
+    destination = (
+        variables_file(crash_log)
+        if crash_log
+        else Path(tempfile.gettempdir()) / f"pyapp-variables-{uuid.uuid4().hex}.txt"
+    )
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(text, encoding="utf-8", errors="backslashreplace")
+    report["variables_saved_path"] = str(destination)
+    return str(destination)
+
+
 def save_and_open_variables(report: Dict[str, Any], crash_log: Optional[str] = None) -> None:
-    """Persist values only on request, preferably in the crash log, and open the resulting text file."""
+    """Save the variable values if that has not happened yet, then open the file."""
     if not report.get("variables"):
-        print_info("No Python traceback variables are available for this error.")
+        print_info("No variable values are available for this error.")
         return
     try:
-        saved = report.get("variables_saved_path")
-        # Without crash logging, use system temp rather than the launcher's short-lived run folder.
-        destination = Path(
-            saved or crash_log or str(Path(tempfile.gettempdir()) / f"pyapp-variables-{uuid.uuid4().hex}.txt")
-        )
-        if not saved or not destination.is_file():
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            with destination.open("a" if crash_log else "w", encoding="utf-8", errors="backslashreplace") as stream:
-                stream.write("\n\n" + variable_dump(report))
-            report["variables_saved_path"] = str(destination)
-        print_info("Variables saved: " + destination.resolve().as_uri())
+        destination = save_variables(report, crash_log)
     except OSError as error:
-        print_error(f"Could not save the variable snapshot: {error}")
+        print_error(f"Could not save the variable values: {error}")
         return
+    if not destination:
+        return
+    print_labeled_path("Variable values:", destination)
     try:
-        os.startfile(str(destination))  # noqa: S606 - explicitly requested local diagnostic text file
+        os.startfile(destination)  # noqa: S606 - explicitly requested local diagnostic text file
     except OSError as error:
-        print_error(f"The snapshot was saved, but could not be opened: {error}")
+        print_error(f"The variable values were saved, but could not be opened: {error}")
 
 
 def shareable_report(report: Dict[str, Any]) -> str:
@@ -284,7 +320,7 @@ def shareable_report(report: Dict[str, Any]) -> str:
     from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
 
     s = settings()
-    lines = render({**report, "variables": []}, colors=False, date_format=s.crash_report_date_format)
+    lines = render({**report, "variables": []}, colors=False, date_format=paths.CRASH_REPORT_DATE_FORMAT)
     system = "\n".join(f"{label}: {value}" for label, value in _crash_system_lines(s, report).items())
     return clean_text(f"{s.program_name} crashed.\n\n" + "\n".join(lines).strip() + "\n\n" + system + "\n")
 
@@ -313,48 +349,94 @@ def issue_form_url(s: Any, report: Dict[str, Any], template: bool = False) -> st
     )
 
 
-def wait_for_report(report: Optional[Dict[str, Any]], crash_log: Optional[str] = None) -> None:
-    """Keep Enter-to-close, offering what applies: save variables, copy the report, open an issue form."""
+def variables_label(report: Dict[str, Any]) -> str:
+    """The menu line for the variable values; names their size when they were too large to save at once."""
+    size = report.get("variables_size") or 0
+    if report.get("variables_saved_path") or size <= VARIABLES_AUTO_SAVE_BYTES:
+        return "Open the variable values (may contain passwords or personal data)"
+    return f"Save and open the variable values ({size / 1_000_000:.1f} MB, slow to open; may contain passwords or personal data)"
+
+
+def crash_options(report: Optional[Dict[str, Any]], crash_log: Optional[str] = None) -> List[Tuple[str, str]]:
+    """(action, menu line) of everything the crash window can do for this report, in menu order."""
     s = settings()
-    options = []
+    options: List[Tuple[str, str]] = []
+    if crash_log and Path(crash_log).is_file():
+        options.append(("open_log", "Open the crash log"))
     if report and report.get("variables"):
-        options.append(("v", "save all traceback values and open them (not redacted)"))
+        options.append(("open_variables", variables_label(report)))
+        options.append(("copy_variables", "Copy the variable values to the clipboard"))
     has_error = bool(report and report.get("chain"))  # something worth sending
     if has_error and getattr(s, "crash_report_copy_button", True):
-        options.append(("c", "copy the report to send it to the developer"))
-    issue_url = issue_form_url(s, report) if has_error and report else ""
-    if issue_url:
-        options.append(("i", "report it on the issue page (you see the text before sending)"))
-    template_url = ""
+        options.append(("copy_report", "Copy the report for the developer (without variable values)"))
+    if has_error and report and issue_form_url(s, report):
+        options.append(("issue", "Report the problem on the issue page (you see the text before sending)"))
     if has_error and report:
         from pyapp.DONT_CHANGE.scripts.github.issues import is_launcher_error
 
         if is_launcher_error(report):
-            template_url = issue_form_url(s, report, template=True)
-            options.append(("t", "report it to PyApp-Template: the error is in the launcher, not in this app"))
+            options.append(
+                ("template_issue", "Report it to PyApp-Template (the error is in the launcher, not the app)")
+            )
+    if _launch[1]:  # started from a shortcut: it can be started the same way again
+        options.append(("restart", f"Restart {s.program_name}"))
+    return options
+
+
+def wait_for_report(report: Optional[Dict[str, Any]], crash_log: Optional[str] = None) -> None:
+    """Keep the window open with a numbered menu of what applies (crash_options); Enter closes it."""
+    options = crash_options(report, crash_log)
     if not options:
         wait_for_enter()
         return
-    prompt = "Enter = close, " + ", ".join(f"{key} = {text}" for key, text in options) + ":"
     while True:
+        print_heading("What now?")
+        print_choices(label for _, label in options)
         try:
-            answer = ask(prompt).strip().lower()
+            answer = ask("Choose a number (Enter = close):").strip()
         except (EOFError, KeyboardInterrupt):
             return
-        if not answer or answer in ("q", "n"):
+        if not answer:
             return
-        if answer == "v" and report and report.get("variables"):
-            save_and_open_variables(report, crash_log)
-        elif answer == "c" and report and getattr(s, "crash_report_copy_button", True):
-            if copy_to_clipboard(shareable_report(report)):
-                print_success("The report is on the clipboard: paste it into an email or message.")
-            else:
-                print_error("Could not copy the report; the crash log has the same text.")
-        elif (answer == "i" and issue_url) or (answer == "t" and template_url):
-            import webbrowser
+        if not (answer.isdecimal() and 1 <= int(answer) <= len(options)):
+            print_warn(f"Type a number from 1 to {len(options)}, or press Enter to close.")
+            continue
+        if run_crash_option(options[int(answer) - 1][0], report or {}, crash_log):
+            return
 
-            webbrowser.open(issue_url if answer == "i" else template_url)
-            print_info("The issue form opened in the browser. Check the text, then submit it there.")
+
+def run_crash_option(action: str, report: Dict[str, Any], crash_log: Optional[str]) -> bool:
+    """Carry out one crash menu action; True when the window should close afterwards."""
+    s = settings()
+    if action == "open_log" and crash_log:
+        try:
+            os.startfile(crash_log)  # noqa: S606 - the crash log this window just wrote
+        except OSError as error:
+            print_error(f"Could not open the crash log: {error}")
+    elif action == "open_variables":
+        save_and_open_variables(report, crash_log)
+    elif action == "copy_variables":
+        if copy_to_clipboard(variable_dump(report)):
+            print_success("The variable values are on the clipboard.")
+        else:
+            print_error("Could not copy the variable values.")
+    elif action == "copy_report":
+        if copy_to_clipboard(shareable_report(report)):
+            print_success("The report is on the clipboard: paste it into an email or message.")
+        else:
+            print_error("Could not copy the report; the crash log has the same text.")
+    elif action in ("issue", "template_issue"):
+        import webbrowser
+
+        webbrowser.open(issue_form_url(s, report, template=action == "template_issue"))
+        print_info("The issue form opened in the browser. Check the text, then submit it there.")
+    elif action == "restart":
+        from pyapp.DONT_CHANGE.scripts.app_api_support import start_after_exit
+
+        print_info(f"Restarting {s.program_name} ...")
+        start_after_exit(*_launch)
+        return True
+    return False
 
 
 def handle_missing_module(
@@ -405,12 +487,15 @@ def handle_missing_module(
     options += [
         ("find", "Find all imports of the project, review them, add the missing ones and restart"),
         ("terminal", "Open a package terminal, then restart"),
-        ("quit", "Quit"),
     ]
     source = project_source(settings())
     if source:
         headline += f" Edit {source} to add project dependencies."
         options = [item for item in options if item[0] not in ("add", "find")]
+    # The crash window's own choices (open the crash log, the variable values, ...); restarting is above.
+    extras = [item for item in crash_options(report, crash_log) if item[0] != "restart"]
+    crash_actions = {action for action, _ in extras}
+    options += [*extras, ("quit", "Quit")]
     first_round = True
     while True:
         print()
@@ -423,16 +508,16 @@ def handle_missing_module(
         print_warn(headline)
         print_choices(label for _, label in options)
         # Enter: the last option, quit.
-        variables_hint = ", v = save/open variables" if report and report.get("variables") else ""
-        answer = ask(f"What now? [1-{len(options)}, Enter = quit{variables_hint}]").strip() or str(len(options))
-        if answer.lower() == "v" and report and report.get("variables"):
-            save_and_open_variables(report, crash_log)
-            continue
+        answer = ask("Choose a number (Enter = quit):").strip() or str(len(options))
         if not answer.isdecimal() or not 1 <= int(answer) <= len(options):
             continue
         action = options[int(answer) - 1][0]
         if action == "quit":
             return
+        if action in crash_actions:
+            run_crash_option(action, report or {}, crash_log)
+            first_round = True  # nothing failed: no separator line before the menu
+            continue
         # Separates the menu from the output of what was chosen (uv, the import finder, ...).
         colors, width = _report_style()
         print(rule_line(width, colors))
@@ -526,6 +611,14 @@ def complete(
             crash_log = None
         if crash_log:
             print_crash_log_path(crash_log)
+            # Kept out of the crash log, which people send to the developer: values can be secret.
+            try:
+                variables = save_variables(report, crash_log, auto=True) if report else None
+            except OSError as error:
+                print_error(f"Could not save the variable values: {error}")
+                variables = None
+            if variables:
+                print_labeled_path("Variable values:", variables)
         if crash_log and outcome == "failure" and s.open_crash_log_after_failure:
             try:
                 # Run the launcher restart helper or open the configured local log file.
