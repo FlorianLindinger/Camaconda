@@ -81,6 +81,8 @@ class Settings:
     crosshair_fit: bool = False  # the Gaussian fit's center
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
+    #: height, width of the image part on screen [image pixels]; None: all of it
+    visible_shape: tuple[int, int] | None = None
     metrics_enabled: bool = False
     metrics_in_background: bool = False
     logging_enabled: bool = False  # the data logger needs metrics samples
@@ -104,7 +106,7 @@ class Settings:
     two_photon_correction: bool = False
     colormap_log: bool = False  # logarithmic colors (see processing.apply_colormap)
     peak_blur_px: float = 0.0  # Gaussian σ before searching the brightest pixel
-    metrics_history_s: float = 60.0  # the Metrics tab's history length
+    metrics_history_s: float = 30.0  # the Metrics tab's history length
 
     @property
     def metrics_history_active(self) -> bool:

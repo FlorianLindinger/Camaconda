@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### 2026-12-15
+
+- Fixed: the window froze for seconds at a time (Windows could even close it as "not
+  responding") after the metrics had been recorded for a while: each sample copied the whole
+  history. Adding a sample now takes the same time however long the history is.
+- Metrics and Long-term plots draw only what the screen can show (extremes, gaps and the
+  newest value stay; zooming in draws every sample again), so long histories and runs stay
+  fast. A long-term run updates its plots and statistics less often once that takes long;
+  saved samples and statistics still use every sample. The Metrics plots no longer paint
+  twice per update.
+- Beam outlines, fit, size circles and crosshairs get thinner when you zoom into the image.
+- Metrics show the last 30 s by default (was 60 s); a saved setting is kept.
+- The fit worker process ends with the app, also when the app crashes or Windows closes it.
+
 ### 2026-12-14
 
 - Sidebar: Display, Fit and Long-term (Run and Log, formerly Stability and Data log) are

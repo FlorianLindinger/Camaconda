@@ -1,6 +1,8 @@
 """Small helpers shared by the whole app."""
 
 import builtins
+import multiprocessing
+import os
 import threading
 from collections.abc import Callable
 from contextlib import contextmanager
@@ -113,8 +115,17 @@ def call_by_name(module_name: str, function_name: str, *args: object):
     return getattr(importlib.import_module(module_name), function_name)(*args)
 
 
+def prepare_worker_process() -> None:
+    """Process-pool initializer: clean ``sys.path`` and end with the parent process."""
+    clean_sys_path()
+    # Pool workers wait for jobs forever when the GUI process is killed or crashes
+    threading.Thread(
+        target=_exit_with_parent, name="exit with app", daemon=True
+    ).start()
+
+
 def clean_sys_path() -> None:
-    """Process-pool initializer: some environments leak ``None`` into ``sys.path``, which
+    """Drop ``None`` entries: some environments leak them into ``sys.path``, which
     breaks Numba's entry-point discovery in spawned worker processes on Windows."""
     import sys
 
@@ -124,6 +135,13 @@ def clean_sys_path() -> None:
 # --- Private helpers ---
 
 _thread_state = threading.local()
+
+
+def _exit_with_parent() -> None:
+    parent = multiprocessing.parent_process()
+    if parent is not None:
+        parent.join()
+        os._exit(1)  # sys.exit would only end this thread
 
 
 def _install_print_filter() -> None:

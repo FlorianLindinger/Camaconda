@@ -2,9 +2,33 @@
 ================= CAMACONDA ================
 ============================================
 
-look at chat fully "Camaconbda TODO.md..."
+-----------------------------
 
-also have print pwoer warning setting in cameras
+somehow fast way to label image. maybe field in tab. offer and default on.
+
+
+think about what buttons i want in m,etrix if not enoug space. it doesnt progessively move out buttons if enpough space.
+
+seomhjow define order of metrics for defualt at least
+
+add prevent screen dimming and sleep option toggle. amybe templat maybe camcon
+
+look at chat fully . chat called: "Camaconbda TODO.md..."
+
+make everywhere add date and time as default for if name taken
+    hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
+
+i forgot if i want check for updates in jumplist in camaconda and also generally since it check if opt in
+
+what is long term run adn log?
+
+        unify in one ui where i can chose withc chekcmarks what to plot in tab and what to record.
+        record all as default and plot resonable deafaulr
+        i guess they should have potentially differnt sampling rate
+
+        make all default on for longterm measuremnt and samples every 0.1 s
+
+        defualt long term name is "long_term"
 
 -----------------------------
 

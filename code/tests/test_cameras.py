@@ -829,6 +829,28 @@ class _FakeFlyCaptureLib(ctypes.CDLL):
         return 0
 
 
+def test_flycapture_registers_its_dll_directory_once(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from cameras.flir_pointgrey import flycapture
+
+    dll_path = tmp_path / flycapture.DLL_NAME
+    directories: list[str] = []
+    lib = _FakeFlyCaptureLib([])
+    monkeypatch.setattr(flycapture.sys, "platform", "win32")
+    monkeypatch.setattr(
+        flycapture.os, "add_dll_directory", directories.append, raising=False
+    )
+    monkeypatch.setattr(flycapture, "_registered_dll_directories", set())
+    monkeypatch.setattr(flycapture, "find_library", lambda: dll_path)
+    monkeypatch.setattr(flycapture.ctypes, "CDLL", returns(lib))
+    monkeypatch.setattr(flycapture, "_declare", returns(None))
+
+    assert flycapture.load_library() is lib
+    assert flycapture.load_library() is lib
+    assert directories == [str(tmp_path)]
+
+
 def test_flycapture_rescans_the_bus_when_no_camera_is_listed():
     from cameras.flir_pointgrey import flycapture
 

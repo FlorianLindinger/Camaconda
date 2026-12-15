@@ -111,6 +111,7 @@ class StabilityPanel(QWidget):
         self._pixel_size_um: float | None = None  # at the start of the run
         self.quantities: tuple[str, ...] = stability.DEFAULT_QUANTITIES
         self._was_running = False
+        self._next_update = 0.0  # time.perf_counter() of the next plots and statistics
         #: seconds between kept samples (0: all); set by the main window
         self.sample_every: Callable[[], float] = lambda: 0.0
         #: (path without ending, overwrite) for a new run; None cancels the start
@@ -194,6 +195,9 @@ class StabilityPanel(QWidget):
             else:
                 text = f"{elapsed:.0f} s, until stopped"
             self.progress_label.setText(text)
+        started = time.perf_counter()
+        if running and started < self._next_update:
+            return
         series, units = stability.convert(
             self.run.series(stability.sample_key(k) for k in self.quantities),
             self.quantities,
@@ -208,6 +212,9 @@ class StabilityPanel(QWidget):
             self.stats_label.setText(
                 stability.statistics_text(stability.statistics(series, units))
             )
+        # the statistics use every sample: update less often once that takes long
+        finished = time.perf_counter()
+        self._next_update = finished + 10 * (finished - started)
         if self._was_running and not running:
             self._was_running = False
             self._refresh_timer.stop()
@@ -232,6 +239,7 @@ class StabilityPanel(QWidget):
         self._update_titles()
         self.run.start(self.duration_selector.get() * 60, self.sample_every())
         self._was_running = True
+        self._next_update = 0.0
         self.activity_changed.emit(True)
         self._refresh_timer.start()
         self.start_button.widget.setText(STOP_RUN_TEXT)

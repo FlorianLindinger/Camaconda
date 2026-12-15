@@ -35,7 +35,7 @@ class MetricsControls:
         )
         # shown in the Metrics panel's settings menu, not in the sidebar
         self.metrics_seconds_selector = IntSelector(
-            window._on_metrics_history_change, label="History [s]", start_value=60,
+            window._on_metrics_history_change, label="History [s]", start_value=30,
             min_int=1, max_int=config.METRICS_MAX_HISTORY_S,
         )  # fmt: skip
         self.metrics_seconds_selector.setObjectName("metrics_history_s")

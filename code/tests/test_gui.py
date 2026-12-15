@@ -3063,6 +3063,112 @@ def test_metrics_width_in_px_reset_and_markers_in_y_range(window: "MainWindow"):
     assert metrics.mean_plot._y.size == 0
 
 
+@pytest.mark.parametrize("preserve_gaps", [True, False])
+def test_long_time_plots_draw_what_the_screen_can_show(
+    qapp: QApplication, preserve_gaps: bool
+):
+    from src.gui.plots import MetricTimePlot
+
+    count = 50_000
+    t = np.arange(count) / 10.0
+    y = np.sin(t / 300)
+    y[12_345], y[30_001] = 9.0, -7.0  # single-sample spikes
+    y[20_000:22_000] = np.nan
+    y[100::50] = np.nan  # scattered missing fits leave no visible gap
+    y[-1] = 0.5
+    plot = MetricTimePlot("", "#808080", preserve_gaps=preserve_gaps)
+    plot.resize(500, 200)
+    plot.show()
+    run_events_for(0.05)
+    plot.update_plot(t, y)
+    run_events_for(0.05)
+    drawn_t, drawn_y = (present(values) for values in plot.curve.getData())
+    assert len(drawn_t) < 3000
+    assert np.nanmax(drawn_y) == 9.0 and np.nanmin(drawn_y) == -7.0
+    assert (drawn_t[0], drawn_t[-1], drawn_y[-1]) == (t[0], t[-1], 0.5)
+    gaps = drawn_t[np.isnan(drawn_y)]
+    if preserve_gaps:
+        assert gaps.size and gaps.min() >= 1990 and gaps.max() <= 2200
+    else:
+        assert not gaps.size
+    assert plot.get_current_value() == 0.5 and plot._y.size == count
+
+    # zooming in draws every sample there, without a new sample arriving
+    plot.getViewBox().setXRange(1230.0, 1240.0, padding=0)
+    run_events_for(0.1)
+    drawn_t, drawn_y = (present(values) for values in plot.curve.getData())
+    shown = (t >= 1230) & (t <= 1240) & (preserve_gaps | np.isfinite(y))
+    inside = (drawn_t >= 1230) & (drawn_t <= 1240)
+    np.testing.assert_array_equal(drawn_t[inside], t[shown])
+    np.testing.assert_array_equal(drawn_y[inside], y[shown])
+    plot.close()
+
+
+def test_metrics_time_axis_stays_put_while_samples_arrive(window: "MainWindow"):
+    from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
+
+    metrics = window.roi_metrics_plot_widget
+    t = np.cumsum(np.random.default_rng(0).uniform(0.03, 0.04, 3000))
+    ranges: list[tuple[object, ...]] = []
+
+    def update(count: int) -> None:
+        series = {key: t[:count] for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)}
+        metrics.update_plot(series, seconds_back=60)
+
+    update(2500)
+    run_events_for(0.1)
+    metrics.max_plot.getViewBox().sigXRangeChanged.connect(records(ranges))
+    for count in range(2501, 2551):
+        update(count)
+    run_events_for(0.1)
+    assert not ranges  # each change paints every plot once more
+    update(500)  # a much shorter history is still followed
+    assert metrics._data_x_min == pytest.approx(t[0] - t[499])
+
+
+@pytest.mark.parametrize("tab", ["metrics", "stability"])
+def test_window_responds_with_a_full_history(window: "MainWindow", tab: str):
+    """Long sessions must not slow the window down (it froze for seconds once)."""
+    count = config.METRICS_HISTORY_POINTS
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    window.metrics_controls.metrics_seconds_selector.set_and_trigger(1200)
+    window.docks[tab].raise_()
+    run_events_for(1)
+    rng = np.random.default_rng(0)
+    if tab == "metrics":
+        loop = window.metrics_loop
+        history = loop._history
+        values = rng.random((len(history._keys), 2 * count))
+        values[history._keys.index("t")] = np.arange(-2 * count, 0) / 30
+        history._values, history._end = values, count
+        history._values[history._keys.index("t"), :count] = np.arange(-count, 0) / 30
+    else:
+        panel = window.stability_panel
+        panel.run.start(0)
+        panel.run.start_time -= 4 * count / 30
+        for i, value in enumerate(rng.random(4 * count)):
+            sample = dict.fromkeys(("max", "fit_x_px", "fit_y_px", "fit_d_px"), value)
+            panel.run.add(panel.run.start_time + i / 30, sample)
+        panel._refresh_timer.start()
+    run_events_for(0.5)
+    ticks: list[float] = []
+    timer = QTimer(interval=10)
+    timer.timeout.connect(lambda: ticks.append(time.perf_counter()))
+    timer.start()
+    run_events_for(3)
+    timer.stop()
+    if tab == "metrics":
+        assert len(present(window.shared.metrics_series.get())["t"]) == count
+        plot = window.roi_metrics_plot_widget.max_plot
+        assert plot._y.size > 0.9 * count
+        assert len(present(plot.curve.getData()[0])) < 0.2 * count
+    else:
+        window.stability_panel.run.stop()
+        window.stability_panel._refresh_timer.stop()
+    # normally well below 0.1 s; drawing every sample took about a second
+    assert len(ticks) > 1 and max(np.diff(ticks)) < 0.5
+
+
 def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
     from src.core.acquisition import METRIC_KEYS, POSITION_KEYS, SIZE_KEYS
 

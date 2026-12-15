@@ -47,6 +47,7 @@ from src.analysis.processing import (
     valid_fit_geometry,
 )
 from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
+from src.analysis.stability import QUANTITIES, sample_key
 from src.core.diff_reference import DiffFrame
 from src.core.log import PROBLEM
 from src.core.saving import (
@@ -74,7 +75,7 @@ from src.core.state import (
     SharedData,
     Status,
 )
-from src.core.utils import LockedValue, call_by_name, clean_sys_path
+from src.core.utils import LockedValue, call_by_name, prepare_worker_process
 
 log = logging.getLogger(__name__)
 
@@ -874,7 +875,7 @@ class AcquisitionLoop:
                     self.shared.beam_sizes.get() or {},
                     d4s=settings.show_d4s_ellipse,
                     d80=settings.show_d80_circle,
-                    thickness=overlay_thickness(rgb.shape),
+                    thickness=self._overlay_thickness(rgb),
                 )
             self._draw_fit_overlay(rgb)
             if camera.is_simulated:
@@ -1755,6 +1756,12 @@ class AcquisitionLoop:
         found = dict(zip(wanted, beam_contours(region, wanted)))
         return tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
 
+    def _overlay_thickness(self, rgb: np.ndarray, *, fine: bool = False) -> int:
+        """Stroke width [image px] for the part on screen: zooming in magnifies it."""
+        visible = self.settings.visible_shape or rgb.shape
+        shape = (min(visible[0], rgb.shape[0]), min(visible[1], rgb.shape[1]))
+        return overlay_thickness(shape, fine=fine)
+
     def _draw_annotations(self, rgb: np.ndarray, annotations: ImageAnnotations) -> None:
         """Saturated pixels, beam contours and crosshairs on the full image."""
         settings = self.settings
@@ -1765,7 +1772,7 @@ class AcquisitionLoop:
                 rgb,
                 annotations.contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
-                thickness=overlay_thickness(rgb.shape, fine=True),
+                thickness=self._overlay_thickness(rgb, fine=True),
             )
         points = annotations.crosshairs(
             settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
@@ -1775,7 +1782,7 @@ class AcquisitionLoop:
                 rgb,
                 points,
                 config.CROSSHAIR_STYLES,
-                thickness=overlay_thickness(rgb.shape),
+                thickness=self._overlay_thickness(rgb),
             )
 
     def _draw_fit_overlay(self, rgb: np.ndarray) -> None:
@@ -1804,7 +1811,7 @@ class AcquisitionLoop:
         angle_deg = math.degrees(angle_rad)
         if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
             return False
-        thickness = overlay_thickness(rgb.shape)
+        thickness = self._overlay_thickness(rgb)
         if (
             settings.show_fit_minor
             or settings.show_fit_major
@@ -1832,7 +1839,7 @@ class AcquisitionLoop:
                 d_y / 2,
                 angle_deg,
                 self._fit_colors,
-                thickness=overlay_thickness(rgb.shape, fine=True),
+                thickness=self._overlay_thickness(rgb, fine=True),
             )
         return True
 
@@ -2159,7 +2166,7 @@ class FitLoop:
             self._executor = ProcessPoolExecutor(
                 max_workers=1,
                 mp_context=multiprocessing.get_context("spawn"),
-                initializer=clean_sys_path,
+                initializer=prepare_worker_process,
             )
         return self._executor
 
@@ -2182,17 +2189,16 @@ class MetricsLoop:
         self.shared = shared
         self.stability = StabilityRun()
         self._reset_requested = True
-        n = config.METRICS_HISTORY_POINTS
-        self._history = {
-            key: deque(maxlen=n)
-            for key in (
+        self._history = _MetricsHistory(
+            (
                 *METRIC_KEYS,
                 *POSITION_KEYS,
                 *SIZE_KEYS,
                 *ANGLE_KEYS,
                 "fit_error_percent",
-            )
-        }
+            ),
+            config.METRICS_HISTORY_POINTS,
+        )
         self._t0: float | None = None
         self._enable_time = float("-inf")
         self._last_sample_time: float | None = None
@@ -2217,8 +2223,7 @@ class MetricsLoop:
             self._history_gap = False
             self._pause_requested.set(False)
             self._enable_time = time.time() + _METRICS_FIT_WARMUP_S
-            for values in self._history.values():
-                values.clear()
+            self._history.clear()
             self.shared.metrics_series.set(None)
             self.shared.latest_metrics.set(None)
 
@@ -2271,22 +2276,11 @@ class MetricsLoop:
                 or paused
                 or captured_at - previous > max(1.0, 3 * period)
             ):
-                for key, values in self._history.items():
-                    values.append(
-                        (previous + captured_at) / 2 - self._t0
-                        if key == "t"
-                        else np.nan
-                    )
+                self._history.append({"t": (previous + captured_at) / 2 - self._t0})
             self._history_gap = False
             self._last_history_time = captured_at
-            for key, values in self._history.items():
-                values.append(sample.get(key, np.nan))
-            self.shared.metrics_series.set(
-                {
-                    key: np.asarray(values, np.float64)
-                    for key, values in self._history.items()
-                }
-            )
+            self._history.append(sample)
+            self.shared.metrics_series.set(self._history.series())
         if collect_history or log_or_stability:
             self.shared.latest_metrics.set(dict(sample))
             self.stability.add(time.time(), sample)
@@ -2457,7 +2451,10 @@ class StabilityRun:
         self.every_s = 0.0  # 0: keep every sample
         self.start_time = 0.0  # time.time() at the start
         self.completed = False  # ended by its duration, not stopped
-        self.samples: list[MetricSample] = []
+        self._samples = _MetricsHistory(
+            ("t", *(sample_key(key) for key, _label, _unit in QUANTITIES))
+        )
+        self._last_t: float | None = None  # of the last kept sample
         self._lock = threading.Lock()
 
     def start(self, duration_s: float, every_s: float = 0.0) -> None:
@@ -2471,7 +2468,8 @@ class StabilityRun:
             Keep at most one sample per this many seconds; 0 keeps every sample.
         """
         with self._lock:
-            self.samples = []
+            self._samples.clear()
+            self._last_t = None
             self.duration_s = float(duration_s)
             self.every_s = float(every_s)
             self.start_time = time.time()
@@ -2492,11 +2490,12 @@ class StabilityRun:
             t = now - self.start_time
             # the first sample at or after each multiple of every_s
             if (
-                not self.samples
+                self._last_t is None
                 or self.every_s <= 0
-                or t // self.every_s > self.samples[-1]["t"] // self.every_s
+                or t // self.every_s > self._last_t // self.every_s
             ):
-                self.samples.append({**sample, "t": t})
+                self._samples.append({**sample, "t": t})
+                self._last_t = t
             if 0 < self.duration_s <= t:
                 self.running = False
                 self.completed = True
@@ -2512,11 +2511,9 @@ class StabilityRun:
     def series(self, keys: Iterable[str] = METRIC_KEYS) -> MetricSeries:
         """Arrays of "t" and ``keys`` over the samples (NaN where one was missing)."""
         with self._lock:
-            samples = list(self.samples)
-        return {
-            key: np.asarray([s.get(key, np.nan) for s in samples], np.float64)
-            for key in ("t", *keys)
-        }
+            stored = self._samples.series()
+        missing = np.full(len(stored["t"]), np.nan)
+        return {key: stored.get(key, missing) for key in ("t", *keys)}
 
 
 _FIT_FUNCTION = ("src.analysis.fitting", "fit_2d_gaussian")
@@ -2589,6 +2586,39 @@ def frame_rate_limit(
 
 
 # --- Private helpers ---
+
+
+class _MetricsHistory:
+    """The newest ``max_points`` samples (None: all), added without copying the others.
+
+    Converting the whole history for each sample holds the GIL for tens of
+    milliseconds once it is long, which freezes the GUI.
+    """
+
+    def __init__(self, keys: Iterable[str], max_points: int | None = None) -> None:
+        self._keys = tuple(dict.fromkeys(keys))
+        self._max_points = max_points
+        self.clear()
+
+    def clear(self) -> None:
+        # always a new array: other threads may still read the one handed out
+        self._values = np.empty((len(self._keys), 2 * (self._max_points or 2048)))
+        self._end = 0
+
+    def append(self, sample: MetricSample) -> None:
+        """Add ``sample``; its missing keys are stored as NaN."""
+        if self._end == self._values.shape[1]:
+            kept = self._max_points or self._end
+            values = np.empty((len(self._keys), 2 * kept))
+            values[:, :kept] = self._values[:, -kept:]
+            self._values, self._end = values, kept
+        self._values[:, self._end] = [sample.get(key, np.nan) for key in self._keys]
+        self._end += 1
+
+    def series(self) -> MetricSeries:
+        """Views of the stored samples; later samples do not change them."""
+        shown = slice(max(0, self._end - (self._max_points or self._end)), self._end)
+        return {key: row[shown] for key, row in zip(self._keys, self._values)}
 
 
 _CONNECTING = ("Connecting...", "")

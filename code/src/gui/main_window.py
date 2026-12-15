@@ -2153,11 +2153,13 @@ class MainWindow(ImageWindow):
                     QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
                 )
             )
+        visible = self.image_view.visible_image_rect()
+        self.settings.visible_shape = (int(visible.height()), int(visible.width()))
         mode = self.display_controls.roi_mode_radio.get()
         if mode == RoiMode.ROI:
             roi = self.image_view.current_roi()
         elif mode == RoiMode.ZOOMED:
-            roi = self.image_view.visible_image_rect()
+            roi = visible
         else:
             roi = QRectF(0.0, 0.0, float(w), float(h))
         self.settings.roi_rect = (

@@ -102,6 +102,13 @@ METRIC_LINE_COLORS = {
     "d4s_angle": ("#2d6f7f", "#7fcadb"),
 }
 
+#: metric plots draw fewer samples from this many per pixel column on
+_SAMPLES_PER_COLUMN = 4
+_MIN_PIXEL_COLUMNS = 200  # a plot not laid out yet has no useful width
+_HIDDEN_COLUMNS = 100  # on either side of the shown time range
+_TIME_LIMIT_TOLERANCE = 0.005  # of the time axis: a pixel or two
+_DETAIL_MARGIN = 0.1  # of the shown time range, drawn in full detail on either side
+
 pg.setConfigOptions(antialias=False)
 
 
@@ -270,7 +277,14 @@ class MetricTimePlot(LivePlot):
             line.setZValue(10)
             self._extremes[kind] = _Extreme(line)
         self.apply_theme()
+        self._t = np.empty(0)
         self._y = np.empty(0)
+        self._drawn_view: tuple[float, float, int] | None = None  # None: every sample
+        # a later event: pyqtgraph changes the range while it paints
+        self._detail_timer = QTimer(self, singleShot=True, interval=0)
+        self._detail_timer.timeout.connect(self._refresh_detail)
+        self.getViewBox().sigXRangeChanged.connect(self._schedule_detail)
+        self.getViewBox().sigResized.connect(self._schedule_detail)
 
     def apply_theme(self) -> None:
         super().apply_theme()
@@ -287,16 +301,12 @@ class MetricTimePlot(LivePlot):
     ) -> None:
         t = np.asarray(t, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
-        self._y = y
+        self._t, self._y = t, y
         self._update_extremes()
         markers = self._marker_values()
         if self._metrics_controls:
             self.set_signal_limits(None, (y, markers))
-        if self._preserve_gaps:
-            self.curve.setData(t, y, connect="finite")
-        else:
-            finite = np.isfinite(y)
-            self.curve.setData(t[finite], y[finite])
+        self._draw_samples()
         if xlim is not None:
             self.getViewBox().setXRange(*xlim, padding=0)
         self._sync_marker_bounds(t, markers)
@@ -345,11 +355,57 @@ class MetricTimePlot(LivePlot):
 
     def reset_history(self):
         self.curve.setData([], [])
-        self._y = np.empty(0)
+        self._t = self._y = np.empty(0)
+        self._drawn_view = None
         self.clear_pin()
         for kind, extreme in self._extremes.items():
             self.set_extreme_tracking_enabled(kind, extreme.enabled)
         self._sync_marker_bounds()
+
+    def _draw_samples(self) -> None:
+        """Draw the samples; of long histories only what the screen can show."""
+        t, y = self._t, self._y
+        if not self._preserve_gaps:
+            finite = np.isfinite(y)
+            t, y = t[finite], y[finite]
+        low, high = self.getViewBox().viewRange()[0]
+        columns = self._pixel_columns()
+        self._drawn_view = None
+        if t.size > _SAMPLES_PER_COLUMN * columns:
+            self._drawn_view = (low, high, columns)
+            # a margin, as `_refresh_detail` lets the view move a little
+            margin = _DETAIL_MARGIN * (high - low)
+            shown = _screen_samples(
+                t,
+                y,
+                (low - margin, high + margin),
+                round((1 + 2 * _DETAIL_MARGIN) * columns),
+            )
+            t, y = t[shown], y[shown]
+        self.curve.setData(t, y, connect="finite" if self._preserve_gaps else "auto")
+
+    def _schedule_detail(self, *_: object) -> None:
+        if self._drawn_view is not None:
+            self._detail_timer.start()
+
+    def _refresh_detail(self) -> None:
+        """Draw again after zooming, moving or resizing beyond the drawn detail."""
+        if self._drawn_view is None:
+            return
+        low, high, columns = self._drawn_view
+        view_low, view_high = self.getViewBox().viewRange()[0]
+        # live plots shift a little with every sample: their next update is enough
+        tolerance = _DETAIL_MARGIN * (high - low)
+        if (
+            abs(view_low - low) > tolerance
+            or abs(view_high - high) > tolerance
+            or self._pixel_columns() > 1.1 * columns
+        ):
+            self._draw_samples()
+
+    def _pixel_columns(self) -> int:
+        width = self.getViewBox().width() * self.devicePixelRatioF()
+        return max(_MIN_PIXEL_COLUMNS, round(width))
 
     def _marker_values(self) -> np.ndarray:
         values = [e.value for e in self._extremes.values() if e.value is not None]
@@ -405,10 +461,8 @@ class FitErrorPlot(MetricTimePlot):
         if x is not None and y is not None:
             self._color_samples(x, y)
 
-    def update_plot(
-        self, t: ArrayLike, y: ArrayLike, xlim: tuple[float, float] | None = None
-    ) -> None:
-        super().update_plot(t, y, xlim)
+    def _draw_samples(self) -> None:
+        super()._draw_samples()
         x, values = self.curve.getData()
         self._color_samples(x, values)
 
@@ -936,9 +990,14 @@ class MetricsTimePlots(QWidget):
                     plot.set_pin_value(plot.get_current_value())
 
     def _limit_time_to_data(self, minimum: float) -> None:
-        if minimum >= 0 or minimum == self._data_x_min:
-            return
         previous = self._data_x_min
+        # the oldest sample's age changes a little with every sample: following it
+        # exactly would lay out and paint every plot twice per update
+        if minimum >= 0 or (
+            previous is not None
+            and abs(minimum - previous) <= _TIME_LIMIT_TOLERANCE * -previous
+        ):
+            return
         if previous is None:
             previous = -(self._history_window or config.METRICS_MAX_HISTORY_S)
         leader = self._time_leader
@@ -1289,6 +1348,47 @@ def _steady_range(
     if old_low <= low and high <= old_high and old_high - old_low <= 2 * span:
         return old_low, old_high
     return low - 0.1 * span, high + 0.1 * span
+
+
+def _screen_samples(
+    t: np.ndarray, y: np.ndarray, view: tuple[float, float], columns: int
+) -> np.ndarray:
+    """Indices of the samples that draw the same line as all of them on screen.
+
+    Per pixel column of ``view`` the lowest and highest sample, plus one NaN for a
+    column of only NaN (a gap) and the first and last sample. Outside the view the
+    columns are wider, so the automatic ranges still see every extreme value.
+
+    Parameters
+    ----------
+    t
+        Times in increasing order.
+    y
+        Values; NaN where one is missing.
+    view
+        Shown time range.
+    columns
+        Width of the view in pixels.
+    """
+    low, high = np.clip(view, t[0], t[-1])
+    edges = np.concatenate(
+        (
+            np.linspace(t[0], low, _HIDDEN_COLUMNS, endpoint=False),
+            np.linspace(low, high, columns, endpoint=False),
+            np.linspace(high, t[-1], _HIDDEN_COLUMNS, endpoint=False),
+        )
+    )
+    starts = np.unique(np.searchsorted(t, edges))
+    starts = starts[starts < t.size]
+    missing = np.isnan(y)
+    lowest = np.minimum.reduceat(np.where(missing, np.inf, y), starts)
+    highest = np.maximum.reduceat(np.where(missing, -np.inf, y), starts)
+    column = np.repeat(np.arange(starts.size), np.diff(starts, append=t.size))
+    picked = [np.array([0, t.size - 1]), starts[lowest > highest]]
+    for extreme in (lowest, highest):
+        matches = np.flatnonzero(y == extreme[column])
+        picked.append(matches[np.unique(column[matches], return_index=True)[1]])
+    return np.unique(np.concatenate(picked))
 
 
 def _centered(values: np.ndarray) -> np.ndarray:

@@ -10,6 +10,7 @@ import ctypes
 import os
 import sys
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 
@@ -17,6 +18,8 @@ from cameras.base import try_call
 from cameras.flir_pointgrey.backends import SpinnakerBackend
 
 DLL_NAME = "FlyCapture2_C_v100.dll"
+_dll_directory_lock = Lock()
+_registered_dll_directories: set[Path] = set()
 
 # fc2Error
 OK = 0
@@ -268,8 +271,7 @@ def load_library() -> ctypes.CDLL:
             f"FlyCapture2 is not installed ({DLL_NAME} not found). Install FlyCapture2 or "
             "use Spinnaker + PySpin."
         )
-    if sys.platform == "win32":
-        os.add_dll_directory(str(path.parent))  # its own dependencies
+    _register_dll_directory(path.parent)
     lib = ctypes.CDLL(str(path))
     _declare(lib)
     return lib
@@ -498,6 +500,19 @@ def _camera_model(lib: ctypes.CDLL, guid: Guid) -> str:
         return model
     finally:
         lib.fc2DestroyContext(probe)
+
+
+# --- Private helpers ---
+
+
+def _register_dll_directory(folder: Path) -> None:
+    if sys.platform != "win32":
+        return
+    with _dll_directory_lock:
+        if folder not in _registered_dll_directories:
+            # Keep the SDK dependencies discoverable without growing the search list on retries.
+            os.add_dll_directory(str(folder))
+            _registered_dll_directories.add(folder)
 
 
 def _registry_install_dir() -> Path | None:

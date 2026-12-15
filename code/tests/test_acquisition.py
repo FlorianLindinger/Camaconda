@@ -1,3 +1,7 @@
+import os
+import signal
+import subprocess
+import sys
 import time
 import types
 from collections.abc import Iterable
@@ -18,6 +22,7 @@ from src.core.acquisition import (
     FitLoop,
     FrameCaptureResult,
     MetricsLoop,
+    StabilityRun,
 )
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
 
@@ -278,6 +283,26 @@ def test_loop_produces_display_and_analysis_frames(
     assert present(shared.display_rgb.get()).shape == (10, 8, 3)  # rotated
     assert present(shared.analysis_frame.get()).shape == (10, 8)
     assert shared.power_scale.get().full_scale == 20.0
+    loop.shutdown()
+
+
+def test_overlay_lines_get_thinner_when_zoomed_in(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    rows, columns = np.ogrid[:1200, :1920]
+    beam = 10 + 9 * np.exp(-((rows - 600) ** 2 + (columns - 960) ** 2) / 5000)
+    loop, settings, shared = make_loop(monkeypatch, [beam.astype(np.float32)] * 3)
+    loop.step()  # connects
+
+    def line_pixels() -> int:
+        loop.step()
+        rgb = present(shared.display_rgb.get())
+        colors = [color for _fraction, color in config.BEAM_CONTOURS]
+        return sum(int((rgb == color).all(axis=2).sum()) for color in colors)
+
+    whole = line_pixels()
+    settings.visible_shape = (200, 160)
+    assert 0 < line_pixels() < 0.7 * whole
     loop.shutdown()
 
 
@@ -900,6 +925,84 @@ def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
     np.testing.assert_allclose(
         present(shared.metrics_series.get())["max"], [100, np.nan, 75, np.nan, 100]
     )
+
+
+def test_metrics_history_keeps_the_newest_samples_and_published_series(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    monkeypatch.setattr(acquisition.time, "sleep", _no_sleep)
+    monkeypatch.setattr(config, "METRICS_HISTORY_POINTS", 3)
+    shared = SharedData()
+    # history 0: store every sample
+    loop = MetricsLoop(Settings(metrics_enabled=True, metrics_history_s=0), shared)
+    published = []
+    for i in range(14):
+        shared.metrics_frame.set((10 + 0.1 * i, np.full((4, 4), i / 100), {}))
+        loop.step()
+        series = present(shared.metrics_series.get())
+        published.append((series, {key: v.copy() for key, v in series.items()}))
+        expected = range(max(0, i - 2), i + 1)
+        np.testing.assert_allclose(series["max"], expected)
+        np.testing.assert_allclose(series["t"], [0.1 * j for j in expected], atol=1e-9)
+    loop.request_reset()
+    shared.metrics_frame.set((20.0, np.ones((4, 4)), {}))
+    loop.step()
+    assert present(shared.metrics_series.get())["max"].tolist() == [100]
+    # adding a sample must not copy the history: that froze the GUI once it was long
+    assert np.shares_memory(published[0][0]["max"], published[1][0]["max"])
+    # the GUI thread reads a series while the loop goes on
+    for series, snapshot in published:
+        for key, values in series.items():
+            np.testing.assert_array_equal(values, snapshot[key])
+
+
+def test_long_run_keeps_every_sample_without_copying_them():
+    run = StabilityRun()
+    run.start(0)
+    count = 5000
+    for i in range(count):
+        run.add(run.start_time + i, {"max": float(i)})
+    before = run.series(("max", "fit_x_px"))
+    np.testing.assert_allclose(before["t"], np.arange(count), atol=1e-5)
+    assert before["max"].tolist() == list(range(count))
+    assert np.isnan(before["fit_x_px"]).all()
+    run.add(run.start_time + count, {"max": -1.0})
+    after = run.series(("max",))["max"]
+    assert len(after) == count + 1 and np.shares_memory(before["max"], after)
+
+    run.start(0, every_s=1.0)
+    for i in range(30):
+        run.add(run.start_time + i / 10 + 0.01, {"max": float(i)})
+    assert run.series(("max",))["max"].tolist() == [0, 10, 20]
+    assert len(before["max"]) == count  # a new run leaves handed out series alone
+
+
+def test_fit_worker_ends_when_the_app_is_killed(tmp_path: Path):
+    app = tmp_path / "app.py"
+    app.write_text(
+        "import os, sys, time\n"
+        f"sys.path.insert(0, {str(Path(__file__).parents[1])!r})\n"
+        "if __name__ == '__main__':\n"
+        "    from src.core.acquisition import FitLoop\n"
+        "    from src.core.state import Settings, SharedData\n"
+        "    pool = FitLoop(Settings(), SharedData())._get_executor()\n"
+        "    print(pool.submit(os.getpid).result(), flush=True)\n"
+        "    time.sleep(60)\n",
+        encoding="utf-8",
+    )
+    # the worker inherits stdout, so the pipe ends only once the worker has ended too
+    process = subprocess.Popen(
+        [sys.executable, str(app)], stdout=subprocess.PIPE, text=True
+    )
+    assert process.stdout is not None
+    worker_pid = int(process.stdout.readline())
+    assert worker_pid != process.pid
+    process.kill()
+    try:
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        os.kill(worker_pid, signal.SIGTERM)
+        raise
 
 
 def test_two_photon_changes_analysis_but_preserves_raw_power_and_alerts(
