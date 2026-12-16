@@ -2,7 +2,7 @@
 
 import importlib.util
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from pathlib import Path
@@ -118,6 +118,12 @@ class Camera:
     prefer_device_path: ClassVar[bool] = False
     source_identity: str = ""
     raw_calibration_suffix: str = ""
+    #: Bit depth to open the camera with: the deepest offered one up to this is used,
+    #: else the lowest. Set before ``open``.
+    requested_bit_depth: int = 8
+    #: Bit depths the camera can switch between, known after ``open``. The GUI offers
+    #: the choice if there are several.
+    bit_depths: tuple[int, ...] = ()
     serial_number: int | str | None = None
     dead_pixels: tuple[tuple[int, int], ...] = ()
 
@@ -212,6 +218,16 @@ class Camera:
     def minimum_exposure(self) -> float | None:
         limits = self.exposure_limits()
         return limits[0] if limits is not None else None
+
+    def choose_bit_depth(self, offered: Iterable[int]) -> int | None:
+        """Note the ``offered`` depths and pick the one for ``requested_bit_depth``."""
+        self.bit_depths = tuple(sorted(set(offered)))
+        if not self.bit_depths:
+            return None
+        return max(
+            (bits for bits in self.bit_depths if bits <= self.requested_bit_depth),
+            default=self.bit_depths[0],
+        )
 
     def run_self_correction(self) -> None:
         """Camera-internal background correction (e.g. a flat field correction)."""

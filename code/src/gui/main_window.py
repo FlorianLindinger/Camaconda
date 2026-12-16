@@ -15,7 +15,6 @@ import pyapp_api
 from cameras import Camera, Source, camera_types, list_sources
 from cameras.file_source import FILE_PREFIX, FileCamera
 from cameras.flir_pointgrey.camera import PointGreyCamera
-from cameras.flir_pointgrey.settings import BEAM_EXPOSURE_US
 from cameras.simulated import SIMULATED_KEY
 from numpy.typing import ArrayLike
 from PySide6.QtCore import (
@@ -66,7 +65,6 @@ from PySide6.QtWidgets import (
 from src import config
 from src.analysis.processing import (
     COLORMAPS,
-    BEAM_COLORMAP,
     ColormapMode,
     colormap_limits,
     gaussian_image,
@@ -96,7 +94,6 @@ from src.gui.bottom_bar import (
     BOTTOM_READOUTS,
     FIT_BOTTOM_VALUES,
     MODEL_FREE_SIZES,
-    QUALITY_OK,
     READOUT_SEPARATOR,
     BarPlacement,
     BottomReadoutLabel,
@@ -170,9 +167,9 @@ FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long", "fit
 #: object names of the settings in the sidebar's Important section until the user
 #: chooses others (Advanced → Interface → Important settings)
 IMPORTANT_SETTINGS = (
-    "camera_source",
     "camera_exposure",
     "camera_gain",
+    "camera_source",
     "take_background",
     "subtract_background",
     "camera_average_frames",
@@ -192,6 +189,7 @@ COPY_SECTIONS = ("Important", "Recently used")
 LONG_TERM_TITLE = "Long-term"
 FULL_IMAGE_TITLE = "Full Image"
 ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title while zoomed in
+BIT_DEPTH_STATE = "camera/bit_depth"  # used for every camera that offers a choice
 START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
 TAB_TOOLTIPS = {
     "full": "The live camera image with the overlays chosen under Image → Display",
@@ -290,6 +288,9 @@ class MainWindow(ImageWindow):
             self.gui_state.string_list("bottom_bar/readout_order", ["fit_error"]),
             BOTTOM_READOUTS,
         )
+        bits = self.gui_state.value(BIT_DEPTH_STATE, self.settings.bit_depth, type=int)
+        assert isinstance(bits, int)  # by its type argument
+        self.settings.bit_depth = bits
         self._recent_cameras = self.gui_state.string_list("camera/recent_successes", [])
         self._recent_colormaps = [
             name
@@ -513,6 +514,7 @@ class MainWindow(ImageWindow):
                 *sections,
             )
         }
+        self.sidebar.set_unsearched(self.recent_settings.section)  # only copies
         self._apply_sidebar_order(
             self.gui_state.string_list("sidebar/section_order", [])
         )
@@ -654,7 +656,9 @@ class MainWindow(ImageWindow):
         return_button.setToolTip("Back to tabs")
         return_button.setAccessibleName("Back to tabs")
         return_button.setAutoRaise(True)
-        return_button.clicked.connect(lambda: self.workspace.return_to_tabs(dock))
+        return_button.clicked.connect(
+            lambda: self.workspace.return_to_tabs(dock, show=False)
+        )
         return_button.hide()
         layout.addWidget(return_button)
         self.workspace.watch_dock(dock, return_button, title)
@@ -765,6 +769,7 @@ class MainWindow(ImageWindow):
         self.status_exposure_selector = FloatSelector(
             None, start_value=0.0, min_float=-1e6, max_float=1e7, step=1, decimals=2,
             label="Exp.", label_pos="left", restore_closed_state=False, compact=True,
+            significant_digits=3,
         )  # fmt: skip
         self.status_exposure_selector.add_slider(inline=True)
         self.status_exposure_selector.add_step_buttons()
@@ -1103,13 +1108,13 @@ class MainWindow(ImageWindow):
     def _colormap_entries(self):
         return list(
             dict.fromkeys(
-                ("Default", BEAM_COLORMAP, *self._recent_colormaps, *COLORMAPS)
+                (config.DEFAULT_COLORMAP, *self._recent_colormaps, *COLORMAPS)
             )
         )
 
     def _commit_recent_colormap(self):
         name = self._committed_colormap
-        if name in (None, "Default", BEAM_COLORMAP):
+        if name in (None, config.DEFAULT_COLORMAP):
             return
         self._recent_colormaps = list(dict.fromkeys((name, *self._recent_colormaps)))
         if not self.gui_state.do_not_save_on_next_close:
@@ -1437,23 +1442,20 @@ class MainWindow(ImageWindow):
         self._check_start_zoom()
         issues = self.acquisition.quality_flags()
         reasons = [reason for found in issues.values() for reason in found]
-        details = "Measurement quality\n" + (
-            "\n".join(
-                f"{method} · {reason}"
-                for method, found in issues.items()
-                for reason in found
-            )
-            or "No issues detected by the active checks."
+        details = "Measurement quality\n" + "\n".join(
+            f"{method} · {reason}"
+            for method, found in issues.items()
+            for reason in found
         )
         limits = self._last_status.fit_limits
         if limits and self.settings.fit_enabled:
             details += "\n" + "\n".join(fit_limit_help(reason) for reason in limits)
         # the bar names the first problem briefly, the hover text explains them all
-        text = reasons[0].split(" — ")[0] if reasons else QUALITY_OK
+        text = reasons[0].split(" — ")[0] if reasons else ""
         if len(reasons) > 1:
             text += f" (+{len(reasons) - 1})"
         connected = self.acquisition.camera.connected
-        quality = (text, details) if connected else None
+        quality = (text, details) if connected and reasons else None
         if quality != self._quality:
             self._quality = quality
             if self.bar_controls.readout_places["quality"].get() != BarPlacement.OFF:
@@ -1934,12 +1936,6 @@ class MainWindow(ImageWindow):
         self.roi_metrics_plot_widget.reset_history()
         self.metrics_loop.request_reset()
         self._load_camera_settings(camera)
-        if isinstance(camera, PointGreyCamera) and not self.camera_preferences.get(
-            camera, "beam_initialized", 0.0
-        ):
-            if self.settings.colormap == config.DEFAULT_COLORMAP:
-                self._set_beam_colors()
-            self.camera_preferences.set(camera, "beam_initialized", 1.0)
         self._load_start_zoom(camera)
         self._sync_offline_controls(camera)
         self._refresh_bottom_bar()
@@ -2525,9 +2521,7 @@ class MainWindow(ImageWindow):
         self._load_power_scale(camera)
         self._update_connect_button()
         self._sync_power_level()
-        pointgrey = isinstance(camera, PointGreyCamera)
-        self.camera_controls.pointgrey_16_bit.setVisible(pointgrey)
-        self.camera_controls.beam_preset.setVisible(pointgrey)
+        self._sync_bit_depths(camera)
         self.camera_controls.correction_interval_selector.setVisible(
             camera is not None and camera.supports_self_correction
         )
@@ -2678,9 +2672,10 @@ class MainWindow(ImageWindow):
                 else self.camera_preferences.get(camera, name)
             )
             if isinstance(camera, PointGreyCamera) and limits is not None:
-                if stored is None:
-                    stored = 0.0 if name == "gain" else BEAM_EXPOSURE_US
-                stored = min(max(stored, limits[0]), limits[1])
+                if stored is None and name == "gain":
+                    stored = 0.0
+                if stored is not None:
+                    stored = min(max(stored, limits[0]), limits[1])
             setattr(self.settings, name, stored)
             if stored is not None:
                 selector.set(stored / divisor)
@@ -2722,53 +2717,25 @@ class MainWindow(ImageWindow):
         if changed and self._ui_built:
             self.m2_panel.refresh()
 
-    def _set_pointgrey_bit_depth(self, prefer_16_bit: bool) -> None:
-        if self.settings.pointgrey_prefer_16_bit == prefer_16_bit:
+    def _sync_bit_depths(self, camera: Camera | None) -> None:
+        """Offer the bit depths of ``camera``, if it has several."""
+        depths = camera.bit_depths if camera is not None else ()
+        dropdown = self.camera_controls.bit_depth_dropdown
+        dropdown.setVisible(len(depths) > 1)
+        if camera is None or len(depths) < 2:
             return
-        self.settings.pointgrey_prefer_16_bit = prefer_16_bit
-        if isinstance(self._camera, PointGreyCamera):
-            self._set_background_subtraction(False)
-            self._restore_background_on_connect = False
-            self.acquisition.request_reconnect()
+        dropdown.set_values(f"{bits} bit" for bits in depths)
+        dropdown.set(f"{camera.choose_bit_depth(depths)} bit")
 
-    def _set_beam_colors(self) -> None:
-        display = self.display_controls
-        display.colormap_dropdown.set_and_trigger(BEAM_COLORMAP)
-        display.cmap_radio.set_and_trigger(ColormapMode.ABSOLUTE)
-        display.digital_gain_selector.set_and_trigger(1.0)
-        display.log_colors_checkbox.set_and_trigger(False)
-        display.image_floor_selector.set_and_trigger(0.0)
-
-    def _apply_beam_preset(self) -> None:
-        camera = self._camera
-        if not isinstance(camera, PointGreyCamera):
+    def _on_bit_depth_selected(self, text: str) -> None:
+        bits = int(text.split()[0]) if text else self.settings.bit_depth
+        if bits == self.settings.bit_depth:
             return
-        controls = self.camera_controls
-        self._set_beam_colors()
-        controls.auto_exposure_checkbox.set_and_trigger(False)
-        controls.two_photon_checkbox.set_and_trigger(False)
-        self._on_subtract_background_change(False)
-        controls.camera_avg_selector.set_and_trigger(1)
-        controls.rotation_radio.set_and_trigger(0)
-        controls.mirror_checkbox.set_and_trigger(False)
-        limits = camera.exposure_limits()
-        if limits is not None:
-            self._set_native_exposure(
-                min(max(BEAM_EXPOSURE_US, limits[0]), limits[1])
-            )
-        if camera.gain_limits() is not None:
-            controls.gain_selector.set_and_trigger(0.0)
-        controls.pointgrey_16_bit.set_and_trigger(False)
-        display = self.display_controls
-        display.grid_lines_selector.set_and_trigger(0)
-        for overlay in (
-            display.show_x_checkbox,
-            display.show_circle_checkbox,
-            display.ruler_checkbox,
-            display.edge_numbers_checkbox,
-        ):
-            overlay.set_and_trigger(False)
-        self.image_view.reset_zoom()
+        self.settings.bit_depth = bits
+        self.gui_state.setValue(BIT_DEPTH_STATE, bits)
+        self._set_background_subtraction(False)
+        self._restore_background_on_connect = False
+        self.acquisition.request_reconnect()
 
     def _configure_exposure_display(
         self,
@@ -2786,14 +2753,14 @@ class MainWindow(ImageWindow):
                 selector.widget.setSingleStep(1 / divisor)
                 selector.set_minimum(-1e6 / divisor)
                 selector.set_maximum(1e7 / divisor)
-                if selector is bottom:
-                    selector.widget.setSuffix(" ms" if unit == "ms" else "")
             selector.set_slider_range(limits, logarithmic=logarithmic)
 
     def _set_native_exposure(self, value: float) -> None:
         unit = self._camera.exposure_unit if self._camera is not None else None
         _, divisor = _exposure_display_units(unit)
-        self.camera_controls.exposure_selector.set_and_trigger(value / divisor)
+        selector = self.camera_controls.exposure_selector
+        selector.set(value / divisor)
+        self._on_camera_control("exposure", selector.get() * divisor)
 
     def _on_exposure_change(self, displayed_value: float) -> None:
         unit = self._camera.exposure_unit if self._camera is not None else None
@@ -2815,7 +2782,7 @@ class MainWindow(ImageWindow):
         selector = FloatSelector(
             None,
             start_value=self.settings.digital_gain,
-            min_float=0.1,
+            min_float=1.0,
             max_float=10.0,
             step=0.1,
             # unlike the camera gain; no-break space: one line in the narrow bar
@@ -2825,8 +2792,8 @@ class MainWindow(ImageWindow):
             compact=inline,
         )
         selector.widget.setSuffix(" ×")
-        # With two decimals, each logarithmic step must move at least 0.01 at 0.1×.
-        slider = selector.add_slider(steps=46, inline=inline)
+        # With two decimals, each logarithmic step must move at least 0.01 at 1×.
+        slider = selector.add_slider(steps=100, inline=inline)
         selector.add_step_buttons()
         selector.set_slider_range(
             (selector.get_minimum(), selector.get_maximum()), logarithmic=True

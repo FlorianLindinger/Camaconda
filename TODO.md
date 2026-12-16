@@ -2,7 +2,7 @@
 ================= CAMACONDA ================
 ============================================
 
-ig should stop showing 13 and 50% lines if many of them. or on ly the largest with max numer
+
 
 -----------------------------
 
@@ -10,17 +10,9 @@ ig should stop showing 13 and 50% lines if many of them. or on ly the largest wi
 
 test far zoomed in image if i should again do subpixels x3
 
-fix splash messages
-->built by. double click the powerbar on the left to reset max seen value indicator
-
-
-
 somehow fast way to label image. maybe field in tab. offer and default on.
 
-
-think about what buttons i want in m,etrix if not enoug space. it doesnt progessively move out buttons if enpough space.
-
-seomhjow define order of metrics for defualt at least
+think about what buttons i want in metrics if not enoug space. it doesnt progessively move out buttons if enpough space.
 
 add prevent screen dimming and sleep option toggle. amybe templat maybe camcon
 

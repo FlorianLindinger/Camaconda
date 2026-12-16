@@ -512,11 +512,12 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
         == gain
     )
     first.display_controls.digital_gain_selector.widget.setValue(0.1)
+    assert first.settings.digital_gain == 1  # the lowest
     QTest.keyClick(
         present(first.display_controls.digital_gain_selector.slider), Qt.Key.Key_Right
     )
     gain = first.display_controls.digital_gain_selector.get()
-    assert gain == 0.11
+    assert gain == 1.02
     assert (
         first.status_digital_gain_selector.get() == first.settings.digital_gain == gain
     )
@@ -626,6 +627,35 @@ def test_source_dropdown(qapp: QApplication):
     dropdown.trigger()
     dropdown.trigger()
     assert selected == ["a"]
+
+
+def test_open_source_list_keeps_all_entries_without_the_selected_camera(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import Source
+
+    monkeypatch.setattr(
+        "src.gui.main_window.list_sources",
+        lambda all_installs=False: [
+            Source("video:0", "Webcam", "0"),
+            Source("video:1", "Integrated Camera", "1", integrated=True),
+        ],
+    )
+    run_events_for(0.5)  # the copies are rebuilt once after the start
+    original = window.camera_controls.source_dropdown
+    copy = next(
+        dropdown
+        for dropdown in window.findChildren(SourceDropdown)
+        if dropdown is not original and dropdown.isVisible()
+    )
+    original.set("gone")  # selected, but unplugged
+    for dropdown in (original, copy):
+        dropdown.widget.showPopup()
+        run_events_for(0.5)  # longer than the copies need to follow
+        keys = [dropdown.widget.itemData(i) for i in range(dropdown.widget.count())]
+        assert keys == ["", "video:0", "video:1", "gone"]
+        assert dropdown.get() == "gone"
+        dropdown.widget.hidePopup()
 
 
 def test_terminal_shows_log_messages_with_level_prefix_and_color(qapp: QApplication):
@@ -1262,12 +1292,35 @@ def test_camera_menu_usb_and_success_order(
     window.settings.source = window.acquisition.camera.source = ""
 
 
+@pytest.mark.parametrize(
+    ("saved", "restored"),
+    [("Default", "Default"), ("Retired palette", "Default"), ("Jet", "Jet")],
+)
+def test_colormap_saved_selection_is_restored(
+    qapp: QApplication, tmp_path: Path, saved: str, restored: str
+):
+    from src.gui.main_window import MainWindow
+
+    path = tmp_path / "state.ini"
+    state = QSettings(str(path), QSettings.Format.IniFormat)
+    state.setValue("value/colormap", saved)
+    state.sync()
+
+    window = MainWindow(state_file_path=path)
+    try:
+        run_events_for(0.02)  # GUI state is restored on the next event-loop turn
+        assert window.display_controls.colormap_dropdown.get() == restored
+        assert window.settings.colormap == restored
+    finally:
+        window.close()
+
+
 def test_colormap_preview_restores_selection_and_recency_requires_dwell(
     window: "MainWindow",
 ):
     combo = window.display_controls.colormap_dropdown.widget
     assert combo.itemText(0) == "Default"
-    assert combo.itemText(1) == "Beam"
+    assert window._colormap_entries().count("Default") == 1
     timer = window._colormap_history_timer
     assert timer.interval() == 600_000
 
@@ -1277,12 +1330,7 @@ def test_colormap_preview_restores_selection_and_recency_requires_dwell(
     timer.timeout.emit()
     combo.setCurrentText("Gray")
     timer.timeout.emit()
-    assert window._colormap_entries()[:4] == [
-        "Default",
-        "Beam",
-        "Gray",
-        "Turbo",
-    ]
+    assert window._colormap_entries()[:3] == ["Default", "Gray", "Turbo"]
 
     combo.showPopup()
     QTest.keyClick(combo.view(), Qt.Key.Key_Down)
@@ -1298,28 +1346,21 @@ def test_colormap_preview_restores_selection_and_recency_requires_dwell(
     ]
 
 
-def test_beam_preset_uses_full_range_and_hides_image_overlays(
+def test_new_pointgrey_starts_at_minimum_exposure_and_zero_gain(
     window: "MainWindow",
     monkeypatch: pytest.MonkeyPatch,
 ):
     from cameras.flir_pointgrey.camera import PointGreyCamera
 
     camera = PointGreyCamera()
-    monkeypatch.setattr(camera, "exposure_limits", returns((1.0, 23_000.0)))
+    monkeypatch.setattr(camera, "exposure_limits", returns((20.0, 30_000.0)))
     monkeypatch.setattr(camera, "gain_limits", returns((0.0, 20.0)))
     monkeypatch.setattr(window, "_camera", camera)
-    window.display_controls.image_floor_selector.set_and_trigger(10.0)
-    window.display_controls.grid_lines_selector.set_and_trigger(12)
 
-    window._apply_beam_preset()
+    window._load_camera_settings(camera)
 
-    assert window.settings.colormap == "Beam"
-    assert window.settings.colormap_mode == ColormapMode.ABSOLUTE
-    assert window.settings.digital_gain == 1.0
-    assert window.settings.exposure == 23_000.0
+    assert window.settings.exposure == 20.0
     assert window.settings.gain == 0.0
-    assert window.settings.image_floor_percent == 0.0
-    assert window.display_controls.grid_lines_selector.get() == 0
 
 
 def test_dropdown_triggers_again_after_forget(qapp: QApplication):
@@ -1480,7 +1521,8 @@ def test_docks_can_move_but_have_no_close_or_float_buttons(window: "MainWindow")
     assert button.toolTip() == "Back to tabs"
     button.click()
     run_events_for(0.1)
-    assert "roi" in window._visible_docks and "full" not in window._visible_docks
+    # the tab shown before stays in front
+    assert "full" in window._visible_docks and "roi" not in window._visible_docks
     assert window.docks["roi"] in window.workspace.tabifiedDockWidgets(
         window.docks["full"]
     )
@@ -1554,6 +1596,53 @@ def test_drag_from_tab_strip_docks_inside_and_cancels_outside(
     assert not roi.isFloating() and not roi.isHidden()
     assert not workspace.tabifiedDockWidgets(roi)
     assert key in window._visible_docks and len(window._visible_docks) == 2
+    QTest.mouseRelease(roi, Qt.MouseButton.LeftButton)  # else pressed in later tests
+
+
+@pytest.mark.parametrize("side", ["left", "bottom"])
+def test_tab_dropped_beside_another_gets_half_of_its_space(
+    window: "MainWindow", side: str
+):
+    workspace = window.workspace
+    window.resize(1600, 1000)
+    window.docks["full"].raise_()
+    run_events_for(0.3)
+    full, profile = window.docks["full"], window.docks["profile"]
+    before = full.geometry()
+    none = Qt.MouseButton.NoButton
+    left = Qt.MouseButton.LeftButton
+    nomod = Qt.KeyboardModifier.NoModifier
+
+    def mouse(target: QWidget, position: QPoint) -> None:
+        event = QMouseEvent(
+            QEvent.Type.MouseMove,
+            QPointF(target.mapFromGlobal(position)),
+            QPointF(position),
+            none,
+            left,
+            nomod,
+        )
+        QCoreApplication.sendEvent(target, event)
+
+    bar = present(_tab_bar_of(workspace, profile))
+    index = [bar.tabText(i) for i in range(bar.count())].index(profile.windowTitle())
+    QTest.mousePress(bar, left, nomod, bar.tabRect(index).center())
+    drop = {
+        "left": QPoint(6, workspace.height() // 2),
+        "bottom": QPoint(workspace.width() // 2, workspace.height() - 6),
+    }[side]
+    drop = workspace.mapToGlobal(drop)
+    mouse(bar, drop)
+    run_events_for(0.1)
+    mouse(profile, drop + QPoint(0, 1))
+    run_events_for(0.2)
+    QTest.mouseRelease(profile, left, nomod, profile.mapFromGlobal(drop))
+    run_events_for(0.8)
+    assert not workspace.tabifiedDockWidgets(profile)
+    if side == "left":
+        assert profile.width() == pytest.approx(before.width() / 2, abs=20)
+    else:
+        assert profile.height() == pytest.approx(before.height() / 2, abs=20)
 
 
 def test_sidebar_output_stops_at_one_line(window: "MainWindow"):
@@ -1655,7 +1744,7 @@ def test_decimal_point_used_under_german_locale(qapp: QApplication, tmp_path: Pa
     try:
         widget = window.camera_controls.gain_selector.widget
         widget.setValue(2.5)
-        assert widget.text() == "2.50"
+        assert widget.text() == "2.5"
         widget.lineEdit().setText("3.75")
         widget.interpretText()
         assert widget.value() == 3.75
@@ -1773,6 +1862,69 @@ def test_saved_layout_does_not_bring_back_the_roi_view_outside_roi_mode(
     roi_dock.show()
     window.workspace.restore_saved_state(hidden_layout)
     assert roi_dock in window.workspace.hidden_docks()
+
+
+def test_sidebar_search_skips_recently_used_and_ends_with_blank_text(
+    window: "MainWindow",
+):
+    sidebar = window.sidebar
+    recent = window.recent_settings
+    recent._note_used("colormap")
+    run_events_for(0.02)
+    shown = {w: w.isHidden() for w in sidebar.findChildren(CollapsibleSection)}
+    sidebar.search.setText("color map")
+    assert recent.section.isHidden()
+    assert not window.display_controls.colormap_dropdown.isHidden()
+    sidebar.search.setText("   ")
+    assert {w: w.isHidden() for w in shown} == shown
+
+
+def test_bit_depth_choice_is_offered_only_by_cameras_with_several(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    from cameras import Camera
+
+    reconnect = Mock()
+    monkeypatch.setattr(window.acquisition, "request_reconnect", reconnect)
+    dropdown = window.camera_controls.bit_depth_dropdown
+    window._on_source_changed(Camera())
+    assert dropdown.isHidden()
+    camera = Camera()
+    camera.choose_bit_depth((12, 8))
+    window._on_source_changed(camera)
+    assert not dropdown.isHidden() and dropdown.get() == "8 bit"
+    reconnect.assert_not_called()
+    dropdown.widget.setCurrentText("12 bit")
+    assert window.settings.bit_depth == 12
+    assert window.gui_state.value("camera/bit_depth", type=int) == 12
+    reconnect.assert_called_once()
+
+
+def test_sidebar_search_survives_replacing_hidden_recent_settings(window: "MainWindow"):
+    from shiboken6 import isValid
+
+    sidebar = window.sidebar
+    recent = window.recent_settings
+    recent.set_count(2)
+    recent._note_used("grid_lines")
+    recent._note_used("colormap")
+    run_events_for(0.02)
+    old_color = present(recent.copies[0].parentWidget())
+
+    sidebar.search.setText("grid lines")
+    assert recent.section in sidebar._search_hidden
+    recent.set_count(1)
+    QCoreApplication.sendPostedEvents(old_color, QEvent.Type.DeferredDelete)
+    assert not isValid(old_color)
+    run_events_for(0.02)  # let Qt show the replacement row
+
+    # Call the slot directly so failures aren't swallowed by Qt's signal dispatch.
+    sidebar._filter_settings("color map")
+    color = present(recent.copies[0].parentWidget())
+    sidebar.search.clear()
+    assert not color.isHidden()
 
 
 def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainWindow"):
@@ -2493,8 +2645,55 @@ def test_metrics_x_axes_align_with_different_y_tick_widths(window: "MainWindow")
     assert wide.viewRange()[0] == pytest.approx(narrow.viewRange()[0])
 
 
+def test_metrics_default_layout_matches_the_six_plot_view(window: "MainWindow"):
+    metrics = window.roi_metrics_plot_widget
+    window.resize(1150, 980)
+    window.docks["metrics"].raise_()
+    run_events_for(0.2)
+
+    controls = window.metrics_controls
+    assert (
+        controls.metrics_seconds_selector.get()
+        == window.settings.metrics_history_s
+        == 60
+    )
+    assert not metrics.show_x_axis.get()
+    assert not metrics.background_history.get()
+    assert not metrics.track_max_button.isChecked()
+    assert metrics.get_saved_state()["max"] == []
+
+    left = [
+        metrics.plot_docks[plot]
+        for plot in (metrics.max_plot, metrics.mean_plot, metrics.int_plot)
+    ]
+    right = [
+        metrics.plot_docks[plot]
+        for plot in (
+            metrics.avg_plot,
+            metrics.position_plots["fit_x"],
+            metrics.position_plots["fit_y"],
+        )
+    ]
+    assert {metrics.plot_docks[plot] for plot in metrics._shown_plots} == set(
+        left + right
+    )
+    assert left[0].x() < right[0].x()
+    assert left[0].width() / (left[0].width() + right[0].width()) == pytest.approx(
+        0.61, abs=0.04
+    )
+    for column in (left, right):
+        assert len({dock.x() for dock in column}) == 1
+        assert column[0].y() < column[1].y() < column[2].y()
+        assert column[0].height() / sum(
+            dock.height() for dock in column
+        ) == pytest.approx(0.56, abs=0.04)
+    for left_dock, right_dock in zip(left, right, strict=True):
+        assert left_dock.y() == pytest.approx(right_dock.y(), abs=3)
+
+
 def test_metrics_arrange_groups_related_plots_in_equal_sizes(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
+    window.metrics_controls.metric_checkboxes["peak_x"].set_and_trigger(True)
     window.resize(1400, 900)
     window.docks["metrics"].raise_()
     run_events_for(0.2)
@@ -2602,16 +2801,18 @@ def test_metrics_lines_of_one_plot(window: "MainWindow"):
 def test_metrics_titles_tell_the_background_subtraction(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     dock = metrics.plot_docks[metrics.max_plot]
+    title_bar = present(dock.titleBarWidget())
     assert dock.windowTitle() == "Peak power [%]"
-    assert "without background subtraction" in dock.toolTip()
+    assert "without background subtraction" in title_bar.toolTip()
+    assert not dock.toolTip() and not metrics.max_plot.toolTip()  # not over the plot
     metrics.set_processing(True, "Analyzed region: the full image.")
     assert dock.windowTitle() == "Peak power [%] (sub BG)"
     metrics.set_processing(True, "Analyzed region: the ROI.", part_of_image=True)
     assert dock.windowTitle() == "Peak power [%] (ROI, sub BG)"
     assert present(dock.titleBarWidget()).sizeHint().width() == 0  # cut, not widened
     metrics.set_processing(True, "Analyzed region: the full image.")
-    assert "after background subtraction" in dock.toolTip()
-    assert "Analyzed region" in dock.toolTip()
+    assert "after background subtraction" in title_bar.toolTip()
+    assert "Analyzed region" in title_bar.toolTip()
 
 
 def test_metrics_leave_a_gap_right_of_the_newest_value(window: "MainWindow"):
@@ -3230,7 +3431,7 @@ def test_metrics_width_in_px_reset_and_markers_in_y_range(window: "MainWindow"):
     sum_dock = metrics.plot_docks[metrics.int_plot]
     assert (
         sum_dock.windowTitle() == "ROI sum [k%]"
-        and "1,000 percentage points" in sum_dock.toolTip()
+        and "1,000 percentage points" in present(sum_dock.titleBarWidget()).toolTip()
     )
     assert metrics.plot_docks[metrics.avg_plot].windowTitle() == "Avg width [px]"
 
@@ -4024,7 +4225,11 @@ def test_select_folder_keeps_the_file_name(
     assert Path(selector.get()) == Path("today/beam")
 
 
-def test_messages_and_quality_in_the_bars(window: "MainWindow"):
+def test_messages_and_quality_in_the_bars(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import Camera
+
     for message, color in (("[Warning] hot", "#f5a524"), ("[Error] no", "#e5484d")):
         window._on_message_changed(message)
         assert color in window.status_message.styleSheet()
@@ -4033,6 +4238,16 @@ def test_messages_and_quality_in_the_bars(window: "MainWindow"):
     window._refresh_health()
     window._refresh_bottom_bar()
     assert "Quality" not in window.top_readouts.text()  # no camera, no quality
+    window.acquisition.camera.camera = Camera()
+    flags = {"General": ["Pixel size unset — lengths in pixels"]}
+    monkeypatch.setattr(window.acquisition, "quality_flags", lambda: flags)
+    window._refresh_health()
+    window._refresh_bottom_bar()
+    assert "Quality problems: Pixel size unset" in window.top_readouts.text()
+    flags.clear()
+    window._refresh_health()
+    window._refresh_bottom_bar()
+    assert "Quality" not in window.top_readouts.text()  # nothing to report
 
 
 def test_sidebar_section_order_moves_actual_widgets(
@@ -4199,13 +4414,54 @@ def test_bottom_exposure_edits_the_camera_control(
     display_unit = "OpenCV units" if unit == "OpenCV units" else "ms"
     assert not bottom.isHidden()
     assert present(sidebar.label).text() == f"Camera exposure [{display_unit}]"
-    assert bottom.widget.suffix() == (" ms" if display_unit == "ms" else "")
+    assert bottom.widget.suffix() == ""
+    assert display_unit in bottom.toolTip()
     bottom.set_and_trigger(displayed)
     assert sidebar.get() == displayed
     assert window.settings.exposure == pytest.approx(native)
     sidebar.set_and_trigger(displayed / 2)
     assert bottom.get() == displayed / 2
     assert window.settings.exposure == pytest.approx(native / 2)
+
+
+def test_camera_exposure_and_gain_accept_three_significant_digits(window: "MainWindow"):
+    from cameras import Camera
+
+    class ExposureCamera(Camera):
+        exposure_unit = "µs"
+        gain_unit = "dB"
+
+        def exposure_limits(self):
+            return (1, 50_000)
+
+        def gain_limits(self):
+            return (0, 120)
+
+    window._on_source_changed(ExposureCamera())
+    bottom = window.status_exposure_selector
+    sidebar = window.camera_controls.exposure_selector
+    gain = window.camera_controls.gain_selector
+    for selector, typed, result in (
+        (bottom, "21.23744", 21.2),
+        (sidebar, "0.01234", 0.0123),
+        (gain, "1.2345", 1.23),
+    ):
+        editor = selector.widget.lineEdit()
+        editor.setFocus()
+        editor.selectAll()
+        QTest.keyClicks(editor, typed)
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        assert selector.get() == pytest.approx(result)
+        assert editor.text() == str(result) + selector.widget.suffix()
+
+    assert bottom.get() == sidebar.get() == pytest.approx(0.0123)
+    assert window.settings.exposure == pytest.approx(12.3)
+    assert window.settings.gain == pytest.approx(1.23)
+    gain.set_and_trigger(105)
+    gain.step_by(1)
+    assert window.settings.gain == 106
+    QTest.keyClick(gain.widget, Qt.Key.Key_Up)
+    assert window.settings.gain == 107
 
 
 def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(

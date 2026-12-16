@@ -9,7 +9,7 @@ from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
 from src.gui.panels import LONG_TERM_FOLDER
-from src.gui.plots import ANGLE_PLOT_LABELS, METRIC_LABELS, SIZE_PLOT_LABELS
+from src.gui.plots import DEFAULT_METRIC_COLUMNS, METRIC_LABELS
 from src.gui.qt_helpers import (
     Checkbox,
     CollapsibleSection,
@@ -35,7 +35,8 @@ class MetricsControls:
         )
         # shown in the Metrics panel's settings menu, not in the sidebar
         self.metrics_seconds_selector = IntSelector(
-            window._on_metrics_history_change, label="History [s]", start_value=30,
+            window._on_metrics_history_change, label="History [s]",
+            start_value=config.METRICS_DEFAULT_HISTORY_S,
             min_int=1, max_int=config.METRICS_MAX_HISTORY_S,
         )  # fmt: skip
         self.metrics_seconds_selector.setObjectName("metrics_history_s")
@@ -68,20 +69,13 @@ class MetricsControls:
         self.redraw_fps_label.setToolTip(
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )
-        # off at the start: plots that rarely matter and cost space or CPU
-        hidden_at_start = {
-            *SIZE_PLOT_LABELS,
-            *ANGLE_PLOT_LABELS,
-            "fit_error",
-            "peak_x",
-            "peak_y",
-        }
+        default_plots = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
             checkbox = Checkbox(
                 lambda visible, key=key: window._set_metric_visible(key, visible),
                 label,
-                start_value=key not in hidden_at_start,
+                start_value=key in default_plots,
             )
             checkbox.setObjectName(f"metric_visible_{key}")
             if key == "sum":

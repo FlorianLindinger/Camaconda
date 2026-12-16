@@ -6,7 +6,7 @@ import numpy as np
 
 from cameras.base import register_camera, try_call
 from cameras.basler import settings
-from cameras.sdk_camera import SdkCamera, best_mono_format, mono_full_scale
+from cameras.sdk_camera import SdkCamera, mono_full_scale
 
 BASLER_PREFIX = "basler:"
 
@@ -51,17 +51,10 @@ class BaslerCamera(SdkCamera):
         self._camera = camera
         camera.Open()
         self.model = str(try_call(lambda: camera.DeviceModelName.Value, ""))
-        pixel_format = (
-            best_mono_format(try_call(lambda: camera.PixelFormat.Symbolics, []))
-            if settings.PREFER_DEEPEST_MONO
-            else "Mono8"
-        )
-        if pixel_format and try_call(
-            lambda: setattr(camera.PixelFormat, "Value", pixel_format) or True, False
+        formats = try_call(lambda: camera.PixelFormat.Symbolics) or ()
+        if not self._set_mono_format(
+            formats, lambda name: setattr(camera.PixelFormat, "Value", name)
         ):
-            self.configured_format = pixel_format
-            self.full_scale = mono_full_scale(pixel_format)
-        else:
             self.full_scale = mono_full_scale(str(camera.PixelFormat.Value))
         if settings.SWITCH_OFF_AUTOMATICS:
             try_call(lambda: setattr(camera.ExposureAuto, "Value", "Off"))

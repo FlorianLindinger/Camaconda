@@ -84,12 +84,12 @@ Start with `python code/main.py`.
 | Camera | Requirements | Status and notes |
 | --- | --- | --- |
 | FLIR Boson | none | Tested. Commands (FFC, serial number) use Camaconda's own implementation of the Boson serial protocol; no FLIR SDK is needed. See `code/cameras/flir_boson/README.md`. |
-| FLIR / Point Grey machine vision (Blackfly, Grasshopper, Chameleon, ...) | FlyCapture2, or Spinnaker SDK with PySpin | Tested with FlyCapture2. 16 bit; auto exposure, gain and gamma off; exposure in µs, gain in dB. |
+| FLIR / Point Grey machine vision (Blackfly, Grasshopper, Chameleon, ...) | FlyCapture2, or Spinnaker SDK with PySpin | Tested with FlyCapture2. 8 or 16 bit; auto exposure, gain and gamma off; exposure in µs, gain in dB. |
 | Generic Windows video devices (webcams, UVC cameras, capture cards) | none | Tested. OpenCV backend; color is converted to grayscale. Exposure and gain use OpenCV units (DirectShow: log2 of seconds, −13 = 1/8192 s). |
 | HIKMICRO pocket thermal cameras (Mini2 family) | none | Untested. Raw 16-bit sensor counts from the UVC stream. |
 | Seek Thermal CompactPRO | `pyusb`, `libusb` and the WinUSB driver | Untested. Includes flat-field and dead-pixel correction. |
 | DataRay WinCam | DataRay software with a 64-bit ActiveX control | Untested, experimental. |
-| Basler | `pypylon` | Untested. Deepest monochrome format, exposure in µs, gain in dB. |
+| Basler | `pypylon` | Untested. Exposure in µs, gain in dB. |
 | Allied Vision | Vimba X and `vmbpy` | Untested. |
 | IDS (uEye+, IDS peak) | IDS peak, `ids_peak`, `ids_peak_ipl` | Untested. Gain is the linear IDS factor. |
 | Thorlabs scientific (Zelux, Kiralux, Quantalux) | ThorCam and `thorlabs_tsi_sdk` | Untested. Set `DLL_DIR` in the camera's `settings.py` if the DLLs are not found. |
@@ -108,6 +108,8 @@ and print a warning on connection. Reports are welcome.
 - Pixel size, exposure and gain are set in the GUI and remembered per camera unit. Units
   are identified by serial number when available, otherwise by device path or source key;
   without a serial number, verify the calibration after changing USB ports.
+- Cameras start in 8 bit. **Bit depth** under **Camera** offers more where the camera has
+  several mono formats. Every depth has its own background, dead pixels and limits.
 - Without a saved exposure, a camera starts at its shortest exposure so that a strong
   beam cannot saturate the sensor immediately.
 - Fixed properties of each camera type (raw values for 0 % and 100 %, resolution, default
@@ -216,15 +218,15 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
   counted from the bottom-left corner with y increasing upward, in the image, the readouts
   and the metrics. With a pixel size set, edge labels are in µm or mm.
 - **Beam contour 50 %** (FWHM) and **Beam contour 13.5 %** (1/e²) outline the beam
-  relative to the peak of the whole image above the baseline;
+  relative to the peak of the whole image above the baseline (the 50 largest outlines per level);
   **Contours relative to ROI peak** uses the peak of the analyzed region instead. Crosshairs
   can mark the peak, centroid and fit center. **Show X**, **Show Circle** (drag its inside to
   move it, its edge to resize it), the ruler and grid lines are optional markers.
 - **Highlight saturated pixels** paints pixels at or above the configured **Saturated at [%]**
   threshold white. The default threshold is 99% of the camera's configured range.
 - **Color map** selects the palette, color range (*Image*, *100 %* or *Custom*),
-  logarithmic scaling and visual gain. The Default palette shows the top 1% of the
-  selected color scale in white. These settings affect the display and color captures;
+  logarithmic scaling and visual gain. The default palette is called Default. These
+  settings affect the display and color captures;
   measurements and raw data use the original camera values.
 - **Power bar colors** fills the power bar either with the image color map or with a single
   color by level.
@@ -258,8 +260,8 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
   too small ROI. D80 is useful for flat-top, multimode or irregular beams where a Gaussian
   model does not apply.
 - **Quality problems** in the top bar names the first problem the active checks found
-  (clipping, background, calibration, fit error, fit limits, ROI size) and turns red. Hover
-  over it for all of them and what to change.
+  (clipping, background, calibration, fit error, fit limits, ROI size) in red. Hover
+  over it for all of them and what to change. It is left out while there are none.
 - Positions (fit center, peak pixel, markers) are shown in µm once a pixel size is set.
 
 ### Top and bottom bars
@@ -325,7 +327,8 @@ changes where one kind of file goes and keeps its name; the folder is shown belo
   TIFF files contain a color preview, the raw camera values, an optional
   background-subtracted page and the settings as metadata. Other formats: TIFF + PNG, PNG,
   raw-only TIFF, NumPy `.npz` and CSV; PNG, NumPy and CSV store the settings in a JSON
-  file beside them.
+  file beside them. **Annotate Color Image** (on by default) adds a color bar with
+  statistics and the measurement details to the color image, never to the raw data.
 - **Screenshot** saves the visible panels with the measurement details below, by default
   together with a snapshot.
 - **Recording** (Ctrl+R) saves a raw TIFF with all bits (by default with a color MP4

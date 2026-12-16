@@ -8,6 +8,7 @@ from src.gui.qt_helpers import (
     Button,
     Checkbox,
     CollapsibleSection,
+    Dropdown,
     FloatSelector,
     IntSelector,
     RadioButtons,
@@ -64,7 +65,7 @@ class CameraControls:
         self.exposure_selector = FloatSelector(
             window._on_exposure_change, start_value=0.0,
             min_float=-1e6, max_float=1e7, step=1, decimals=2, label="Camera exposure",
-            label_pos="top",
+            label_pos="top", significant_digits=3,
         )  # fmt: skip
         self.exposure_selector.setEnabled(False)
         self.exposure_selector.restore_closed_state = False  # remembered per camera
@@ -77,8 +78,8 @@ class CameraControls:
         )
         self.gain_selector = FloatSelector(
             lambda v: window._on_camera_control("gain", v), start_value=1.0,
-            min_float=-100.0, max_float=1000.0, step=0.5, decimals=2, label="Camera gain",
-            label_pos="top",
+            min_float=-100.0, max_float=1000.0, step=0.5, decimals=6, label="Camera gain",
+            label_pos="top", significant_digits=3,
         )  # fmt: skip
         self.gain_selector.setEnabled(False)
         self.gain_selector.restore_closed_state = False  # remembered per camera
@@ -116,23 +117,18 @@ class CameraControls:
         self.connect_button.setToolTip(
             "Stop using the camera (it is released for other programs) or connect again"
         )
-        self.pointgrey_16_bit = Checkbox(
-            window._set_pointgrey_bit_depth,
-            "Prefer 16-bit (Point Grey)",
-            start_value=s.pointgrey_prefer_16_bit,
+        self.bit_depth_dropdown = Dropdown(
+            on_select_function=window._on_bit_depth_selected,
+            label="Bit depth",
+            restore_closed_state=False,  # its choices come from the camera
         )
-        self.pointgrey_16_bit.setObjectName("pointgrey_prefer_16_bit")
-        self.pointgrey_16_bit.setToolTip(
-            "Clear for the Mono8 format. Changing this reconnects the camera."
+        self.bit_depth_dropdown.setObjectName("bit_depth")
+        self.bit_depth_dropdown.setToolTip(
+            "Bits per pixel the camera sends. More bits resolve weak signals more finely; "
+            "8 bit needs less data per frame, which can be faster. Changing this "
+            "reconnects the camera and needs a new background."
         )
-        self.pointgrey_16_bit.hide()
-        self.beam_preset = Button(
-            window._apply_beam_preset, "Beam preset"
-        )
-        self.beam_preset.setToolTip(
-            "Use Mono8, 24 ms if available, 0 dB gain, the Beam palette and a full-frame view."
-        )
-        self.beam_preset.hide()
+        self.bit_depth_dropdown.hide()  # until a camera offers a choice
         self.two_photon_checkbox = Checkbox(
             window._on_two_photon_change, "Two-photon correction (square root)"
         )
@@ -150,10 +146,9 @@ class CameraControls:
             "Camera",
             self.source_dropdown,
             self.connect_button,
-            self.beam_preset,
-            self.pointgrey_16_bit,
             self.exposure_selector,
             self.gain_selector,
+            self.bit_depth_dropdown,
             self.pixel_size_selector,
             self.correction_interval_selector,
             self.camera_avg_selector,

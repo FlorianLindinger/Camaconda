@@ -9,6 +9,7 @@ from PySide6.QtCore import (
     QObject,
     QPoint,
     QPointF,
+    QRect,
     Qt,
     QTimer,
     Signal,
@@ -56,6 +57,9 @@ class DockWorkspace(DockArea):
         self._raise_after_drag: (
             tuple[QDockWidget, QDockWidget, list[QDockWidget]] | None
         ) = None
+        # where the shown panels were before a drag: a dropped one splits their space
+        self._settled_rects: dict[QDockWidget, QRect] = {}
+        self._dropped: QDockWidget | None = None
         self.hidden_tabs_button = QToolButton(self)
         self.hidden_tabs_button.setObjectName("hidden_tabs_button")
         self.hidden_tabs_button.setAutoRaise(True)
@@ -74,17 +78,24 @@ class DockWorkspace(DockArea):
         self._return_buttons[dock] = button
         self._dock_titles[dock] = title
         dock.visibilityChanged.connect(self._on_visibility_changed)
+        dock.topLevelChanged.connect(partial(self._on_floating_changed, dock))
+
+    def _on_floating_changed(self, dock: QDockWidget, floating: bool) -> None:
+        self._dropped = None if floating else dock
+        self._layout_timer.start()
 
     def _on_visibility_changed(self, _visible: bool) -> None:
         self._layout_timer.start()
 
-    def return_to_tabs(self, dock: QDockWidget) -> None:
+    def return_to_tabs(self, dock: QDockWidget, *, show: bool = True) -> None:
+        """Put ``dock`` into the main tabs; without ``show`` the shown tab stays."""
         home = self._main_tab_group() - {dock}
+        shown = next((d for d in home if not d.visibleRegion().isEmpty()), None)
         if home:
             anchor = next(panel for panel in self._return_buttons if panel in home)
             self.tabifyDockWidget(anchor, dock)
         dock.show()
-        dock.raise_()
+        (dock if show or shown is None else shown).raise_()
         self._layout_timer.start()
 
     def hidden_docks(self) -> list[QDockWidget]:
@@ -118,6 +129,7 @@ class DockWorkspace(DockArea):
 
     def restore_saved_state(self, state: QByteArray | bytes) -> None:
         self.restoreState(state)
+        self._dropped = None  # the restored sizes stay
         self._layout_timer.start()
         self.layout_restored.emit()
 
@@ -144,6 +156,7 @@ class DockWorkspace(DockArea):
                 tab_bar.currentChanged.connect(partial(self._note_shown_tab, tab_bar))
         if self._raise_after_drag is not None:
             self._show_tab_left_behind()
+        self._settle_panels()
         self._update_hidden_tabs_button()
         home = self._main_tab_group()
         for dock, button in self._return_buttons.items():
@@ -233,6 +246,53 @@ class DockWorkspace(DockArea):
             return
         self._raise_after_drag = None
         self._show_previous_tab(dragged, before, history)
+
+    def _settle_panels(self) -> None:
+        """Halve the space a dropped panel took a part of, then note all places."""
+        if QApplication.mouseButtons() != Qt.MouseButton.NoButton:
+            return  # during a drag the panels make room for the drop preview
+        dropped, self._dropped = self._dropped, None
+        if dropped is not None and not dropped.isFloating() and not dropped.isHidden():
+            self._halve_space(dropped)
+        self._settled_rects = {
+            dock: dock.geometry()
+            for dock in self._return_buttons
+            if not dock.isFloating() and not dock.visibleRegion().isEmpty()
+        }
+
+    def _halve_space(self, dropped: QDockWidget) -> None:
+        """Give ``dropped`` half of the panel it was dropped on, or of the whole area."""
+        if self.tabifiedDockWidgets(dropped):
+            return
+        new = dropped.geometry()
+        tolerance = 40  # [px] a tab strip and splitter handles
+        # how much of each panel's former place it covers now
+        covered = {
+            dock: (shared := old.intersected(new)).width() * shared.height()
+            for dock, old in self._settled_rects.items()
+            if dock is not dropped and not dock.isHidden()
+        }
+        if not any(covered.values()):
+            return
+        for other in sorted(covered, key=covered.__getitem__, reverse=True):
+            old = self._settled_rects[other]
+            if not covered[other]:
+                break
+            if abs(old.height() - new.height()) <= tolerance:
+                size, orientation = old.width(), Qt.Orientation.Horizontal
+            elif abs(old.width() - new.width()) <= tolerance:
+                size, orientation = old.height(), Qt.Orientation.Vertical
+            else:
+                continue
+            self.resizeDocks([dropped, other], [size // 2] * 2, orientation)
+            return
+        # beside several panels: half of the whole area
+        other = max(covered, key=covered.__getitem__)
+        if new.height() > new.width():
+            size, orientation = self.width(), Qt.Orientation.Horizontal
+        else:
+            size, orientation = self.height(), Qt.Orientation.Vertical
+        self.resizeDocks([dropped, other], [size // 2] * 2, orientation)
 
     def _show_previous_tab(
         self, gone: QDockWidget, before: QDockWidget, history: list[QDockWidget]

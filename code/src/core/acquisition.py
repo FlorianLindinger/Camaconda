@@ -11,7 +11,7 @@ import multiprocessing
 import threading
 import time
 from collections import deque
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,7 +20,6 @@ import cv2
 import numpy as np
 from cameras import Camera, create_camera
 from cameras.file_source import FILE_PREFIX, FileCamera
-from cameras.flir_pointgrey.camera import PointGreyCamera
 from src import config
 from src.analysis.m2 import aperture_notes
 from src.analysis.processing import (
@@ -49,6 +48,7 @@ from src.analysis.processing import (
 )
 from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
 from src.analysis.stability import QUANTITIES, sample_key
+from src.core.annotation import annotate_image, detail_lines, fit_line
 from src.core.diff_reference import DiffFrame
 from src.core.log import PROBLEM
 from src.core.saving import (
@@ -114,20 +114,14 @@ class CameraHandler:
     def connected(self) -> bool:
         return self.camera is not None
 
-    def connect(
-        self, source: str, *, pointgrey_prefer_16_bit: bool | None = None
-    ) -> bool:
+    def connect(self, source: str, *, bit_depth: int = 8) -> bool:
         self.disconnect(quiet=True)
         if not source:
             return False
         camera = None
         try:
             camera = create_camera(source)
-            if (
-                isinstance(camera, PointGreyCamera)
-                and pointgrey_prefer_16_bit is not None
-            ):
-                camera.prefer_16_bit = pointgrey_prefer_16_bit
+            camera.requested_bit_depth = bit_depth
             camera.open()
             time.sleep(camera.wait_after_open_s)
             if not camera.is_connected():
@@ -846,13 +840,7 @@ class AcquisitionLoop:
             self._display_rgb
         )
         if shown or self.recorder.is_recording:
-            rgb = apply_colormap(
-                display_frame,
-                limits,
-                colormap,
-                settings.colormap_log,
-                floor_percent=settings.image_floor_percent,
-            )
+            rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
             signature = (
                 camera.calibration_key,
                 self._measurement_state,
@@ -1126,16 +1114,10 @@ class AcquisitionLoop:
         scale = self.shared.power_scale.get()
         info = self.snapshot_info(clipped=average.clipped)
         info["averaged_frames"] = average.count
-        custom = settings.colormap_custom_percent
-        digital_gain = settings.digital_gain
-        colormap_mode = settings.colormap_mode
-        colormap = settings.colormap
-        log_colors = settings.colormap_log
-        floor_percent = settings.image_floor_percent
         two_photon = settings.two_photon_correction
-        info["digital_gain"] = digital_gain
-        info["image_floor_percent"] = floor_percent
+        info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
+        color_image = self._color_image_function(settings, scale, info)
 
         def job():
             try:
@@ -1143,20 +1125,10 @@ class AcquisitionLoop:
                 shown = minus if minus is not None else raw
                 if two_photon:
                     shown = linearize_two_photon(shown, scale, minus is not None)
-                limits = colormap_limits(
-                    shown,
-                    colormap_mode,
-                    scale,
-                    minus is not None,
-                    custom,
-                    digital_gain=digital_gain,
-                )
                 path = save_snapshot(
                     request.path_without_ending,
                     request.fmt,
-                    apply_colormap(
-                        shown, limits, colormap, log_colors, floor_percent=floor_percent
-                    ),
+                    color_image(shown, minus is not None),
                     raw,
                     minus,
                     info,
@@ -1169,6 +1141,52 @@ class AcquisitionLoop:
                 self.signals.action_finished.emit("snapshot")
 
         self._save_executor.submit(job)
+
+    def _color_image_function(
+        self, settings: Settings, scale: PowerScale, info: dict[str, object]
+    ) -> Callable[[np.ndarray, bool], np.ndarray]:
+        """Coloring of a saved image with the settings of now, for the save thread.
+
+        The returned function takes the image and whether its background is subtracted.
+        """
+        mode = settings.colormap_mode
+        custom = settings.colormap_custom_percent
+        gain = settings.digital_gain
+        colormap, log_colors = settings.colormap, settings.colormap_log
+        annotated = settings.annotate_color_image
+        roi = settings.roi_rect if settings.use_roi else None
+        fit = self.shared.fit_result.get() if settings.fit_enabled else None
+        pixel_size_um = settings.pixel_size_um
+        sizes = self.shared.beam_sizes.get()
+
+        def color(shown: np.ndarray, subtracted: bool) -> np.ndarray:
+            limits = colormap_limits(
+                shown, mode, scale, subtracted, custom, digital_gain=gain
+            )
+            rgb = apply_colormap(shown, limits, colormap, log_colors)
+            if not annotated:
+                return rgb
+            bounds = _roi_bounds(shown, roi)
+            region = shown
+            if bounds is not None:
+                x0, y0, x1, y1 = bounds
+                region = shown[y0:y1, x0:x1]
+            low, high = (float(v) for v in scale.to_percent(limits, subtracted))
+            fit_text = (
+                fit_line(fit, pixel_size_um, scale, subtracted, rgb.shape[0])
+                if fit is not None
+                else ""
+            )
+            return annotate_image(
+                rgb,
+                scale.to_percent(region, subtracted),
+                (low, high),
+                colormap,
+                log_colors,
+                detail_lines(info, fit_text, sizes, rgb.shape[:2]),
+            )
+
+        return color
 
     def _collect_capture_frame(
         self,
@@ -1211,19 +1229,11 @@ class AcquisitionLoop:
         request.average = FrameAccumulator(request.frames)
         controls = self._applied_controls.copy()
         two_photon = settings.two_photon_correction
-        colors = (
-            settings.colormap_mode,
-            settings.colormap_custom_percent,
-            settings.digital_gain,
-            settings.colormap,
-            settings.colormap_log,
-            settings.image_floor_percent,
-        )
         info = self.snapshot_info(clipped=average.clipped)
         info["averaged_frames"] = average.count
         info["digital_gain"] = settings.digital_gain
-        info["image_floor_percent"] = settings.image_floor_percent
         info["two_photon_correction"] = two_photon
+        color_image = self._color_image_function(settings, scale, info)
 
         def job(request: FrameCapture = request):
             subtracted = average.corrected is not None
@@ -1241,21 +1251,11 @@ class AcquisitionLoop:
             else:
                 path, error = None, ""
                 if request.path_without_ending is not None:
-                    mode, custom, gain, colormap, log_colors, floor_percent = colors
                     try:
-                        limits = colormap_limits(
-                            shown, mode, scale, subtracted, custom, digital_gain=gain
-                        )
                         path = save_snapshot(
                             request.path_without_ending,
                             SnapshotFormat.TIFF,
-                            apply_colormap(
-                                shown,
-                                limits,
-                                colormap,
-                                log_colors,
-                                floor_percent=floor_percent,
-                            ),
+                            color_image(shown, subtracted),
                             raw,
                             minus,
                             info,
@@ -1549,9 +1549,7 @@ class AcquisitionLoop:
         if now < self._next_connect_try:
             return False
         source = self.settings.source
-        if self.camera.connect(
-            source, pointgrey_prefer_16_bit=self.settings.pointgrey_prefer_16_bit
-        ):
+        if self.camera.connect(source, bit_depth=self.settings.bit_depth):
             # a new connection (also an automatic reconnect) starts with the
             # camera's own settings: send exposure and gain again
             self._connect_failures = 0
@@ -1563,9 +1561,10 @@ class AcquisitionLoop:
             self._last_connected_source = source
             return True
         self._connect_failures += 1
+        # capped: after hours without a camera the power no longer fits a float
+        doublings = min(self._connect_failures - 1, 30)
         self._next_connect_try = now + min(
-            config.CAMERA_RETRY_MAX_S,
-            config.CAMERA_RETRY_START_S * 2 ** (self._connect_failures - 1),
+            config.CAMERA_RETRY_MAX_S, config.CAMERA_RETRY_START_S * 2**doublings
         )
         message = _no_camera_message(
             source, source == self._last_connected_source, self.camera.last_error
@@ -2030,7 +2029,6 @@ class AcquisitionLoop:
             colormap_limits_percent=(float(color_low), float(color_high)),
             colormap_name=colormap,
             colormap_log=self.settings.colormap_log,
-            image_floor_percent=self.settings.image_floor_percent,
             two_photon_corrected=two_photon,
             clipped_pixels=clipped_pixels,
             median_percent=float(p50),

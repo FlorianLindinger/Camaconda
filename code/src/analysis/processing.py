@@ -298,25 +298,8 @@ def colormap_limits(
 
 
 LOG_COLOR_DECADES = 3  # the log color scale spans 1000:1 below the color maximum
-_DEFAULT_WHITE_LEVEL = np.float32(0.99 * 255)
-#: Dropdown order favors common general-purpose palettes. RGB gradient stops are
-#: hand-tuned from vendor palette swatches.
-DEFAULT_COLORMAP_STOPS = (
-    (0.00, "#000000"),
-    (0.015, "#232323"),
-    (0.11, "#1028a8"),
-    (0.24, "#007dff"),
-    (0.38, "#00e2de"),
-    (0.51, "#28d43f"),
-    (0.66, "#ffea00"),
-    (0.78, "#ff8800"),
-    (0.88, "#ef1717"),
-    (0.96, "#bd32dd"),
-)
 
-BEAM_COLORMAP = "Beam"
-
-_BEAM_COLORMAP_RGB = bytes.fromhex(
+_DEFAULT_COLORMAP_RGB = bytes.fromhex(
     "010103 010103 000005 393840 2f2f3b 2e2d3d 2e2f43 292941"
     "262745 242446 1f2147 1d1f48 1a1d48 171a47 151748 121548"
     "0b1047 0b114b 0e0f4f 090a4b 0a084a 0a074e 05024f 060555"
@@ -352,8 +335,7 @@ _BEAM_COLORMAP_RGB = bytes.fromhex(
 )
 
 COLORMAPS = {
-    "Default": DEFAULT_COLORMAP_STOPS,
-    BEAM_COLORMAP: _BEAM_COLORMAP_RGB,
+    "Default": _DEFAULT_COLORMAP_RGB,
     "Gray": None,
     "Jet": cv2.COLORMAP_JET,
     "Viridis": cv2.COLORMAP_VIRIDIS,
@@ -412,23 +394,14 @@ def colormap_lut(name: str) -> np.ndarray:
         gray_ramp = np.arange(256, dtype=np.uint8).reshape(256, 1)
         palette = COLORMAPS.get(name, cv2.COLORMAP_JET)
         if isinstance(palette, tuple):
-            if name == "Default":
-                positions, colors = zip(*DEFAULT_COLORMAP_STOPS)
-                anchors = np.asarray(positions) * 255
-            else:
-                colors = tuple(
-                    stop if isinstance(stop, str) else stop[1] for stop in palette
-                )
-                anchors = np.linspace(0, 255, len(colors))
-            stops = np.array([matplotlib.colors.to_rgb(color) for color in colors])
+            anchors = np.linspace(0, 255, len(palette))
+            stops = np.array([matplotlib.colors.to_rgb(color) for color in palette])
             channels = [
                 np.interp(gray_ramp[:, 0], anchors, channel) for channel in stops.T
             ]
             lut = np.rint(np.stack(channels, axis=-1)[:, None, :] * 255).astype(
                 np.uint8
             )
-            if name == "Default":
-                lut[int(np.ceil(_DEFAULT_WHITE_LEVEL)) :] = 255
         elif isinstance(palette, bytes):
             lut = np.frombuffer(palette, dtype=np.uint8).reshape(256, 1, 3).copy()
         elif palette is None:
@@ -451,13 +424,10 @@ def colormap_lut(name: str) -> np.ndarray:
 
 def colormap_indices(levels: np.ndarray, name: str) -> np.ndarray:
     """Convert scaled levels in [0, 255] to palette indices."""
-    if name == BEAM_COLORMAP:
-        # Match the source high-byte lookup over the full 16-bit range.
-        return np.minimum(levels * (256 / 255), 255).astype(np.uint8)
-    indices = levels.astype(np.uint8)
     if name == "Default":
-        indices[levels >= _DEFAULT_WHITE_LEVEL] = 255
-    return indices
+        # Match the high-byte lookup over the full 16-bit range.
+        return np.minimum(levels * (256 / 255), 255).astype(np.uint8)
+    return levels.astype(np.uint8)
 
 
 def apply_colormap(
@@ -465,21 +435,17 @@ def apply_colormap(
     limits: tuple[float, float],
     colormap: str = config.DEFAULT_COLORMAP,
     log_scale: bool = False,
-    *,
-    floor_percent: float = 0.0,
 ) -> np.ndarray:
     """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax).
 
     ``log_scale`` spreads the colors logarithmically over ``LOG_COLOR_DECADES``
     decades below vmax (see ``log_color_levels``), which shows faint wings.
-    ``floor_percent`` maps levels below that fraction of the display range to zero.
     """
     vmin, vmax = limits
     pixels = np.asarray(image)
     if (
-        colormap == BEAM_COLORMAP
+        colormap == "Default"
         and not log_scale
-        and not floor_percent
         and pixels.dtype == np.uint16
         and limits == (0, 65535)
     ):
@@ -490,8 +456,6 @@ def apply_colormap(
     scaled = pixels.astype(np.float32, copy=False) - np.float32(vmin)
     scaled *= np.float32(255.0 / (vmax - vmin))
     np.clip(scaled, 0.0, 255.0, out=scaled)
-    if floor_percent:
-        scaled[scaled < floor_percent * 2.55] = 0.0
     if log_scale:
         log_color_levels(scaled)
     return cv2.applyColorMap(colormap_indices(scaled, colormap), colormap_lut(colormap))
@@ -548,8 +512,9 @@ def beam_contours(
     -------
     tuple
         Per fraction, OpenCV contours (N x 1 x 2 int32 arrays of x, y pixel centers);
-        islands smaller than 1 % of the largest outline are left out (noise). Empty
-        when the peak is within 8 noise σ (of the border) of the baseline: no beam.
+        largest first, at most ``config.MAX_CONTOURS_PER_LEVEL``. Islands smaller than
+        1 % of the largest outline are left out (noise). Empty when the peak is
+        within 8 noise σ (of the border) of the baseline: no beam.
     """
     data = np.asarray(image, dtype=np.float32)
     if min(data.shape[:2], default=0) < 3:
@@ -571,9 +536,13 @@ def beam_contours(
         mask = (smooth >= baseline + fraction * (peak - baseline)).view(np.uint8)
         found, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         areas = [cv2.contourArea(contour) + len(contour) for contour in found]
-        largest = max(areas, default=0)
+        order = sorted(range(len(found)), key=areas.__getitem__, reverse=True)
         result.append(
-            tuple(c for c, area in zip(found, areas) if area >= 0.01 * largest)
+            tuple(
+                found[i]
+                for i in order[: config.MAX_CONTOURS_PER_LEVEL]
+                if areas[i] >= 0.01 * areas[order[0]]
+            )
         )
     return tuple(result)
 
@@ -989,7 +958,7 @@ def valid_fit_geometry(
 
 def overlay_thickness(shape: Sequence[int], *, fine: bool = False) -> int:
     """Scale strokes by the shorter image side, with finer fit and contour outlines."""
-    reference = 480 if fine else 240
+    reference = 960 if fine else 240
     return max(1, round(min(shape[:2]) / reference))
 
 

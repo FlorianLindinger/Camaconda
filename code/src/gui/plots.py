@@ -51,16 +51,6 @@ PLOT_HELP = (
     "Drag: move | right-click or double-click: plot menu with exact axis limits | "
     "the 'A' button: automatic limits"
 )
-PROFILE_PLOT_HELP = (
-    "Right-click or double-click: plot menu with exact axis limits | "
-    "the 'A' button: automatic limits"
-)
-METRIC_PLOT_HELP = (
-    "Drag: move | "
-    "double-click or right-click: plot menu with exact axis limits | "
-    "the 'A' button: automatic limits"
-)
-
 SIZE_PLOT_LABELS = {
     "fit_d_short": "Fit minor diameter",
     "fit_d_long": "Fit major diameter",
@@ -90,6 +80,8 @@ METRIC_LABELS = {
     **SIZE_PLOT_LABELS,
     **ANGLE_PLOT_LABELS,
 }
+
+DEFAULT_METRIC_COLUMNS = (("max", "mean", "sum"), ("width", "fit_x", "fit_y"))
 
 #: related plots, placed next to each other by "Arrange"
 METRIC_GROUPS = (
@@ -162,7 +154,6 @@ class LivePlot(pg.PlotWidget):
         self._metric_curve: pg.PlotDataItem | None = None
         super().__init__(viewBox=_ManualRangeViewBox())
         self._metrics_controls = False
-        self.setToolTip(PLOT_HELP)
         item = self.plot_item
         item.showGrid(x=True, y=True, alpha=0.3)
         if title:
@@ -229,7 +220,6 @@ class LivePlot(pg.PlotWidget):
 
     def use_metrics_controls(self) -> None:
         self._metrics_controls = True
-        self.setToolTip(METRIC_PLOT_HELP)
         view_box = self.getViewBox()
         if isinstance(view_box, _ManualRangeViewBox):
             view_box.steady_auto_y = True
@@ -639,7 +629,7 @@ class MetricsTimePlots(QWidget):
                 (
                     "Arrange",
                     self.arrange_plots,
-                    "Lay the shown plots out evenly, related ones together",
+                    "Arrange the shown plots with related ones together",
                 ),
                 ("Reset", self.reset_all, "Clear the data of every plot"),
             ),
@@ -690,16 +680,17 @@ class MetricsTimePlots(QWidget):
                 f"metric_{key}", title, plot, area
             )
             self._titles[plot] = title
-            if key == "sum":
-                plot.setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
             dock = self.plot_docks[plot]
             dock.setTitleBarWidget(_ClippedTitle(dock))
             self._add_line_actions(plot)
-        self._shown_plots = set(self.plot_docks)
-        hidden = (*self.size_plots.values(), *self.angle_plots.values())
-        for plot in (*hidden, self.fit_error_plot):
-            self.plot_docks[plot].hide()
-            self._shown_plots.discard(plot)
+        self._shown_plots = {
+            self._metric_plots[key]
+            for column in DEFAULT_METRIC_COLUMNS
+            for key in column
+        }
+        for plot, dock in self.plot_docks.items():
+            if plot not in self._shown_plots:
+                dock.hide()
         self._empty_label = QLabel("Choose metrics in the sidebar.")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.plot_scroll = QScrollArea()
@@ -755,8 +746,10 @@ class MetricsTimePlots(QWidget):
         )
         for key, plot in self._metric_plots.items():
             tip = "\n".join(filter(None, (METRIC_HELP[key], background, notes)))
-            if self.plot_docks[plot].toolTip() != tip:
-                self.plot_docks[plot].setToolTip(tip)
+            # on the title only: over the plot it would cover the curve
+            title_bar = self.plot_docks[plot].titleBarWidget()
+            if title_bar.toolTip() != tip:
+                title_bar.setToolTip(tip)
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
@@ -995,7 +988,7 @@ class MetricsTimePlots(QWidget):
         dialog.exec()
 
     def arrange_plots(self) -> None:
-        """Tile the shown plots in equal sizes, related ones next to each other.
+        """Tile the shown plots with related ones together.
 
         The result depends only on which plots are shown and the size of the panel.
         """
@@ -1009,11 +1002,17 @@ class MetricsTimePlots(QWidget):
         if not shown:
             return
         docks = [self.plot_docks[self._metric_plots[key]] for key in shown]
-        # not the plot area itself: it grows with the plots stacked in it
-        visible = self.plot_scroll.viewport()
-        aspect = visible.width() / max(1, visible.height())
-        columns = _plot_columns(len(docks), aspect)
-        starts = (0, *_column_breaks(shown, columns), len(shown))
+        default_plots = shown == [
+            key for column in DEFAULT_METRIC_COLUMNS for key in column
+        ]
+        if default_plots:
+            starts = (0, len(DEFAULT_METRIC_COLUMNS[0]), len(shown))
+        else:
+            # The plot area itself grows with the plots stacked in it.
+            visible = self.plot_scroll.viewport()
+            aspect = visible.width() / max(1, visible.height())
+            columns = _plot_columns(len(docks), aspect)
+            starts = (0, *_column_breaks(shown, columns), len(shown))
         groups = [docks[start:end] for start, end in pairwise(starts)]
         area = self.plot_area
         for dock in docks:
@@ -1028,16 +1027,31 @@ class MetricsTimePlots(QWidget):
             dock.show()
         self._sync_visible_plots()
         # sizes in pixels, once the new layout has its geometry
-        QTimer.singleShot(0, lambda: self._equalize_plots(groups))
+        QTimer.singleShot(0, lambda: self._size_arranged_plots(groups, default_plots))
 
-    def _equalize_plots(self, groups: list[list[QDockWidget]]) -> None:
+    def _size_arranged_plots(
+        self, groups: list[list[QDockWidget]], default_plots: bool
+    ) -> None:
         area = self.plot_area
-        width = area.width() // len(groups)
+        width, height = area.width(), area.height()
         tops = [group[0] for group in groups]
-        area.resizeDocks(tops, [width] * len(tops), Qt.Orientation.Horizontal)
-        for group in groups:
-            height = area.height() // len(group)
-            area.resizeDocks(group, [height] * len(group), Qt.Orientation.Vertical)
+        if default_plots:
+            left = round(0.61 * width)
+            top = round(0.56 * height)
+            rest = height - top
+            area.resizeDocks(tops, [left, width - left], Qt.Orientation.Horizontal)
+            for group in groups:
+                area.resizeDocks(
+                    group, [top, rest // 2, (rest + 1) // 2], Qt.Orientation.Vertical
+                )
+        else:
+            area.resizeDocks(
+                tops, [width // len(tops)] * len(tops), Qt.Orientation.Horizontal
+            )
+            for group in groups:
+                area.resizeDocks(
+                    group, [height // len(group)] * len(group), Qt.Orientation.Vertical
+                )
 
     def set_fit_angle_dimmed(self, dimmed: bool) -> None:
         """Gray the fit angle plot: a symmetric fit keeps the angle at 0."""
@@ -1270,7 +1284,6 @@ class ProfilePlot(LivePlot):
     def __init__(self) -> None:
         self._max_lines: list[pg.InfiniteLine] = []  # first: the base applies the theme
         super().__init__(x_label="Relative pixel", y_label="Power [%]")
-        self.setToolTip(PROFILE_PLOT_HELP)
         self.getViewBox().setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
         self.legend = self.addLegend(offset=(5, 5))
         self.curves = [

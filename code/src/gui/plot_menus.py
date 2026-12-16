@@ -168,6 +168,7 @@ class PlotMenus:
         _add_plot_setting(
             menu, "Max redraw FPS (0 = unlimited)", height_map.rate_selector
         )
+        _add_plot_setting(menu, "Detail (points per side)", height_map.detail_selector)
         for control in (
             height_map.match_full_colors,
             height_map.show_fit,

@@ -8,9 +8,7 @@ from cameras.allied_vision import settings
 from cameras.base import register_camera, try_call
 from cameras.sdk_camera import (
     SdkCamera,
-    best_mono_format,
     float_pair,
-    mono_full_scale,
 )
 
 ALLIED_PREFIX = "alliedvision:"
@@ -70,12 +68,9 @@ class AlliedVisionCamera(SdkCamera):
         self._camera = camera
         self.model = str(try_call(camera.get_model, ""))
         formats = {str(f).split(".")[-1]: f for f in camera.get_pixel_formats()}
-        name = best_mono_format(formats) if settings.PREFER_DEEPEST_MONO else "Mono8"
-        if name and try_call(
-            lambda: camera.set_pixel_format(formats[name]) or True, False
-        ):
-            self.configured_format = name
-            self.full_scale = mono_full_scale(name)
+        self._set_mono_format(
+            formats, lambda name: camera.set_pixel_format(formats[name])
+        )
         if settings.SWITCH_OFF_AUTOMATICS:
             try_call(lambda: camera.ExposureAuto.set("Off"))
             try_call(lambda: camera.GainAuto.set("Off"))

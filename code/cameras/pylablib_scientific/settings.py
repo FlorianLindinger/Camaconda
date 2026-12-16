@@ -5,9 +5,9 @@
 """
 
 UC480_BACKEND = "uc480"  # "uc480" for Thorlabs DCx, "ueye" for the IDS uEye driver
-UC480_COLOR_MODE = "mono12"  # "mono8", "mono12" or "mono16" if the camera has it
 
 # Raw value shown as 100 %, as a bit depth; None = the maximum of the frame's data type.
+# uc480: only used if the camera doesn't tell its color modes.
 BIT_DEPTH = {"uc480": 12, "dcam": None, "pco": None, "andor3": None}
 FRAME_TIMEOUT_S = 1.0
 PIXEL_SIZE_UM = None  # None = set it in the GUI

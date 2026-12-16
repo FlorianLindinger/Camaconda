@@ -14,7 +14,7 @@ import pytest
 from cameras import Camera
 from PySide6.QtWidgets import QApplication
 from src import config
-from src.analysis.processing import ColormapMode
+from src.analysis.processing import ColormapMode, apply_colormap
 from src.core import acquisition
 from src.core.acquisition import (
     AcquisitionLoop,
@@ -188,6 +188,10 @@ def test_loop_retries_slow_down_and_minimized_loop_notices_lost_camera(
     assert loop._next_connect_try - tries[-1] == pytest.approx(0.8, abs=0.05)
     loop.step()
     assert len(tries) == 4  # waits for the next try
+    loop._connect_failures = 5000  # hours without a camera
+    loop._next_connect_try = 0.0
+    loop.step()
+    assert loop._next_connect_try - tries[-1] == pytest.approx(2.0, abs=0.05)
 
     loop._next_connect_try = 0.0
     camera.connected = True
@@ -289,8 +293,8 @@ def test_loop_produces_display_and_analysis_frames(
 def test_overlay_lines_get_thinner_when_zoomed_in(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
-    rows, columns = np.ogrid[:1200, :1920]
-    beam = 10 + 9 * np.exp(-((rows - 600) ** 2 + (columns - 960) ** 2) / 5000)
+    rows, columns = np.ogrid[:2400, :2400]  # large enough for outlines over 1 px
+    beam = 10 + 9 * np.exp(-((rows - 1200) ** 2 + (columns - 1200) ** 2) / 5000)
     loop, settings, shared = make_loop(monkeypatch, [beam.astype(np.float32)] * 3)
     loop.step()  # connects
 
@@ -472,6 +476,7 @@ def test_snapshot_is_saved_with_info(
     settings.colormap_mode = ColormapMode.ABSOLUTE
     settings.digital_gain = 4.0
     settings.two_photon_correction = two_photon
+    settings.annotate_color_image = False
     loop.step()
     loop.request_snapshot(
         tmp_path / "snap", SnapshotFormat.TIFF, frames=2, overwrite=False
@@ -492,6 +497,64 @@ def test_snapshot_is_saved_with_info(
         assert np.all(tif.pages[0].asarray() == expected_preview)
         np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 10.625))
     loop.shutdown()
+
+
+def test_saved_color_image_gets_a_color_bar_and_details(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    import tifffile
+    from src.core.saving import SnapshotFormat
+
+    ramp = np.linspace(10, 20, 700 * 800, dtype=np.float32).reshape(700, 800)
+    loop, settings, _shared = make_loop(monkeypatch, [ramp] * 3)
+    settings.pixel_size_um = 5.0
+    loop.step()
+    loop.request_snapshot(
+        tmp_path / "snap", SnapshotFormat.TIFF, frames=1, overwrite=False
+    )
+    loop.step()
+    loop._save_executor.shutdown(wait=True)
+    with tifffile.TiffFile(tmp_path / "snap.tif") as tif:
+        color, raw = (page.asarray() for page in tif.pages)
+    np.testing.assert_array_equal(raw, ramp)  # the data stays as it was
+    assert color.shape[0] > 700 and color.shape[1] > 800
+    limits = float(ramp.min()), float(ramp.max())
+    if settings.colormap_mode != ColormapMode.RELATIVE:
+        limits = (10.0, 20.0)
+    top = apply_colormap(ramp, limits, settings.colormap)
+    np.testing.assert_array_equal(color[:700, :800], top)
+    loop.shutdown()
+
+
+def test_annotation_text_tells_size_settings_and_missing_pixel_size():
+    from src.core.annotation import detail_lines
+
+    info = {"time": "now", "exposure": 394.0, "exposure_unit": "µs", "gain": None}
+    text = "\n".join(detail_lines(info, "", {"d80_px": 12.0}, (100, 200)))
+    assert "200 × 100 px" in text and "Pixel size unset" in text
+    assert "Exposure 0.394 ms" in text and "Gain" not in text
+    assert "D80 12 px" in text
+    info["pixel_size_um"] = 2.0
+    assert "D80 24 µm" in "\n".join(detail_lines(info, "", {"d80_px": 12.0}, (1, 1)))
+
+
+def test_annotation_tells_all_fit_results():
+    from src.analysis.processing import PowerScale
+    from src.core.annotation import detail_lines, fit_line
+
+    fit = (50.0, 30.0, 20.0, 10.0, 20.0, 0.0, 12.0, 0.034)
+    scale = PowerScale(zero_level=10.0, full_scale=210.0)
+    text = fit_line(fit, 2.0, scale, subtracted=False, image_height=100)
+    text = text.replace("\u00a0", " ")
+    assert "Short 20 / Long 40 / Avg 30 µm" in text and "Ellipticity 0.500" in text
+    assert "Angle 90.0°" in text and "Fit error 3.4 %" in text
+    assert "Center x 60.0, y 158.0 µm" in text  # counted from the bottom row
+    assert "Amplitude 25.0 %" in text and "Offset 1.0 %" in text
+    text = fit_line(fit, None, scale, subtracted=True, image_height=100)
+    text = text.replace("\u00a0", " ")
+    assert "Center x 30.0, y 79.0 px" in text and "Offset 6.0 %" in text
+    roi = "\n".join(detail_lines({"roi_rect": (5, 10, 40, 30)}, "", None, (100, 200)))
+    assert "ROI 40 × 30 px at 5, 60" in roi
 
 
 def test_diff_reference_averages_raw_and_signed_background_subtracted_frames(

@@ -11,7 +11,7 @@ import numpy as np
 
 from cameras.base import register_camera, try_call
 from cameras.genicam_gentl import settings
-from cameras.sdk_camera import SdkCamera, best_mono_format, mono_full_scale
+from cameras.sdk_camera import SdkCamera, mono_full_scale
 
 GENICAM_PREFIX = "genicam:"
 
@@ -64,16 +64,10 @@ class GenICamCamera(SdkCamera):
         self._acquirer = acquirer
         nodes = acquirer.remote_device.node_map
         self.model = str(try_call(lambda: nodes.DeviceModelName.value, ""))
-        name = (
-            best_mono_format(try_call(lambda: nodes.PixelFormat.symbolics, []))
-            if settings.PREFER_DEEPEST_MONO
-            else "Mono8"
-        )
-        if name and try_call(
-            lambda: setattr(nodes.PixelFormat, "value", name) or True, False
+        formats = try_call(lambda: nodes.PixelFormat.symbolics) or ()
+        if not self._set_mono_format(
+            formats, lambda name: setattr(nodes.PixelFormat, "value", name)
         ):
-            self.full_scale = mono_full_scale(name)
-        else:
             self.full_scale = mono_full_scale(
                 str(try_call(lambda: nodes.PixelFormat.value, ""))
             )

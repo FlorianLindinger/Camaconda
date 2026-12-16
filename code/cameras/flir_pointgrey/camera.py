@@ -56,7 +56,6 @@ class PointGreyCamera(Camera):
         exposure_us: float | None = None,
         gain_db: float | None = settings.DEFAULT_GAIN_DB,
         disable_auto: bool = settings.SWITCH_OFF_AUTOMATICS,
-        prefer_16_bit: bool = settings.PREFER_16_BIT,
         timeout_ms: int = settings.FRAME_TIMEOUT_MS,
     ) -> None:
         self.expected_serial = ""
@@ -64,7 +63,6 @@ class PointGreyCamera(Camera):
         self.exposure_us = exposure_us
         self.gain_db = gain_db
         self.disable_auto = disable_auto
-        self.prefer_16_bit = prefer_16_bit
         self.timeout_ms = int(timeout_ms)
         self._backend: SpinnakerBackend | None = None
 
@@ -143,13 +141,14 @@ class PointGreyCamera(Camera):
             self.device_idx = matches[0]
         backend.expected_serial = self.expected_serial
         self._backend = backend
-        backend.open(self.device_idx, self.disable_auto, self.prefer_16_bit)
+        backend.open(self.device_idx, self.disable_auto, self.requested_bit_depth >= 16)
         if self.expected_serial and str(backend.serial_number) != self.expected_serial:
             self.close()
             raise ConnectionError(
                 "PointGrey serial changed while opening. Refresh the camera list."
             )
         self.full_scale = backend.full_scale
+        self.bit_depths = backend.bit_depths
         self.raw_calibration_suffix = "mono8" if backend.full_scale == 255 else ""
         self.serial_number = backend.serial_number
         if settings.PIXEL_SIZE_UM is None:

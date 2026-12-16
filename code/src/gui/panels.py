@@ -28,7 +28,6 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
-    QCursor,
     QFont,
     QImage,
     QMouseEvent,
@@ -52,14 +51,12 @@ from PySide6.QtWidgets import (
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
-    QToolTip,
     QVBoxLayout,
     QWidget,
 )
 from src import config
 from src.analysis import m2, stability
 from src.analysis.processing import (
-    BEAM_COLORMAP,
     colormap_indices,
     colormap_lut,
 )
@@ -304,12 +301,12 @@ class HeightMapPanel(QWidget):
     Drawn on the graphics card with ``pyqtgraph.opengl`` (needs PyOpenGL; without it the
     panel says so). Left drag rotates, right drag or the wheel zooms, middle drag (or
     Ctrl+left drag) moves. Updates pause while you drag. ``rate_selector`` limits the
-    redraw rate, and the surface uses at most ``MAX_GRID`` x ``MAX_GRID`` points.
+    redraw rate, and the surface uses at most ``detail_selector`` points per side.
     """
 
     install_requested = Signal()
 
-    MAX_GRID = 70
+    DEFAULT_GRID = 200  # points per side; about 12 ms of GUI time per redraw
     BOX_HEIGHT = 0.75  # z axis length relative to the longer image side
     DEFAULT_VIEW = (30.0, -60.0)  # elevation, azimuth [°]
     CANVAS_TIP = (
@@ -365,8 +362,16 @@ class HeightMapPanel(QWidget):
         self.rate_selector.setToolTip(
             "Redraw limit for the live surface. Lower it if the window feels slow."
         )
-        self.rate_selector.setParent(self)
-        self.rate_selector.hide()
+        self.detail_selector = IntSelector(
+            self._on_detail_change, self.DEFAULT_GRID, 30, 500, 10, "Detail"
+        )
+        self.detail_selector.setObjectName("height_map_detail")
+        self.detail_selector.setToolTip(
+            "Most surface points per side. A smaller region is drawn pixel by pixel."
+        )
+        for selector in (self.rate_selector, self.detail_selector):
+            selector.setParent(self)
+            selector.hide()
 
         # separate view buttons when the row has room, else one "View" menu
         view_selector = ButtonsOrMenu(
@@ -414,7 +419,8 @@ class HeightMapPanel(QWidget):
             control.hide()
         self.options_button = QPushButton("Options")
         self.options_button.setToolTip(
-            "Colors, fit, shading, height limits and the redraw rate of the 3D view"
+            "Colors, fit, shading, height limits, detail and redraw rate of the 3D view.\n"
+            + self.CANVAS_TIP
         )
         views.addWidget(self.options_button)
         views.row.addStretch()
@@ -503,8 +509,6 @@ class HeightMapPanel(QWidget):
                 self._set_dragging(True)
             elif kind == QEvent.Type.MouseButtonRelease:
                 self._set_dragging(False)
-            elif kind == QEvent.Type.Enter and self._input is not self.canvas:
-                QTimer.singleShot(700, self._show_canvas_tip)  # windows get no tooltips
         popup = self._plot_popup
         if (
             watched is self._input
@@ -558,10 +562,10 @@ class HeightMapPanel(QWidget):
         if frame.shape != self._shape:
             height, width = frame.shape
             self._columns = np.linspace(
-                0, width - 1, min(width, self.MAX_GRID), dtype=int
+                0, width - 1, min(width, self.detail_selector.get()), dtype=int
             )
             self._rows = np.linspace(
-                0, height - 1, min(height, self.MAX_GRID), dtype=int
+                0, height - 1, min(height, self.detail_selector.get()), dtype=int
             )
             self._shape = frame.shape
         z = np.asarray(frame[np.ix_(self._rows, self._columns)], dtype=np.float64)
@@ -573,7 +577,7 @@ class HeightMapPanel(QWidget):
         normalized = np.clip((z - low) / max(high - low, 1e-12), 0, 1)
         normalized = np.nan_to_num(normalized)
         levels = normalized * (len(self._lut) - 1)
-        if colormap not in ("Default", BEAM_COLORMAP):
+        if colormap != "Default":
             levels = np.round(levels)
         rgb = self._lut[colormap_indices(levels, colormap)]
         self._colors = np.concatenate((rgb, np.ones((*rgb.shape[:2], 1))), axis=-1)
@@ -653,6 +657,9 @@ class HeightMapPanel(QWidget):
         self._draw_axes()
 
     # --- height limits ---
+
+    def _on_detail_change(self, _points: int) -> None:
+        self._shape = None  # new grid with the next frame
 
     def _toggle_height_limit(self, index: int, fixed: bool) -> None:
         self._fixed_height_limits[index] = self.height_limits[index] if fixed else None
@@ -837,14 +844,8 @@ class HeightMapPanel(QWidget):
         self._frame_pending_since = None
 
     def _prepare_canvas(self, canvas: QWidget) -> None:
-        canvas.setToolTip(self.CANVAS_TIP)
         canvas.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         canvas.setMinimumSize(100, 100)
-
-    def _show_canvas_tip(self):
-        inside = self.canvas.rect().contains(self.canvas.mapFromGlobal(QCursor.pos()))
-        if inside and QApplication.mouseButtons() == Qt.MouseButton.NoButton:
-            QToolTip.showText(QCursor.pos(), self.CANVAS_TIP, self.canvas)
 
     def _set_dragging(self, dragging: bool) -> None:
         self._dragging = dragging

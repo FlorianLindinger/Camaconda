@@ -5,13 +5,13 @@ A subclass names its SDK (``sdk_module``, ``install_hint``), lists the connected
 ``<key_prefix><serial number>``, so a camera keeps its entry when the USB order changes.
 """
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import ClassVar
 
 from cameras.base import Camera, Source, module_available, try_call
 
-#: Mono pixel formats from the deepest to the shallowest (GenICam names).
-MONO_FORMATS = ("Mono16", "Mono14", "Mono12", "Mono10", "Mono8")
+#: Unpacked mono pixel formats (GenICam names) and their bits per pixel.
+MONO_FORMATS = {"Mono8": 8, "Mono10": 10, "Mono12": 12, "Mono14": 14, "Mono16": 16}
 
 
 class SdkCamera(Camera):
@@ -69,6 +69,31 @@ class SdkCamera(Camera):
     def gain_limits(self) -> tuple[float, float] | None:
         return self._gain_limits
 
+    def _set_mono_format(
+        self, available: Iterable[str], apply: Callable[[str], object]
+    ) -> bool:
+        """Switch to the mono format for ``requested_bit_depth``; True if it worked.
+
+        Parameters
+        ----------
+        available
+            Names of the pixel formats the camera offers.
+        apply
+            Sends a format name to the camera; raises if that fails.
+        """
+        names = {MONO_FORMATS[name]: name for name in available if name in MONO_FORMATS}
+        bits = self.choose_bit_depth(names)
+        self.raw_calibration_suffix = ""
+        if bits is None or not try_call(lambda: apply(names[bits]) or True, False):
+            return False
+        self.configured_format = names[bits]
+        self.full_scale = mono_full_scale(names[bits])
+        # backgrounds and limits are in camera counts: separate ones for each depth
+        # (the deepest keeps the folder without a suffix)
+        if bits != self.bit_depths[-1]:
+            self.raw_calibration_suffix = f"mono{bits}"
+        return True
+
     def _require_sdk(self):
         """Import the SDK module or explain what to install."""
         if not self.sdk_installed():
@@ -91,9 +116,3 @@ def float_pair(values: Iterable[float], scale: float = 1.0) -> tuple[float, floa
     """(low, high) from an SDK's range object or sequence, times ``scale``."""
     low, high = values
     return float(low) * scale, float(high) * scale
-
-
-def best_mono_format(available: Iterable[str]) -> str | None:
-    """The deepest mono format among ``available`` (names), None if there is none."""
-    names = set(available)
-    return next((name for name in MONO_FORMATS if name in names), None)

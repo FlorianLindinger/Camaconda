@@ -4,11 +4,35 @@
 
 ### 2026-12-16
 
-- Added Beam as a second colormap with a 256-color RGB lookup table.
-- Point Grey starts in Mono8. The Camera section offers 16-bit capture and a Beam
-  preset for the full-frame view, exposure, gain and color settings. Color map includes an
-  adjustable Image floor for the preview and color saves.
+- Updated the default colormap with a 256-color RGB lookup table and matching intensity bins.
+- Cameras start in 8 bit. Camera → Bit depth offers the others where the camera has several
+  (Point Grey, Basler, Allied Vision, IDS, GenICam, Thorlabs DCx / IDS uEye), each with its
+  own background, dead pixels and limits.
+- Removed the camera preset button. Point Grey cameras start at their shortest exposure
+  like the others. The color map stays.
+- Saved color images (PNG and the TIFF's preview page) get a color bar with min, max, mean,
+  median and percentiles at the right and time, camera, pixel size, settings, all fit results
+  (widths, ellipticity, angle, center, amplitude, offset, error) and beam sizes below. Capture → Snapshot → Annotate Color Image turns it off.
+- Fixed: entries of the opened camera list disappeared after a moment while the selected
+  camera was not found.
+- Fixed: after about an hour or more without its camera the app reported "int too large to
+  convert to float" at every retry and never connected again.
+- 3D: up to 200 × 200 points instead of 70 × 70 ("Detail" in its options, up to 500).
+- A tab dropped beside another panel takes half of that panel's space.
+- The minus button of a split panel puts it behind the tab that is shown.
+- The bar leaves out Quality problems while there are none.
+- Settings search leaves out Recently used. Important starts with exposure and gain.
+- The power bar shows the value of an arrow while it is dragged.
+- Visual gain starts at 1×. The bar's exposure field has no "ms"; its hover text says it.
+- No hover text over plots and the 3D view; it is on the plot titles, tabs and Options.
+- Contour and fit outlines are thinner on large images.
+- Beam contours show at most the 50 largest outlines per level, so noise doesn't fill the image.
 - Camera exposure controls show milliseconds when the driver reports an exposure time.
+- Camera exposure and gain controls use up to three significant digits.
+- Fixed a settings search crash when Recently used or Important replaces a hidden row.
+- FlyCapture rejects unsupported formats and image buffers that cannot hold all pixel rows.
+- Metrics defaults to a 60-second history and two columns, with Peak power and Avg width
+  taking the taller top row. Max tracking starts off in a fresh layout.
 
 ### 2026-12-15
 
