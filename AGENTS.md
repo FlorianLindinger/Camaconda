@@ -18,8 +18,8 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
-  display needed. The full suite takes about 5 minutes (mostly `test_gui.py`); run one file or test
-  while working, e.g.
+  display needed. The full suite takes about 5 minutes (mostly `test_gui.py`) and the pre-push hook
+  runs it, so don't run it for interface changes; select the tests by name, e.g.
   `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui.py -k status_bar`.
   (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
 - **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly", "tests"]`: Ruff and Pyrefly (strict preset in
@@ -77,8 +77,12 @@ input as "cancel", so pass the arguments it needs.
 
 ### Checking your work
 
-- Run the app's tests and `check-ruff-pyrefly` after a change. Add or extend a test in
-  `code/tests/` for a fixed bug.
+- Match the checks to the change. While working, run only the tests for the changed part, and
+  `check-ruff-pyrefly` once at the end. Small changes (text, layout, defaults) need no more.
+- Run all tests once, when the whole task is done, and only if it changed shared code,
+  calculations or saved data. Skip them if a Git hook runs them anyway. After a failure, rerun
+  only the failed tests.
+- Add or extend a test in `code/tests/` for a fixed bug.
 - A GUI app started directly keeps running until its window is closed, so do not start it from a
   command that must return. Test the logic in `code/tests/` instead.
 - When the app failed: read the newest file in `crash logs/` (the full traceback, with the

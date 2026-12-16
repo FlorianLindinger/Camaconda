@@ -4,19 +4,19 @@
 
 
 
+
+
 -----------------------------
 
+6.3 for finding problems and improving performance
 
+check if snapshot annotation number are good in settings
 
-test far zoomed in image if i should again do subpixels x3
+hisogram on left side of powerbbar? kind of no extra value since the lines exsit. i ciuld have it as optional setting since might be nice for cell imaging? defaulkt off
 
 somehow fast way to label image. maybe field in tab. offer and default on.
 
 think about what buttons i want in metrics if not enoug space. it doesnt progessively move out buttons if enpough space.
-
-add prevent screen dimming and sleep option toggle. amybe templat maybe camcon
-
-look at chat fully . chat called: "Camaconbda TODO.md..."
 
 make everywhere add date and time as default for if name taken
     hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
@@ -35,23 +35,17 @@ what is long term run adn log?
 
 -----------------------------
 
-add a way to go to cameras folder? maybe not
-
 test adding a camera manually
 
 test with reset gui
 
 test wincam
 
-thing of splace screen names
-
 optimite important settings
 
 test on slow pc
 
 think aobut default bar values
-
-do i still need "?" button
 
 review sideclikc options in metrix and full image and general
 

@@ -85,10 +85,14 @@ class DisplayControls:
             self.saturation_percent_selector,
             *self.beam_contour_checkboxes.values(),
             self.contours_of_region_checkbox,
-            *self.crosshair_checkboxes.values(),
+            self.contour_rate_selector,
+            *self.line_width_selectors.values(),
+            self.crosshair_checkboxes["peak"],
+            self.peak_blur_selector,
+            self.crosshair_checkboxes["centroid"],
+            self.crosshair_checkboxes["fit"],
             self.d4s_ellipse_checkbox,
             self.d80_circle_checkbox,
-            self.peak_blur_selector,
             self.ruler_checkbox,
             self.edge_numbers_checkbox,
             expanded=False,
@@ -274,6 +278,18 @@ class DisplayControls:
             "(the ROI or the visible part); keep it larger than the beam. Off: to the "
             "brightest pixel of the whole image, so zooming doesn't change the outlines."
         )
+        self.contour_rate_selector = FloatSelector(
+            lambda v: setattr(settings, "contour_rate_hz", float(v)),
+            start_value=config.CONTOUR_MAX_RATE_HZ, min_float=0, max_float=200, step=1,
+            decimals=1, label="Max contour rate [Hz]", empty_at_minimum=True,
+        )  # fmt: skip
+        self.contour_rate_selector.setObjectName("contour_max_rate_hz")
+        self.contour_rate_selector.setToolTip(
+            "Beam contours measured per second at most. Empty: no limit. Frames in "
+            "between show the last ones. Lower it for a higher frame rate with large "
+            "images."
+        )
+        self._build_line_widths(window)
         self.crosshair_checkboxes: dict[str, Checkbox] = {}
         tips = {
             "peak": "Red solid lines through the brightest pixel of the analyzed "
@@ -291,6 +307,50 @@ class DisplayControls:
             checkbox.setObjectName(f"crosshair_{key}")
             checkbox.setToolTip(tip)
             self.crosshair_checkboxes[key] = checkbox
+
+    def _build_line_widths(self, window: MainWindow) -> None:
+        settings = window.settings
+        side = "shorter side of the image (its part on screen)"
+        wider = "Larger images get wider lines in proportion. Empty: always 1 pixel."
+        self.line_width_selectors: dict[str, FloatSelector] = {}
+        for key, label, start_value, tip in (
+            (
+                "half_pixel_lines_below_px",
+                "½ px lines below [px]",
+                config.HALF_PIXEL_LINES_BELOW_PX,
+                (
+                    "Contours, crosshairs, fit and size lines are half a camera pixel wide "
+                    f"below this {side}. Empty: never. High values make large images "
+                    "slower."
+                ),
+            ),
+            (
+                "double_lines_from_px",
+                "2 px lines from [px]",
+                config.DOUBLE_LINES_FROM_PX,
+                (
+                    "Crosshairs, fit axes, D4σ and D80 are 2 pixels wide from this "
+                    f"{side}. {wider}"
+                ),
+            ),
+            (
+                "double_outlines_from_px",
+                "2 px outlines from [px]",
+                config.DOUBLE_OUTLINES_FROM_PX,
+                (
+                    "Beam contours and the fit outline are 2 pixels wide from this "
+                    f"{side}. {wider}"
+                ),
+            ),
+        ):
+            selector = FloatSelector(
+                lambda v, key=key: setattr(settings, key, int(v)),
+                start_value=start_value, min_float=0, max_float=10_000, step=10,
+                decimals=0, label=label, empty_at_minimum=True,
+            )  # fmt: skip
+            selector.setObjectName(key)
+            selector.setToolTip(tip)
+            self.line_width_selectors[key] = selector
 
     def _build_overlays(self, window: MainWindow) -> None:
         s = window.settings
@@ -357,6 +417,6 @@ class DisplayControls:
         self.peak_blur_selector.setObjectName("peak_blur_px")
         self.peak_blur_selector.setToolTip(
             "Smooth the image (Gaussian σ in pixels) before looking for the brightest "
-            "pixel: for the peak markers and the peak position and power metrics. "
-            "0 = the brightest single pixel."
+            "pixel: for the peak crosshair and the peak position. The maximum power "
+            "stays that of the brightest single pixel. 0 = no smoothing."
         )

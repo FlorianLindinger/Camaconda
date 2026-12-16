@@ -196,6 +196,17 @@ def test_log_colors_give_each_decade_an_equal_share_of_the_colors():
     assert (log[0, 0] == linear[0, 0]).all() and (log[0, 2] == linear[0, 2]).all()
 
 
+@pytest.mark.parametrize("log_scale", [False, True])
+def test_8_bit_images_get_the_same_colors_as_computed_ones(log_scale: bool):
+    image = np.arange(256, dtype=np.uint8).reshape(16, 16)
+    for name in ("Jet", "Gray 8", "Default"):
+        for limits in ((0, 255), (-3.3, 180.5), (25.0, 300.0)):
+            np.testing.assert_array_equal(
+                apply_colormap(image, limits, name, log_scale),
+                apply_colormap(image.astype(np.float32), limits, name, log_scale),
+            )
+
+
 def test_beam_contours_follow_the_fwhm_and_1_over_e2_of_a_gaussian():
     yy, xx = np.mgrid[0:101, 0:121]
     sigma = 10.0
@@ -240,6 +251,23 @@ def test_beam_contours_keep_only_the_largest_of_many():
     assert areas[0] == max(areas) > 1000
 
 
+def test_beam_contours_of_large_images_stay_in_place(monkeypatch: pytest.MonkeyPatch):
+    from src import config
+
+    y, x = np.mgrid[:301, :401]
+    beam = 200 * np.exp(-8 * ((x - 180) ** 2 + (y - 120) ** 2) / 100**2)
+    noise = np.random.default_rng(0).normal(10, 25, beam.shape)
+    for image in (beam + 10, beam + noise):
+        boxes = []
+        for limit in (10**9, 1):  # full and half resolution
+            monkeypatch.setattr(config, "CONTOUR_HALF_RESOLUTION_PIXELS", limit)
+            levels = beam_contours(image, (0.5, 0.135))
+            boxes.append([cv2.boundingRect(level[0]) for level in levels])
+        np.testing.assert_allclose(boxes[0], boxes[1], atol=12)
+        x0, y0, width, height = boxes[1][0]
+        assert (x0 + width / 2, y0 + height / 2) == pytest.approx((180, 120), abs=6)
+
+
 def test_find_peak_skips_nan_and_infinite_values():
     image = np.zeros((10, 10), np.float32)
     image[5, 4] = 7
@@ -252,6 +280,19 @@ def test_find_peak_skips_nan_and_infinite_values():
     assert find_peak(np.full((3, 3), -np.inf)) == (0, 0)  # nothing finite
     image[1, 1] = 0
     assert find_peak(image, 1.0) == (4, 5)  # blurred: the NaN counts as 0
+
+
+def test_find_peak_with_a_wide_blur_matches_blurring_the_whole_image():
+    rng = np.random.default_rng(0)
+    rows, columns = np.ogrid[:300, :400]
+    for x, y in ((150, 120), (0, 299), (397, 3)):  # also at the edges
+        beam = 100 * np.exp(-((columns - x) ** 2 + (rows - y) ** 2) / 800)
+        image = (beam + rng.normal(0, 5, beam.shape)).astype(np.float32)
+        image[200, 300] = 1000  # a hot pixel
+        for sigma in (5.0, 12.0, 30.0):
+            blurred = cv2.GaussianBlur(image, (0, 0), sigma)
+            expected = np.unravel_index(np.argmax(blurred), blurred.shape)
+            assert find_peak(image, sigma) == (expected[1], expected[0])
 
 
 def test_crosshairs_span_the_image_with_their_own_dash_pattern():
@@ -406,6 +447,28 @@ def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
         pytest.approx(120),
         pytest.approx(100),
     )
+
+
+def test_d80_encloses_80_percent_of_the_signal():
+    from src.analysis.second_moments import encircled_power_d80_circle
+
+    rng = np.random.default_rng(0)
+    rows, columns = np.ogrid[:120, :160]
+    beam = 100 * np.exp(-((columns - 90) ** 2 + (rows - 50) ** 2) / 300)
+    image = beam + rng.normal(0, 1, beam.shape)
+    image[0, 0] = np.nan  # ignored
+    border = np.concatenate(
+        [image[:6], image[-6:], image[:, :6].T, image[:, -6:].T], axis=None
+    )
+    weights = np.nan_to_num(np.maximum(image - np.nanmedian(border), 0))
+    x, y, diameter = encircled_power_d80_circle(image) or (0, 0, 0)
+    assert x == pytest.approx((weights * columns).sum() / weights.sum())
+    assert y == pytest.approx((weights * rows).sum() / weights.sum())
+    distance = np.hypot(columns - x, rows - y)
+    limit = 0.8 * weights.sum()
+    assert weights[distance <= diameter / 2 + 1e-9].sum() >= limit * (1 - 1e-12)
+    assert weights[distance < diameter / 2 - 1e-9].sum() < limit
+    assert encircled_power_d80_circle(np.ones((20, 20))) is None  # no signal
 
 
 def test_size_overlays_draw_d4s_ellipse_centroid_and_d80_circle():
@@ -703,6 +766,7 @@ def test_fit_ellipse_is_a_dashed_rim_around_the_fit():
 
 
 def test_beam_contour_stays_thin_on_a_small_camera_frame():
+    from src import config
     from src.analysis.processing import draw_beam_contours, overlay_thickness
 
     image = np.full((512, 640, 3), 100, dtype=np.uint8)
@@ -711,7 +775,7 @@ def test_beam_contour_stays_thin_on_a_small_camera_frame():
         image,
         [[contour]],
         [(255, 160, 0)],
-        thickness=overlay_thickness(image.shape, fine=True),
+        thickness=overlay_thickness(image.shape, config.DOUBLE_OUTLINES_FROM_PX),
     )
     changed_rows = np.flatnonzero(np.any(image[:, 200] != 100, axis=1))
     np.testing.assert_array_equal(changed_rows, [99, 100, 101, 299, 300, 301])

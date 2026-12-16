@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtWidgets import QFileDialog, QLabel
 from src import config
+from src.core.annotation import ANNOTATIONS
 from src.core.saving import RecordingFormat, SnapshotFormat, resolve_save_path
 from src.gui.file_naming import FILE_NAMING
 from src.gui.qt_helpers import (
@@ -57,6 +58,11 @@ class SaveControls:
                 self.snapshot_seconds_selector,
                 self.snapshot_format_dropdown,
                 self.annotate_checkbox,
+                CollapsibleSection(
+                    "Annotations",
+                    *self.annotation_checkboxes.values(),
+                    expanded=False,
+                ),
                 self.snapshot_path_selector,
                 self.file_naming_dropdown,
                 self.screenshot_checkbox,
@@ -115,8 +121,24 @@ class SaveControls:
         self.annotate_checkbox.setToolTip(
             "Add a color bar with min, max, mean, median and percentiles, and below the "
             "image the time, camera, pixel size, settings and fit. Applies to the PNG and "
-            "the TIFF's preview page; the raw data pages stay as they are."
+            "the TIFF's preview page; the raw data pages stay as they are. Annotations "
+            "below chooses the parts."
         )
+        self.annotation_checkboxes: dict[str, Checkbox] = {}
+        for key, label in ANNOTATIONS.items():
+            checkbox = Checkbox(
+                lambda shown, key=key: _show_annotation(window, key, shown),
+                label,
+                start_value=True,
+            )
+            checkbox.setObjectName(f"annotate_{key}")
+            if key in ("min_max", "mean_median", "percentiles"):
+                checkbox.setToolTip("Marked beside the color bar, which must be on")
+            elif key.startswith("fit_"):
+                checkbox.setToolTip("Written below the image while the fit runs")
+            elif key == "beam_sizes":
+                checkbox.setToolTip("Written below the image while they are measured")
+            self.annotation_checkboxes[key] = checkbox
         self.snapshot_path_selector = SavePathSelector(
             "snapshots", "snapshot", "Snapshot path"
         )
@@ -269,3 +291,12 @@ def average_seconds_selector(name: str, seconds: float) -> FloatSelector:
     )  # fmt: skip
     selector.setObjectName(name)
     return selector
+
+
+# --- Private helpers ---
+
+
+def _show_annotation(window: MainWindow, key: str, shown: bool) -> None:
+    """Write a part of ``ANNOTATIONS`` on saved color images, or leave it out."""
+    hidden = window.settings.hidden_annotations
+    window.settings.hidden_annotations = hidden - {key} if shown else hidden | {key}

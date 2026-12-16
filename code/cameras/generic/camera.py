@@ -1,5 +1,6 @@
 """Any camera OpenCV can open: webcams, UVC/USB cameras, capture cards."""
 
+import math
 import sys
 
 import cv2
@@ -21,7 +22,7 @@ class GenericCamera(Camera):
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
     power_messages_enabled = settings.POWER_MESSAGES_ENABLED
-    # OpenCV's own units (DirectShow: exposure as log2 of seconds, e.g. -6 = 1/64 s)
+    # OpenCV's own units; DirectShow's exposure (log2 of seconds) is converted to ms
     exposure_unit = "OpenCV units"
     gain_unit = "OpenCV units"
     is_fallback = True
@@ -37,6 +38,9 @@ class GenericCamera(Camera):
         if backend is None:
             backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
         self.backend = backend
+        if backend == cv2.CAP_DSHOW:
+            self.exposure_unit = "ms"
+            self.exposure_steps = -settings.DIRECTSHOW_MIN_EXPOSURE
         self._capture: cv2.VideoCapture | None = None
 
     @classmethod
@@ -75,12 +79,19 @@ class GenericCamera(Camera):
     def set_exposure(self, value: float) -> None:
         if self._capture is not None:
             self._capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)  # DirectShow: manual
+            if self.backend == cv2.CAP_DSHOW:
+                value = _directshow_exposure(value)
             self._capture.set(cv2.CAP_PROP_EXPOSURE, float(value))
 
     def exposure_limits(self) -> tuple[float, float] | None:
-        if self.backend == cv2.CAP_DSHOW:  # log2 of seconds: 1/8192 s ... 1 s
-            return float(settings.DIRECTSHOW_MIN_EXPOSURE), 0.0
+        if self.backend == cv2.CAP_DSHOW:
+            return 1000 * 2.0**settings.DIRECTSHOW_MIN_EXPOSURE, 1000.0
         return None  # other backends use other units
+
+    def nearest_exposure(self, value: float) -> float:
+        if self.backend != cv2.CAP_DSHOW:
+            return value
+        return 1000 * 2.0 ** _directshow_exposure(value)
 
     def set_gain(self, value: float) -> None:
         if self._capture is not None:
@@ -103,3 +114,13 @@ class GenericCamera(Camera):
     @property
     def description(self) -> str:
         return f"OpenCV camera {self.device_idx}"
+
+
+# --- Private helpers ---
+
+
+def _directshow_exposure(milliseconds: float) -> int:
+    """DirectShow's whole log2 of seconds nearest to an exposure time."""
+    if milliseconds <= 0:  # settings saved as DirectShow's value itself, e.g. -6
+        return round(milliseconds)
+    return round(math.log2(milliseconds / 1000))

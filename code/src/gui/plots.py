@@ -96,7 +96,7 @@ METRIC_GROUPS = (
 #: hover text of the plot titles
 METRIC_HELP = {
     "width": "Mean of the Gaussian fit's two 1/e² diameters.",
-    "max": "Brightest pixel of the analyzed region (after the peak blur).",
+    "max": "Brightest pixel of the analyzed region.",
     "mean": "Mean of all pixels of the analyzed region.",
     "sum": config.ROI_SUM_UNIT_TOOLTIP,
     "fit_x": "Horizontal center of the Gaussian fit, from the left edge.",
@@ -384,6 +384,23 @@ class MetricTimePlot(LivePlot):
     def tracks_extreme(self, kind: str) -> bool:
         return self._extremes[kind].enabled
 
+    def extreme_value(self, kind: str) -> float | None:
+        """Level of the "max" or "min" line, None while it has none."""
+        return self._extremes[kind].value
+
+    def include_in_extreme(self, kind: str, value: float) -> None:
+        """Move the tracked line to ``value`` if that is higher ("max") or lower."""
+        extreme = self._extremes[kind]
+        old = extreme.value
+        if not extreme.enabled or not (
+            old is None or (value > old if kind == "max" else value < old)
+        ):
+            return
+        extreme.value = value
+        extreme.line.setValue(value)
+        if extreme.line.scene() is None:
+            self.addItem(extreme.line)
+
     def set_extreme_tracking_enabled(self, kind: str, enabled: bool) -> None:
         """kind: "max" or "min" (highest / lowest value since enabling)."""
         extreme = self._extremes[kind]
@@ -470,15 +487,9 @@ class MetricTimePlot(LivePlot):
 
     def _update_extremes(self) -> None:
         value = self.get_current_value()
-        for kind, extreme in self._extremes.items():
-            if not extreme.enabled or value is None:
-                continue
-            old = extreme.value
-            if old is None or (value > old if kind == "max" else value < old):
-                extreme.value = value
-                extreme.line.setValue(value)
-                if extreme.line.scene() is None:
-                    self.addItem(extreme.line)
+        if value is not None:
+            for kind in self._extremes:
+                self.include_in_extreme(kind, value)
 
 
 class FitErrorPlot(MetricTimePlot):
@@ -567,8 +578,10 @@ class MetricsTimePlots(QWidget):
         self._plot_order = list(self._metric_plots)
         self._pinned: set[MetricTimePlot] = set()  # plots with a pin line
         self._arranged = False  # a new layout is arranged when it is first shown
-        # pin lines of the last run, until the first values arrive: (unit, levels)
-        self._saved_pins: tuple[str | None, dict[str, float]] = (None, {})
+        # restored lines, until the first values arrive: unit of the lengths and the
+        # levels of each line by plot
+        self._saved_unit: str | None = None
+        self._saved_levels: dict[str, dict[str, float]] = {}
         self._titles: dict[MetricTimePlot, str] = {}  # without the notes
         self._title_notes = ""  # how the values are made, shown after the titles
         # per plot: history time [s] up to which its data was reset
@@ -798,29 +811,56 @@ class MetricsTimePlots(QWidget):
             plot.viewport().setUpdatesEnabled(True)
 
     def get_saved_state(self) -> dict[str, object]:
-        unit, pins = self._saved_pins
-        if not pins:  # else: no values arrived since the start
-            unit = self._size_plot_unit
-            pins = {
-                key: plot.pin_value
-                for key, plot in self._metric_plots.items()
-                if plot.pin_value is not None
-            }
         return {
             "layout": self.plot_area.saveState(),
             "arranged": self._arranged,
             "order": self._plot_order,
             "x_range": self._custom_x_range,
-            **{
-                line: [
-                    key
+            **self.get_lines_state(),
+        }
+
+    def get_lines_state(self) -> dict[str, object]:
+        """Which plots have a max, min or pin line, and the levels of the lines."""
+        unit, levels = self._saved_unit, self._saved_levels
+        if not levels:  # else: no values arrived since they were restored
+            unit = self._size_plot_unit
+            levels = {
+                line: {
+                    key: level
                     for key, plot in self._metric_plots.items()
-                    if self.has_line(plot, line)
-                ]
-                for line in ("max", "min", "pin")
-            },
-            "pin_unit": unit,
-            "pins": pins,
+                    if (level := self._line_level(plot, line)) is not None
+                }
+                for line in _LINE_LEVEL_KEYS
+            }
+        state: dict[str, object] = {
+            line: [
+                key
+                for key, plot in self._metric_plots.items()
+                if self.has_line(plot, line)
+            ]
+            for line in _LINE_LEVEL_KEYS
+        }
+        state["pin_unit"] = unit
+        for line, name in _LINE_LEVEL_KEYS.items():
+            state[name] = levels.get(line, {})
+        return state
+
+    def restore_lines_state(self, state: dict[str, object]) -> None:
+        """Set the lines from ``get_lines_state``; levels follow with the first values."""
+        # states of older versions lack some entries
+        for line in _LINE_LEVEL_KEYS:
+            keys = state.get(line, ())
+            for key, plot in self._metric_plots.items():
+                # True: every plot
+                self.set_line(
+                    plot, line, keys is True or (isinstance(keys, list) and key in keys)
+                )
+        unit = state.get("pin_unit")
+        self._saved_unit = unit if isinstance(unit, str) else None
+        self._saved_levels = {
+            line: dict(levels)
+            for line, name in _LINE_LEVEL_KEYS.items()
+            if isinstance(levels := state.get(name), dict) and levels
         }
 
     def restore_saved_state(self, state: object) -> None:
@@ -829,15 +869,7 @@ class MetricsTimePlots(QWidget):
         self._plot_order = complete_order(state["order"], self._metric_plots)
         if (limits := state["x_range"]) is not None:
             self.set_custom_x_range(*limits)
-        # states of older versions lack the entries read with get()
-        for line in ("max", "min", "pin"):
-            keys = state.get(line, ())
-            for key, plot in self._metric_plots.items():
-                # True: every plot
-                self.set_line(plot, line, keys is True or key in (keys or ()))
-        pins = state.get("pins", {})
-        if self._pinned and isinstance(pins, dict):
-            self._saved_pins = (state.get("pin_unit"), dict(pins))
+        self.restore_lines_state(state)
         self._arranged = bool(state.get("arranged", True))
         self.plot_area.restoreState(state["layout"])
         for plot, dock in self.plot_docks.items():
@@ -1139,21 +1171,35 @@ class MetricsTimePlots(QWidget):
             show(self.fit_error_plot, series["fit_error_percent"])
         if times.size:
             self._limit_time_to_data(float(times[0]) if times.size > 1 else -1.0)
-        if self._pinned:
-            saved_unit, saved = self._saved_pins
-            self._saved_pins = (None, {})
-            for key, plot in self._metric_plots.items():
-                if plot not in self._pinned or plot.has_pin():
+        if self._saved_levels:
+            self._apply_saved_levels(unit)
+        for plot in self._pinned:
+            if not plot.has_pin():
+                plot.set_pin_value(plot.get_current_value())
+
+    def _apply_saved_levels(self, unit: str) -> None:
+        """Put the restored lines at their levels; lengths only in the same unit."""
+        saved = self._saved_levels
+        self._saved_levels = {}
+        for key, plot in self._metric_plots.items():
+            lengths = plot not in (
+                *self.plots[1:],
+                *self.angle_plots.values(),
+                self.fit_error_plot,
+            )
+            if lengths and self._saved_unit != unit:
+                continue
+            for line, levels in saved.items():
+                if key not in levels or not self.has_line(plot, line):
                     continue
-                level = saved.get(key)
-                lengths = plot not in (
-                    *self.plots[1:],
-                    *self.angle_plots.values(),
-                    self.fit_error_plot,
-                )
-                if level is None or (lengths and saved_unit != unit):
-                    level = plot.get_current_value()
-                plot.set_pin_value(level)
+                if line == "pin":
+                    plot.set_pin_value(levels[key])
+                else:
+                    plot.include_in_extreme(line, levels[key])
+                    plot._sync_marker_bounds()
+
+    def _line_level(self, plot: MetricTimePlot, line: str) -> float | None:
+        return plot.pin_value if line == "pin" else plot.extreme_value(line)
 
     def _limit_time_to_data(self, minimum: float) -> None:
         previous = self._data_x_min
@@ -1202,6 +1248,9 @@ class MetricsTimePlots(QWidget):
 
     def set_line(self, plot: MetricTimePlot, line: str, enabled: bool = True) -> None:
         """Switch one plot's line; switching on again restarts it at the newest value."""
+        for key, other in self._metric_plots.items():
+            if other is plot:  # a level not yet restored is outdated
+                self._saved_levels.get(line, {}).pop(key, None)
         if line != "pin":
             plot.set_extreme_tracking_enabled(line, enabled)
         elif enabled:
@@ -1217,8 +1266,6 @@ class MetricsTimePlots(QWidget):
 
     def _set_lines(self, line: str, enabled: bool) -> None:
         """The button above the plots: ``line`` in every plot."""
-        if line == "pin":
-            self._saved_pins = (None, {})
         for plot in self.tracked_plots:
             self.set_line(plot, line, enabled)
 
@@ -1476,6 +1523,10 @@ class ProfilePlot(LivePlot):
 
 
 # --- Private helpers ---
+
+
+#: lines of the metrics plots and the names of their levels in the saved state
+_LINE_LEVEL_KEYS = {"max": "max_levels", "min": "min_levels", "pin": "pins"}
 
 
 @dataclass

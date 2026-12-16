@@ -4,6 +4,40 @@
 
 ### 2026-12-16
 
+- Zoom, ROI, X and circle positions and the Metrics max, min and pin lines with their levels
+  are remembered per camera.
+- While their maximum is blank, fitted widths are limited to the longer side of the camera
+  image and the amplitude (peak − offset) to 100 % of the camera range. This also fixes a fit
+  that ran away to a width with over 100 digits and stayed there.
+- Capture → Snapshot → Annotations chooses what is written on saved color images: color bar,
+  statistics, time, sizes, camera settings, each group of fit results and beam sizes.
+- Webcams (DirectShow) show their exposure in ms instead of OpenCV units. The slider keeps
+  its range and positions, 0.122 to 1000 ms in factors of 2; saved values are converted.
+  Auto-lower exposure works with them too.
+- The bar's gain slider is shorter.
+- The bar's exposure field shows its whole value and keeps its width while the slider moves.
+- Display → Max contour rate: contours are measured at most 15 times per second by default
+  (empty: no limit). Frames in between show the last ones.
+- 8-bit images without averaging or background are colored about 7 times faster, with the
+  same colors.
+- Peak blur only affects the peak position and crosshair; the Metrics maximum is always the
+  brightest pixel. The setting is below Display → Crosshair at peak.
+- Overlay lines are half a camera pixel wide while the visible part of the image is smaller
+  than 100 px (shorter side), also when zoomed in. Display →
+  ½ px lines below, 2 px lines from and 2 px outlines from set where the width changes.
+- Faster with large images: the brightest pixel with a wide blur, D4σ and D80, logarithmic
+  colors, colors with averaging, background, two-photon correction or over 8 bit, and Metrics.
+- Beam contours take less time: half on large images (from 1 megapixel, outlined at half
+  resolution) and far less on noisy ones, where specks of noise are dropped first.
+- An image shown whole shrinks with its panel when a divider is moved, instead of being cut off.
+- A finished long-term run is saved in the background; the window stays usable meanwhile.
+- The bars call the visual gain "Gain".
+- Fit center and width start in the bottom bar, averaging, background, exposure and visual
+  gain in the top bar; a saved choice stays.
+- Dragging the sidebar's edge below half its minimum width hides it. Its width is kept while
+  it is hidden, also for the next start.
+- Advanced → Interface → Prevent screen dimming and sleep (off by default) keeps the screen
+  and computer on while Camaconda is open. Advanced → Camera list opens the camera types folder.
 - Mode Observer replaces the old default colormap and uses the original RGB lookup table
   and intensity bins.
 - Cameras start in 8 bit. Camera → Bit depth offers the others where the camera has several
@@ -21,7 +55,8 @@
 - 3D: up to 200 × 200 points instead of 70 × 70 ("Detail" in its options, up to 500).
 - A tab dropped beside another panel takes half of that panel's space.
 - The minus button of a split panel puts it behind the tab that is shown.
-- The bar leaves out Quality problems while there are none.
+- The bar leaves out Quality problems while there are none. An unset pixel size is no longer
+  one.
 - Settings search leaves out Recently used. Important starts with exposure and gain.
 - The power bar shows the value of an arrow while it is dragged.
 - Visual gain starts at 1×. The bar's exposure field has no "ms"; its hover text says it.

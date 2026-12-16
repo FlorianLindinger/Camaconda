@@ -58,12 +58,12 @@ BOTTOM_READOUTS = {
     "quality": "Measurement quality problems",
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
-#: start placements (unlisted readouts start "Off"): the fitted beam position and
-#: size and the measurement quality on top, the ROI signal and update rates below
+#: start placements (unlisted readouts start "Off"): the measurement quality on top, the
+#: fitted beam position and size, the ROI signal and update rates below
 DEFAULT_READOUT_PLACES = {
-    "fit_x": _TOP,
-    "fit_y": _TOP,
-    "fit_average": _TOP,
+    "fit_x": _BOTTOM,
+    "fit_y": _BOTTOM,
+    "fit_average": _BOTTOM,
     "quality": _TOP,
     "roi_max": _BOTTOM,
     "roi_mean": _BOTTOM,
@@ -71,18 +71,18 @@ DEFAULT_READOUT_PLACES = {
     "fps": _BOTTOM,
     "fit_fps": _BOTTOM,
 }
-#: start placements of the bar buttons: saving and measuring on top, camera and
-#: background controls at the bottom
+#: start placements of the bar buttons: the camera, averaging, background and saving
+#: controls on top
 DEFAULT_BUTTON_PLACES = {
     "help": _BOTTOM,
     "report": _BOTTOM,
-    "averaging": _BOTTOM,
-    "background": _BOTTOM,
-    "subtract": _BOTTOM,
+    "averaging": _TOP,
+    "background": _TOP,
+    "subtract": _TOP,
     "snapshot": _TOP,
     "screenshot": _TOP,
-    "exposure": _BOTTOM,
-    "visual_gain": _BOTTOM,
+    "exposure": _TOP,
+    "visual_gain": _TOP,
     "record": _TOP,
     "captures": _TOP,
 }
@@ -466,6 +466,8 @@ def fit_limit_help(reason: str) -> str:
         return "Center near ROI edge. Enable Fit → Allow center outside ROI, or resize the ROI."
     if reason == "ROI width":
         return "Width near ROI size. Enable Fit → Allow widths larger than ROI, or resize the ROI."
+    if reason == "image size":
+        return "Width near the camera image's size. Set Fit → Max width to change the limit."
     if reason == "frame edge":
         return "Center near camera frame edge. Move the beam farther inside the frame."
     if reason.endswith(("amplitude", "offset", "peak")):

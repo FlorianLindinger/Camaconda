@@ -67,7 +67,8 @@ class RollingAverage:
         """Peak over all inputs to the current mean, including its initial history."""
         if not self._frames or self._sum is None:
             return current.copy()
-        peak = self._frames[0].astype(self._sum.dtype)  # the summing precision
+        integer = self._sum.dtype.kind == "i"
+        peak = self._frames[0].astype(np.int64 if integer else np.float64)
         for frame in self._frames[1:]:
             np.maximum(peak, frame, out=peak)
         return peak
@@ -83,10 +84,14 @@ class RollingAverage:
         if length == 1:
             self.reset()
             return frame
-        # Keep the frames in their own dtype and sum exactly in int64 / float64: no
+        # Keep the frames in their own dtype and sum exactly in integers / float64: no
         # widened copy per frame (large frames made this the slowest step).
         integer = frame.dtype.kind in "iu"
-        sum_dtype = np.dtype(np.int64 if integer else np.float64)
+        # 32 bit is faster and holds 2^15 - 1 frames of up to 16 bit plus the next one
+        small = frame.dtype.itemsize <= 2 and length < 2**15 - 1
+        sum_dtype = np.dtype(
+            (np.int32 if small else np.int64) if integer else np.float64
+        )
         if (
             self._sum is None
             or self._sum.shape != frame.shape
@@ -297,6 +302,7 @@ def colormap_limits(
     return vmin, vmax
 
 
+_COLOR_BLOCK_ROWS = 64  # image rows colored at a time
 LOG_COLOR_DECADES = 3  # the log color scale spans 1000:1 below the color maximum
 
 # Mode Observer: Spectral8Bit in Device/Config/ColormapGenerator.cs.
@@ -454,14 +460,25 @@ def apply_colormap(
     ):
         indices = (pixels >> 8).astype(np.uint8)
         return cv2.applyColorMap(indices, colormap_lut(colormap))
+    if pixels.dtype == np.uint8 and pixels.ndim == 2:
+        # color the 256 possible values, then look the pixels up: same colors, and
+        # about 7x faster (for 16 bit, a table is slower than computing)
+        values = np.arange(256, dtype=np.float32)[:, None]
+        table = apply_colormap(values, limits, colormap, log_scale)
+        return cv2.applyColorMap(pixels, table)
     # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
-    # extra BGR->RGB conversion (matters for large machine vision sensors).
-    scaled = pixels.astype(np.float32, copy=False) - np.float32(vmin)
-    scaled *= np.float32(255.0 / (vmax - vmin))
-    np.clip(scaled, 0.0, 255.0, out=scaled)
-    if log_scale:
-        log_color_levels(scaled)
-    return cv2.applyColorMap(colormap_indices(scaled, colormap), colormap_lut(colormap))
+    # extra BGR->RGB conversion (matters for large machine vision sensors). Blocks of
+    # rows stay in the processor cache, which halves the time again.
+    indices = np.empty(pixels.shape, dtype=np.uint8)
+    for start in range(0, len(pixels), _COLOR_BLOCK_ROWS):
+        rows = slice(start, start + _COLOR_BLOCK_ROWS)
+        scaled = pixels[rows].astype(np.float32, copy=False) - np.float32(vmin)
+        scaled *= np.float32(255.0 / (vmax - vmin))
+        np.clip(scaled, 0.0, 255.0, out=scaled)
+        if log_scale:
+            log_color_levels(scaled)
+        indices[rows] = colormap_indices(scaled, colormap)
+    return cv2.applyColorMap(indices, colormap_lut(colormap))
 
 
 def log_color_levels(levels: np.ndarray) -> np.ndarray:
@@ -472,7 +489,8 @@ def log_color_levels(levels: np.ndarray) -> np.ndarray:
     """
     top = np.float32(10.0**LOG_COLOR_DECADES - 1)
     levels *= top / np.float32(255.0)
-    np.log1p(levels, out=levels)
+    levels += 1
+    cv2.log(levels, levels)  # about 4x faster than np.log1p
     levels *= np.float32(255.0 / np.log1p(top))
     return levels
 
@@ -522,8 +540,8 @@ def beam_contours(
     data = np.asarray(image, dtype=np.float32)
     if min(data.shape[:2], default=0) < 3:
         return tuple(() for _ in fractions)
-    smooth = _smoothed(data)
-    source = smooth if reference is None else _smoothed(reference)
+    smooth, step = _smoothed(data)
+    source = smooth if reference is None else _smoothed(reference)[0]
     border = np.concatenate((source[0], source[-1], source[1:-1, 0], source[1:-1, -1]))
     if baseline is None:
         baseline = float(np.median(border))
@@ -535,14 +553,21 @@ def beam_contours(
         return tuple(() for _ in fractions)
     result = []
     for fraction in fractions:
+        height = fraction * (peak - baseline)
         # a view of the booleans as 0/1 bytes: no copy of a large image
-        mask = (smooth >= baseline + fraction * (peak - baseline)).view(np.uint8)
+        mask = (smooth >= baseline + height).view(np.uint8)
+        rows = mask[::16]
+        edges = np.count_nonzero(rows[:, 1:] != rows[:, :-1])
+        # thousands of specks would be slow to outline; a dark level clipped at 0
+        # hides the noise at the border, so also count the specks themselves
+        if height < 5 * noise or edges > 16 * len(rows):
+            mask = cv2.medianBlur(mask, 5)
         found, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         areas = [cv2.contourArea(contour) + len(contour) for contour in found]
         order = sorted(range(len(found)), key=areas.__getitem__, reverse=True)
         result.append(
             tuple(
-                found[i]
+                found[i] * step
                 for i in order[: config.MAX_CONTOURS_PER_LEVEL]
                 if areas[i] >= 0.01 * areas[order[0]]
             )
@@ -615,6 +640,9 @@ def draw_crosshairs(
                     image[along, low:high] = line_color
 
 
+_REDUCED_PEAK_BLUR_PX = 5.0  # from this σ on, search a reduced image first
+
+
 def find_peak(image: np.ndarray, blur_px: float = 0.0) -> tuple[int, int]:
     """(x, y) of the brightest pixel, after a Gaussian blur of ``blur_px`` (σ) if > 0.
 
@@ -622,6 +650,8 @@ def find_peak(image: np.ndarray, blur_px: float = 0.0) -> tuple[int, int]:
     """
     data = np.asarray(image, dtype=np.float32)
     if blur_px > 0 and min(data.shape[:2]) > 1:
+        if blur_px >= _REDUCED_PEAK_BLUR_PX and min(data.shape) > 8 * blur_px:
+            return _blurred_peak(_nan_to_num(data), float(blur_px))
         data = cv2.GaussianBlur(_nan_to_num(data), (0, 0), float(blur_px))
     # argmax is far faster than nanargmax and agrees with it when it lands on a
     # finite value (it would stop at a NaN or +inf)
@@ -959,10 +989,14 @@ def valid_fit_geometry(
     )
 
 
-def overlay_thickness(shape: Sequence[int], *, fine: bool = False) -> int:
-    """Scale strokes by the shorter image side, with finer fit and contour outlines."""
-    reference = 960 if fine else 240
-    return max(1, round(min(shape[:2]) / reference))
+def overlay_thickness(shape: Sequence[int], double_from: float) -> int:
+    """Line width for an image of ``shape``, in proportion to its shorter side.
+
+    It becomes 2 at a shorter side of ``double_from`` pixels; 0 keeps it at 1.
+    """
+    if double_from <= 0:
+        return 1
+    return max(1, round(1.5 * min(shape[:2]) / double_from))
 
 
 def draw_fit_ellipse(
@@ -1097,10 +1131,50 @@ def draw_grid_lines_inplace(
 _lut_cache: dict[str, np.ndarray] = {}
 
 
-def _smoothed(image: ArrayLike) -> np.ndarray:
-    """``image`` slightly blurred: one-pixel noise makes ragged contours."""
+def _smoothed(image: ArrayLike) -> tuple[np.ndarray, int]:
+    """``image`` blurred by σ = 1 px and the pixels per result pixel (1 or 2).
+
+    The blur keeps one-pixel noise from making ragged contours.
+    """
     data = _nan_to_num(np.asarray(image, dtype=np.float32))
-    return cv2.GaussianBlur(data, (0, 0), 1.0)
+    if data.size < config.CONTOUR_HALF_RESOLUTION_PIXELS:
+        return cv2.GaussianBlur(data, (0, 0), 1.0), 1
+    height, width = data.shape
+    halved = cv2.resize(
+        data[: height // 2 * 2, : width // 2 * 2],
+        (width // 2, height // 2),
+        interpolation=cv2.INTER_AREA,
+    )
+    # averaging 2 x 2 pixels blurs by σ² = 1/4 px²; the rest of 1 px² in halved pixels
+    return cv2.GaussianBlur(halved, (0, 0), 0.75**0.5 / 2), 2
+
+
+def _blurred_peak(data: np.ndarray, sigma: float) -> tuple[int, int]:
+    """(x, y) of the maximum after a wide blur, which costs far more than finding it.
+
+    A reduced image tells where the maximum is; only its surroundings get the full blur.
+    """
+    factor = int(sigma / 2.5)  # still well sampled after the blur
+    height, width = data.shape
+    small = cv2.resize(
+        data, (width // factor, height // factor), interpolation=cv2.INTER_AREA
+    )
+    scale_x, scale_y = width / small.shape[1], height / small.shape[0]
+    small = cv2.GaussianBlur(
+        small, (0, 0), sigmaX=sigma / scale_x, sigmaY=sigma / scale_y
+    )
+    row, col = divmod(int(np.argmax(small)), small.shape[1])
+    x, y = int((col + 0.5) * scale_x), int((row + 0.5) * scale_y)
+    search = 2 * factor
+    margin = search + int(np.ceil(4 * sigma)) + 2  # the blur kernel reaches 4 σ
+    left, top = max(0, x - margin), max(0, y - margin)
+    part = cv2.GaussianBlur(
+        data[top : y + margin + 1, left : x + margin + 1], (0, 0), sigma
+    )
+    x1, y1 = max(0, x - search), max(0, y - search)
+    part = part[y1 - top : y + search + 1 - top, x1 - left : x + search + 1 - left]
+    row, col = divmod(int(np.argmax(part)), part.shape[1])
+    return x1 + col, y1 + row
 
 
 def _nan_to_num(data: np.ndarray) -> np.ndarray:

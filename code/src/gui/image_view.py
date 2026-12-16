@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QPointF,
     QRect,
     QRectF,
+    QSize,
     Qt,
     QTimer,
     Signal,
@@ -32,6 +33,7 @@ from PySide6.QtGui import (
     QPen,
     QPixmap,
     QResizeEvent,
+    QTransform,
     QWheelEvent,
 )
 from PySide6.QtWidgets import (
@@ -531,9 +533,14 @@ class CircleMarkerItem(XMarkerItem):
         """Diameter [image px] set by the user, None for the default size."""
         return self._size if self._user_sized else None
 
-    def set_diameter(self, diameter: float) -> None:
-        """Set the size [image px]; it is then kept at every zoom."""
-        self._user_sized = True
+    def set_diameter(self, diameter: float | None) -> None:
+        """Set the size [image px], then kept at every zoom; None: the default size."""
+        self._user_sized = diameter is not None
+        if diameter is None:
+            self._size = float(config.CIRCLE_MARKER_DIAMETER_PX)
+            self.set_view_scale(self._view_scale)
+            self.update_size_for_image()
+            return
         self._size = max(8.0, float(diameter))
         self._min_size = 0.0
         self.update_size_for_image()
@@ -648,6 +655,7 @@ class ImageView(QGraphicsView):
             QGraphicsView.OptimizationFlag.DontAdjustForAntialiasing, True
         )
         self._fit_view_pending = False
+        self._follow_view_size = False  # showed the whole image before a resize
         self._fit_view_timer = QTimer(self)
         self._fit_view_timer.setSingleShot(True)
         self._fit_view_timer.setInterval(_FIT_IN_VIEW_DELAY_MS)
@@ -705,7 +713,12 @@ class ImageView(QGraphicsView):
         viewport_rect = self.viewport().rect()
         if not viewport_rect.isValid() or viewport_rect.isEmpty():
             return
-        if self._zoom_enabled and self.transform().m11() > self._fit_scale():
+        shows_all, self._follow_view_size = self._follow_view_size, False
+        if (
+            self._zoom_enabled
+            and not shows_all
+            and self.transform().m11() > self._fit_scale()
+        ):
             return  # keep the user's zoom; it never shows less than the whole image
         self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
 
@@ -754,6 +767,7 @@ class ImageView(QGraphicsView):
         target = min(max(scale * factor, self._fit_scale()), self.MAX_ZOOM)
         if target == scale:
             return
+        self._follow_view_size = False
         self.scale(target / scale, target / scale)
         # keep the image point under the anchor in place
         after = self.mapToScene(anchor.toPoint())
@@ -824,12 +838,13 @@ class ImageView(QGraphicsView):
             return
         super().mouseReleaseEvent(event)
 
-    def _fit_scale(self) -> float:
+    def _fit_scale(self, size: QSize | None = None) -> float:
+        """Scale that shows the whole image in ``size`` (None: the view's size)."""
         scene = self.sceneRect()
-        viewport = self.viewport().rect()
-        if scene.isEmpty() or viewport.isEmpty():
+        size = self.viewport().size() if size is None else size
+        if scene.isEmpty() or size.isEmpty():
             return 1.0
-        return min(viewport.width() / scene.width(), viewport.height() / scene.height())
+        return min(size.width() / scene.width(), size.height() / scene.height())
 
     def _clamp_zoom(self):
         scale = self.transform().m11()
@@ -848,7 +863,8 @@ class ImageView(QGraphicsView):
 
     def setPixmap(self, pixmap: QPixmap):
         self.img_item.setPixmap(pixmap)
-        img_rect = QRectF(pixmap.rect())
+        # a device pixel ratio of 2: two drawn pixels per camera pixel
+        img_rect = QRectF(QPointF(), pixmap.deviceIndependentSize())
         if self.sceneRect() != img_rect:
             self.setSceneRect(img_rect)
             self.roi.img_rect = img_rect
@@ -1048,6 +1064,36 @@ class ImageView(QGraphicsView):
         for marker, field in zip(self.markers, marker_fields):
             self._restore_marker_state(marker, field.split(","))
 
+    def get_zoom_state(self) -> str:
+        """The shown center and the scale as x,y,scale; "full" for the whole image.
+
+        Empty while zooming is off.
+        """
+        if not self._zoom_enabled:
+            return ""
+        if self.transform().m11() <= self._fit_scale() * 1.001:
+            return "full"
+        center = self.visible_image_rect().center()
+        return f"{center.x():.2f},{center.y():.2f},{self.transform().m11():.6g}"
+
+    def restore_zoom_state(self, text: str) -> None:
+        """Show the part of the image from ``get_zoom_state`` (only while zoomable)."""
+        if not self._zoom_enabled or not text:
+            return
+        if text == "full":
+            self.reset_zoom()
+            return
+        try:
+            x, y, scale = (float(v) for v in text.split(","))
+        except ValueError:
+            return
+        if not (math.isfinite(x) and math.isfinite(y) and 0 < scale < math.inf):
+            return
+        self._follow_view_size = False
+        self.setTransform(QTransform.fromScale(scale, scale))
+        self._clamp_zoom()
+        self.centerOn(x, y)
+
     @staticmethod
     def _marker_state(marker: XMarkerItem) -> tuple[float, float, int]:
         center = marker.center_to_save()
@@ -1059,8 +1105,8 @@ class ImageView(QGraphicsView):
     ) -> None:
         try:
             x, y, positioned, *diameter = (float(v) for v in state)
-            if diameter and isinstance(marker, CircleMarkerItem):
-                marker.set_diameter(diameter[0])
+            if isinstance(marker, CircleMarkerItem):
+                marker.set_diameter(diameter[0] if diameter else None)
             marker.restore_state(x, y, user_positioned=bool(round(positioned)))
         except (TypeError, ValueError):
             pass
@@ -1100,6 +1146,11 @@ class ImageView(QGraphicsView):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         if self.sceneRect().isValid():
+            old = event.oldSize()
+            if not old.isEmpty() and (
+                self.transform().m11() <= self._fit_scale(old) * 1.001
+            ):
+                self._follow_view_size = True  # until the view is fitted
             self._queue_fit_in_view()
 
     def get_roi_rect(self) -> tuple[float, float, float, float]:

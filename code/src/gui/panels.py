@@ -3,6 +3,7 @@
 import logging
 import time
 from collections.abc import Callable, Collection, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import partial
@@ -118,6 +119,9 @@ class StabilityPanel(QWidget):
         #: (path without ending, overwrite) for a new run; None cancels the start
         self.output_target: Callable[[], tuple[Path, bool] | None] = _default_target
         self._target: tuple[Path, bool] | None = None
+        # writing hours of samples takes seconds; one thread: runs never share a name
+        self._save_executor = ThreadPoolExecutor(1, thread_name_prefix="save-run")
+        self._save_job: Future[None] | None = None
         self._refresh_timer = QTimer(self, interval=500)
         self._refresh_timer.timeout.connect(self.refresh)
         self.duration_selector = FloatSelector(
@@ -229,6 +233,11 @@ class StabilityPanel(QWidget):
             self.run.stop()
             self.refresh()
 
+    def wait_until_saved(self) -> None:
+        """Return once the last run's files are written."""
+        if self._save_job is not None:
+            self._save_job.result()
+
     def _on_start_stop(self):
         if self._was_running:
             self.stop()
@@ -252,26 +261,14 @@ class StabilityPanel(QWidget):
         self.progress_label.setText("finished" if self.run.completed else "stopped")
         if not len(series["t"]) or self._target is None:
             return
-        base, overwrite = self._target
-        try:
-            path = stability.save_csv(
-                unique_path(base, ".csv", overwrite),
-                series,
-                units,
-                stability.statistics(series, units),
-                self.run.start_time,
-            )
-        except OSError as error:
-            log.error(f"Could not save the long-term run: {error}")
-            return
-        log.info(f"Saved long-term run {path} (+ _stats.csv)")
-        samples = len(series["t"])
-        if self.run.completed:  # stopped by hand: the user is there already
-            notify_saved(
-                "Long-term run finished",
-                "1 sample saved" if samples == 1 else f"{samples:,} samples saved",
-                path,
-            )
+        self._save_job = self._save_executor.submit(
+            _save_run,
+            self._target,
+            series,
+            units,
+            self.run.start_time,
+            notify=self.run.completed,  # stopped by hand: the user is there already
+        )
         missing = [
             stability.LABELS[key]
             for key in self.quantities
@@ -1416,6 +1413,40 @@ class M2Panel(QWidget):
 def _default_target() -> tuple[Path, bool]:
     stamp = f"{datetime.now():%Y-%m-%d_%H-%M-%S}"
     return config.CAPTURES_DIR / LONG_TERM_FOLDER / f"run_{stamp}", False
+
+
+def _save_run(
+    target: tuple[Path, bool],
+    series: dict[str, np.ndarray],
+    units: dict[str, str],
+    start_time: float,
+    *,
+    notify: bool,
+) -> None:
+    """Write a finished run to ``target`` (path without ending, overwrite)."""
+    base, overwrite = target
+    try:
+        path = stability.save_csv(
+            unique_path(base, ".csv", overwrite),
+            series,
+            units,
+            stability.statistics(series, units),
+            start_time,
+        )
+    except OSError as error:
+        log.error(f"Could not save the long-term run: {error}")
+        return
+    except Exception:
+        log.exception("Could not save the long-term run")
+        return
+    log.info(f"Saved long-term run {path} (+ _stats.csv)")
+    if notify:
+        samples = len(series["t"])
+        notify_saved(
+            "Long-term run finished",
+            "1 sample saved" if samples == 1 else f"{samples:,} samples saved",
+            path,
+        )
 
 
 @dataclass(frozen=True)

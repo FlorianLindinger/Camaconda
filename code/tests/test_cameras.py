@@ -113,6 +113,31 @@ def test_generic_camera_full_scale(
     assert camera.full_scale == expected
 
 
+def test_generic_camera_takes_milliseconds_in_directshow_steps():
+    import cv2
+
+    camera = GenericCamera(backend=cv2.CAP_DSHOW)
+    sent = []
+
+    class Capture:
+        def set(self, prop: int, value: float) -> None:
+            if prop == cv2.CAP_PROP_EXPOSURE:
+                sent.append(value)
+
+    camera.__dict__["_capture"] = Capture()
+    assert camera.exposure_unit == "ms"
+    assert camera.exposure_limits() == (1000 / 8192, 1000.0)
+    for milliseconds in (1000 / 8192, 3.5, 1000.0):
+        camera.set_exposure(milliseconds)
+    assert sent == [-13, -8, 0]
+    assert camera.nearest_exposure(3.5) == 1000 / 256
+    # settings saved as DirectShow's own value
+    assert camera.nearest_exposure(-7.62) == 1000 / 256
+    other = GenericCamera(backend=cv2.CAP_V4L2)
+    assert other.exposure_unit == "OpenCV units" and other.exposure_limits() is None
+    assert other.nearest_exposure(-7.62) == -7.62
+
+
 def test_pointgrey_without_sdk_explains_what_to_install(
     monkeypatch: pytest.MonkeyPatch,
 ):

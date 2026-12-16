@@ -1,4 +1,4 @@
-"""Settings remembered per camera unit: pixel size, exposure and gain."""
+"""Settings remembered per camera unit: pixel size, exposure, gain and the view."""
 
 import logging
 from math import isfinite
@@ -42,6 +42,15 @@ class CameraPreferences:
 
     def set(self, camera: Camera, name: str, value: float) -> None:
         self._gui_state.setValue(_key(camera, name), float(value))
+
+    def get_state(self, camera: Camera, name: str) -> dict[str, object]:
+        """The saved state of some widget; empty if there is none."""
+        value = self._gui_state.value(_key(camera, name))
+        return dict(value) if isinstance(value, dict) else {}
+
+    def set_state(self, camera: Camera, name: str, state: dict[str, object]) -> None:
+        if not self._gui_state.do_not_save_on_next_close:
+            self._gui_state.setValue(_key(camera, name), state)
 
 
 # --- Private helpers ---

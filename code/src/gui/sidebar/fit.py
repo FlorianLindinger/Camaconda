@@ -112,8 +112,14 @@ class FitControls:
                     empty_at_minimum=True,
                 )
                 field.setObjectName(f"fit_{edge.lower()}_{name}")
+                blank = (
+                    "Blank limits it to 100 % of the camera range, "
+                    "or to the range of the image if that is larger."
+                    if (edge, name) == ("Max", "amplitude")
+                    else "Blank leaves this endpoint open."
+                )
                 field.setToolTip(
-                    "Blank leaves this endpoint open. Set equal endpoints to fix the "
+                    f"{blank} Set equal endpoints to fix the "
                     "value. Offset is the Gaussian baseline. Peak is offset plus "
                     "amplitude."
                 )
@@ -243,7 +249,12 @@ class FitControls:
             field.trigger_function = lambda _value, key=key: self._on_width_change(key)
             field.setObjectName(f"fit_{name}_width_{key}")
             field.setToolTip(
-                "Applies to both Gaussian 1/e² diameters. Leave blank for no limit."
+                "Applies to both Gaussian 1/e² diameters. "
+                + (
+                    "Leave blank for no limit."
+                    if name == "min"
+                    else "Blank limits them to the longer side of the camera image."
+                )
             )
             fields.append(field)
         return fields
