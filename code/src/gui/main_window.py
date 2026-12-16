@@ -83,6 +83,7 @@ from src.core.saving import (
     RecordingFormat,
     SnapshotFormat,
     camera_data_path,
+    recording_memory_error,
     resolve_save_path,
     save_camera_limits,
     strip_ending,
@@ -1061,6 +1062,9 @@ class MainWindow(ImageWindow):
                 )
             self.camera_controls.source_dropdown.forget_last_trigger()
         if self.settings.source != key:
+            if self._ui_built and self.stability_panel.run.running:
+                log.log(PROBLEM, "Long-term run stopped because the camera changed")
+                self.stability_panel.stop()
             self.settings.exposure = self.settings.gain = None
             self.settings.source = key
             self._disconnected_source = None
@@ -1183,11 +1187,7 @@ class MainWindow(ImageWindow):
             self._invalidate_fit()
 
     def _invalidate_fit(self):
-        self.shared.fit_epoch.set(self.shared.fit_epoch.get() + 1)
-        self.shared.fit_job.set(None)
-        self.shared.fit_result.set(None)
-        self.shared.fit_limit_result.set(None)
-        self.shared.fit_result_time.set(float("-inf"))
+        self.shared.invalidate_fit()
         self._last_status = replace(
             self._last_status, fit_summary=None, fit_limits=(), fit_fps=None
         )
@@ -1195,7 +1195,11 @@ class MainWindow(ImageWindow):
 
     def _set_roi_mode(self, mode: int | None) -> None:
         mode = RoiMode(mode if mode is not None else RoiMode.ROI)
-        self.settings.use_roi = mode != RoiMode.FULL
+        use_roi = mode != RoiMode.FULL
+        if self.settings.use_roi != use_roi:
+            self.settings.use_roi = use_roi
+            if self._ui_built:
+                self._invalidate_fit()
         view = self.image_view
         if (mode == RoiMode.ZOOMED) != view.zoom_enabled:
             view.set_zoom_enabled(mode == RoiMode.ZOOMED, view.current_roi())
@@ -1804,7 +1808,13 @@ class MainWindow(ImageWindow):
     # --- file names ---
 
     def _output_target(
-        self, base: Path, ending: str, title: str = "Save", naming: str | None = None
+        self,
+        base: Path,
+        ending: str,
+        title: str = "Save",
+        naming: str | None = None,
+        *,
+        also: tuple[str, ...] = (),
     ) -> tuple[Path, bool] | None:
         """(base path, overwrite) for a new file; None = cancelled.
 
@@ -1812,7 +1822,7 @@ class MainWindow(ImageWindow):
         """
         if naming is None:
             naming = self.save_controls.file_naming_dropdown.get()
-        return output_target(self, naming, base, ending, title)
+        return output_target(self, naming, base, ending, title, also=also)
 
     def _run_target(self) -> tuple[Path, bool] | None:
         """Where a long-term run saves its CSV files (sidebar: Long-term → Run)."""
@@ -1822,7 +1832,11 @@ class MainWindow(ImageWindow):
             SNAPSHOT_ENDINGS,
         )
         return self._output_target(
-            base, ".csv", "Long-term run file", controls.run_naming_dropdown.get()
+            base,
+            ".csv",
+            "Long-term run file",
+            controls.run_naming_dropdown.get(),
+            also=("_stats.csv",),
         )
 
     def _update_power_palette(self) -> None:
@@ -2419,12 +2433,11 @@ class MainWindow(ImageWindow):
             roi = visible
         else:
             roi = QRectF(0.0, 0.0, float(w), float(h))
-        self.settings.roi_rect = (
-            int(roi.x()),
-            int(roi.y()),
-            int(roi.width()),
-            int(roi.height()),
-        )
+        rect = (int(roi.x()), int(roi.y()), int(roi.width()), int(roi.height()))
+        if rect != self.settings.roi_rect:
+            self.settings.roi_rect = rect
+            if self.settings.use_roi and self.settings.fit_enabled:
+                self._invalidate_fit()
 
         # Refresh the selected panel less often during layout interaction.
         if dragging_3d or (
@@ -2791,6 +2804,9 @@ class MainWindow(ImageWindow):
 
     def _set_pixel_size(self, pixel_size: float | None) -> None:
         changed = self.settings.pixel_size_um != pixel_size
+        if changed and self._ui_built and self.stability_panel.run.running:
+            log.log(PROBLEM, "Long-term run stopped because the pixel size changed")
+            self.stability_panel.stop()
         self.settings.pixel_size_um = pixel_size
         self.image_view.set_pixel_size(pixel_size)
         if changed and self.settings.fit_width_limit_unit == "µm":
@@ -3111,7 +3127,10 @@ class MainWindow(ImageWindow):
             if f.label == self.save_controls.snapshot_format_dropdown.get()
         )
         target = self._output_target(
-            self._snapshot_base_path(), fmt.ending, "Snapshot file"
+            self._snapshot_base_path(),
+            fmt.ending,
+            "Snapshot file",
+            also=fmt.endings[1:],
         )
         if target is None:
             return
@@ -3214,12 +3233,23 @@ class MainWindow(ImageWindow):
         )
         controls = self.save_controls
         target = self._output_target(
-            base, fmt.ending, "Recording file", controls.record_naming_dropdown.get()
+            base,
+            fmt.ending,
+            "Recording file",
+            controls.record_naming_dropdown.get(),
+            also=(".mp4",) if fmt is RecordingFormat.RAW_TIFF_MP4 else (),
         )
         if target is None:
             return False
         base, overwrite = target
         fps = self.acquisition.fps or 30.0
+        average_frames = max(1, round(controls.record_average_selector.get() * fps))
+        frame = self.shared.diff_frame.get()
+        if frame is not None and frame.raw is not None:
+            reason = recording_memory_error(frame.raw, fmt, average_frames)
+            if reason:
+                log.log(PROBLEM, reason)
+                return False
         path = recorder.start(
             base,
             fmt,
@@ -3232,7 +3262,7 @@ class MainWindow(ImageWindow):
             overwrite=overwrite,
             info=self.acquisition.snapshot_info(),
             signature=self.acquisition.recording_signature,
-            average_frames=max(1, round(controls.record_average_selector.get() * fps)),
+            average_frames=average_frames,
         )
         self._set_operation_active("recording", True)
         log.info(f"Recording to {path.name} ...")

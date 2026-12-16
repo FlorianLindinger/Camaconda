@@ -95,6 +95,9 @@ STATISTIC_COLORS = {
     "high": "#ffda44",  # 95th percentile
     "peak": "#ff3b30",
 }
+# levels of the histogram beside the power bar: two camera values each in 8 bit, so every
+# level holds equally many
+POWER_HISTOGRAM_BINS = 128
 # crosshairs across the image: RGB and dash length in px (0 = solid)
 CROSSHAIR_STYLES = {
     "peak": ((255, 60, 60), 0),
@@ -162,5 +165,6 @@ FPS_AVERAGING_FRAMES = 60
 FIT_FPS_AVERAGING_FITS = 30
 
 # recording
+RECORDING_AVERAGE_BYTES = 256 * 1024**2  # rolling inputs and sums
 RECORDING_QUEUE_BYTES = 256 * 1024**2  # queued image buffers, at least one frame
 RECORDING_QUEUE_FRAMES = 300  # frames waiting for the disk before frames get dropped

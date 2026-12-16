@@ -3,7 +3,7 @@
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtWidgets import QFileDialog, QWidget
+from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 
 #: how saved files are named when the name is taken (Snapshot section)
 FILE_NAMING = {
@@ -15,7 +15,13 @@ FILE_NAMING = {
 
 
 def output_target(
-    parent: QWidget, naming: str, base: Path, ending: str, title: str = "Save"
+    parent: QWidget,
+    naming: str,
+    base: Path,
+    ending: str,
+    title: str = "Save",
+    *,
+    also: tuple[str, ...] = (),
 ) -> tuple[Path, bool] | None:
     """(path without ending, overwrite) for a new file; None if the user cancelled.
 
@@ -31,6 +37,8 @@ def output_target(
         File ending, e.g. ".tif".
     title
         Title of the file dialog.
+    also
+        Additional file endings that need separate overwrite confirmation.
     """
     if naming == FILE_NAMING["replace"]:
         return base, True
@@ -47,5 +55,23 @@ def output_target(
         path = Path(selected)
         if path.suffix.lower() == ending.lower():
             path = path.with_suffix("")
-        return path, True  # the dialog already asked before replacing
+        # The native dialog only confirms replacement of the exact selected file.
+        suffixes = (
+            also if Path(selected).suffix.lower() == ending.lower() else (ending, *also)
+        )
+        for suffix in suffixes:
+            related = path.with_name(path.name + suffix)
+            if (
+                related.exists()
+                and QMessageBox.question(
+                    parent,
+                    title,
+                    f"Also replace {related.name}?",
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                    QMessageBox.StandardButton.No,
+                )
+                != QMessageBox.StandardButton.Yes
+            ):
+                return None
+        return path, True
     return base, False

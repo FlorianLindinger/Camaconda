@@ -214,7 +214,8 @@ background or a large fit error.
 - **Profile Mean** and **Profile Max** show horizontal and vertical profiles with the fitted
   Gaussian and an optional reference.
 - **Long-term** records selected quantities for a set duration and reports mean, standard
-  deviation, peak-to-peak, drift and pointing stability.
+  deviation, peak-to-peak, drift and pointing stability. Changing the camera or pixel size
+  stops the run and saves the samples collected so far.
 - **3D** shows the analyzed region as a rotatable surface.
 - **M²** fits a caustic to widths captured at several positions and gives M², waist, Rayleigh
   length, divergence and astigmatism. It reports how many more positions ISO 11146 requires.
@@ -235,6 +236,10 @@ Files are saved under `captures/` unless another folder is selected.
   metadata. PNG, NumPy and CSV are also available.
 - **Screenshot** saves the visible panels with the measurement details.
 - **Recording** (Ctrl+R) saves a raw TIFF at full bit depth, a color video or both.
+  The two outputs keep the same frames. The recording average has a separate 256 MiB
+  budget for buffered frames and running sums. If the requested interval is too long,
+  reduce **Average over [s]** using the frame limit in the message and the camera FPS.
+  **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
 - **Log** (Ctrl+L) writes selected metrics to CSV.
 
 ### Troubleshooting

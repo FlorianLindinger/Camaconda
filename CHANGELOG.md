@@ -4,6 +4,17 @@
 
 ### 2026-12-16
 
+- Changing the analyzed region clears old Gaussian fits. Changes to dead-pixel correction
+  reset rolling averages and cancel incompatible captures. Changing camera or pixel size
+  stops and saves the current long-term run.
+- Recordings keep fractional frame rates after skipping frames. Pausing acquisition while
+  minimized no longer lowers the measured frame rate on resume.
+- Raw recording skips unused color work. Paired TIFF and MP4 files share one queue and
+  report completion after both close. Recording averages have a 256 MiB memory budget.
+- Snapshot naming protects accompanying JSON files, and long-term runs protect existing
+  statistics files. Save dialogs ask before replacing an additional file.
+- Invalid camera frames are rejected before analysis, including unexpected Boson, Point Grey
+  and HIKMICRO video formats.
 - Zoom, ROI, X and circle positions and the Metrics max, min and pin lines with their levels
   are remembered per camera.
 - While their maximum is blank, fitted widths are limited to the longer side of the camera
@@ -22,6 +33,8 @@
   same colors.
 - Peak blur only affects the peak position and crosshair; the Metrics maximum is always the
   brightest pixel. The setting is below Display → Crosshair at peak.
+- Color map → Power bar histogram (off by default) shows how many pixels have each level,
+  left of the power bar.
 - Overlay lines are half a camera pixel wide while the visible part of the image is smaller
   than 100 px (shorter side), also when zoomed in. Display →
   ½ px lines below, 2 px lines from and 2 px outlines from set where the width changes.

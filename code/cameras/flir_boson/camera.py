@@ -160,7 +160,14 @@ class BosonCamera(Camera):
         if self._capture is None:
             return None
         success, image = self._capture.read()
-        return image if success else None
+        if not success or image is None:
+            return None
+        if image.shape != (self.height, self.width) or image.dtype != np.uint16:
+            raise ValueError(
+                f"Boson expected {self.width} × {self.height} Y16, "
+                f"received {image.shape} {image.dtype}. Check the video format and resolution."
+            )
+        return image
 
     def is_connected(self) -> bool:
         return self._capture is not None and bool(self._capture.isOpened())

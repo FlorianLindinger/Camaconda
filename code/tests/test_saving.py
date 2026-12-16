@@ -430,3 +430,150 @@ def test_recording_drains_only_compatible_frames(tmp_path: Path, frame: np.ndarr
     recorder.stop()
     assert recorder.frames_written == 1
     np.testing.assert_array_equal(tifffile.imread(path), RAW)
+
+
+@pytest.mark.parametrize(
+    "fmt", [SnapshotFormat.PNG, SnapshotFormat.CSV, SnapshotFormat.NUMPY]
+)
+def test_orphaned_metadata_protects_the_whole_snapshot(
+    tmp_path: Path, fmt: SnapshotFormat
+):
+    old = tmp_path / ("beam.v1" + fmt.ending + ".json")
+    old.write_text("original")
+    path = save_snapshot(tmp_path / "beam.v1", fmt, RGB, RAW, None, {})
+    assert path.name == "beam.v1_0" + fmt.ending
+    assert old.read_text() == "original"
+    assert path.with_name(path.name + ".json").is_file()
+
+
+def test_fractional_recording_rate_round_trips(tmp_path: Path):
+    from cameras.file_source import FileCamera
+
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "slow",
+        RecordingFormat.RAW_TIFF,
+        PowerScale(0, 65535),
+        30,
+        every_nth=120,
+    )
+    for _ in range(241):
+        recorder.add(RAW, None)
+    recorder.stop()
+    camera = FileCamera(path)
+    camera.open()
+    try:
+        assert camera.fps == 0.25
+        assert camera.count == 3
+    finally:
+        camera.close()
+
+
+@pytest.mark.parametrize("failure", ["tiff", "mp4", "release"])
+def test_paired_recording_finishes_both_outputs_before_callback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+):
+    from unittest.mock import Mock
+
+    events: list[str] = []
+    video = Mock()
+    video.isOpened.return_value = failure != "mp4"
+
+    def release():
+        events.append("released")
+        if failure == "release":
+            raise OSError("failed to release MP4")
+
+    video.release.side_effect = release
+    monkeypatch.setattr(
+        "src.core.saving.cv2.VideoWriter",
+        Mock(return_value=video, fourcc=Mock(return_value=0)),
+    )
+    if failure == "tiff":
+        monkeypatch.setattr(
+            tifffile.TiffWriter, "write", Mock(side_effect=OSError("TIFF full"))
+        )
+    recorder = VideoRecorder(lambda _path: events.append("finished"))
+    recorder.start(
+        tmp_path / "pair", RecordingFormat.RAW_TIFF_MP4, PowerScale(0, 65535), 30
+    )
+    recorder.add(RAW, RGB)
+    deadline = time.monotonic() + 3
+    while (
+        failure != "release" and recorder.is_recording and time.monotonic() < deadline
+    ):
+        time.sleep(0.01)
+    if failure != "release":
+        assert not recorder.is_recording
+    recorder.stop()
+    assert recorder.error
+    assert events == ["released", "finished"]
+    assert not recorder.is_finishing
+
+
+def test_recording_budget_includes_both_histories_and_releases_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src import config
+
+    monkeypatch.setattr(config, "RECORDING_AVERAGE_BYTES", RAW.size * 10)
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "raw",
+        RecordingFormat.RAW_TIFF,
+        PowerScale(0, 65535),
+        30,
+        average_frames=3,
+        every_nth=2,
+    )
+    for value in (0, 15, 30):
+        recorder.add(np.full_like(RAW, value), None)
+    recorder.stop()
+    assert not recorder.error
+    assert recorder._raw_average.buffered_frames == 0
+    with tifffile.TiffFile(path) as tif:
+        np.testing.assert_array_equal(tif.pages[1].asarray(), 15)
+    recorder.start(
+        tmp_path / "both",
+        RecordingFormat.RAW_TIFF_MP4,
+        PowerScale(0, 65535),
+        30,
+        average_frames=3,
+    )
+    recorder.add(RAW, RGB)
+    recorder.stop()
+    assert recorder.error and "MiB" in recorder.error
+    assert recorder.frames_written == 0
+
+
+def test_paired_recording_keeps_the_same_decimated_averages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    video = Mock()
+    monkeypatch.setattr(
+        "src.core.saving.cv2.VideoWriter",
+        Mock(return_value=video, fourcc=Mock(return_value=0)),
+    )
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "pair",
+        RecordingFormat.RAW_TIFF_MP4,
+        PowerScale(0, 255),
+        30,
+        every_nth=2,
+        average_frames=2,
+    )
+    for value in (10, 20, 40, 60, 100):
+        recorder.add(np.full_like(RAW, value), np.full_like(RGB, value))
+    recorder.stop()
+    assert recorder.error is None
+    assert recorder.frames_written == 3
+    assert [call.args[0][0, 0, 0] for call in video.write.call_args_list] == [
+        10,
+        30,
+        80,
+    ]
+    with tifffile.TiffFile(path) as tif:
+        assert [page.asarray()[0, 0] for page in tif.pages] == [10, 30, 80]

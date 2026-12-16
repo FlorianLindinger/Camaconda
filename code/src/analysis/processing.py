@@ -84,14 +84,32 @@ class RollingAverage:
         if length == 1:
             self.reset()
             return frame
+        self.accumulate(frame, length)
+        total = self._sum
+        assert total is not None
+        count = len(self._frames)
+        if fractional:
+            return np.divide(total, count, dtype=np.float32)
+        if frame.dtype.kind in "iu":
+            # values fit: the mean of the frames lies within their own range
+            mean = np.empty(frame.shape, dtype=np.int32)
+            return np.floor_divide(total, count, out=mean, casting="unsafe")
+        return total / count
+
+    @staticmethod
+    def sum_dtype(dtype: np.dtype, length: int) -> np.dtype:
+        """Accumulator dtype for this window, also used to budget memory."""
+        if dtype.kind not in "iu":
+            return np.dtype(np.float64)
+        # 32 bits hold 2^15 - 1 frames of up to 16 bits plus the next one.
+        small = dtype.itemsize <= 2 and length < 2**15 - 1
+        return np.dtype(np.int32 if small else np.int64)
+
+    def accumulate(self, frame: np.ndarray, length: int) -> None:
+        """Advance a multi-frame window without computing an unused mean."""
         # Keep the frames in their own dtype and sum exactly in integers / float64: no
         # widened copy per frame (large frames made this the slowest step).
-        integer = frame.dtype.kind in "iu"
-        # 32 bit is faster and holds 2^15 - 1 frames of up to 16 bit plus the next one
-        small = frame.dtype.itemsize <= 2 and length < 2**15 - 1
-        sum_dtype = np.dtype(
-            (np.int32 if small else np.int64) if integer else np.float64
-        )
+        sum_dtype = self.sum_dtype(frame.dtype, length)
         if (
             self._sum is None
             or self._sum.shape != frame.shape
@@ -106,14 +124,6 @@ class RollingAverage:
         np.add(total, frame, out=total)
         while len(self._frames) > length:
             np.subtract(total, self._frames.pop(0), out=total)
-        count = len(self._frames)
-        if fractional:
-            return np.divide(total, count, dtype=np.float32)
-        if integer:
-            # values fit: the mean of the frames lies within their own range
-            mean = np.empty(frame.shape, dtype=np.int32)
-            return np.floor_divide(total, count, out=mean, casting="unsafe")
-        return total / count
 
 
 class FrameAccumulator:

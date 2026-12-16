@@ -69,6 +69,7 @@ class DisplayControls:
             self.cmap_use_current_button,
             self.cmap_use_roi_range_button,
             self.power_bar_colormap,
+            self.power_histogram_checkbox,
             expanded=False,
         )
 
@@ -164,6 +165,17 @@ class DisplayControls:
             "color at the peak level is the color of the brightest image pixel.\n"
             f"{POWER_BAR_FILLS[1]}: the whole bar takes one color from blue (low) "
             "to red (high) by the peak power, independent of the color map."
+        )
+
+        def show_histogram(shown: bool) -> None:
+            window.settings.power_histogram = shown
+            window.power_column.set_histogram_shown(shown)
+
+        self.power_histogram_checkbox = Checkbox(show_histogram, "Power bar histogram")
+        self.power_histogram_checkbox.setObjectName("power_bar_histogram")
+        self.power_histogram_checkbox.setToolTip(
+            "Number of pixels at each level, left of the power bar (logarithmic, in the "
+            "analyzed region)"
         )
         self.cmap_range_label = QLabel("Current full range: —")
         self.cmap_roi_range_label = QLabel("Current ROI range: —")

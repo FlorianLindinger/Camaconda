@@ -2,6 +2,7 @@
 ================= CAMACONDA ================
 ============================================
 
+small button for chose output folder
 
 
 
@@ -12,11 +13,9 @@
 
 check if snapshot annotation number are good in settings
 
-hisogram on left side of powerbbar? kind of no extra value since the lines exsit. i ciuld have it as optional setting since might be nice for cell imaging? defaulkt off
+somehow fast way to label image. maybe field in tab. offer and default on. ask AI for ideas
 
-somehow fast way to label image. maybe field in tab. offer and default on.
-
-think about what buttons i want in metrics if not enoug space. it doesnt progessively move out buttons if enpough space.
+think about what buttons i want in metrics if not enoug space. it doesnt progessively move out buttons if enpough space. ask AI to improve
 
 make everywhere add date and time as default for if name taken
     hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
