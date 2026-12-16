@@ -1,12 +1,29 @@
 """The color image of a snapshot with a color bar, statistics and measurement details."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Container, Mapping, Sequence
 
 import numpy as np
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen
 from src import config
 from src.analysis.processing import FitSummary, PowerScale, apply_colormap
+
+#: what can be left out of a saved color image: key -> name in the sidebar
+ANNOTATIONS = {
+    "color_bar": "Color bar",
+    "min_max": "Min and max",
+    "mean_median": "Mean and median",
+    "percentiles": "5 % and 95 %",
+    "time_camera": "Time and camera",
+    "image_size": "Image and pixel size",
+    "roi": "ROI size and position",
+    "camera_settings": "Exposure, gain, averaging, background",
+    "fit_width": "Fit widths",
+    "fit_shape": "Fit ellipticity and angle",
+    "fit_center": "Fit center",
+    "fit_levels": "Fit amplitude, offset and error",
+    "beam_sizes": "D4σ and D80",
+}
 
 
 def annotate_image(
@@ -16,6 +33,7 @@ def annotate_image(
     colormap: str,
     log_scale: bool,
     lines: Sequence[str],
+    hidden: Container[str] = (),
 ) -> np.ndarray:
     """``rgb`` with a color bar at its right and ``lines`` of text below it.
 
@@ -31,6 +49,8 @@ def annotate_image(
         How the image was colored.
     lines
         Text for below the image; long lines are wrapped.
+    hidden
+        Keys of ``ANNOTATIONS`` to leave out. Without the color bar there are no marks.
     """
     zoom = max(1, -(-_MIN_LONG_SIDE // max(rgb.shape[:2])))
     rgb = np.ascontiguousarray(rgb.repeat(zoom, axis=0).repeat(zoom, axis=1))
@@ -42,7 +62,7 @@ def annotate_image(
     pad = line // 2
 
     low, high = limits_percent
-    marks = _statistics(percent)
+    marks = _statistics(percent, hidden)
     ticks = [(value, f"{value:.4g}") for value in np.linspace(low, high, 6)]
     tick_width = max(metrics.horizontalAdvance(text) for _, text in ticks)
     mark_width = max((metrics.horizontalAdvance(m[1]) for m in marks), default=0)
@@ -50,17 +70,17 @@ def annotate_image(
     bar_left = width + pad + tick_width + pad
     marks_left = bar_left + bar_width + line
     total_width = marks_left + mark_width + pad
-
     body_height = max(height, (len(_STATISTICS) + 3) * line)
+    if "color_bar" in hidden:
+        total_width, body_height = width, height
     wrap = Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft
     text_width = total_width - 2 * pad
     heights = [
         metrics.boundingRect(QRect(0, 0, text_width, 10**6), wrap, text).height()
         for text in lines
     ]
-    image = QImage(
-        total_width, body_height + sum(heights) + 2 * pad, QImage.Format.Format_RGB888
-    )
+    text_height = sum(heights) + 2 * pad if lines else 0
+    image = QImage(total_width, body_height + text_height, QImage.Format.Format_RGB888)
     image.fill(QColor("#101418"))
     painter = QPainter(image)
     painter.setFont(font)
@@ -69,48 +89,49 @@ def annotate_image(
         0, 0, QImage(rgb.data, width, height, 3 * width, QImage.Format.Format_RGB888)
     )
 
-    bar = QRect(bar_left, 2 * line, bar_width, body_height - 3 * line)
-    painter.drawText(bar_left, line + metrics.ascent() // 2, "[%]")
-    colors = np.ascontiguousarray(
-        apply_colormap(
-            np.linspace(high, low, bar.height(), dtype=np.float32)[:, None],
-            (low, high),
-            colormap,
-            log_scale,
+    if "color_bar" not in hidden:
+        bar = QRect(bar_left, 2 * line, bar_width, body_height - 3 * line)
+        painter.drawText(bar_left, line + metrics.ascent() // 2, "[%]")
+        colors = np.ascontiguousarray(
+            apply_colormap(
+                np.linspace(high, low, bar.height(), dtype=np.float32)[:, None],
+                (low, high),
+                colormap,
+                log_scale,
+            )
         )
-    )
-    painter.drawImage(
-        bar,
-        QImage(colors.data, 1, bar.height(), 3, QImage.Format.Format_RGB888).copy(),
-    )
+        painter.drawImage(
+            bar,
+            QImage(colors.data, 1, bar.height(), 3, QImage.Format.Format_RGB888).copy(),
+        )
 
-    def y_of(value: float) -> int:
-        fraction = float(np.clip((value - low) / (high - low), 0, 1))
-        return round(bar.bottom() - fraction * (bar.height() - 1))
+        def y_of(value: float) -> int:
+            fraction = float(np.clip((value - low) / (high - low), 0, 1))
+            return round(bar.bottom() - fraction * (bar.height() - 1))
 
-    right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-    for value, text in ticks:
-        y = y_of(value)
-        painter.drawLine(bar_left - pad // 2, y, bar_left, y)
-        area = QRect(width + pad, y - line // 2, tick_width, line)
-        painter.drawText(area, right, text)
-    stroke = max(1, line // 12)
-    places = _spread([y_of(m[0]) for m in marks], line, line // 2, body_height)
-    for (value, text, color), place in zip(marks, places):
-        y = y_of(value)
-        for pen, size in ((QColor("black"), 3 * stroke), (QColor(color), stroke)):
-            painter.setPen(QPen(pen, size))
-            painter.drawLine(bar_left, y, bar.right(), y)
-        painter.drawLine(bar.right(), y, marks_left - pad // 2, place)
-        painter.setPen(QColor("white"))  # some mark colors are hard to read as text
-        area = QRect(marks_left, place - line // 2, mark_width + pad, line)
-        painter.drawText(area, Qt.AlignmentFlag.AlignVCenter, text)
+        right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        for value, text in ticks:
+            y = y_of(value)
+            painter.drawLine(bar_left - pad // 2, y, bar_left, y)
+            area = QRect(width + pad, y - line // 2, tick_width, line)
+            painter.drawText(area, right, text)
+        stroke = max(1, line // 12)
+        places = _spread([y_of(m[0]) for m in marks], line, line // 2, body_height)
+        for (value, text, color), place in zip(marks, places):
+            y = y_of(value)
+            for pen, size in ((QColor("black"), 3 * stroke), (QColor(color), stroke)):
+                painter.setPen(QPen(pen, size))
+                painter.drawLine(bar_left, y, bar.right(), y)
+            painter.drawLine(bar.right(), y, marks_left - pad // 2, place)
+            painter.setPen(QColor("white"))  # some mark colors are hard to read as text
+            area = QRect(marks_left, place - line // 2, mark_width + pad, line)
+            painter.drawText(area, Qt.AlignmentFlag.AlignVCenter, text)
 
     painter.setPen(QColor("white"))
     y = body_height + pad
-    for text, text_height in zip(lines, heights):
-        painter.drawText(QRect(pad, y, text_width, text_height), wrap, text)
-        y += text_height
+    for text, height in zip(lines, heights):
+        painter.drawText(QRect(pad, y, text_width, height), wrap, text)
+        y += height
     painter.end()
     data = np.frombuffer(image.constBits(), np.uint8)
     rows = data.reshape(image.height(), image.bytesPerLine())
@@ -122,6 +143,7 @@ def detail_lines(
     fit_text: str,
     sizes: Mapping[str, float] | None,
     shape: tuple[int, int],
+    hidden: Container[str] = (),
 ) -> list[str]:
     """Text below a saved image: time, camera, pixels, settings, fit and beam sizes.
 
@@ -137,6 +159,8 @@ def detail_lines(
         Measured D4σ and D80 values in pixels, if any.
     shape
         Rows and columns of the image.
+    hidden
+        Keys of ``ANNOTATIONS`` to leave out.
     """
     rows, columns = shape
     pitch = info.get("pixel_size_um")
@@ -150,8 +174,10 @@ def detail_lines(
     else:
         pixels.append("Pixel size unset")
         scale, unit = 1.0, "px"
+    if "image_size" in hidden:
+        pixels.clear()
     roi = info.get("roi_rect")
-    if isinstance(roi, (list, tuple)):
+    if "roi" not in hidden and isinstance(roi, (list, tuple)):
         x, y, w, h = roi
         pixels.append(f"ROI {w} × {h} px at {x}, {rows - y - h} (statistics)")
 
@@ -178,11 +204,13 @@ def detail_lines(
         if "d80_px" in sizes:
             measured.append(f"D80 {sizes['d80_px'] * scale:.4g} {unit}")
     lines = [
-        f"{info.get('time')}   {info.get('camera') or ''}",
+        ""
+        if "time_camera" in hidden
+        else f"{info.get('time')}   {info.get('camera') or ''}",
         "   ".join(pixels),
-        "   ".join(used),
+        "" if "camera_settings" in hidden else "   ".join(used),
         fit_text,
-        "   ".join(measured),
+        "" if "beam_sizes" in hidden else "   ".join(measured),
     ]
     return [text for text in lines if text]
 
@@ -193,8 +221,9 @@ def fit_line(
     scale: PowerScale,
     subtracted: bool,
     image_height: int,
+    hidden: Container[str] = (),
 ) -> str:
-    """All results of a Gaussian fit as one line, with y counted upward as in the app.
+    """The results of a Gaussian fit as one line, with y counted upward as in the app.
 
     Parameters
     ----------
@@ -206,6 +235,8 @@ def fit_line(
         Convert amplitude and offset to % of the camera range.
     image_height
         Rows of the whole image.
+    hidden
+        Keys of ``ANNOTATIONS`` to leave out; the text is empty without any result.
     """
     summary = FitSummary.from_fit(fit, pixel_size_um)
     pitch, unit = (1.0, "px") if pixel_size_um is None else (pixel_size_um, "µm")
@@ -214,37 +245,49 @@ def fit_line(
     y = (image_height - 1 - summary.center_y_px) * pitch
     amplitude = fit[0] / scale.span * 100  # a height above the offset
     offset = float(scale.to_percent(fit[6], subtracted))
+    average = (short + long) / 2
+    results = [
+        text
+        for key, text in (
+            (
+                "fit_width",
+                f"Short {short:.4g} / Long {long:.4g} / Avg {average:.4g} {unit}",
+            ),
+            ("fit_shape", f"Ellipticity {summary.ellipticity:.3f}"),
+            ("fit_shape", f"Angle {summary.angle_deg:.1f}°"),
+            ("fit_center", f"Center x {x:.1f}, y {y:.1f} {unit}"),
+            ("fit_levels", f"Amplitude {amplitude:.1f} %"),
+            ("fit_levels", f"Offset {offset:.1f} %"),
+            ("fit_levels", f"Fit error {summary.error_percent:.1f} %"),
+        )
+        if key not in hidden
+    ]
+    if not results:
+        return ""
     return "   ".join(
         text.replace(" ", "\u00a0")  # wrapped lines break only between results
-        for text in (
-            "Gaussian fit (1/e²)",
-            f"Short {short:.4g} / Long {long:.4g} / Avg {(short + long) / 2:.4g} {unit}",
-            f"Ellipticity {summary.ellipticity:.3f}",
-            f"Angle {summary.angle_deg:.1f}°",
-            f"Center x {x:.1f}, y {y:.1f} {unit}",
-            f"Amplitude {amplitude:.1f} %",
-            f"Offset {offset:.1f} %",
-            f"Fit error {summary.error_percent:.1f} %",
-        )
+        for text in ("Gaussian fit (1/e²)", *results)
     )
 
 
 # --- Private helpers ---
 
 _MIN_LONG_SIDE = 640  # [px] smaller images are enlarged by a whole factor
-#: (label, color in config.STATISTIC_COLORS, percentile), from bottom to top
+#: (label, color in config.STATISTIC_COLORS, percentile, key), from bottom to top
 _STATISTICS = (
-    ("Min", "min", 0),
-    ("5 %", "low", 5),
-    ("Median", "median", 50),
-    ("Mean", "mean", None),
-    ("95 %", "high", 95),
-    ("Max", "peak", 100),
+    ("Min", "min", 0, "min_max"),
+    ("5 %", "low", 5, "percentiles"),
+    ("Median", "median", 50, "mean_median"),
+    ("Mean", "mean", None, "mean_median"),
+    ("95 %", "high", 95, "percentiles"),
+    ("Max", "peak", 100, "min_max"),
 )
 
 
-def _statistics(percent: np.ndarray) -> list[tuple[float, str, str]]:
-    """(value [%], text, color) of each statistic of the finite pixels."""
+def _statistics(
+    percent: np.ndarray, hidden: Container[str]
+) -> list[tuple[float, str, str]]:
+    """(value [%], text, color) of each shown statistic of the finite pixels."""
     values = percent[np.isfinite(percent)]
     if not values.size:
         return []
@@ -252,7 +295,9 @@ def _statistics(percent: np.ndarray) -> list[tuple[float, str, str]]:
         zip((0, 5, 50, 95, 100), np.percentile(values, (0, 5, 50, 95, 100)))
     )
     result = []
-    for label, color, percentile in _STATISTICS:
+    for label, color, percentile, key in _STATISTICS:
+        if key in hidden:
+            continue
         value = values.mean() if percentile is None else percentiles[percentile]
         text = f"{label}: {value:.1f}"
         result.append((float(value), text, config.STATISTIC_COLORS[color]))

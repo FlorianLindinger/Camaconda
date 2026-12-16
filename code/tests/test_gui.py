@@ -121,7 +121,7 @@ def test_window_leaves_the_icon_to_pyapp(
 
 
 def test_simulated_source_runs_with_fit(window: "MainWindow"):
-    window.resize(2400, window.height())  # room for every readout
+    window.resize(3200, window.height())  # room for every readout
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     window.docks["profile"].raise_()
@@ -911,11 +911,13 @@ def test_completed_stability_and_timed_log_link_to_saved_data(
     panel._on_start_stop()  # stopped by hand: saved, but no notification
     panel.run.add(panel.run.start_time, {"max": 10.0})
     panel._on_start_stop()
+    panel.wait_until_saved()
     assert notices == [] and list((tmp_path / "long-term").glob("run_*.csv"))
     panel._on_start_stop()
     panel.run.add(panel.run.start_time, {"max": 10.0})
     panel.run.add(panel.run.start_time + panel.run.duration_s, {"max": 11.0})
     panel.refresh()
+    panel.wait_until_saved()
     assert len(notices) == 1
     title, message, path = notices[0]
     assert (title, message) == ("Long-term run finished", "2 samples saved")
@@ -987,6 +989,23 @@ def test_keep_awake_for_stability_without_camera_frames(
     assert calls == [True, False]
     assert not panel.run.running and not window.settings.capture_active
     assert not window.settings.fit_enabled
+
+
+def test_always_awake_outlasts_a_capture_and_ends_with_the_window(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    calls: list[bool] = []
+    monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
+    checkbox = window.advanced_controls.always_awake_checkbox
+    assert not checkbox.get()  # off by default
+    checkbox.set_and_trigger(True)
+    assert calls == [True] and not window.settings.capture_active
+    window._set_operation_active("recording", True)
+    assert window.settings.capture_active
+    window._set_operation_active("recording", False)
+    assert calls == [True] and not window.settings.capture_active
+    window.close()
+    assert calls == [True, False]
 
 
 def test_stability_records_the_quantities_chosen_in_the_sidebar(window: "MainWindow"):
@@ -1432,7 +1451,7 @@ def test_screenshot_without_camera_saves_a_standalone_png(
 ):
     window.save_controls.screenshot_path_selector.set(str(tmp_path / "beam_screen"))
     scale = window._bar_scale[BarPlacement.BOTTOM]  # 11 pt bars by default
-    assert window.status_digital_gain_selector.width() == round(280 * scale)
+    assert window.status_digital_gain_selector.width() == round(180 * scale)
     assert not window.status_screenshot_button.isHidden()
     window.status_screenshot_button.widget.click()
     from PySide6.QtGui import QImage
@@ -1643,6 +1662,47 @@ def test_tab_dropped_beside_another_gets_half_of_its_space(
         assert profile.width() == pytest.approx(before.width() / 2, abs=20)
     else:
         assert profile.height() == pytest.approx(before.height() / 2, abs=20)
+
+
+def test_dragging_the_sidebar_below_half_its_minimum_hides_it(
+    window: "MainWindow", tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+
+    run_events_for(0.3)
+    sidebar = window.sidebar
+    splitter = window.sidebar_main_splitter
+    handle = splitter.handle(1)
+    minimum = sidebar.column.minimumSizeHint().width()
+    sidebar.set_width(minimum + 60)
+    width = splitter.sizes()[0]
+    left = Qt.MouseButton.LeftButton
+
+    def drag_to(x: int) -> None:
+        center = handle.rect().center()
+        QTest.mousePress(handle, left, pos=center)
+        target = splitter.mapToGlobal(QPoint(x, center.y()))
+        QTest.mouseMove(handle, handle.mapFromGlobal(target))
+        QTest.mouseRelease(handle, left, pos=handle.mapFromGlobal(target))
+        run_events_for(0.1)
+
+    drag_to(round(0.7 * minimum))
+    assert sidebar.is_expanded() and splitter.sizes()[0] == minimum
+    sidebar.set_width(width)
+    drag_to(round(0.3 * minimum))
+    assert not sidebar.is_expanded() and sidebar.column.isHidden()
+    window.close()  # saves the hidden sidebar with its former width
+    second = MainWindow(state_file_path=tmp_path / "state.ini")
+    try:
+        second.show()
+        run_events_for(0.3)
+        assert not second.sidebar.is_expanded()
+        second.sidebar.toggle_button.click()
+        run_events_for(0.1)
+        assert second.sidebar.is_expanded()
+        assert second.sidebar_main_splitter.sizes()[0] == width
+    finally:
+        second.close()
 
 
 def test_sidebar_output_stops_at_one_line(window: "MainWindow"):
@@ -2515,6 +2575,17 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
     assert window.shared.annotations.get().saturated is None
 
 
+def test_annotation_checkboxes_choose_what_saved_images_show(window: "MainWindow"):
+    boxes = window.save_controls.annotation_checkboxes
+    assert window.settings.hidden_annotations == frozenset()
+    assert all(box.get() and box.objectName() for box in boxes.values())
+    boxes["fit_center"].set_and_trigger(False)
+    boxes["roi"].set_and_trigger(False)
+    assert window.settings.hidden_annotations == {"fit_center", "roi"}
+    boxes["roi"].set_and_trigger(True)
+    assert window.settings.hidden_annotations == {"fit_center"}
+
+
 def test_fit_width_inputs_default_blank_and_can_be_cleared(window: "MainWindow"):
     assert (
         window.fit_controls.fit_center_outside_roi.get()
@@ -2749,6 +2820,27 @@ def test_metrics_lines_are_remembered(window: "MainWindow"):
     second.reset_history()  # another camera: pinned to its own values
     update(second, 60.0)
     assert second.max_plot.pin_value == 60
+
+
+def test_empty_contour_rate_means_no_limit(window: "MainWindow"):
+    selector = window.display_controls.contour_rate_selector
+    assert window.settings.contour_rate_hz == selector.get() == 15
+    editor = selector.widget.lineEdit()
+    editor.clear()
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    assert window.settings.contour_rate_hz == 0
+    assert not editor.text().strip()
+
+
+def test_line_width_limits_reach_the_settings(window: "MainWindow"):
+    for key, selector in window.display_controls.line_width_selectors.items():
+        assert getattr(window.settings, key) == selector.get() > 0
+        selector.set_and_trigger(250)
+        assert getattr(window.settings, key) == 250
+        editor = selector.widget.lineEdit()
+        editor.clear()
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+        assert getattr(window.settings, key) == 0
 
 
 def test_contour_levels_use_the_whole_image_unless_chosen(window: "MainWindow"):
@@ -4192,6 +4284,118 @@ def test_start_zoom_is_asked_and_remembered_per_camera(window: "MainWindow"):
     assert banner.isHidden() and window._zoomed_in()
 
 
+def test_view_and_metrics_lines_are_remembered_per_camera(window: "MainWindow"):
+    from cameras import Camera
+
+    window.threads[0].pause()  # the frames come from this test
+    run_events_for(0.3)
+    window.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ZOOMED)
+    view, metrics = window.image_view, window.roi_metrics_plot_widget
+
+    def connect(serial: str, rows: int, columns: int) -> None:
+        camera = Camera()
+        camera.serial_number = serial
+        window._on_source_changed(None)
+        window.shared.display_frame.set(None)
+        window.shared.display_rgb.set(np.zeros((300, 400, 3), np.uint8))
+        run_events_for(0.1)
+        window._on_source_changed(camera)
+        window.shared.display_frame.set(np.zeros((rows, columns), np.float32))
+        window.shared.display_rgb.set(np.zeros((rows, columns, 3), np.uint8))
+        window._last_status = Status(max_percent=50)
+        run_events_for(0.2)
+        for plot in metrics.tracked_plots:
+            plot.update_plot(np.arange(2.0), np.array([20.0, 20.0]))
+        metrics._apply_saved_levels("px")
+
+    def state() -> tuple[object, ...]:
+        zoom = view.visible_image_rect()
+        return (
+            view.get_roi_rect(),
+            view.x_marker.center_in_image().toTuple(),
+            view.circle_marker.center_in_image().toTuple(),
+            view.circle_marker.user_diameter,
+            [round(v) for v in (zoom.x(), zoom.y(), zoom.width(), zoom.height())],
+        )
+
+    connect("A", 1000, 1200)
+    view.set_roi_rect((700, 600, 200, 100))
+    view.x_marker.set_center(900, 800, user_positioned=True)
+    view.circle_marker.set_center(300, 850, user_positioned=True)
+    view.circle_marker.set_diameter(150)
+    view.zoom_by(4)
+    view.centerOn(800, 700)
+    metrics.set_line(metrics.max_plot, "max")
+    metrics.set_line(metrics.max_plot, "pin")
+    metrics.max_plot.include_in_extreme("max", 77.0)
+    metrics.max_plot.set_pin_value(33.0)
+    first = state()
+
+    connect("B", 500, 600)
+    metrics.set_line(metrics.max_plot, "max", False)
+    metrics.set_line(metrics.max_plot, "pin", False)
+    view.reset_zoom()
+    view.circle_marker.set_center(100, 100, user_positioned=True)
+    view.circle_marker.set_diameter(50)
+    second = state()
+
+    for _ in range(2):  # also nothing drifts
+        connect("A", 1000, 1200)
+        assert state() == first
+        assert metrics.max_plot.extreme_value("max") == 77
+        assert metrics.max_plot.pin_value == 33
+        connect("B", 500, 600)
+        assert state() == second
+        assert not metrics.max_plot.tracks_extreme("max")
+        assert metrics.max_plot.pin_value is None
+
+
+def test_whole_image_shrinks_with_the_view(qapp: QApplication):
+    from src.gui.image_view import ImageView
+
+    view = ImageView(QPixmap(400, 300))
+    view.resize(800, 600)
+    view.show()
+    view.set_zoom_enabled(True)
+    run_events_for(0.05)
+    assert view.visible_fraction() == pytest.approx(1.0, abs=0.01)
+    for width in (700, 500, 350, 600):  # a divider is dragged
+        view.resize(width, 600)
+        run_events_for(0.002)
+    run_events_for(0.1)
+    assert view.visible_fraction() == pytest.approx(1.0, abs=0.01)
+    assert view.get_zoom_state() == "full"
+    view.zoom_by(3)
+    scale = view.transform().m11()
+    view.resize(450, 600)
+    run_events_for(0.1)
+    assert view.transform().m11() == scale  # a chosen zoom stays
+    view.close()
+
+
+def test_long_term_run_is_saved_without_blocking_the_window(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from threading import Event
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    written = Event()
+
+    def slow_path(base: Path, ending: str, _overwrite: bool) -> Path:
+        written.wait(10)
+        return base.with_name(base.name + ending)
+
+    monkeypatch.setattr("src.gui.panels.unique_path", slow_path)
+    panel = window.stability_panel
+    panel._on_start_stop()
+    panel.run.add(panel.run.start_time, {"max": 10.0})
+    panel._on_start_stop()  # returns while the file is still being written
+    assert not list(tmp_path.rglob("run_*.csv"))
+    written.set()
+    panel.wait_until_saved()
+    assert len(list(tmp_path.rglob("run_*.csv"))) == 1
+
+
 def test_resizing_a_zoomed_image_keeps_its_center(qapp: QApplication):
     view = ImageView(QPixmap(1000, 1000))
     view.resize(600, 600)
@@ -4239,11 +4443,11 @@ def test_messages_and_quality_in_the_bars(
     window._refresh_bottom_bar()
     assert "Quality" not in window.top_readouts.text()  # no camera, no quality
     window.acquisition.camera.camera = Camera()
-    flags = {"General": ["Pixel size unset — lengths in pixels"]}
+    flags = {"General": ["ROI outside image"]}
     monkeypatch.setattr(window.acquisition, "quality_flags", lambda: flags)
     window._refresh_health()
     window._refresh_bottom_bar()
-    assert "Quality problems: Pixel size unset" in window.top_readouts.text()
+    assert "Quality problems: ROI outside image" in window.top_readouts.text()
     flags.clear()
     window._refresh_health()
     window._refresh_bottom_bar()
@@ -4298,9 +4502,30 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
     row.close()
 
 
+def test_bar_exposure_field_fits_and_keeps_its_width(window: "MainWindow"):
+    window.camera_controls.exposure_selector.setEnabled(True)  # else it is hidden
+    window._place_bar_items()
+    field = window.status_exposure_selector
+    slider = present(field.slider)
+    for limits, logarithmic in (((-13.0, -1.0), False), ((0.02, 4000.0), True)):
+        window._configure_exposure_display("unit", limits, 1.0, logarithmic)
+        run_events_for(0.2)  # the bar lays out its fields
+        widths = set()
+        for position in (0, 200, 257, 333, 500, 1000):
+            slider.setValue(position)
+            run_events_for(0.02)
+            editor = field.widget.lineEdit()
+            text_width = editor.fontMetrics().horizontalAdvance(editor.text())
+            assert field.isVisible()
+            assert editor.width() >= text_width + 8, editor.text()  # margins, cursor
+            widths.add(field.widget.width())
+        assert len(widths) == 1
+
+
 def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWindow"):
     window.bar_controls.button_places["background"].set_and_trigger(BarPlacement.OFF)
     window.bar_controls.button_places["record"].set_and_trigger(BarPlacement.BOTTOM)
+    window.bar_controls.button_places["exposure"].set_and_trigger(BarPlacement.BOTTOM)
     base = window._bar_base_point_size
     window.bar_controls.bottom_font_size.set_and_trigger(base)
     exposure_width = window.status_exposure_selector.width()
@@ -4422,6 +4647,34 @@ def test_bottom_exposure_edits_the_camera_control(
     sidebar.set_and_trigger(displayed / 2)
     assert bottom.get() == displayed / 2
     assert window.settings.exposure == pytest.approx(native / 2)
+
+
+def test_webcam_exposure_moves_in_factors_of_two(window: "MainWindow"):
+    import cv2
+    from cameras.generic.camera import GenericCamera
+
+    camera = GenericCamera(backend=cv2.CAP_DSHOW)
+    window.camera_preferences.set(camera, "exposure", -7.62)  # DirectShow's own value
+    window._on_source_changed(camera)
+    sidebar = window.camera_controls.exposure_selector
+    bottom = window.status_exposure_selector
+    assert present(sidebar.label).text() == "Camera exposure [ms]"
+    assert window.settings.exposure == 1000 / 256
+    for selector in (sidebar, bottom):
+        slider = present(selector.slider)
+        assert (slider.maximum(), slider.value()) == (13, 5)
+        slider.setValue(0)
+        assert window.settings.exposure == 1000 / 8192
+        for position in range(1, 14):
+            selector.step_by(1)
+            assert slider.value() == position
+            assert window.settings.exposure == pytest.approx(
+                1000 / 2 ** (13 - position)
+            )
+        selector.widget.stepBy(-1)  # arrow key
+        assert window.settings.exposure == 500
+        selector.set_and_trigger(3.5)  # shows what the camera really uses
+        assert sidebar.get() == bottom.get() == pytest.approx(1000 / 256, abs=1e-5)
 
 
 def test_camera_exposure_and_gain_accept_three_significant_digits(window: "MainWindow"):

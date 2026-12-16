@@ -76,6 +76,14 @@ D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
 SATURATED_COLOR = (255, 255, 255)
 # measured beam contours: (fraction of the peak above the baseline, RGB)
 BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
+# Widths of the lines drawn into the image, by the shorter side of its part on screen
+# (start values): below this, every pixel is shown doubled, so lines can be half a camera pixel wide
+HALF_PIXEL_LINES_BELOW_PX = 100
+# from this on, lines are 2 px wide, and wider in proportion
+DOUBLE_LINES_FROM_PX = 360
+DOUBLE_OUTLINES_FROM_PX = 1440  # beam contours and the fit outline
+# images with at least this many pixels are outlined at half resolution (much faster)
+CONTOUR_HALF_RESOLUTION_PIXELS = 1_000_000
 MAX_CONTOURS_PER_LEVEL = 50  # only the largest; noise can give thousands of islands
 # marks of the signal statistics on the power bar and on saved color images
 STATISTIC_COLORS = {
@@ -122,6 +130,8 @@ X_MARKER_THICKNESS = 2
 FIT_MAX_RATE_HZ = 10.0
 FIT_MAX_DIMENSION_PX = 160  # larger crops are shrunk before fitting
 FIT_MAX_EVALUATIONS = 50
+
+CONTOUR_MAX_RATE_HZ = 15.0  # beam contours measured per second at most
 
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 1 / 30

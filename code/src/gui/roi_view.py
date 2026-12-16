@@ -285,7 +285,9 @@ class RoiView(QLabel):
             d80=self.settings.show_d80_circle,
             origin=(x, y),
             scale=(width / rw, height / rh),
-            thickness=overlay_thickness(pixels.shape),
+            thickness=overlay_thickness(
+                pixels.shape, self.settings.double_lines_from_px
+            ),
         )
         return QPixmap.fromImage(image)
 
@@ -317,7 +319,9 @@ class RoiView(QLabel):
                 pixels,
                 contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
-                thickness=overlay_thickness(pixels.shape, fine=True),
+                thickness=overlay_thickness(
+                    pixels.shape, self.settings.double_outlines_from_px
+                ),
                 **placement,
             )
         if crosshairs:
@@ -325,7 +329,9 @@ class RoiView(QLabel):
                 pixels,
                 crosshairs,
                 config.CROSSHAIR_STYLES,
-                thickness=overlay_thickness(pixels.shape),
+                thickness=overlay_thickness(
+                    pixels.shape, self.settings.double_lines_from_px
+                ),
                 **placement,
             )
         return QPixmap.fromImage(image)
@@ -343,7 +349,7 @@ class RoiView(QLabel):
             strides=(image.bytesPerLine(), 3, 1),
         )
         shorter_side = min(width, height)
-        thickness = overlay_thickness(pixels.shape)
+        thickness = overlay_thickness(pixels.shape, self.settings.double_lines_from_px)
         scale = min(width / rw, height / rh)
         _, fx, fy, dx, dy, angle, *_ = fit
         cx = (fx - x + 0.5) * width / rw - 0.5
@@ -358,7 +364,9 @@ class RoiView(QLabel):
                 dy * scale / 2,
                 np.degrees(angle),
                 (parse_color_to_rgb(rim), parse_color_to_rgb(dashes)),
-                thickness=overlay_thickness(pixels.shape, fine=True),
+                thickness=overlay_thickness(
+                    pixels.shape, self.settings.double_outlines_from_px
+                ),
             )
         if (
             settings.show_fit_minor

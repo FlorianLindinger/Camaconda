@@ -480,6 +480,9 @@ class AcquisitionLoop:
         self._last_status_time = float("-inf")
         self._last_status: Status | None = None
         self._last_fit_submit = float("-inf")
+        self._contours: tuple[tuple[np.ndarray, ...], ...] = ()
+        self._contours_scope: tuple[object, ...] | None = None  # what they belong to
+        self._contours_due = 0.0  # time.perf_counter() of the next ones
         self._camera_average_length: int | None = None
         self._analysis_scope: _AnalysisScope | None = None
         rim, dashes = config.FIT_ELLIPSE_COLORS
@@ -870,16 +873,26 @@ class AcquisitionLoop:
                 ),
             )
             self.shared.annotations.set(annotations)
-            self._draw_annotations(rgb, annotations)
+            if annotations.saturated is not None:
+                rgb[annotations.saturated] = config.SATURATED_COLOR
+            # drawn pixels per camera pixel: lines are one drawn pixel wide or more
+            shown_side = min(self._shape_on_screen(rgb))
+            zoom = 2 if shown_side < settings.half_pixel_lines_below_px else 1
+            if zoom > 1:  # several times faster than np.repeat
+                rgb = cv2.resize(
+                    rgb, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST
+                )
+            self._draw_annotations(rgb, annotations, zoom)
             if settings.show_d4s_ellipse or settings.show_d80_circle:
                 draw_size_overlays(
                     rgb,
                     self.shared.beam_sizes.get() or {},
                     d4s=settings.show_d4s_ellipse,
                     d80=settings.show_d80_circle,
-                    thickness=self._overlay_thickness(rgb),
+                    scale=(zoom, zoom),
+                    thickness=self._overlay_thickness(rgb, zoom),
                 )
-            self._draw_fit_overlay(rgb)
+            self._draw_fit_overlay(rgb, zoom)
             if camera.is_simulated:
                 draw_text_box_multiline(
                     rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6
@@ -925,6 +938,7 @@ class AcquisitionLoop:
         if not title:
             title, detail = _no_camera_message(self.settings.source, False)
         self._shown_message = (title, detail)
+        self._contours_scope = None
         self._background = None
         self._background_conditions = {}
         self._background_rejected = False
@@ -1158,6 +1172,7 @@ class AcquisitionLoop:
         fit = self.shared.fit_result.get() if settings.fit_enabled else None
         pixel_size_um = settings.pixel_size_um
         sizes = self.shared.beam_sizes.get()
+        hidden = settings.hidden_annotations
 
         def color(shown: np.ndarray, subtracted: bool) -> np.ndarray:
             limits = colormap_limits(
@@ -1173,7 +1188,7 @@ class AcquisitionLoop:
                 region = shown[y0:y1, x0:x1]
             low, high = (float(v) for v in scale.to_percent(limits, subtracted))
             fit_text = (
-                fit_line(fit, pixel_size_um, scale, subtracted, rgb.shape[0])
+                fit_line(fit, pixel_size_um, scale, subtracted, rgb.shape[0], hidden)
                 if fit is not None
                 else ""
             )
@@ -1183,7 +1198,8 @@ class AcquisitionLoop:
                 (low, high),
                 colormap,
                 log_colors,
-                detail_lines(info, fit_text, sizes, rgb.shape[:2]),
+                detail_lines(info, fit_text, sizes, rgb.shape[:2], hidden),
+                hidden,
             )
 
         return color
@@ -1325,8 +1341,6 @@ class AcquisitionLoop:
             general.append("Camera write failed: " + ", ".join(frame.failed))
         if clipped or frame.clipped_window:
             general.append("Full frame reached 100% — check exposure")
-        if settings.pixel_size_um is None:
-            general.append("Pixel size unset — lengths in pixels")
         if self._background_problem:
             general.append(self._background_problem)
         elif (
@@ -1621,13 +1635,25 @@ class AcquisitionLoop:
             profiles[key] = (averaged[:width], averaged[width:])
         self.shared.profiles.set((bounds, profiles))
 
-    def _fit_intensity_bounds_counts(self) -> FitIntensityBounds:
-        """The fit's intensity limits in camera counts (they may be set in %)."""
+    def _fit_intensity_bounds_counts(
+        self, image_range: float = 0.0
+    ) -> FitIntensityBounds:
+        """The fit's intensity limits in camera counts (they may be set in %).
+
+        Without a maximum the amplitude is limited to 100 % of the camera range, or to
+        ``image_range`` (counts) if the fitted image spans more than that.
+        """
         settings = self.settings
-        bounds = settings.fit_intensity_bounds
-        if settings.fit_intensity_unit != "%":
-            return bounds
         scale = self.shared.power_scale.get()
+        (a_min, a_max), *others = settings.fit_intensity_bounds
+        if a_max is None:
+            a_max = max(scale.span, image_range)
+            if settings.fit_intensity_unit == "%":
+                a_max = a_max / scale.span * 100.0
+            a_max = max(a_max, a_min or 0.0)
+        offset, peak = others
+        if settings.fit_intensity_unit != "%":
+            return (a_min, a_max), offset, peak
         subtracted = bool(self.shared.background_subtracted.get())
 
         def counts(value: float | None, *, amplitude: bool) -> float | None:
@@ -1637,7 +1663,7 @@ class AcquisitionLoop:
                 return float(value) / 100.0 * scale.span
             return float(scale.to_raw(value, subtracted))
 
-        (a_min, a_max), (o_min, o_max), (p_min, p_max) = bounds
+        (o_min, o_max), (p_min, p_max) = offset, peak
         return (
             (counts(a_min, amplitude=True), counts(a_max, amplitude=True)),
             (counts(o_min, amplitude=False), counts(o_max, amplitude=False)),
@@ -1717,7 +1743,9 @@ class AcquisitionLoop:
                 if pixel_size
                 else (None, None)
             )
-        max_x = max_y = maximum
+        # both diameters turn with the beam, so the longer image side limits each of them
+        limit = max(w, h, minimum or 0) if maximum is None else maximum
+        max_x = max_y = limit
         roi_width_axes = (False, False)
         if settings.use_roi and settings.roi_rect is not None:
             roi = _roi_bounds(frame, settings.roi_rect)
@@ -1729,8 +1757,7 @@ class AcquisitionLoop:
             cx1, cy1, cx2, cy2 = roi if center_limited_to_roi else (0, 0, w, h)
             bounds = (cx1 - x0 - 0.5, cx2 - x0 - 0.5, cy1 - y0 - 0.5, cy2 - y0 - 0.5)
             if not settings.fit_width_larger_than_roi:
-                max_x = rw if maximum is None else min(rw, maximum)
-                max_y = rh if maximum is None else min(rh, maximum)
+                max_x, max_y = min(rw, limit), min(rh, limit)
                 roi_width_axes = (max_x == rw, max_y == rh)
         self.shared.fit_job.set(
             FitJob(
@@ -1740,7 +1767,9 @@ class AcquisitionLoop:
                 y0=y0,
                 center_bounds=bounds,
                 symmetric=settings.symmetric_fit,
-                intensity_bounds=self._fit_intensity_bounds_counts(),
+                intensity_bounds=self._fit_intensity_bounds_counts(
+                    float(np.ptp(image))
+                ),
                 diameter_bounds_px=((minimum, max_x), (minimum, max_y)),
                 center_limited_to_roi=center_limited_to_roi,
                 width_limit_unit=width_limit_unit,
@@ -1766,10 +1795,29 @@ class AcquisitionLoop:
     def _beam_contours(
         self, display_frame: np.ndarray, bounds: tuple[int, int, int, int] | None
     ) -> tuple[tuple[np.ndarray, ...], ...]:
-        """Measured beam outlines in the analyzed region (frame pixel coordinates)."""
-        shown = self.settings.shown_contours
+        """Measured beam outlines in the analyzed region (frame pixel coordinates).
+
+        Those of the last frame while ``Settings.contour_rate_hz`` allows no new ones.
+        """
+        settings = self.settings
+        shown = settings.shown_contours
         if not shown:
             return ()
+        scope = (
+            shown,
+            bounds,
+            display_frame.shape,
+            settings.contours_of_region,
+            self._analysis_scope,
+        )
+        now = time.perf_counter()
+        rate = settings.contour_rate_hz
+        if rate > 0 and scope == self._contours_scope and now < self._contours_due:
+            return self._contours
+        # from the planned time, so frame times that don't fit the rate average out
+        period = 1 / rate if rate > 0 else 0.0
+        self._contours_due = max(self._contours_due + period, now + period / 2)
+        self._contours_scope = scope
         x1, y1 = (bounds[0], bounds[1]) if bounds is not None else (0, 0)
         region = (
             display_frame[y1 : bounds[3], x1 : bounds[2]]
@@ -1785,25 +1833,46 @@ class AcquisitionLoop:
         levels_from = None if own_levels else display_frame
         contours = beam_contours(region, wanted, reference=levels_from)
         found = dict(zip(wanted, contours))
-        return tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
+        self._contours = tuple(
+            tuple(c + offset for c in found.get(f, ())) for f in fractions
+        )
+        return self._contours
 
-    def _overlay_thickness(self, rgb: np.ndarray, *, fine: bool = False) -> int:
-        """Stroke width [image px] for the part on screen: zooming in magnifies it."""
-        visible = self.settings.visible_shape or rgb.shape
-        shape = (min(visible[0], rgb.shape[0]), min(visible[1], rgb.shape[1]))
-        return overlay_thickness(shape, fine=fine)
+    def _shape_on_screen(self, rgb: np.ndarray) -> tuple[int, int]:
+        """(height, width) of the part of the image the view shows."""
+        height, width = rgb.shape[:2]
+        visible = self.settings.visible_shape or (height, width)
+        return min(visible[0], height), min(visible[1], width)
 
-    def _draw_annotations(self, rgb: np.ndarray, annotations: ImageAnnotations) -> None:
-        """Saturated pixels, beam contours and crosshairs on the full image."""
+    def _overlay_thickness(
+        self, rgb: np.ndarray, zoom: int, *, outline: bool = False
+    ) -> int:
+        """Stroke width [image px] for the part on screen: zooming in magnifies it.
+
+        Images drawn enlarged by ``zoom`` always get the thinnest lines.
+        """
         settings = self.settings
-        if annotations.saturated is not None:
-            rgb[annotations.saturated] = config.SATURATED_COLOR
+        if zoom > 1:
+            return 1
+        return overlay_thickness(
+            self._shape_on_screen(rgb),
+            settings.double_outlines_from_px
+            if outline
+            else settings.double_lines_from_px,
+        )
+
+    def _draw_annotations(
+        self, rgb: np.ndarray, annotations: ImageAnnotations, scale: int = 1
+    ) -> None:
+        """Beam contours and crosshairs on the full image, enlarged by ``scale``."""
+        settings = self.settings
         if annotations.contours:
             draw_beam_contours(
                 rgb,
                 annotations.contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
-                thickness=self._overlay_thickness(rgb, fine=True),
+                scale=(scale, scale),
+                thickness=self._overlay_thickness(rgb, scale, outline=True),
             )
         points = annotations.crosshairs(
             settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
@@ -1813,16 +1882,17 @@ class AcquisitionLoop:
                 rgb,
                 points,
                 config.CROSSHAIR_STYLES,
-                thickness=self._overlay_thickness(rgb),
+                scale=(scale, scale),
+                thickness=self._overlay_thickness(rgb, scale),
             )
 
-    def _draw_fit_overlay(self, rgb: np.ndarray) -> None:
+    def _draw_fit_overlay(self, rgb: np.ndarray, scale: int = 1) -> None:
         settings = self.settings
         fit = self.shared.fit_result.get()
         if not settings.fit_enabled or fit is None:
             return
         try:
-            if not self._render_fit(rgb, fit):
+            if not self._render_fit(rgb, fit, scale):
                 return  # no clear beam: an implausible fit is expected, not an error
         except (ValueError, OverflowError, TypeError, cv2.error) as error:
             if not self._overlay_failed:  # a plausible fit that failed to draw: a bug
@@ -1835,14 +1905,16 @@ class AcquisitionLoop:
         else:
             self._overlay_failed = False
 
-    def _render_fit(self, rgb: np.ndarray, fit: FitResult) -> bool:
+    def _render_fit(self, rgb: np.ndarray, fit: FitResult, scale: int = 1) -> bool:
         """Draw the fit into ``rgb``; False, drawing nothing, for an implausible fit."""
         settings = self.settings
         _amp, x, y, d_x, d_y, angle_rad, *_ = fit
+        x, y = (x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5
+        d_x, d_y = d_x * scale, d_y * scale
         angle_deg = math.degrees(angle_rad)
         if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
             return False
-        thickness = self._overlay_thickness(rgb)
+        thickness = self._overlay_thickness(rgb, scale)
         if (
             settings.show_fit_minor
             or settings.show_fit_major
@@ -1870,7 +1942,7 @@ class AcquisitionLoop:
                 d_y / 2,
                 angle_deg,
                 self._fit_colors,
-                thickness=self._overlay_thickness(rgb, fine=True),
+                thickness=self._overlay_thickness(rgb, scale, outline=True),
             )
         return True
 
@@ -2330,11 +2402,14 @@ class MetricsLoop:
         scale = self.shared.power_scale.get()
         subtracted = self.shared.background_subtracted.get()
         peak_x, peak_y = find_peak(roi, settings.peak_blur_px)
-        peak = roi[peak_y, peak_x]
+        peak = maximum = roi[peak_y, peak_x]
+        if settings.peak_blur_px > 0:  # the blur moves the position, not the maximum
+            x, y = find_peak(roi)
+            maximum = roi[y, x]
         # sampled positions count upward from the frame's bottom row (as shown)
         height = frame.shape[0]
         sample = {
-            "max": float(scale.to_percent(peak, subtracted)),
+            "max": float(scale.to_percent(maximum, subtracted)),
             "peak_x_px": float(x1 + peak_x) if np.isfinite(peak) else np.nan,
             "peak_y_px": float(height - 1 - (y1 + peak_y))
             if np.isfinite(peak)
@@ -2344,7 +2419,7 @@ class MetricsLoop:
         }
         sample["sum"] = sample["mean"] * sample["pixels"] / 1000.0
         # signal-weighted centroid above the ROI median (robust start for pointing)
-        weights = np.maximum(roi - np.median(roi), 0)
+        weights = np.maximum(roi - _median(frame[y1:y2, x1:x2]), 0)
         total = float(weights.sum())
         um = settings.pixel_size_um
         sample["centroid_x_um"] = sample["centroid_y_um"] = np.nan
@@ -2750,6 +2825,13 @@ def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:
             reasons.append("ROI width")
         if any(near and user for near, user in zip(near_max, job.user_max_width_axes)):
             reasons.append(f"max width [{job.width_limit_unit}]")
+        if any(
+            near and not roi and not user
+            for near, roi, user in zip(
+                near_max, job.roi_width_axes, job.user_max_width_axes
+            )
+        ):
+            reasons.append("image size")
     for name, value, (low, high) in zip(
         ("amplitude", "offset", "peak"),
         (result[0], result[6], result[0] + result[6]),
@@ -2763,6 +2845,17 @@ def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:
         if high is not None and high - value <= tolerance:
             reasons.append(f"max {name}")
     return tuple(reasons)
+
+
+def _median(image: np.ndarray) -> float:
+    """``np.median``, from a histogram for camera integers (about 10x faster)."""
+    if image.dtype not in (np.uint8, np.uint16):
+        return float(np.median(image))
+    levels = np.iinfo(image.dtype).max + 1
+    counts = cv2.calcHist([image], [0], None, [levels], [0, levels]).ravel()
+    below = np.cumsum(counts, dtype=np.float64)
+    middle = ((image.size - 1) // 2 + 1, image.size // 2 + 1)
+    return float(np.searchsorted(below, middle).mean())
 
 
 def _roi_bounds(frame: np.ndarray, rect: _RoiBounds | None) -> _RoiBounds | None:

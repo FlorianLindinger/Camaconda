@@ -37,22 +37,24 @@ def second_moment_widths(
     h, w = data.shape
     if h < 3 or w < 3:
         return None
-    data = data - _background_level(data)
-    rows, cols = np.indices(data.shape)
+    signal = np.maximum(data - _background_level(data), 0)
     window = (0, h, 0, w)  # y1, y2, x1, x2
     result = None
     for _ in range(iterations):
         y1, y2, x1, x2 = window
-        part = np.maximum(data[y1:y2, x1:x2], 0)
-        total = part.sum()
+        part = signal[y1:y2, x1:x2]
+        # the moments of the row and column sums: far fewer operations than per pixel
+        col_sums, row_sums = part.sum(axis=0), part.sum(axis=1)
+        total = row_sums.sum()
         if total <= 0:
             return result
-        ys, xs = rows[y1:y2, x1:x2], cols[y1:y2, x1:x2]
-        cx = (xs * part).sum() / total
-        cy = (ys * part).sum() / total
-        sxx = ((xs - cx) ** 2 * part).sum() / total
-        syy = ((ys - cy) ** 2 * part).sum() / total
-        sxy = ((xs - cx) * (ys - cy) * part).sum() / total
+        xs, ys = np.arange(x1, x2), np.arange(y1, y2)
+        cx = xs @ col_sums / total
+        cy = ys @ row_sums / total
+        dx, dy = xs - cx, ys - cy
+        sxx = dx**2 @ col_sums / total
+        syy = dy**2 @ row_sums / total
+        sxy = dy @ (part @ dx) / total
         result = _from_moments(cx, cy, sxx, syy, sxy)
         # next integration window: aperture_factor x the major diameter around the center
         half = 0.5 * aperture_factor * result.d_major
@@ -84,21 +86,33 @@ def encircled_power_d80_circle(image: ArrayLike) -> tuple[float, float, float] |
     if not data.size:
         return None
     baseline = _background_level(data)
-    mask = np.isfinite(data) & (data > baseline)
-    ys, xs = np.nonzero(mask)
-    if not xs.size:
+    weights = data - baseline
+    weights[~(np.isfinite(weights) & (weights > 0))] = 0
+    col_sums, row_sums = weights.sum(axis=0), weights.sum(axis=1)
+    total = row_sums.sum()
+    if total <= 0:
         return None
-    weights = data[mask] - baseline
-    total = weights.sum()
-    cx = np.dot(xs, weights) / total
-    cy = np.dot(ys, weights) / total
-    radius_sq = (xs - cx) ** 2 + (ys - cy) ** 2
-    order = np.argsort(radius_sq)
-    cutoff = np.searchsorted(np.cumsum(weights[order]), 0.8 * total)
-    return float(cx), float(cy), float(2.0 * np.sqrt(radius_sq[order[cutoff]]))
+    xs, ys = np.arange(data.shape[1]), np.arange(data.shape[0])
+    cx = xs @ col_sums / total
+    cy = ys @ row_sums / total
+    radius_sq = ((xs - cx) ** 2 + ((ys - cy) ** 2)[:, None]).ravel()
+    weights = weights.ravel()
+    # sum the signal in rings and sort only the ring that contains the 80 % limit:
+    # sorting every pixel takes several times longer
+    rings = (radius_sq * (_D80_RINGS / max(radius_sq.max(), 1.0))).astype(np.intp)
+    enclosed = np.cumsum(np.bincount(rings, weights))
+    ring = int(np.searchsorted(enclosed, 0.8 * total))
+    inside = enclosed[ring - 1] if ring else 0.0
+    members = np.flatnonzero((rings == ring) & (weights > 0))
+    members = members[np.argsort(radius_sq[members])]
+    cutoff = np.searchsorted(inside + np.cumsum(weights[members]), 0.8 * total)
+    limit = radius_sq[members[min(cutoff, members.size - 1)]]  # rounding of the sums
+    return float(cx), float(cy), float(2.0 * np.sqrt(limit))
 
 
 # --- Private helpers ---
+
+_D80_RINGS = 4096
 
 
 def _background_level(data: np.ndarray):

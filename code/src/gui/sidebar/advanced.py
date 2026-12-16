@@ -83,6 +83,22 @@ class AdvancedControls:
             "camera type whose Python package is missing. Off: only for cameras found "
             "on USB (network cameras need this on)."
         )
+        self.open_camera_types_button = Button(
+            window._open_camera_types_folder, "Open Camera Types Folder"
+        )
+        self.open_camera_types_button.setToolTip(
+            "code/cameras: a folder with code and settings.py for each camera type, and "
+            "the template for adding one. The connected camera's own files are under "
+            "'Camera power scale'."
+        )
+        self.always_awake_checkbox = Checkbox(
+            window._set_always_awake, "Prevent screen dimming and sleep"
+        )
+        self.always_awake_checkbox.setObjectName("always_awake")
+        self.always_awake_checkbox.setToolTip(
+            "Keep the screen and computer on while Camaconda is open (Windows). "
+            "Off: only during captures, logs and long-term runs."
+        )
         self.simulate_warning_checkbox = Checkbox(
             lambda _v: window._update_warning_banner(), "Simulate High Power Warning"
         )
@@ -145,9 +161,11 @@ class AdvancedControls:
                 self.hide_integrated_camera,
                 self.offer_package_installs,
                 self.simulated_beam_checkbox,
+                self.open_camera_types_button,
             ),
             CollapsibleSection(
                 "Interface",
+                self.always_awake_checkbox,
                 self.recent_settings_count,
                 Button(window._edit_important_settings, "Important settings…"),
                 Button(window._edit_sidebar_order, "Sidebar section order…"),

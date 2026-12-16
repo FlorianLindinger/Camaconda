@@ -190,6 +190,8 @@ LONG_TERM_TITLE = "Long-term"
 FULL_IMAGE_TITLE = "Full Image"
 ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title while zoomed in
 BIT_DEPTH_STATE = "camera/bit_depth"  # used for every camera that offers a choice
+IMAGE_VIEW_PREFERENCE = "image_view"  # per camera: ROI, markers and zoom
+METRICS_LINES_PREFERENCE = "metrics_lines"  # per camera: max, min and pin lines
 START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
 TAB_TOOLTIPS = {
     "full": "The live camera image with the overlays chosen under Image → Display",
@@ -248,6 +250,8 @@ class MainWindow(ImageWindow):
         self.package_installer = PackageInstaller()
         self.package_installer.finished.connect(self._on_packages_installed)
         self._active_operations: set[str] = set()
+        self._always_awake = False  # the user's choice, also without an operation
+        self._awake_requested = False
         self._camera: Camera | None = None
         self._camera_sources: dict[str, Source] = {}
         self._disconnected_source: str | None = None
@@ -334,6 +338,8 @@ class MainWindow(ImageWindow):
         self._banner_timer = QTimer(self, singleShot=True)
         self._banner_timer.timeout.connect(self._update_warning_banner)
         self._start_zoom_checked: set[str] = set()  # cameras seen since the start
+        self._camera_view_pending = False  # waiting for its first frame as well
+        self._camera_image_shown = False  # else: a message like "No Camera Selected"
         self._start_zoom_pending = False  # waiting for a new camera's first frame
         self._paused_source = ""  # source to connect again after "Disconnect"
         # gold signal bar arrow: only a mark to remember a level, no effect
@@ -943,7 +949,7 @@ class MainWindow(ImageWindow):
 
         self.status_exposure_selector.setFixedWidth(round(260 * scale("exposure")))
         self.status_digital_gain_selector.setFixedWidth(
-            round(280 * scale("visual_gain"))
+            round(180 * scale("visual_gain"))
         )
         for button in self._zoom_buttons:
             button.widget.setFixedWidth(round(27 * scale("zoom")))
@@ -1232,6 +1238,7 @@ class MainWindow(ImageWindow):
         camera = self._camera
         if (
             not self._start_zoom_pending
+            or self._camera_view_pending
             or camera is None
             or self._last_status.max_percent is None  # no frame of this camera yet
         ):
@@ -1514,13 +1521,19 @@ class MainWindow(ImageWindow):
 
     def _update_sleep_request(self):
         active = bool(self._active_operations)
-        if self.settings.capture_active == active:
-            return
         self.settings.capture_active = active
+        awake = active or self._always_awake
+        if awake == self._awake_requested:
+            return
+        self._awake_requested = awake
         try:
-            set_windows_awake(active)
+            set_windows_awake(awake)
         except OSError as error:
             log.warning(f"{error}")
+
+    def _set_always_awake(self, always: bool) -> None:
+        self._always_awake = always
+        self._update_sleep_request()
 
     # --- Worker signals ---
 
@@ -1658,7 +1671,10 @@ class MainWindow(ImageWindow):
             else self.camera_controls.auto_exposure_target.get() / peak
         )
         limits = camera.exposure_limits()
-        new = max(current * factor, limits[0] if limits else 0.0)
+        low = limits[0] if limits else 0.0
+        new = camera.nearest_exposure(max(current * factor, low))
+        if new >= current and factor < 1:  # rounded up to the camera's current step
+            new = camera.nearest_exposure(max(current * 0.5, low))
         # frames already on their way still show the old exposure
         fps = max(self.acquisition.fps or 30.0, 1.0)
         self._auto_exposure_hold_until = now + 1.0 + 3 / fps
@@ -1761,6 +1777,10 @@ class MainWindow(ImageWindow):
             return
         folder = camera_data_path(self._camera)
         folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _open_camera_types_folder(self) -> None:
+        folder = config.CODE_DIR / "cameras"
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _open_captures_folder(self) -> None:
@@ -1886,7 +1906,9 @@ class MainWindow(ImageWindow):
         ):
             self._restore_background_on_connect = False
             self._set_background_subtraction(self.acquisition.background_exists())
-        if camera is not self._camera:
+        new_camera = camera is not self._camera
+        if new_camera:
+            self._save_camera_view()
             self.dead_pixel_controls.forget_history()
         self._camera = camera
         self._load_camera_limits(camera)
@@ -1935,10 +1957,50 @@ class MainWindow(ImageWindow):
             panel.plot.reset_history()
         self.roi_metrics_plot_widget.reset_history()
         self.metrics_loop.request_reset()
+        self.shared.metrics_series.set(None)
         self._load_camera_settings(camera)
+        if new_camera:
+            self._camera_view_pending = _remembers_view(camera)
+            if camera is not None and self._camera_view_pending:
+                lines = self.camera_preferences.get_state(
+                    camera, METRICS_LINES_PREFERENCE
+                )
+                if lines:
+                    self.roi_metrics_plot_widget.restore_lines_state(lines)
         self._load_start_zoom(camera)
         self._sync_offline_controls(camera)
         self._refresh_bottom_bar()
+
+    def _save_camera_view(self) -> None:
+        """Remember ROI, markers, zoom and Metrics lines for the connected camera."""
+        camera = self._camera
+        if camera is None or not _remembers_view(camera):
+            return
+        self.camera_preferences.set_state(
+            camera,
+            METRICS_LINES_PREFERENCE,
+            self.roi_metrics_plot_widget.get_lines_state(),
+        )
+        if self._camera_view_pending or not self._camera_image_shown:
+            return  # the view belongs to another image
+        self.camera_preferences.set_state(
+            camera,
+            IMAGE_VIEW_PREFERENCE,
+            {
+                "positions": self.image_view.get_saved_state(),
+                "zoom": self.image_view.get_zoom_state(),
+            },
+        )
+
+    def _restore_camera_view(self) -> None:
+        """Once a new camera's image is shown: its ROI, markers and zoom."""
+        if self._camera is None or self._last_status.max_percent is None:
+            return  # no frame of this camera yet
+        self._camera_view_pending = False
+        view = self.camera_preferences.get_state(self._camera, IMAGE_VIEW_PREFERENCE)
+        if view:
+            self.image_view.restore_saved_state(view.get("positions", ""))
+            self.image_view.restore_zoom_state(str(view.get("zoom", "")))
 
     def _load_start_zoom(self, camera: Camera | None) -> None:
         live = camera is not None and not isinstance(camera, FileCamera)
@@ -2293,12 +2355,14 @@ class MainWindow(ImageWindow):
                 self.stability_panel.stop()
             except OSError as error:
                 log.error(f"Could not save the stability run: {error}")
+            self._save_camera_view()
             super().closeEvent(event)  # saves the GUI state and stops the loop threads
             self.acquisition.shutdown()
             self.fit_loop.shutdown()
+            self.stability_panel.wait_until_saved()
         finally:
             self._active_operations.clear()
-            self._update_sleep_request()
+            self._set_always_awake(False)
 
     # --- Painting ---
 
@@ -2323,16 +2387,29 @@ class MainWindow(ImageWindow):
             return
         self._last_interaction_display_t = now
         rgb = self.current_image
-        h, w, ch = rgb.shape
+        rows, columns, ch = rgb.shape
+        frame = self.shared.display_frame.get()
+        # small images come with every pixel doubled, for finer lines
+        doubled = frame is not None and (rows, columns) == (
+            2 * frame.shape[0],
+            2 * frame.shape[1],
+        )
+        scale = 2 if doubled else 1
+        h, w = rows // scale, columns // scale
         # a hidden image needs no new pixmap, unless its size (the ROI's frame) changes
         if self._visible_docks.intersection(
             _SCENE_DOCKS
         ) or self.image_view.sceneRect() != QRectF(0.0, 0.0, float(w), float(h)):
-            self.image_view.setPixmap(
-                QPixmap.fromImage(
-                    QImage(rgb.data, w, h, ch * w, QImage.Format.Format_RGB888)
+            pixmap = QPixmap.fromImage(
+                QImage(
+                    rgb.data, columns, rows, ch * columns, QImage.Format.Format_RGB888
                 )
             )
+            pixmap.setDevicePixelRatio(scale)
+            self.image_view.setPixmap(pixmap)
+        self._camera_image_shown = frame is not None and frame.shape[:2] == (h, w)
+        if self._camera_view_pending and self._camera_image_shown:
+            self._restore_camera_view()
         visible = self.image_view.visible_image_rect()
         self.settings.visible_shape = (int(visible.height()), int(visible.width()))
         mode = self.display_controls.roi_mode_radio.get()
@@ -2359,7 +2436,7 @@ class MainWindow(ImageWindow):
         self._last_interaction_aux_t = now
         visible = self._visible_docks
         if "roi" in visible:
-            self._update_roi_view(rgb)
+            self._update_roi_view(rgb[::scale, ::scale])
         profiles = {
             key
             for key in visible & self.profile_panels.keys()
@@ -2652,7 +2729,11 @@ class MainWindow(ImageWindow):
             )
             if name == "exposure":
                 self._configure_exposure_display(
-                    display_unit, display_limits, divisor, logarithmic
+                    display_unit,
+                    display_limits,
+                    divisor,
+                    logarithmic,
+                    camera.exposure_steps,
                 )
             else:
                 selector.set_slider_range(display_limits)
@@ -2676,6 +2757,8 @@ class MainWindow(ImageWindow):
                     stored = 0.0
                 if stored is not None:
                     stored = min(max(stored, limits[0]), limits[1])
+            if name == "exposure" and stored is not None:
+                stored = camera.nearest_exposure(stored)
             setattr(self.settings, name, stored)
             if stored is not None:
                 selector.set(stored / divisor)
@@ -2743,17 +2826,18 @@ class MainWindow(ImageWindow):
         limits: tuple[float, float] | None,
         divisor: float,
         logarithmic: bool,
+        steps: int | None = None,
     ) -> None:
         bottom = self.status_exposure_selector
         bottom.setEnabled(unit is not None)
         bottom.setToolTip(f"Camera exposure [{unit}]" if unit else "")
         for selector in (self.camera_controls.exposure_selector, bottom):
             with QSignalBlocker(selector.widget):
-                selector.widget.setDecimals(5 if divisor != 1 else 2)
+                selector.widget.setDecimals(5 if unit == "ms" else 2)
                 selector.widget.setSingleStep(1 / divisor)
                 selector.set_minimum(-1e6 / divisor)
                 selector.set_maximum(1e7 / divisor)
-            selector.set_slider_range(limits, logarithmic=logarithmic)
+            selector.set_slider_range(limits, logarithmic, steps)
 
     def _set_native_exposure(self, value: float) -> None:
         unit = self._camera.exposure_unit if self._camera is not None else None
@@ -2769,6 +2853,8 @@ class MainWindow(ImageWindow):
 
     def _on_camera_control(self, name: str, value: float) -> None:
         """Exposure/gain: the camera thread sends it to the camera."""
+        if name == "exposure" and self._camera is not None:
+            value = self._camera.nearest_exposure(value)
         setattr(self.settings, name, float(value))
         if name == "exposure":
             unit = self._camera.exposure_unit if self._camera is not None else None
@@ -2785,8 +2871,7 @@ class MainWindow(ImageWindow):
             min_float=1.0,
             max_float=10.0,
             step=0.1,
-            # unlike the camera gain; no-break space: one line in the narrow bar
-            label="Visual\u00a0gain" if inline else "Visual gain",
+            label="Gain" if inline else "Visual gain",
             label_pos="left" if inline else "top",
             restore_closed_state=not inline,
             compact=inline,
@@ -3285,6 +3370,10 @@ def _camera_install_note(source: Source) -> str:
 
 # panels that show the full image's scene (the image view itself and its previews)
 _SCENE_DOCKS = ("full",)
+
+
+def _remembers_view(camera: Camera | None) -> bool:
+    return camera is not None and not isinstance(camera, FileCamera)
 
 
 def _exposure_display_units(camera_unit: str | None) -> tuple[str | None, float]:

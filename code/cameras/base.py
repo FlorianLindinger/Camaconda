@@ -97,8 +97,10 @@ class Camera:
     #: Turn off for SDKs that must be called from the thread that opened the camera.
     read_ahead: ClassVar[bool] = True
     #: Unit of ``set_exposure``/``set_gain`` values, e.g. "µs" / "dB"; None = no control.
-    exposure_unit: ClassVar[str | None] = None
+    exposure_unit: str | None = None
     gain_unit: ClassVar[str | None] = None
+    #: Steps between the exposure limits, all by the same factor; None = any exposure.
+    exposure_steps: int | None = None
 
     #: Raw value shown as 0 % and as 100 % (users can override both per camera).
     zero_level: float = 0.0
@@ -210,6 +212,10 @@ class Camera:
         damage) the sensor before anyone touched the setting. None = unknown.
         """
         return None
+
+    def nearest_exposure(self, value: float) -> float:
+        """The exposure the camera really uses for ``value`` (see ``exposure_steps``)."""
+        return value
 
     def gain_limits(self) -> tuple[float, float] | None:
         """(lowest, highest) gain in ``gain_unit``, known after ``open``; None = unknown."""

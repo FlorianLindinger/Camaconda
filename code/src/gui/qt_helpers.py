@@ -606,6 +606,8 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         self.slider: _NoWheelSlider | None = None  # see add_slider
         self._slider_range: tuple[float, float] | None = None
         self._slider_log = False
+        self._slider_steps = 1000
+        self._widest_slider_text = ""  # longest text of any slider position
         self.widget = _FloatSpinBox(
             empty_at_minimum=empty_at_minimum,
             trim_zeros=compact,
@@ -647,7 +649,8 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         With a side label, ``inline`` puts the slider between the label and value.
         Dragging changes the value at once; the field still takes exact values."""
         slider = self.slider = _NoWheelSlider(Qt.Orientation.Horizontal)
-        slider.setRange(0, int(steps))
+        self._slider_steps = int(steps)
+        slider.setRange(0, self._slider_steps)
         slider.valueChanged.connect(self._on_slider_moved)
         slider.hide()
         layout = self.layout()
@@ -668,10 +671,23 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         return slider
 
     def set_slider_range(
-        self, limits: tuple[float, float] | None, logarithmic: bool = False
+        self,
+        limits: tuple[float, float] | None,
+        logarithmic: bool = False,
+        steps: int | None = None,
     ) -> None:
-        """``limits`` = (low, high) or None (hides the slider). Logarithmic: equal slider
-        distances are equal factors (good for exposure times)."""
+        """Set what the slider covers.
+
+        Parameters
+        ----------
+        limits
+            Lowest and highest value; None hides the slider.
+        logarithmic
+            Equal slider distances are equal factors (good for exposure times).
+        steps
+            Number of slider steps if only their values are possible; the buttons and
+            arrow keys then move by one. None keeps the fine steps of ``add_slider``.
+        """
         if self.slider is None:
             raise RuntimeError("call add_slider first")
         self._slider_log = logarithmic
@@ -681,6 +697,16 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
             self.slider.hide()
             return
         self._slider_range = (float(low), float(high))
+        with QSignalBlocker(self.slider):
+            self.slider.setRange(0, steps or self._slider_steps)
+            self.slider.setPageStep(max(1, self.slider.maximum() // 10))
+        self.widget.step_function = self.step_by if steps else None
+        if self._compact:
+            positions = range(self.slider.maximum() + 1)
+            self._widest_slider_text = max(
+                (self._display_text(self._value_at(p)) for p in positions), key=len
+            )
+            self._update_compact_min_width()
         self.slider.show()
         self._sync_slider()
 
@@ -719,12 +745,19 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         self.has_step_buttons = True
 
     def step_by(self, direction: int) -> None:
-        """One step up (1) or down (-1): 20 % on a logarithmic slider, else the step."""
+        """One step up (1) or down (-1).
+
+        On a logarithmic slider 20 %, but at least one slider position; else the step.
+        """
         value = self.get()
         if self._slider_log and value > 0:
             # at least one unit of the last decimal, else small values never change
-            change = max(0.2 * value, 10.0 ** -self.widget.decimals())
-            new = value + change if direction > 0 else value - change / 1.2
+            factor = 1.2
+            if self.slider is not None and self._slider_range is not None:
+                low, high = self._slider_range
+                factor = max(factor, (high / low) ** (1 / self.slider.maximum()))
+            change = max((factor - 1) * value, 10.0 ** -self.widget.decimals())
+            new = value + change if direction > 0 else value - change / factor
         else:
             new = value + direction * self.widget.effective_step(direction)
         if self._slider_range is not None:  # but a typed value may lie beyond it
@@ -741,15 +774,17 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         (on_step or self.step_by)(direction)
 
     def _on_slider_moved(self, position: int) -> None:
-        if self._slider_range is None or self.slider is None:
-            return
+        if self._slider_range is not None:
+            self.set_and_trigger(self._value_at(position))
+
+    def _value_at(self, position: int) -> float:
+        """Value of a slider position."""
+        assert self.slider is not None and self._slider_range is not None
         low, high = self._slider_range
         fraction = position / self.slider.maximum()
         if self._slider_log:
-            value = low * (high / low) ** fraction
-        else:
-            value = low + (high - low) * fraction
-        self.set_and_trigger(value)
+            return low * (high / low) ** fraction
+        return low + (high - low) * fraction
 
     def _sync_slider(self, *_signal_args: object) -> None:
         if self.slider is None or self._slider_range is None:
@@ -791,8 +826,12 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
             if self.significant_digits is None:
                 texts[-1] = f"{self.get():.{self.widget.decimals()}f}"
             suffix = self.widget.suffix()
-            text_width = self.widget.fontMetrics().horizontalAdvance(texts[-1] + suffix)
-            self.widget.setFixedWidth(text_width + _spin_box_chrome(self.widget) + 6)
+            text_width = max(
+                self.widget.fontMetrics().horizontalAdvance(text + suffix)
+                for text in (texts[-1], self._widest_slider_text)
+            )
+            # the rest: the margins and cursor of the text field
+            self.widget.setFixedWidth(text_width + _spin_box_chrome(self.widget) + 14)
             return
         _fit_spin_box_width(self.widget, texts, padding=24, minimum=48)
 
@@ -2016,6 +2055,7 @@ class Sidebar(QScrollArea):
         super().__init__()
 
         self._add_line_before_next_add = False
+        self._drag_edge: QWidget | None = None  # see collapse_by_dragging
 
         self.setMinimumWidth(minimum_width)
 
@@ -2059,7 +2099,7 @@ class Sidebar(QScrollArea):
         self.column_layout.addWidget(self, 1)
         self.column.setMaximumWidth(max_width)  # wider only spreads the settings out
         self.column.setVisible(expanded_state)
-        self._start_width = start_width
+        self._expanded_width = start_width  # also remembered while hidden
         QTimer.singleShot(0, self._set_start_width)
 
     @property
@@ -2067,7 +2107,20 @@ class Sidebar(QScrollArea):
         return self._window.sidebar_main_splitter
 
     def set_expanded_state(self, expanded_state: bool) -> None:
+        if expanded_state == self.is_expanded():
+            return
+        if not expanded_state:
+            self._expanded_width = self.get_expanded_width()
         self.column.setVisible(expanded_state)
+        if expanded_state:
+            self.set_width(self._expanded_width)
+
+    def collapse_by_dragging(self) -> None:
+        """Hide the sidebar when its edge is dragged below half its minimum width."""
+        splitter = self.parent_splitter
+        splitter.setCollapsible(0, True)  # Qt snaps it to zero width there
+        self._drag_edge = splitter.handle(1)
+        self._drag_edge.installEventFilter(self)
 
     def toggle_expanded(self, *_signal_args: object) -> None:
         self.set_expanded_state(not self.is_expanded())
@@ -2076,7 +2129,8 @@ class Sidebar(QScrollArea):
         return not self.column.isHidden()
 
     def set_width(self, width: int) -> None:
-        width = int(width)
+        # a width of 0 was saved while the sidebar was hidden
+        width = self._expanded_width = int(width) or self._expanded_width
         total_frame_width = sum(self.parent_splitter.sizes())
         self.parent_splitter.setSizes([width, max(1, total_frame_width - width)])
 
@@ -2084,7 +2138,7 @@ class Sidebar(QScrollArea):
         self.set_width(width)
 
     def get_expanded_width(self) -> int:
-        return self.parent_splitter.sizes()[0]
+        return self.parent_splitter.sizes()[0] or self._expanded_width
 
     def add_line(self, height: int = 2) -> None:
         divider = QFrame()
@@ -2096,6 +2150,15 @@ class Sidebar(QScrollArea):
         if isinstance(event, QWheelEvent) and isinstance(obj, self._wheel_controls):
             self.wheelEvent(event)
             return True
+        if obj is self._drag_edge:
+            if event.type() == QEvent.Type.MouseButtonPress:
+                self._expanded_width = self.get_expanded_width()
+            elif (
+                event.type() == QEvent.Type.MouseButtonRelease
+                and not self.parent_splitter.sizes()[0]
+            ):
+                # after the handle's own release: hiding the sidebar hides the handle
+                QTimer.singleShot(0, lambda: self.set_expanded_state(False))
         return super().eventFilter(obj, event)
 
     def add(
@@ -2133,7 +2196,7 @@ class Sidebar(QScrollArea):
             self._layout.insertWidget(index, section)
 
     def _set_start_width(self) -> None:
-        self.set_width(self._start_width)
+        self.set_width(self._expanded_width)
 
     def set_unsearched(self, section: QWidget) -> None:
         """Leave out ``section`` while searching, e.g. copies of other settings."""
@@ -2494,6 +2557,7 @@ class SidebarWindow(QMainWindow):
         self.sidebar_main_splitter.setStretchFactor(0, 0)
         self.sidebar_main_splitter.setStretchFactor(1, 1)
         self.sidebar_main_splitter.setChildrenCollapsible(False)
+        self.sidebar.collapse_by_dragging()
 
         frame = QWidget()
         # title bar above sidebar | main area (subclasses may add full-width rows)
@@ -2822,6 +2886,8 @@ class _FloatSpinBox(QDoubleSpinBox):
         self._empty_at_minimum = empty_at_minimum
         self._trim_zeros = trim_zeros
         self._significant_digits = significant_digits
+        #: replaces the arrow keys' step if set; gets -1 or 1
+        self.step_function: Callable[[int], object] | None = None
         if empty_at_minimum:
             self.setSpecialValueText(" ")
 
@@ -2875,7 +2941,9 @@ class _FloatSpinBox(QDoubleSpinBox):
         return max(self.singleStep(), 10.0**exponent)
 
     def stepBy(self, steps: int) -> None:
-        if self._significant_digits is None:
+        if self.step_function is not None:
+            self.step_function(1 if steps > 0 else -1)
+        elif self._significant_digits is None:
             super().stepBy(steps)
         else:
             self.setValue(self.value() + steps * self.effective_step(steps))

@@ -41,6 +41,8 @@ def _box() -> LockedValue[_T | None]:
 class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
     annotate_color_image: bool = True  # color bar and details beside saved color images
+    #: keys of annotation.ANNOTATIONS left out of saved color images
+    hidden_annotations: frozenset[str] = frozenset()
     bit_depth: int = 8  # the deepest offered one up to this, see Camera.bit_depths
     subtract_background: bool = False
     camera_average_frames: int = 1  # moving average before display, analysis and saving
@@ -78,6 +80,11 @@ class Settings:
     shown_contours: frozenset[float] = frozenset(
         fraction for fraction, _color in config.BEAM_CONTOURS
     )
+    contour_rate_hz: float = config.CONTOUR_MAX_RATE_HZ  # at most; 0: every frame
+    #: shorter image sides where overlay lines change their width; 0: never
+    half_pixel_lines_below_px: int = config.HALF_PIXEL_LINES_BELOW_PX
+    double_lines_from_px: int = config.DOUBLE_LINES_FROM_PX
+    double_outlines_from_px: int = config.DOUBLE_OUTLINES_FROM_PX
     #: contour levels from the peak of the analyzed region instead of the whole image
     contours_of_region: bool = False
     crosshair_peak: bool = False

@@ -14,7 +14,12 @@ import pytest
 from cameras import Camera
 from PySide6.QtWidgets import QApplication
 from src import config
-from src.analysis.processing import ColormapMode, apply_colormap
+from src.analysis.processing import (
+    ColormapMode,
+    PowerScale,
+    apply_colormap,
+    overlay_thickness,
+)
 from src.core import acquisition
 from src.core.acquisition import (
     AcquisitionLoop,
@@ -236,7 +241,7 @@ def test_loop_colors_the_image_only_while_it_is_shown(
     assert shared.display_frame.get() is not None  # measurements go on
     settings.image_shown = True
     loop.step()
-    assert present(shared.display_rgb.get()).shape == (8, 10, 3)
+    assert present(shared.display_rgb.get()).shape == (16, 20, 3)  # doubled: small
     loop.shutdown()
 
 
@@ -284,10 +289,53 @@ def test_loop_produces_display_and_analysis_frames(
     settings.rotation_deg = 90
     loop.step()  # connects
     loop.step()
-    assert present(shared.display_rgb.get()).shape == (10, 8, 3)  # rotated
+    assert present(shared.display_rgb.get()).shape == (20, 16, 3)  # rotated, doubled
     assert present(shared.analysis_frame.get()).shape == (10, 8)
     assert shared.power_scale.get().full_scale == 20.0
     loop.shutdown()
+
+
+def test_small_images_get_half_pixel_lines(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    for size, visible, limit, scale in (
+        (60, None, 100, 2),
+        (120, None, 100, 1),
+        (120, (50, 70), 100, 2),  # zoomed in
+        (120, None, 150, 2),
+        (60, None, 0, 1),
+    ):
+        rows, columns = np.ogrid[:size, :size]
+        beam = 10 + 5 * np.exp(-((rows - 20) ** 2 + (columns - 30) ** 2) / 50)
+        loop, settings, shared = make_loop(monkeypatch, [beam.astype(np.float32)] * 3)
+        settings.crosshair_peak = True
+        settings.half_pixel_lines_below_px = limit
+        settings.visible_shape = visible
+        loop.step()  # connects
+        loop.step()
+        rgb = present(shared.display_rgb.get())
+        assert rgb.shape == (scale * size, scale * size, 3)
+        color, _dash = config.CROSSHAIR_STYLES["peak"]
+        colored = (rgb[:, :4] == color).all(axis=2).any(axis=1)
+        assert colored.sum() == 1  # one drawn pixel
+        assert np.flatnonzero(colored)[0] // scale == 20
+        loop.shutdown()
+
+
+def test_metrics_median_matches_numpy():
+    rng = np.random.default_rng(0)
+    for dtype, shape in (
+        (np.uint8, (7, 9)),
+        (np.uint16, (8, 10)),
+        (np.float32, (4, 4)),
+    ):
+        image = rng.integers(0, 255, shape).astype(dtype)[:, 1:]
+        assert acquisition._median(image) == np.median(image)
+
+
+def test_line_width_follows_the_chosen_image_sizes():
+    assert [overlay_thickness((s, 5000), 360) for s in (359, 360, 601)] == [1, 2, 3]
+    assert overlay_thickness((5000, 5000), 0) == 1  # never wider
 
 
 def test_overlay_lines_get_thinner_when_zoomed_in(
@@ -329,6 +377,7 @@ def test_digital_gain_changes_colors_but_not_measurements(
     loop, settings, shared = make_loop(monkeypatch, [frame, frame])
     settings.colormap_mode = mode
     settings.colormap = "Gray"
+    settings.half_pixel_lines_below_px = 0  # one color per camera pixel
     loop.step()
     original_colors = present(shared.display_rgb.get()).copy()
     original_status = loop._last_status
@@ -375,15 +424,18 @@ def test_loop_reports_power_peak(
 def test_fit_intensity_limits_in_percent_become_counts(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
-    from src.analysis.processing import PowerScale
-
     loop, settings, shared = make_loop(monkeypatch, [])
     shared.power_scale.set(PowerScale(100.0, 1100.0))  # span 1000 counts
     settings.fit_intensity_bounds = ((10.0, None), (None, 5.0), (50.0, 60.0))
-    assert loop._fit_intensity_bounds_counts() == settings.fit_intensity_bounds
+    # a blank maximum amplitude is 100 % of the camera range
+    assert loop._fit_intensity_bounds_counts() == (
+        (10.0, 1000.0),
+        (None, 5.0),
+        (50.0, 60.0),
+    )
     settings.fit_intensity_unit = "%"
     amplitude, offset, peak = loop._fit_intensity_bounds_counts()
-    assert amplitude == (100.0, None)  # a height: only the span
+    assert amplitude == (100.0, 1000.0)  # a height: only the span
     assert offset == (None, 150.0) and peak == (600.0, 700.0)  # levels: + zero level
     shared.background_subtracted.set(True)  # the zero is already removed
     assert loop._fit_intensity_bounds_counts()[2] == (500.0, 600.0)
@@ -539,7 +591,6 @@ def test_annotation_text_tells_size_settings_and_missing_pixel_size():
 
 
 def test_annotation_tells_all_fit_results():
-    from src.analysis.processing import PowerScale
     from src.core.annotation import detail_lines, fit_line
 
     fit = (50.0, 30.0, 20.0, 10.0, 20.0, 0.0, 12.0, 0.034)
@@ -555,6 +606,34 @@ def test_annotation_tells_all_fit_results():
     assert "Center x 30.0, y 79.0 px" in text and "Offset 6.0 %" in text
     roi = "\n".join(detail_lines({"roi_rect": (5, 10, 40, 30)}, "", None, (100, 200)))
     assert "ROI 40 × 30 px at 5, 60" in roi
+
+
+def test_parts_of_the_annotations_can_be_left_out(qapp: QApplication):
+    from src.core.annotation import ANNOTATIONS, annotate_image, detail_lines, fit_line
+
+    fit = (50.0, 30.0, 20.0, 10.0, 20.0, 0.0, 12.0, 0.034)
+    scale = PowerScale(0.0, 200.0)
+    text = fit_line(fit, None, scale, False, 100, {"fit_center", "fit_levels"})
+    assert "Short" in text and "Angle" in text
+    assert "Center" not in text and "Amplitude" not in text
+    assert fit_line(fit, None, scale, False, 100, ANNOTATIONS) == ""
+    info = {"time": "now", "exposure": 1.0, "roi_rect": (0, 0, 5, 5)}
+    sizes = {"d80_px": 12.0}
+    text = "\n".join(detail_lines(info, "", sizes, (9, 9), {"roi", "beam_sizes"}))
+    assert "now" in text and "Exposure" in text
+    assert "ROI" not in text and "D80" not in text
+    assert detail_lines(info, "", sizes, (9, 9), ANNOTATIONS) == []
+
+    rgb = np.zeros((700, 800, 3), np.uint8)
+    percent = np.linspace(0, 100, 700 * 800).reshape(700, 800)
+
+    def annotated(hidden: set[str], lines: list[str]) -> np.ndarray:
+        return annotate_image(rgb, percent, (0, 100), "gray", False, lines, hidden)
+
+    full = annotated(set(), ["text"])
+    bare = annotated({"color_bar"}, ["text"])
+    assert bare.shape[1] == 800 < full.shape[1] and bare.shape[0] > 700
+    assert annotated({"min_max", "percentiles", "mean_median"}, []).shape[1] > 800
 
 
 def test_diff_reference_averages_raw_and_signed_background_subtracted_frames(
@@ -814,6 +893,62 @@ def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(
     assert result[5] == 0
 
 
+def test_contours_are_reused_up_to_the_chosen_rate(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    now = 100.0
+    monkeypatch.setattr(acquisition.time, "perf_counter", lambda: now)
+    settings = Settings(contour_rate_hz=10)
+    loop = AcquisitionLoop(settings, SharedData(), AppSignals())
+    y, x = np.mgrid[:60, :80]
+
+    def left_edge(center: int, bounds: tuple[int, int, int, int] | None = None) -> int:
+        beam = 100 * np.exp(-((x - center) ** 2 + (y - 30) ** 2) / 50)
+        return int(loop._beam_contours(beam, bounds)[0][0][:, 0, 0].min())
+
+    first = left_edge(30)
+    now += 0.04
+    assert left_edge(40) == first  # too early: the last outline
+    assert left_edge(40, (1, 0, 80, 60)) == first + 10  # another region: at once
+    now += 0.11
+    assert left_edge(45, (1, 0, 80, 60)) == first + 15
+    settings.contour_rate_hz = 0
+    assert left_edge(50, (1, 0, 80, 60)) == first + 20  # every frame
+    loop.shutdown()
+
+
+@pytest.mark.parametrize("roi", [None, (60, 40, 20, 20)])
+def test_fit_is_limited_to_the_image_size_and_the_camera_range(
+    monkeypatch: pytest.MonkeyPatch, roi: tuple[int, int, int, int] | None
+):
+    # a saturated piece of a brighter beam that is larger than the image
+    y, x = np.mgrid[:100, :160]
+    frame = 4000 * np.exp(-8 * ((x - 190) ** 2 + (y - 50) ** 2) / 200**2)
+    settings = Settings(fit_enabled=True, roi_rect=roi)
+    shared = SharedData()
+    shared.power_scale.set(PowerScale(0, 1000))
+    frame = np.minimum(frame, 1000)
+    acquisition = AcquisitionLoop(settings, shared, AppSignals())
+    loop = FitLoop(settings, shared)
+    monkeypatch.setattr(loop, "_run", _fit_in_process)
+    acquisition._submit_fit_job(frame)
+    job = present(shared.fit_job.get())
+    assert job.diameter_bounds_px == ((None, 160), (None, 160))
+    loop.step()
+    result, reasons = present(shared.fit_limit_result.get())
+    assert max(result[3:5]) <= 160 and result[0] <= 1000
+    assert "image size" in reasons
+
+    settings.fit_width_limits_px = (None, 500)  # a typed maximum replaces the default
+    settings.fit_intensity_bounds = ((None, 9000), (None, None), (None, None))
+    acquisition._last_fit_submit = float("-inf")
+    acquisition._submit_fit_job(frame)
+    job = present(shared.fit_job.get())
+    assert job.diameter_bounds_px == ((None, 500), (None, 500))
+    assert job.intensity_bounds[0] == (None, 9000)
+    acquisition.shutdown()
+
+
 def test_fit_limits_follow_the_job_that_produced_the_result(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -855,6 +990,7 @@ def test_fit_width_job_distinguishes_roi_and_micrometer_caps(
         fit_width_limits_um=(20, 110),
     )
     shared = SharedData()
+    shared.power_scale.set(PowerScale(0, 1000))
     acquisition = AcquisitionLoop(settings, shared, AppSignals())
     loop = FitLoop(settings, shared)
     acquisition._submit_fit_job(np.zeros((100, 100)))
@@ -883,6 +1019,7 @@ def test_roi_and_custom_constraints_reach_the_fitter(
     frame = 4 + 400 * np.exp(-8 * (((x - 136) / 74) ** 2 + ((y - 74) / 48) ** 2))
     settings = Settings(fit_enabled=True, roi_rect=(63, 38, 56, 70))
     shared = SharedData()
+    shared.power_scale.set(PowerScale(0, 1000))
     acquisition = AcquisitionLoop(settings, shared, AppSignals())
     fitter = FitLoop(settings, shared)
     monkeypatch.setattr(fitter, "_run", _fit_in_process)
@@ -1596,7 +1733,8 @@ def test_quality_flags_are_method_specific(
         shared.fit_limit_result.set((fit, ("diameter",)))
         shared.beam_sizes.set({"d4s_truncated": 1.0})
         flags = loop.quality_flags()
-        assert "100%" in str(flags["General"]) and "Pixel size" in str(flags["General"])
+        assert "100%" in str(flags["General"])
+        assert "Pixel size" not in str(flags)  # pixels are a valid unit
         assert "Fit error" in str(flags["Gaussian"]) and "limits" in str(
             flags["Gaussian"]
         )
@@ -1607,6 +1745,19 @@ def test_quality_flags_are_method_specific(
         assert "Gaussian" not in loop.quality_flags()
     finally:
         loop.shutdown()
+
+
+def test_peak_blur_moves_the_peak_position_but_not_the_maximum():
+    settings = Settings(peak_blur_px=2.0)
+    frame = np.zeros((40, 50), np.float32)
+    frame[10:17, 20:27] = 50  # the beam, centered on (23, 13)
+    frame[30, 5] = 80  # a hot pixel
+    sample = present(MetricsLoop(settings, SharedData())._sample(frame))
+    assert (sample["peak_x_px"], sample["peak_y_px"]) == (23, 39 - 13)
+    settings.peak_blur_px = 0.0
+    unblurred = present(MetricsLoop(settings, SharedData())._sample(frame))
+    assert (unblurred["peak_x_px"], unblurred["peak_y_px"]) == (5, 39 - 30)
+    assert sample["max"] == unblurred["max"]
 
 
 def test_centroid_projections_preserve_offset_and_noise():
