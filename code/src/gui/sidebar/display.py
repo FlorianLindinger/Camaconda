@@ -29,6 +29,15 @@ class RoiMode(IntEnum):
     ZOOMED = 2  # the visible part of the zoomable full image
 
 
+class StartZoom(IntEnum):
+    """What to do when a camera starts zoomed in (index in `START_ZOOM_CHOICES`)."""
+
+    ASK = 0
+    ZOOM_OUT = 1
+    KEEP = 2
+
+
+START_ZOOM_CHOICES = ("Ask", "Zoom out", "Keep the zoom")
 #: "Signal bar colors" choices; the first follows the image's color map
 POWER_BAR_FILLS = ("Image color map", "Single color by level")
 ROI_MODE_LABELS = (
@@ -53,6 +62,7 @@ class DisplayControls:
             self.colormap_dropdown,
             self.cmap_radio,
             self.log_colors_checkbox,
+            self.image_floor_selector,
             self.cmap_min_selector,
             self.cmap_max_selector,
             self.cmap_range_label,
@@ -67,6 +77,7 @@ class DisplayControls:
         return CollapsibleSection(
             "Display",
             self.roi_mode_radio,
+            self.start_zoom_dropdown,
             self.grid_lines_selector,
             self.show_roi_checkbox,
             self.show_x_checkbox,
@@ -74,6 +85,7 @@ class DisplayControls:
             self.highlight_saturated_checkbox,
             self.saturation_percent_selector,
             *self.beam_contour_checkboxes.values(),
+            self.contours_of_region_checkbox,
             *self.crosshair_checkboxes.values(),
             self.d4s_ellipse_checkbox,
             self.d80_circle_checkbox,
@@ -124,6 +136,20 @@ class DisplayControls:
             "Spread the colors over three decades below the color maximum (1000:1), "
             "to see faint wings and side lobes. Image, ROI view, power bar and saved "
             "color images; measurements and raw data are unaffected."
+        )
+        self.image_floor_selector = FloatSelector(
+            lambda v: setattr(window.settings, "image_floor_percent", v),
+            start_value=window.settings.image_floor_percent,
+            min_float=0.0,
+            max_float=100.0,
+            step=0.5,
+            decimals=1,
+            label="Image floor [%]",
+        )
+        self.image_floor_selector.setObjectName("image_floor_percent")
+        self.image_floor_selector.setToolTip(
+            "Map pixels below this percentage of the selected color range to its first color. "
+            "Zero disables the floor. Affects the live image and color saves."
         )
         self.cmap_min_selector = FloatSelector(
             lambda _v: window._on_custom_range_change(), start_value=0.0,
@@ -180,6 +206,18 @@ class DisplayControls:
             "Full: the whole image. Zoomed: the visible part of the full image (wheel "
             "or pinch: zoom, drag or two-finger scroll: move, double-click: whole image)."
         )
+        self.start_zoom_dropdown = Dropdown(
+            START_ZOOM_CHOICES,
+            lambda text: window._set_start_zoom_choice(START_ZOOM_CHOICES.index(text)),
+            label="Zoomed in at start",
+            restore_closed_state=False,  # remembered per camera
+        )
+        self.start_zoom_dropdown.setToolTip(
+            "When this camera starts and only a part of its image is shown: ask, show "
+            "the whole image, or keep the zoom without a warning. Remembered per "
+            "camera unit."
+        )
+        self.start_zoom_dropdown.setEnabled(False)
         self.show_roi_checkbox = Checkbox(
             lambda _value: window._set_roi_mode(self.roi_mode_radio.get()),
             "Show ROI outline",
@@ -236,11 +274,21 @@ class DisplayControls:
             checkbox.setObjectName(f"show_beam_contour_{round(fraction * 1000)}")
             checkbox.setToolTip(
                 f"Outline ({color}) of the measured beam in the analyzed region where "
-                f"it falls to {fraction * 100:g} % of its peak above the baseline (the "
-                "median of the region's edge). Drawn from the image itself, not from "
-                "the fit; keep the region larger than the beam."
+                f"it falls to {fraction * 100:g} % of the image's peak above the "
+                "baseline (the median of the image's edge). Drawn from the image "
+                "itself, not from the fit. 'Contours relative to ROI peak' uses the "
+                "analyzed region's peak and edge."
             )
             self.beam_contour_checkboxes[fraction] = checkbox
+        self.contours_of_region_checkbox = Checkbox(
+            lambda v: show("contours_of_region", v), "Contours relative to ROI peak"
+        )
+        self.contours_of_region_checkbox.setObjectName("contours_of_region")
+        self.contours_of_region_checkbox.setToolTip(
+            "On: 50 % and 13.5 % refer to the brightest pixel of the analyzed region "
+            "(the ROI or the visible part); keep it larger than the beam. Off: to the "
+            "brightest pixel of the whole image, so zooming doesn't change the outlines."
+        )
         self.crosshair_checkboxes: dict[str, Checkbox] = {}
         tips = {
             "peak": "Red solid lines through the brightest pixel of the analyzed "
@@ -281,8 +329,8 @@ class DisplayControls:
         )
         self.show_circle_checkbox.setObjectName("show_circle")
         self.show_circle_checkbox.setToolTip(
-            "Drag from inside the circle or move it with the arrow keys. The X takes "
-            "priority where they overlap."
+            "Drag the inside to move the circle (or use the arrow keys) and its edge to "
+            "resize it around its center. The X takes priority where they overlap."
         )
         self._build_annotations(window)
         self.ruler_checkbox = Checkbox(

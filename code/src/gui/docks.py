@@ -52,8 +52,10 @@ class DockWorkspace(DockArea):
             None,
             [],
         )
-        # (dragged tab, tab to show once it is dropped)
-        self._raise_after_drag: tuple[QDockWidget, QDockWidget] | None = None
+        # (dragged tab, tab to show once it is dropped, tabs shown before the drag)
+        self._raise_after_drag: (
+            tuple[QDockWidget, QDockWidget, list[QDockWidget]] | None
+        ) = None
         self.hidden_tabs_button = QToolButton(self)
         self.hidden_tabs_button.setObjectName("hidden_tabs_button")
         self.hidden_tabs_button.setAutoRaise(True)
@@ -223,15 +225,23 @@ class DockWorkspace(DockArea):
     def _show_tab_left_behind(self) -> None:
         """After a tab was dragged out, show the tab that was shown before it."""
         assert self._raise_after_drag is not None
-        dragged, before = self._raise_after_drag
+        dragged, before, history = self._raise_after_drag
         if dragged in self.tabifiedDockWidgets(before):
             # not out yet, or dropped back into the same tabs (then it stays in front)
             if QApplication.mouseButtons() == Qt.MouseButton.NoButton:
                 self._raise_after_drag = None
             return
         self._raise_after_drag = None
+        self._show_previous_tab(dragged, before, history)
+
+    def _show_previous_tab(
+        self, gone: QDockWidget, before: QDockWidget, history: list[QDockWidget]
+    ) -> None:
+        """Show ``before`` in place of ``gone``, with ``history`` as it was then."""
         if not before.isHidden() and self.tabifiedDockWidgets(before):
             before.raise_()
+        # Qt may have shown a neighbor of the tab that went: the user didn't choose it
+        self._tab_history = [d for d in history if d not in (gone, before)] + [before]
 
     def eventFilter(self, tab_bar: QObject, event: QEvent) -> bool:
         if isinstance(tab_bar, QTabBar):
@@ -283,6 +293,10 @@ class DockWorkspace(DockArea):
         return super().eventFilter(tab_bar, event)
 
     def _hide_dock(self, dock: QDockWidget) -> None:
+        group, history = self.tabifiedDockWidgets(dock), list(self._tab_history)
+        before = next((d for d in reversed(history) if d in group), None)
+        if before is not None:  # first: Qt would show a neighbor of a hidden tab
+            self._show_previous_tab(dock, before, history)
         dock.hide()
         self._layout_timer.start()
 
@@ -299,7 +313,7 @@ class DockWorkspace(DockArea):
         candidates += [d for d in reversed(history) if d is not dock]
         before = next((d for d in candidates if d is not None and d in group), None)
         if before is not None:
-            self._raise_after_drag = (dock, before)
+            self._raise_after_drag = (dock, before, history)
         release = QMouseEvent(
             QEvent.Type.MouseButtonRelease,
             move.position(),

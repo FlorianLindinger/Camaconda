@@ -589,16 +589,21 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         trigger_on_restored_state: bool = True,
         empty_at_minimum: bool = False,
         select_all_on_focus: bool = False,
+        compact: bool = False,
     ) -> None:
         super().__init__(
             restore_closed_state=restore_closed_state,
             trigger_on_restored_state=trigger_on_restored_state,
         )
         self._select_all_on_focus = select_all_on_focus
+        self._compact = compact  # a narrow field without trailing zeros
+        self.has_step_buttons = False
         self.slider: _NoWheelSlider | None = None  # see add_slider
         self._slider_range: tuple[float, float] | None = None
         self._slider_log = False
-        self.widget = _FloatSpinBox(empty_at_minimum=empty_at_minimum)
+        self.widget = _FloatSpinBox(
+            empty_at_minimum=empty_at_minimum, trim_zeros=compact
+        )
 
         self.trigger_function = on_change
 
@@ -662,15 +667,71 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         distances are equal factors (good for exposure times)."""
         if self.slider is None:
             raise RuntimeError("call add_slider first")
+        self._slider_log = logarithmic
         low, high = limits if limits is not None else (0.0, 0.0)
         if not high > low or (logarithmic and low <= 0):
             self._slider_range = None
             self.slider.hide()
             return
         self._slider_range = (float(low), float(high))
-        self._slider_log = logarithmic
         self.slider.show()
         self._sync_slider()
+
+    def add_step_buttons(self, on_step: Callable[[int], object] | None = None) -> None:
+        """Small − and + buttons around the field; holding one repeats the step.
+
+        ``on_step`` gets -1 or 1 instead of `step_by` (for a copy of another field).
+        """
+        layout = self.layout()
+        assert isinstance(layout, QVBoxLayout)  # made by _place_label
+        index = layout.indexOf(self.widget)
+        if index >= 0:  # alone in its line: make room beside it
+            row = QHBoxLayout()
+            layout.removeWidget(self.widget)
+            row.addWidget(self.widget)
+            row.addStretch()
+            layout.insertLayout(index, row)
+        else:
+            item = layout.itemAt(0)
+            side_row = item.layout() if item is not None else None
+            assert isinstance(side_row, QHBoxLayout)
+            row = side_row
+        row.setSpacing(2)
+        position = row.indexOf(self.widget)
+        for text, direction, offset in (("−", -1, 0), ("+", 1, 2)):
+            button = QToolButton()
+            button.setText(text)
+            button.setAutoRepeat(True)
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setAccessibleName("Decrease" if direction < 0 else "Increase")
+            button.setToolTip(button.accessibleName())
+            button.clicked.connect(
+                functools.partial(self._on_step_button, on_step, direction)
+            )
+            row.insertWidget(position + offset, button)
+        self.has_step_buttons = True
+
+    def step_by(self, direction: int) -> None:
+        """One step up (1) or down (-1): 20 % on a logarithmic slider, else the step."""
+        value = self.get()
+        if self._slider_log and value > 0:
+            # at least one unit of the last decimal, else small values never change
+            change = max(0.2 * value, 10.0 ** -self.widget.decimals())
+            new = value + change if direction > 0 else value - change / 1.2
+        else:
+            new = value + direction * self.widget.singleStep()
+        if self._slider_range is not None:  # but a typed value may lie beyond it
+            low, high = self._slider_range
+            new = min(max(new, min(low, value)), max(high, value))
+        self.set_and_trigger(new)
+
+    def _on_step_button(
+        self,
+        on_step: Callable[[int], object] | None,
+        direction: int,
+        _checked: bool = False,
+    ) -> None:
+        (on_step or self.step_by)(direction)
 
     def _on_slider_moved(self, position: int) -> None:
         if self._slider_range is None or self.slider is None:
@@ -705,6 +766,13 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
             self._display_text(self.get_maximum()),
             self._display_text(self.get()),
         ]
+        if self._compact:
+            # as wide as with all decimals: the width stays while the slider moves
+            texts = [f"{self.get():.{self.widget.decimals()}f}"]
+            suffix = self.widget.suffix()
+            text_width = self.widget.fontMetrics().horizontalAdvance(texts[0] + suffix)
+            self.widget.setFixedWidth(text_width + _spin_box_chrome(self.widget) + 6)
+            return
         _fit_spin_box_width(self.widget, texts, padding=24, minimum=48)
 
     def set_maximum(self, value: float) -> None:
@@ -738,7 +806,19 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
             editor = self.widget.lineEdit()
             select = editor.selectAll if self._select_all_on_focus else editor.deselect
             QTimer.singleShot(0, select)
+        elif event.type() == QEvent.Type.FontChange:
+            QTimer.singleShot(0, self._update_compact_min_width)
         return super().eventFilter(obj, event)
+
+
+def message_color(line: str) -> str | None:
+    """Errors red, warnings and problems orange, None: the normal text color."""
+    lowered = line.strip().lower()
+    if re.match(r"(\[error\]|error\b|traceback|\w+(error|exception)\b:)", lowered):
+        return _ERROR_COLOR
+    if re.match(r"(\[warning\]|\[problem\]|warning\b)", lowered):
+        return _WARNING_COLOR
+    return None
 
 
 class OutputTerminal(QWidget):
@@ -965,17 +1045,15 @@ class OutputTerminal(QWidget):
         self.message_changed.emit("")
 
     def _auto_color(self, line: str) -> str | None:
-        """Errors red, warnings/problems orange; a traceback block stays red."""
-        lowered = line.strip().lower()
-        if re.match(r"(\[error\]|error\b|traceback|\w+(error|exception)\b:)", lowered):
+        """The color of `message_color`; a traceback block stays red."""
+        color = message_color(line)
+        if color == _ERROR_COLOR:
             self._in_error_block = True
-            return _ERROR_COLOR
-        if self._in_error_block and (line.startswith((" ", "=")) or not lowered):
-            return _ERROR_COLOR
-        self._in_error_block = False
-        if re.match(r"(\[warning\]|\[problem\]|warning\b)", lowered):
-            return _WARNING_COLOR
-        return None
+        elif self._in_error_block and (line.startswith((" ", "=")) or not line.strip()):
+            color = _ERROR_COLOR
+        else:
+            self._in_error_block = False
+        return color
 
     def closeEvent(self, event: QCloseEvent) -> None:
         logging.getLogger().removeHandler(self._log_handler)
@@ -2696,9 +2774,12 @@ class _NoWheelSlider(QSlider):
 class _FloatSpinBox(QDoubleSpinBox):
     """Number field that commits on Enter/focus-out, clamps, and ignores the wheel."""
 
-    def __init__(self, *, empty_at_minimum: bool = False) -> None:
+    def __init__(
+        self, *, empty_at_minimum: bool = False, trim_zeros: bool = False
+    ) -> None:
         super().__init__()
         self._empty_at_minimum = empty_at_minimum
+        self._trim_zeros = trim_zeros
         if empty_at_minimum:
             self.setSpecialValueText(" ")
 
@@ -2712,6 +2793,12 @@ class _FloatSpinBox(QDoubleSpinBox):
         if self._empty_at_minimum and not text.strip():
             return QValidator.State.Acceptable, text, pos
         return super().validate(text, pos)
+
+    def textFromValue(self, val: float) -> str:
+        text = super().textFromValue(val)
+        if self._trim_zeros and "." in text:
+            text = text.rstrip("0").rstrip(".")
+        return text
 
     def valueFromText(self, text: str) -> float:
         if self._empty_at_minimum and not text.strip():
@@ -3155,7 +3242,10 @@ def _draw_level_handle(
 def _draw_labelled_marker(
     painter: QPainter, rect: QRect, y: int, color: QColor, label: str
 ) -> None:
-    """Thick horizontal mark at ``y`` with inward edge triangles and a text tag."""
+    """Thick horizontal mark at ``y`` with inward edge triangles and a text tag.
+
+    ``label`` may have several lines.
+    """
     painter.save()
     painter.setRenderHint(QPainter.RenderHint.Antialiasing)
     for pen_color, width in ((QColor(0, 0, 0, 220), 6), (color, 3)):
@@ -3176,16 +3266,17 @@ def _draw_labelled_marker(
         )
     font = painter.font()
     font.setBold(True)
-    # largest font (7 pt down to 5 pt) that fits the bar; else only the first letter
+    # largest font (7 pt down to 5 pt) that fits the bar; else a word's first letter
+    lines = label.splitlines()
     for point_size in (7, 6, 5):
         font.setPointSize(point_size)
         painter.setFont(font)
-        if painter.fontMetrics().horizontalAdvance(label) + 2 <= rect.width():
+        metrics = painter.fontMetrics()
+        if max(map(metrics.horizontalAdvance, lines)) + 2 <= rect.width():
             break
     else:
-        label = label[:1]
-    metrics = painter.fontMetrics()
-    height = metrics.height()
+        label = "\n".join(line if line.isdigit() else line[:1] for line in lines)
+    height = painter.fontMetrics().height() * len(lines)
     # above the line, or below it when the line is near the top of the bar
     top = y - 4 - height if y - 4 - height >= rect.top() else y + 4
     tag = QRect(rect.left(), top, rect.width(), height)

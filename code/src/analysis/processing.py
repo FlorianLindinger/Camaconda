@@ -314,8 +314,47 @@ DEFAULT_COLORMAP_STOPS = (
     (0.96, "#bd32dd"),
 )
 
+MODE_OBSERVER_COLORMAP = "Mode Observer"
+
+# Mode Observer: Spectral8Bit in Device/Config/ColormapGenerator.cs.
+_MODE_OBSERVER_COLORMAP_RGB = bytes.fromhex(
+    "010103 010103 000005 393840 2f2f3b 2e2d3d 2e2f43 292941"
+    "262745 242446 1f2147 1d1f48 1a1d48 171a47 151748 121548"
+    "0b1047 0b114b 0e0f4f 090a4b 0a084a 0a074e 05024f 060555"
+    "060555 020457 010461 000666 000569 00086d 020876 010978"
+    "000d7d 011381 001485 02198b 011c8f 001e93 02259b 00299f"
+    "0330a7 0035a9 023eb0 0145b4 004cb6 0154bc 025abe 0162c3"
+    "0069c5 0072cb 0074cb 0179cf 007ed2 0085d4 0492de 0198df"
+    "00a2e3 00aae8 01b4ee 01bcf3 00c1f4 00c8f9 05cfff 04d5fe"
+    "00d9fc 00e0fc 03e4ff 01e5ff 01e5fe 01e7fe 01e9ff 02ebfc"
+    "01eaf8 02ecf5 01eaef 00e9ea 03e9e6 02e9e1 01e6df 02e8db"
+    "02e5d2 03e7ce 03e6cb 01e2c4 00e0bc 01deb5 00dbaf 00d7a6"
+    "00d6a0 01d59b 01d396 03d493 02ce8f 00cc8b 02cd8d 01ca86"
+    "00c77b 01c778 01c475 00c371 00c06d 02c26c 00bb64 01be62"
+    "00bb5c 00bc58 01ba55 00b951 01b64d 00b449 02b347 02b446"
+    "03b142 03b13e 02b03d 03b23b 03b337 05b536 08b633 0bb731"
+    "0cb72b 10b729 17bb27 1cbc26 1dba23 22bb22 28bf26 2ac023"
+    "30c223 34c520 3ac921 3fcc1d 44ce18 4ad115 52d316 59d618"
+    "5ad515 61d918 69da18 70df17 73df10 7be40e 80e80f 87eb0d"
+    "8be90c 90eb0a 98ee0f 9ff110 a5f20c a9f30a b0f608 b5f908"
+    "baf704 c0fa05 c9fd07 ccfd04 d1fb04 d4fb04 d8fc06 ddfd06"
+    "e1fd08 e3fb05 e7fd05 e9fc04 f2fe06 f3fc01 f8fd03 fafb01"
+    "fdfc03 fffc04 fff903 fff701 fff402 fdf100 fdec00 ffeb01"
+    "ffe500 ffe202 fcdc00 fbd800 fcd702 fbd101 fbcb00 fdc702"
+    "fec202 ffbb02 feb300 ffad00 ffa802 ffa202 fe9d00 fd9800"
+    "ff9103 fe8a01 fd8401 fc7f01 fd7601 fc7001 fe6902 fc6200"
+    "fe5d03 fd5401 fe4e02 fd4600 ff4202 ff3e04 fd3600 fd3100"
+    "ff2b03 ff2702 fb2000 fb1b00 fe1800 ff1502 fe1101 fc0c00"
+    "fe0a02 fc0800 fc0500 fa0300 fa0100 fa0100 fd0000 fb0200"
+    "f70102 f60a0a fb1718 f82220 f93330 fd4a46 ff5c5d fc6b6e"
+    "fd817f fd9594 fea9ac fdbdbe fdcdcd fedfdc ffefec fef3f1"
+    "fffbf8 fdfcfa fefdfb fefdfb fefefe ffffff feffff feffff"
+    "fcffff fcffff fdfdfd fffeff fefafb fff9fc fff4f8 fff3f7"
+)
+
 COLORMAPS = {
     "Default": DEFAULT_COLORMAP_STOPS,
+    MODE_OBSERVER_COLORMAP: _MODE_OBSERVER_COLORMAP_RGB,
     "Gray": None,
     "Jet": cv2.COLORMAP_JET,
     "Viridis": cv2.COLORMAP_VIRIDIS,
@@ -391,6 +430,8 @@ def colormap_lut(name: str) -> np.ndarray:
             )
             if name == "Default":
                 lut[int(np.ceil(_DEFAULT_WHITE_LEVEL)) :] = 255
+        elif isinstance(palette, bytes):
+            lut = np.frombuffer(palette, dtype=np.uint8).reshape(256, 1, 3).copy()
         elif palette is None:
             levels = {"Gray 64": 64, "Gray 8": 8, "Green Scale": 128}.get(name)
             if levels is not None:
@@ -410,7 +451,10 @@ def colormap_lut(name: str) -> np.ndarray:
 
 
 def colormap_indices(levels: np.ndarray, name: str) -> np.ndarray:
-    """Convert levels in [0, 255] to LUT entries, retaining the exact 99% cutoff."""
+    """Convert scaled levels in [0, 255] to palette indices."""
+    if name == MODE_OBSERVER_COLORMAP:
+        # Match the source high-byte lookup over the full 16-bit range.
+        return np.minimum(levels * (256 / 255), 255).astype(np.uint8)
     indices = levels.astype(np.uint8)
     if name == "Default":
         indices[levels >= _DEFAULT_WHITE_LEVEL] = 255
@@ -422,18 +466,33 @@ def apply_colormap(
     limits: tuple[float, float],
     colormap: str = config.DEFAULT_COLORMAP,
     log_scale: bool = False,
+    *,
+    floor_percent: float = 0.0,
 ) -> np.ndarray:
     """Grayscale -> RGB uint8 between ``limits`` = (vmin, vmax).
 
     ``log_scale`` spreads the colors logarithmically over ``LOG_COLOR_DECADES``
     decades below vmax (see ``log_color_levels``), which shows faint wings.
+    ``floor_percent`` maps levels below that fraction of the display range to zero.
     """
     vmin, vmax = limits
+    pixels = np.asarray(image)
+    if (
+        colormap == MODE_OBSERVER_COLORMAP
+        and not log_scale
+        and not floor_percent
+        and pixels.dtype == np.uint16
+        and limits == (0, 65535)
+    ):
+        indices = (pixels >> 8).astype(np.uint8)
+        return cv2.applyColorMap(indices, colormap_lut(colormap))
     # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
     # extra BGR->RGB conversion (matters for large machine vision sensors).
-    scaled = np.asarray(image, dtype=np.float32) - np.float32(vmin)
+    scaled = pixels.astype(np.float32, copy=False) - np.float32(vmin)
     scaled *= np.float32(255.0 / (vmax - vmin))
     np.clip(scaled, 0.0, 255.0, out=scaled)
+    if floor_percent:
+        scaled[scaled < floor_percent * 2.55] = 0.0
     if log_scale:
         log_color_levels(scaled)
     return cv2.applyColorMap(colormap_indices(scaled, colormap), colormap_lut(colormap))
@@ -466,7 +525,10 @@ def parse_color_to_rgb(
 
 
 def beam_contours(
-    image: ArrayLike, fractions: Sequence[float], baseline: float | None = None
+    image: ArrayLike,
+    fractions: Sequence[float],
+    baseline: float | None = None,
+    reference: ArrayLike | None = None,
 ) -> tuple[tuple[np.ndarray, ...], ...]:
     """Outlines where the beam crosses each fraction of its peak above the baseline.
 
@@ -480,6 +542,8 @@ def beam_contours(
         The level of "no beam"; None: the median of the region's border pixels, which
         also covers a dark level above the camera's zero (the region should be larger
         than the beam, as for D4σ).
+    reference
+        Image whose peak and border the levels come from; None: ``image`` itself.
 
     Returns
     -------
@@ -488,14 +552,15 @@ def beam_contours(
         islands smaller than 1 % of the largest outline are left out (noise). Empty
         when the peak is within 8 noise σ (of the border) of the baseline: no beam.
     """
-    data = _nan_to_num(np.asarray(image, dtype=np.float32))
+    data = np.asarray(image, dtype=np.float32)
     if min(data.shape[:2], default=0) < 3:
         return tuple(() for _ in fractions)
-    smooth = cv2.GaussianBlur(data, (0, 0), 1.0)  # one-pixel noise makes ragged lines
-    border = np.concatenate((smooth[0], smooth[-1], smooth[1:-1, 0], smooth[1:-1, -1]))
+    smooth = _smoothed(data)
+    source = smooth if reference is None else _smoothed(reference)
+    border = np.concatenate((source[0], source[-1], source[1:-1, 0], source[1:-1, -1]))
     if baseline is None:
         baseline = float(np.median(border))
-    peak = float(smooth.max())
+    peak = float(source.max())
     # no beam: the peak must stand clear of the edge's noise (robust σ from the MAD);
     # float32 blurring also leaves a flat image a few ulps above its value
     noise = 1.4826 * float(np.median(np.abs(border - np.median(border))))
@@ -503,7 +568,8 @@ def beam_contours(
         return tuple(() for _ in fractions)
     result = []
     for fraction in fractions:
-        mask = (smooth >= baseline + fraction * (peak - baseline)).astype(np.uint8)
+        # a view of the booleans as 0/1 bytes: no copy of a large image
+        mask = (smooth >= baseline + fraction * (peak - baseline)).view(np.uint8)
         found, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
         areas = [cv2.contourArea(contour) + len(contour) for contour in found]
         largest = max(areas, default=0)
@@ -1058,6 +1124,12 @@ def draw_grid_lines_inplace(
 # --- Private helpers ---
 
 _lut_cache: dict[str, np.ndarray] = {}
+
+
+def _smoothed(image: ArrayLike) -> np.ndarray:
+    """``image`` slightly blurred: one-pixel noise makes ragged contours."""
+    data = _nan_to_num(np.asarray(image, dtype=np.float32))
+    return cv2.GaussianBlur(data, (0, 0), 1.0)
 
 
 def _nan_to_num(data: np.ndarray) -> np.ndarray:

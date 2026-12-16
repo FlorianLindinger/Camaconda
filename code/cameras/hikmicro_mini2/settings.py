@@ -21,4 +21,5 @@ PIXEL_SIZE_UM = 12.0  # check your model's data sheet
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
-POWER_WARNING_ENABLED = True
+POWER_WARNING_ENABLED = True  # red banner, red window and system alert
+POWER_MESSAGES_ENABLED = True  # "Power above ... %" messages in the output

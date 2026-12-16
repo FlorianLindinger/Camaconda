@@ -7,14 +7,23 @@ limits via the plot menu, and reset with the small "A" button in their corner.
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from functools import partial
-from itertools import pairwise
+from itertools import combinations, pairwise
 
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import ArrayLike
 from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent
-from PySide6.QtCore import QEvent, QObject, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QPalette, QPen, QWheelEvent
+from PySide6.QtCore import QEvent, QObject, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtGui import (
+    QAction,
+    QColor,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPen,
+    QShowEvent,
+    QWheelEvent,
+)
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -82,6 +91,37 @@ METRIC_LABELS = {
     **ANGLE_PLOT_LABELS,
 }
 
+#: related plots, placed next to each other by "Arrange"
+METRIC_GROUPS = (
+    ("max", "mean", "sum"),
+    ("width", "fit_d_short", "fit_d_long"),
+    ("d4s_minor", "d4s_major", "d4s_average", "d80"),
+    ("fit_x", "fit_y"),
+    ("peak_x", "peak_y"),
+    ("fit_angle", "d4s_angle"),
+    ("fit_error",),
+)
+#: hover text of the plot titles
+METRIC_HELP = {
+    "width": "Mean of the Gaussian fit's two 1/e² diameters.",
+    "max": "Brightest pixel of the analyzed region (after the peak blur).",
+    "mean": "Mean of all pixels of the analyzed region.",
+    "sum": config.ROI_SUM_UNIT_TOOLTIP,
+    "fit_x": "Horizontal center of the Gaussian fit, from the left edge.",
+    "fit_y": "Vertical center of the Gaussian fit, from the bottom edge.",
+    "peak_x": "Horizontal position of the brightest pixel, from the left edge.",
+    "peak_y": "Vertical position of the brightest pixel, from the bottom edge.",
+    "fit_error": "Remaining difference between the image and the Gaussian fit.",
+    "fit_d_short": "Shorter 1/e² diameter of the Gaussian fit.",
+    "fit_d_long": "Longer 1/e² diameter of the Gaussian fit.",
+    "d4s_minor": "Shorter second-moment (ISO 11146) diameter.",
+    "d4s_major": "Longer second-moment (ISO 11146) diameter.",
+    "d4s_average": "Mean of the two second-moment (ISO 11146) diameters.",
+    "d80": "Diameter of the circle around the centroid holding 80 % of the power.",
+    "fit_angle": "Long axis of the Gaussian fit, counter-clockwise from horizontal.",
+    "d4s_angle": "Long axis of the D4σ ellipse, counter-clockwise from horizontal.",
+}
+
 # Darker strokes on light plots, brighter strokes on dark plots.
 METRIC_LINE_COLORS = {
     "width": ("#7139ad", "#bf91ff"),
@@ -107,6 +147,7 @@ _SAMPLES_PER_COLUMN = 4
 _MIN_PIXEL_COLUMNS = 200  # a plot not laid out yet has no useful width
 _HIDDEN_COLUMNS = 100  # on either side of the shown time range
 _TIME_LIMIT_TOLERANCE = 0.005  # of the time axis: a pixel or two
+_TIME_GAP = 0.03  # of the shown history: room between the newest value and the edge
 _DETAIL_MARGIN = 0.1  # of the shown time range, drawn in full detail on either side
 
 pg.setConfigOptions(antialias=False)
@@ -266,13 +307,14 @@ class MetricTimePlot(LivePlot):
         self._marker_bounds = self.plot([], [], pen=pg.mkPen(0, 0, 0, 0))
         self._pin_value: float | None = None  # while the pin line is shown
         self._pin = pg.InfiniteLine(
-            angle=0, pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine)
+            angle=0,
+            pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine),
+            label="PIN",
+            labelOpts=_line_label(2, color="#808080"),
         )
-        for kind, position in (("max", 0.9), ("min", 0.1)):
+        for slot, kind in enumerate(("max", "min")):
             line = pg.InfiniteLine(
-                angle=0,
-                label=kind.upper(),
-                labelOpts={"position": position},
+                angle=0, label=kind.upper(), labelOpts=_line_label(slot)
             )
             line.setZValue(10)
             self._extremes[kind] = _Extreme(line)
@@ -315,6 +357,11 @@ class MetricTimePlot(LivePlot):
         finite = self._y[np.isfinite(self._y)]
         return float(finite[-1]) if finite.size else None
 
+    @property
+    def pin_value(self) -> float | None:
+        """Level of the pin line, None while it is not shown."""
+        return self._pin_value
+
     def has_pin(self) -> bool:
         return self._pin.scene() is not None
 
@@ -343,6 +390,9 @@ class MetricTimePlot(LivePlot):
             low, high = float(finite.min()), float(finite.max())
             padding = max(0.05 * (high - low), abs(high) * 0.05 if low == high else 0)
             view_box.setYRange(low - padding, high + padding, padding=0)
+
+    def tracks_extreme(self, kind: str) -> bool:
+        return self._extremes[kind].enabled
 
     def set_extreme_tracking_enabled(self, kind: str, enabled: bool) -> None:
         """kind: "max" or "min" (highest / lowest value since enabling)."""
@@ -525,19 +575,30 @@ class MetricsTimePlots(QWidget):
         self._data_x_min: float | None = None
         self._time_leader: MetricTimePlot | None = None
         self._plot_order = list(self._metric_plots)
+        self._pinned: set[MetricTimePlot] = set()  # plots with a pin line
+        self._arranged = False  # a new layout is arranged when it is first shown
+        # pin lines of the last run, until the first values arrive: (unit, levels)
+        self._saved_pins: tuple[str | None, dict[str, float]] = (None, {})
+        self._titles: dict[MetricTimePlot, str] = {}  # without the notes
+        self._title_notes = ""  # how the values are made, shown after the titles
         # per plot: history time [s] up to which its data was reset
         self._reset_after: dict[MetricTimePlot, float] = {}
         self._latest_t: float | None = None
-        self.pin_button = _toggle("📌", "Pin the current metric values")
+        one_plot = " in every plot (right-click a plot for only that one)"
+        self.pin_button = _toggle("📌", f"Pin the current value{one_plot}")
         self.track_max_button = _toggle(
-            "Max", "Track the highest metric values since switching on"
+            "Max", f"Track the highest value since switching on{one_plot}"
         )
         self.track_min_button = _toggle(
-            "Min", "Track the lowest metric values since switching on"
+            "Min", f"Track the lowest value since switching on{one_plot}"
         )
-        self.pin_button.toggled.connect(self._on_pin_toggled)
-        self.track_max_button.toggled.connect(partial(self._track, "max"))
-        self.track_min_button.toggled.connect(partial(self._track, "min"))
+        self._line_buttons = {
+            "pin": self.pin_button,
+            "max": self.track_max_button,
+            "min": self.track_min_button,
+        }
+        for line, button in self._line_buttons.items():
+            button.toggled.connect(partial(self._set_lines, line))
         self.fps_label = QLabel("— FPS")
         self.fps_label.setObjectName("metrics_fps_label")
         self.fps_label.setToolTip(
@@ -575,7 +636,11 @@ class MetricsTimePlots(QWidget):
                 ),
                 ("Auto X", self.auto_x, "Show the whole history again"),
                 ("X range", self.edit_x_range, "Type the shown time span"),
-                ("Arrange", self.arrange_plots, "Lay the shown plots out evenly"),
+                (
+                    "Arrange",
+                    self.arrange_plots,
+                    "Lay the shown plots out evenly, related ones together",
+                ),
                 ("Reset", self.reset_all, "Clear the data of every plot"),
             ),
         )
@@ -624,12 +689,12 @@ class MetricsTimePlots(QWidget):
             self.plot_docks[plot] = self.plot_area.add_panel(
                 f"metric_{key}", title, plot, area
             )
+            self._titles[plot] = title
             if key == "sum":
                 plot.setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
-                self.plot_docks[plot].setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
-            native_menu = plot.getViewBox().getMenu(None)
-            reset = native_menu.addAction("Reset this plot's data")
-            reset.triggered.connect(partial(self.reset_plot, plot))
+            dock = self.plot_docks[plot]
+            dock.setTitleBarWidget(_ClippedTitle(dock))
+            self._add_line_actions(plot)
         self._shown_plots = set(self.plot_docks)
         hidden = (*self.size_plots.values(), *self.angle_plots.values())
         for plot in (*hidden, self.fit_error_plot):
@@ -661,6 +726,51 @@ class MetricsTimePlots(QWidget):
         for plot in self._metric_plots.values():
             plot.show_values_right()
         self._axis_width_timer.start()
+        self.set_processing(False, "")
+
+    def set_processing(
+        self, background_subtracted: bool, notes: str, *, part_of_image: bool = False
+    ) -> None:
+        """Say in the plot titles and their hover text how the values are made.
+
+        Parameters
+        ----------
+        background_subtracted
+            Whether the values are measured after the background subtraction.
+        notes
+            Further lines about the processing, shown in the hover text.
+        part_of_image
+            Whether only the ROI or the visible part of the image is measured.
+        """
+        shown = (("ROI", part_of_image), ("sub BG", background_subtracted))
+        title_notes = ", ".join(note for note, applies in shown if applies)
+        if title_notes != self._title_notes:
+            self._title_notes = title_notes
+            for plot, title in self._titles.items():
+                self._set_title(plot, title)
+        background = (
+            "Measured after background subtraction (sub BG)."
+            if background_subtracted
+            else "Measured without background subtraction."
+        )
+        for key, plot in self._metric_plots.items():
+            tip = "\n".join(filter(None, (METRIC_HELP[key], background, notes)))
+            if self.plot_docks[plot].toolTip() != tip:
+                self.plot_docks[plot].setToolTip(tip)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if not self._arranged:
+            QTimer.singleShot(0, self._arrange_first)  # once it has its size
+
+    def _arrange_first(self) -> None:
+        if not self._arranged:
+            self.arrange_plots()
+
+    def _set_title(self, plot: MetricTimePlot, title: str) -> None:
+        self._titles[plot] = title
+        suffix = f" ({self._title_notes})" if self._title_notes else ""
+        self.plot_docks[plot].setWindowTitle(title + suffix)
 
     def show_redraw_rate(self, fps: float | None) -> None:
         """Show the plots' redraw rate; None: not measured yet."""
@@ -695,10 +805,29 @@ class MetricsTimePlots(QWidget):
             plot.viewport().setUpdatesEnabled(True)
 
     def get_saved_state(self) -> dict[str, object]:
+        unit, pins = self._saved_pins
+        if not pins:  # else: no values arrived since the start
+            unit = self._size_plot_unit
+            pins = {
+                key: plot.pin_value
+                for key, plot in self._metric_plots.items()
+                if plot.pin_value is not None
+            }
         return {
             "layout": self.plot_area.saveState(),
+            "arranged": self._arranged,
             "order": self._plot_order,
             "x_range": self._custom_x_range,
+            **{
+                line: [
+                    key
+                    for key, plot in self._metric_plots.items()
+                    if self.has_line(plot, line)
+                ]
+                for line in ("max", "min", "pin")
+            },
+            "pin_unit": unit,
+            "pins": pins,
         }
 
     def restore_saved_state(self, state: object) -> None:
@@ -707,6 +836,16 @@ class MetricsTimePlots(QWidget):
         self._plot_order = complete_order(state["order"], self._metric_plots)
         if (limits := state["x_range"]) is not None:
             self.set_custom_x_range(*limits)
+        # states of older versions lack the entries read with get()
+        for line in ("max", "min", "pin"):
+            keys = state.get(line, ())
+            for key, plot in self._metric_plots.items():
+                # True: every plot
+                self.set_line(plot, line, keys is True or key in (keys or ()))
+        pins = state.get("pins", {})
+        if self._pinned and isinstance(pins, dict):
+            self._saved_pins = (state.get("pin_unit"), dict(pins))
+        self._arranged = bool(state.get("arranged", True))
         self.plot_area.restoreState(state["layout"])
         for plot, dock in self.plot_docks.items():
             if (
@@ -775,7 +914,7 @@ class MetricsTimePlots(QWidget):
         self._history_window = seconds_back
         self._data_x_min = None
         for plot in self._metric_plots.values():
-            plot.setLimits(xMin=-seconds_back, xMax=0, maxXRange=seconds_back)
+            plot.setLimits(**_time_limits(seconds_back))
         self._apply_x_range()
 
     def auto_y(self) -> None:
@@ -812,10 +951,12 @@ class MetricsTimePlots(QWidget):
 
     def _apply_x_range(self) -> None:
         history = self._history_window or config.METRICS_MAX_HISTORY_S
-        low, high = self._custom_x_range or (-history, 0.0)
+        if self._data_x_min is not None:
+            history = -self._data_x_min
+        low, high = self._custom_x_range or (-history, _TIME_GAP * history)
         low = max(-history, low)
         if low >= high:
-            low, high = -history, 0.0
+            low, high = -history, _TIME_GAP * history
         for plot in self._metric_plots.values():
             plot.getViewBox().setXRange(low, high, padding=0)
 
@@ -854,23 +995,26 @@ class MetricsTimePlots(QWidget):
         dialog.exec()
 
     def arrange_plots(self) -> None:
-        """Tile the shown plots in equal sizes, keeping their order on screen."""
-        key_of = {plot: key for key, plot in self._metric_plots.items()}
+        """Tile the shown plots in equal sizes, related ones next to each other.
+
+        The result depends only on which plots are shown and the size of the panel.
+        """
+        self._arranged = True
+        self._plot_order = [key for group in METRIC_GROUPS for key in group]
         shown = [
-            (key_of[plot], dock)
-            for plot, dock in self.plot_docks.items()
-            if plot in self._shown_plots
+            key
+            for key in self._plot_order
+            if self._metric_plots[key] in self._shown_plots
         ]
         if not shown:
             return
-        # reading order of the current layout (columns left to right, then down)
-        shown.sort(key=lambda item: (item[1].x() // 40, item[1].y()))
-        order = [key for key, _dock in shown]
-        self._plot_order = order + [k for k in self._plot_order if k not in order]
-        docks = [dock for _key, dock in shown]
-        aspect = self.plot_area.width() / max(1, self.plot_area.height())
+        docks = [self.plot_docks[self._metric_plots[key]] for key in shown]
+        # not the plot area itself: it grows with the plots stacked in it
+        visible = self.plot_scroll.viewport()
+        aspect = visible.width() / max(1, visible.height())
         columns = _plot_columns(len(docks), aspect)
-        groups = [docks[index::columns] for index in range(columns)]
+        starts = (0, *_column_breaks(shown, columns), len(shown))
+        groups = [docks[start:end] for start, end in pairwise(starts)]
         area = self.plot_area
         for dock in docks:
             area.removeDockWidget(dock)
@@ -905,8 +1049,8 @@ class MetricsTimePlots(QWidget):
             FIT_ANGLE_DIMMED_PEN if dimmed else METRIC_LINE_COLORS["fit_angle"]
         )
         title = f"{ANGLE_PLOT_LABELS['fit_angle']} [°]"
-        self.plot_docks[plot].setWindowTitle(
-            f"{title} (not fitted: symmetric fit)" if dimmed else title
+        self._set_title(
+            plot, f"{title} (not fitted: symmetric fit)" if dimmed else title
         )
 
     def set_d80_normalized(self, enabled: bool) -> None:
@@ -918,7 +1062,7 @@ class MetricsTimePlots(QWidget):
 
     def _update_d80_title(self, unit: str) -> None:
         title = "D80 (Gaussian 1/e² equivalent)" if self._d80_normalized else "D80"
-        self.plot_docks[self.size_plots["d80"]].setWindowTitle(f"{title} [{unit}]")
+        self._set_title(self.size_plots["d80"], f"{title} [{unit}]")
 
     def update_plot(
         self,
@@ -954,15 +1098,12 @@ class MetricsTimePlots(QWidget):
         unit = "µm" if pixel_size_um is not None else "px"
         if unit != self._size_plot_unit:
             for key, plot in self.size_plots.items():
-                self.plot_docks[plot].setWindowTitle(
-                    f"{SIZE_PLOT_LABELS[key]} [{unit}]"
-                )
+                self._set_title(plot, f"{SIZE_PLOT_LABELS[key]} [{unit}]")
                 plot.reset_history()
             for key, plot in self.position_plots.items():
-                title = f"{METRIC_LABELS[key]} [{unit}]"
-                self.plot_docks[plot].setWindowTitle(title)
+                self._set_title(plot, f"{METRIC_LABELS[key]} [{unit}]")
                 plot.reset_history()
-            self.plot_docks[self.avg_plot].setWindowTitle(f"Avg width [{unit}]")
+            self._set_title(self.avg_plot, f"Avg width [{unit}]")
             self.avg_plot.reset_history()
             self._size_plot_unit = unit
             self._update_d80_title(unit)
@@ -984,10 +1125,21 @@ class MetricsTimePlots(QWidget):
             show(self.fit_error_plot, series["fit_error_percent"])
         if times.size:
             self._limit_time_to_data(float(times[0]) if times.size > 1 else -1.0)
-        if self.pin_button.isChecked():
-            for plot in self.tracked_plots:
-                if not plot.has_pin():
-                    plot.set_pin_value(plot.get_current_value())
+        if self._pinned:
+            saved_unit, saved = self._saved_pins
+            self._saved_pins = (None, {})
+            for key, plot in self._metric_plots.items():
+                if plot not in self._pinned or plot.has_pin():
+                    continue
+                level = saved.get(key)
+                lengths = plot not in (
+                    *self.plots[1:],
+                    *self.angle_plots.values(),
+                    self.fit_error_plot,
+                )
+                if level is None or (lengths and saved_unit != unit):
+                    level = plot.get_current_value()
+                plot.set_pin_value(level)
 
     def _limit_time_to_data(self, minimum: float) -> None:
         previous = self._data_x_min
@@ -1002,12 +1154,12 @@ class MetricsTimePlots(QWidget):
             previous = -(self._history_window or config.METRICS_MAX_HISTORY_S)
         leader = self._time_leader
         follow_full = leader is not None and np.allclose(
-            leader.viewRange()[0], (previous, 0)
+            leader.viewRange()[0], (previous, -_TIME_GAP * previous)
         )
         auto = leader is not None and leader.getViewBox().autoRangeEnabled()[0]
         self._data_x_min = minimum
         for plot in self.tracked_plots:
-            plot.setLimits(xMin=minimum, xMax=0, maxXRange=-minimum)
+            plot.setLimits(**_time_limits(-minimum))
         limited_custom = (
             self._custom_x_range is not None and previous > self._custom_x_range[0]
         )
@@ -1024,27 +1176,71 @@ class MetricsTimePlots(QWidget):
         for plot in self._metric_plots.values():
             plot.reset_history()
             plot.setLimits(
-                xMin=-history,
-                xMax=0,
-                maxXRange=history,
-                yMin=None,
-                yMax=None,
-                maxYRange=None,
+                **_time_limits(history), yMin=None, yMax=None, maxYRange=None
             )
         self._apply_x_range()
         if leader is not None and auto:
             leader.enableAutoRange(axis="x")
 
-    def _track(self, kind: str, enabled: bool) -> None:
-        for plot in self.tracked_plots:
-            plot.set_extreme_tracking_enabled(kind, enabled)
+    def has_line(self, plot: MetricTimePlot, line: str) -> bool:
+        """Whether ``line`` ("max", "min" or "pin") is on in ``plot``."""
+        return plot in self._pinned if line == "pin" else plot.tracks_extreme(line)
 
-    def _on_pin_toggled(self, enabled: bool) -> None:
+    def set_line(self, plot: MetricTimePlot, line: str, enabled: bool = True) -> None:
+        """Switch one plot's line; switching on again restarts it at the newest value."""
+        if line != "pin":
+            plot.set_extreme_tracking_enabled(line, enabled)
+        elif enabled:
+            self._pinned.add(plot)
+            plot.set_pin_value(plot.get_current_value())
+        else:
+            self._pinned.discard(plot)
+            plot.clear_pin()
+        # the button for every plot is on, so it switches off, while any plot has one
+        button = self._line_buttons[line]
+        with QSignalBlocker(button):
+            button.setChecked(any(self.has_line(p, line) for p in self.tracked_plots))
+
+    def _set_lines(self, line: str, enabled: bool) -> None:
+        """The button above the plots: ``line`` in every plot."""
+        if line == "pin":
+            self._saved_pins = (None, {})
         for plot in self.tracked_plots:
-            if enabled:
-                plot.set_pin_value(plot.get_current_value())
-            else:
-                plot.clear_pin()
+            self.set_line(plot, line, enabled)
+
+    def _add_line_actions(self, plot: MetricTimePlot) -> None:
+        """Right-click menu entries for the lines and data of only this plot."""
+        menu = plot.getViewBox().getMenu(None)
+        before = next(iter(menu.actions()), None)
+        toggles: list[tuple[str, QAction, QAction]] = []
+        for line, name, reset_text in (
+            ("pin", "Pin line", "Pin to current value"),
+            ("max", "Max line", "Reset max"),
+            ("min", "Min line", "Reset min"),
+        ):
+            toggle = QAction(name, menu)
+            toggle.setCheckable(True)
+            toggle.triggered.connect(partial(self.set_line, plot, line))
+            reset = QAction(reset_text, menu)
+            reset.triggered.connect(partial(self._restart_line, plot, line))
+            toggles.append((line, toggle, reset))
+            menu.insertActions(before, [toggle, reset])
+        reset_data = QAction("Reset this plot's data", menu)
+        reset_data.triggered.connect(lambda: self.reset_plot(plot))
+        menu.insertAction(before, reset_data)
+        menu.insertSeparator(before)
+
+        def sync() -> None:
+            for line, toggle, reset in toggles:
+                toggle.setChecked(self.has_line(plot, line))
+                reset.setEnabled(toggle.isChecked())
+
+        menu.aboutToShow.connect(sync)
+
+    def _restart_line(
+        self, plot: MetricTimePlot, line: str, _checked: bool = False
+    ) -> None:
+        self.set_line(plot, line, True)
 
 
 class ProfilePlot(LivePlot):
@@ -1331,6 +1527,35 @@ def _plot_columns(count: int, aspect: float) -> int:
     return min(count, max(1, round(ideal)))
 
 
+def _column_breaks(keys: Sequence[str], columns: int) -> tuple[int, ...]:
+    """Where to start the 2nd, 3rd, ... column: equal lengths, few groups torn apart."""
+    group_of = {key: group for group in METRIC_GROUPS for key in group}
+
+    def cost(breaks: tuple[int, ...]) -> tuple[int, int]:
+        lengths = [b - a for a, b in pairwise((0, *breaks, len(keys)))]
+        torn = sum(group_of[keys[i - 1]] == group_of[keys[i]] for i in breaks)
+        return max(lengths) - min(lengths), torn
+
+    return min(combinations(range(1, len(keys)), columns - 1), key=cost)
+
+
+def _time_limits(history: float) -> dict[str, float]:
+    """Axis limits for ``history`` seconds and the room right of the newest value."""
+    gap = _TIME_GAP * history
+    return {"xMin": -history, "xMax": gap, "maxXRange": history + gap}
+
+
+def _line_label(slot: int, color: str | None = None) -> dict[str, object]:
+    """Label options of a horizontal line: at the left edge, side by side per slot."""
+    options: dict[str, object] = {
+        "position": 0.01 + 0.09 * slot,
+        "anchors": [(0, 0), (0, 1)],  # the text starts there, below or above the line
+    }
+    if color is not None:
+        options["color"] = color
+    return options
+
+
 def _steady_range(
     current: Sequence[float], wanted: Sequence[float]
 ) -> tuple[float, float]:
@@ -1425,6 +1650,33 @@ def _e2_points(
         t = (values[i] - level) / (values[i] - values[j])
         xs.append(float(x[i] + t * (x[j] - x[i])))
     return xs, [float(level)] * len(xs)
+
+
+class _ClippedTitle(QWidget):
+    """Title bar that cuts a long title off at the right instead of shortening it.
+
+    Its size hint doesn't depend on the title: a new title never moves the plots.
+    """
+
+    def __init__(self, dock: QDockWidget) -> None:
+        super().__init__(dock)
+        self._dock = dock
+        dock.windowTitleChanged.connect(self.update)
+
+    def sizeHint(self) -> QSize:
+        return QSize(0, self.fontMetrics().height() + 4)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(QPalette.ColorRole.WindowText))
+        painter.drawText(
+            self.rect().adjusted(4, 0, 0, 0),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self._dock.windowTitle(),
+        )
 
 
 def _toggle(text: str, tooltip: str) -> QPushButton:

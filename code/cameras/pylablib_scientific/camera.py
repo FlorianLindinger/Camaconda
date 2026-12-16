@@ -23,6 +23,7 @@ class PylablibCamera(SdkCamera):
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
+    power_messages_enabled = settings.POWER_MESSAGES_ENABLED
     family = ""
 
     def __init__(self, serial: str = ""):

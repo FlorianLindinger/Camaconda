@@ -21,6 +21,7 @@ MAX_PROBED_DEVICES = 6
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
-POWER_WARNING_ENABLED = True
+POWER_WARNING_ENABLED = True  # red banner, red window and system alert
+POWER_MESSAGES_ENABLED = True  # "Power above ... %" messages in the output
 
 RUN_SELF_CORRECTION_EVERY_S = 120  # 0 disables software-triggered FFC

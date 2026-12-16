@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 
 import numpy as np
+from cameras.flir_pointgrey.settings import PREFER_16_BIT
 from PySide6.QtCore import QObject, Signal
 from src import config
 from src.analysis.processing import ColormapMode, FitSummary, PowerScale
@@ -40,6 +41,7 @@ def _box() -> LockedValue[_T | None]:
 @dataclass
 class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
+    pointgrey_prefer_16_bit: bool = PREFER_16_BIT
     subtract_background: bool = False
     camera_average_frames: int = 1  # moving average before display, analysis and saving
     analysis_average_frames: int = 1  # additional moving average of the fit region
@@ -48,6 +50,7 @@ class Settings:
     colormap: str = config.DEFAULT_COLORMAP  # name in src.analysis.processing.COLORMAPS
     colormap_mode: ColormapMode = ColormapMode.RELATIVE
     colormap_custom_percent: tuple[float, float] = (0.0, 100.0)
+    image_floor_percent: float = 0.0
     profile_averages: dict[str, int] = field(default_factory=dict)
     fit_intensity_bounds: FitIntensityBounds = (
         (None, None),
@@ -76,6 +79,8 @@ class Settings:
     shown_contours: frozenset[float] = frozenset(
         fraction for fraction, _color in config.BEAM_CONTOURS
     )
+    #: contour levels from the peak of the analyzed region instead of the whole image
+    contours_of_region: bool = False
     crosshair_peak: bool = False
     crosshair_centroid: bool = False  # the D4σ centroid
     crosshair_fit: bool = False  # the Gaussian fit's center
@@ -187,6 +192,7 @@ class Status:
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""
     colormap_log: bool = False
+    image_floor_percent: float = 0.0
     two_photon_corrected: bool = False
     # (pixels at or above 100 % in the full camera frame, all pixels)
     clipped_pixels: tuple[int, int] | None = None

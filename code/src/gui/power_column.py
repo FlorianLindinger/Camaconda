@@ -96,7 +96,8 @@ class PowerColumn(QWidget):
         ]
         if status.peak_hold_percent is not None:
             # labelled, thicker line: the only marker that holds its value over time
-            bar_markers.append((status.peak_hold_percent, _PEAK_COLOR, "MAX"))
+            label = f"MAX\n{status.peak_hold_percent:.0f}"
+            bar_markers.append((status.peak_hold_percent, _PEAK_COLOR, label))
         self.bar.set_markers(bar_markers)
         text = [
             "Brightest pixel. Double click, right click or Ctrl+P resets the peak.",
@@ -133,6 +134,7 @@ class PowerColumn(QWidget):
                 status.colormap_name,
                 status.colormap_limits_percent,
                 status.colormap_log,
+                status.image_floor_percent,
                 status.two_photon_corrected,
                 rows,
             )
@@ -147,6 +149,8 @@ class PowerColumn(QWidget):
         if status.two_photon_corrected:
             signal = linearize_two_photon(signal, PowerScale(0, 100))
         levels = np.clip((signal - low) * (255 / (high - low)), 0, 255)
+        if status.image_floor_percent:
+            levels[levels < status.image_floor_percent * 2.55] = 0.0
         if status.colormap_log:
             log_color_levels(levels)
         indices = colormap_indices(levels, status.colormap_name)

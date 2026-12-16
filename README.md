@@ -193,10 +193,10 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
   shows only matching settings. Groups of up to three settings inside a section stay open.
   The mouse wheel only scrolls: it never changes a setting or zooms a line plot.
 - **Important** at the top of the sidebar holds copies of frequently used settings
-  (camera, exposure, gain, background, averaging, analyzed region, color map, visual
-  gain); settings shown on a bar are left out. Choose its contents and order under
+  (camera, exposure, gain, background, averaging, orientation, analyzed region, X and
+  circle markers, peak crosshair, color map, visual gain); settings shown on a bar are left out. Choose its contents and order under
   **Advanced → Interface → Important settings…**. **Recently used** lists the last
-  changed settings.
+  changed settings. Both can be moved with **Sidebar section order…**.
 - The **Messages** area below the sidebar shows program output. When launched through PyApp,
   printed lines and Python log messages use `print_prefix` and `print_postfix` from the developer
   settings. It starts three lines high. Lines scroll sideways by default. **Wrap** enables wrapping and **Clear** empties the panel.
@@ -210,12 +210,16 @@ Every setting has a tooltip. **Help** in the bottom bar lists all shortcuts.
   **Zoomed** (default) uses the visible part of the image; **ROI** uses the red rectangle
   and adds the *ROI View* tab; **Full** uses the whole image. Zoom with the mouse wheel or a
   pinch gesture, pan by dragging, and double-click to show the whole image.
+  When a camera starts zoomed in, a strip above the image offers to zoom out, once or
+  always (**Zoomed in at start**, remembered per camera).
 - **Coordinates on edges** labels the bottom and left image edges. Pixel coordinates are
   counted from the bottom-left corner with y increasing upward, in the image, the readouts
   and the metrics. With a pixel size set, edge labels are in µm or mm.
 - **Beam contour 50 %** (FWHM) and **Beam contour 13.5 %** (1/e²) outline the beam
-  relative to its peak above the baseline. Crosshairs can mark the peak, centroid and fit
-  center. **Show X**, **Show Circle**, the ruler and grid lines are optional markers.
+  relative to the peak of the whole image above the baseline;
+  **Contours relative to ROI peak** uses the peak of the analyzed region instead. Crosshairs
+  can mark the peak, centroid and fit center. **Show X**, **Show Circle** (drag its inside to
+  move it, its edge to resize it), the ruler and grid lines are optional markers.
 - **Highlight saturated pixels** paints pixels at or above the configured **Saturated at [%]**
   threshold white. The default threshold is 99% of the camera's configured range.
 - **Color map** selects the palette, color range (*Image*, *100 %* or *Custom*),
@@ -274,8 +278,11 @@ update rate are adjustable. Right-click the readouts to copy them.
 - **Metrics** plots widths, power and positions over time. Choose the plots under
   **Metrics** in the sidebar, which also sets the maximum redraw rate (and shows the
   achieved rate), and the history length. The y-axis values are on the right. The tab header
-  provides pinned values, maximum and minimum tracking, automatic or fixed y ranges, the
-  x range, **Arrange** and **Reset**. **Record while not shown** keeps collecting
+  provides pinned values, maximum and minimum tracking (remembered for the next start;
+  right-click a plot to switch or reset them only there),
+  automatic or fixed y ranges, the x range, **Arrange** (always the same layout, related
+  plots together) and **Reset**. Titles say "(ROI)" while only a part of the image
+  is measured and "(sub BG)" while the background is subtracted; hover a title for how the value is measured. **Record while not shown** keeps collecting
   history while the tab is hidden or the window is minimized.
 - **Profile Mean** and **Profile Max** show horizontal and vertical profiles with the
   fitted Gaussian, with similar axis controls in the tab header. **Keep as Reference**
@@ -304,13 +311,15 @@ update rate are adjustable. Right-click the readouts to copy them.
 - **Disable high power banner for this camera** turns off the banner, tint and
   notifications for the current camera. The warning level and both choices are stored in
   the camera's `limits.json`; `POWER_WARNING_ENABLED` in a camera type's `settings.py`
-  sets the default.
+  and `POWER_MESSAGES_ENABLED` set the defaults.
 - **Camera → Auto-lower exposure** (off by default) shortens the exposure when the peak
   exceeds a target level.
 
 ### Capture
 
 All relative paths are saved under `captures/`, which Explorer shows with its own icon.
+**Open Captures Folder** and the folder button on the bar open it. **Select Folder…**
+changes where one kind of file goes and keeps its name; the folder is shown below.
 
 - **Snapshot** (Ctrl+S) saves the image averaged over **Average over [s]** (default 1 s).
   TIFF files contain a color preview, the raw camera values, an optional

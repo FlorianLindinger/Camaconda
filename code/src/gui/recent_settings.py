@@ -4,8 +4,8 @@ from collections.abc import Callable
 from functools import partial
 from typing import TypeVar
 
-from PySide6.QtCore import QEvent, QObject, QTimer
-from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
+from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from src.gui.qt_helpers import (
     Button,
     Checkbox,
@@ -23,7 +23,7 @@ from src.gui.qt_helpers import (
 class RecentSettings(QObject):
     """Copies of the last ``count`` sidebar settings the user changed.
 
-    A setting counts as used when it is clicked or typed into. Changing a copy changes
+    A setting counts as used once the user changed its value. Changing a copy changes
     the setting itself; the copies follow changes made elsewhere. The names are saved
     in the GUI state (``sidebar/recent_settings``).
 
@@ -54,8 +54,11 @@ class RecentSettings(QObject):
         self._copies: list[tuple[QWidget, Callable[[], None]]] = []
         self._rows: list[QWidget] = []  # each copy below the name of its group
         self._settings: dict[str, _Copyable] = {}
+        # settings being clicked or typed into -> their value before that
+        self._touched: dict[str, object] = {}
         self._sync_timer = QTimer(self)
         self._sync_timer.setInterval(300)
+        self._sync_timer.timeout.connect(self._note_changes)
         self._sync_timer.timeout.connect(self._sync)
         self._sync_timer.start()
 
@@ -85,28 +88,47 @@ class RecentSettings(QObject):
         self._rebuild()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if event.type() in (
-            QEvent.Type.MouseButtonRelease,
-            QEvent.Type.KeyRelease,
-        ) and isinstance(watched, QWidget):
-            self._note_used(watched)
+        kind = event.type()
+        if isinstance(watched, QWidget):
+            if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.KeyPress):
+                self._note_touched(watched)
+            elif kind in (QEvent.Type.MouseButtonRelease, QEvent.Type.KeyRelease):
+                QTimer.singleShot(0, self._note_changes)  # after the change itself
         return False
 
-    def _note_used(self, widget: QWidget) -> None:
+    def _note_touched(self, widget: QWidget) -> None:
         setting: QWidget | None = widget
         while setting is not None and not (
             isinstance(setting, _COPYABLE) and setting.objectName()
         ):
             setting = setting.parentWidget()
-        if setting is None or self.section.isAncestorOf(setting):
-            return
-        name = setting.objectName()
+        if isinstance(setting, _COPYABLE) and not self.section.isAncestorOf(setting):
+            self._touched.setdefault(setting.objectName(), setting.get())
+
+    def _note_changes(self) -> None:
+        """List the touched settings whose value changed, e.g. on leaving a field."""
+        focused = QApplication.focusWidget()
+        busy = (
+            QApplication.mouseButtons() != Qt.MouseButton.NoButton
+            or QApplication.activePopupWidget() is not None  # an open dropdown
+        )
+        for name, before in list(self._touched.items()):
+            setting = self._settings.get(name)
+            if setting is not None and setting.get() != before:
+                self._note_used(name)
+            elif setting is not None and (
+                busy or (focused is not None and setting.isAncestorOf(focused))
+            ):
+                continue  # may still change
+            del self._touched[name]
+
+    def _note_used(self, name: str) -> None:
         if self.names[:1] == [name]:
             return
         self.names = [name, *(n for n in self.names if n != name)][: self._keep]
         if not self._gui_state.do_not_save_on_next_close:
             self._gui_state.setValue(self._STATE_KEY, self.names)
-        QTimer.singleShot(0, self._rebuild)  # after the change itself
+        self._rebuild()
 
     def _rebuild(self) -> None:
         for row in self._rows:
@@ -319,12 +341,20 @@ def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
     )
     number.widget.setSpecialValueText(original.widget.specialValueText())
     number.widget.setSuffix(original.widget.suffix())
+    if original.has_step_buttons:
+        number.add_step_buttons(original.step_by)
 
     def sync_number() -> None:
-        if number.get_minimum() != original.get_minimum():
-            number.set_minimum(original.get_minimum())
-        if number.get_maximum() != original.get_maximum():
-            number.set_maximum(original.get_maximum())
+        with QSignalBlocker(number.widget):
+            if number.widget.decimals() != original.widget.decimals():
+                number.widget.setDecimals(original.widget.decimals())
+                number.widget.setSingleStep(original.widget.singleStep())
+            if number.get_minimum() != original.get_minimum():
+                number.set_minimum(original.get_minimum())
+            if number.get_maximum() != original.get_maximum():
+                number.set_maximum(original.get_maximum())
+        if number.label is not None and number.label.text() != _setting_label(original):
+            number.label.setText(_setting_label(original))
         _follow(number, original)
 
     return number, sync_number

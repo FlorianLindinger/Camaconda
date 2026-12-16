@@ -136,6 +136,12 @@ show_splash_screen_for_no_terminal_start = True
 # A line under the app name; each start shows the next one (in this order, repeating; remembered per PC
 # in pyapp/generated). Too long lines are shortened with "...". Use [] for none.
 splash_screen_messages = [
+    "Squeezing every last photon ...",
+    "Constricting your beam waist ...",
+    "Beam me up, Snakey!",
+    "This profiler has a lot of scales ...",
+    "Sssstabilizing the beam ...",
+    "Hisss-tograms loading ...",
     "Built with PyApp-Template launcher",
 ]
 # Start automatically when this Windows user signs in. Run Setup to apply or remove the Startup shortcut.

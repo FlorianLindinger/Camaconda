@@ -62,7 +62,7 @@ class CameraControls:
             "Pixel pitch of this camera. Enter 0 to unset it. Remembered per camera unit."
         )
         self.exposure_selector = FloatSelector(
-            lambda v: window._on_camera_control("exposure", v), start_value=0.0,
+            window._on_exposure_change, start_value=0.0,
             min_float=-1e6, max_float=1e7, step=1, decimals=2, label="Camera exposure",
             label_pos="top",
         )  # fmt: skip
@@ -70,7 +70,7 @@ class CameraControls:
         self.exposure_selector.restore_closed_state = False  # remembered per camera
         self.exposure_selector.setObjectName("camera_exposure")  # for its copies
         self.exposure_selector.setToolTip(
-            "The camera's real exposure time in its own unit (see the label); only for "
+            "Camera exposure in milliseconds when the driver reports an exposure time; only for "
             "cameras that support it. Remembered per camera unit. A typed value is "
             "applied with Enter or when leaving the field; the slider (logarithmic, over "
             "the camera's range) and the arrow keys apply at once."
@@ -87,8 +87,9 @@ class CameraControls:
             "The camera's real gain in its own unit; remembered per camera unit"
         )
         # sliders over the camera's range (shown once a camera tells its limits)
-        self.exposure_selector.add_slider()
-        self.gain_selector.add_slider()
+        for selector in (self.exposure_selector, self.gain_selector):
+            selector.add_slider()
+            selector.add_step_buttons()
         self.rotation_radio = RadioButtons(
             on_change=lambda v: setattr(s, "rotation_deg", 90 * (v or 0)),
             button_labels=["0°", "90°", "180°", "270°"],
@@ -115,6 +116,23 @@ class CameraControls:
         self.connect_button.setToolTip(
             "Stop using the camera (it is released for other programs) or connect again"
         )
+        self.pointgrey_16_bit = Checkbox(
+            window._set_pointgrey_bit_depth,
+            "Prefer 16-bit (Point Grey)",
+            start_value=s.pointgrey_prefer_16_bit,
+        )
+        self.pointgrey_16_bit.setObjectName("pointgrey_prefer_16_bit")
+        self.pointgrey_16_bit.setToolTip(
+            "Clear for the Mode Observer Mono8 format. Changing this reconnects the camera."
+        )
+        self.pointgrey_16_bit.hide()
+        self.mode_observer_preset = Button(
+            window._apply_mode_observer_preset, "Mode Observer preset"
+        )
+        self.mode_observer_preset.setToolTip(
+            "Use Mono8, 24 ms if available, 0 dB gain, the Mode Observer palette and a full-frame view."
+        )
+        self.mode_observer_preset.hide()
         self.two_photon_checkbox = Checkbox(
             window._on_two_photon_change, "Two-photon correction (square root)"
         )
@@ -132,6 +150,8 @@ class CameraControls:
             "Camera",
             self.source_dropdown,
             self.connect_button,
+            self.mode_observer_preset,
+            self.pointgrey_16_bit,
             self.exposure_selector,
             self.gain_selector,
             self.pixel_size_selector,
