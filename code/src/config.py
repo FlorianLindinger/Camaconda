@@ -45,7 +45,8 @@ CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
 #  Look
 # ════════════════════════════════════════════════════════════════════════════════════════
 
-DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
+MODE_OBSERVER_COLORMAP = "Mode Observer"
+DEFAULT_COLORMAP = MODE_OBSERVER_COLORMAP
 DEFAULT_VISUAL_GAIN = 1.3  # brightness of the shown image, not the camera's gain
 PERCENT_PER_KILOPERCENT = 1_000
 ROI_SUM_UNIT_TOOLTIP = (
@@ -76,6 +77,16 @@ D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
 SATURATED_COLOR = (255, 255, 255)
 # measured beam contours: (fraction of the peak above the baseline, RGB)
 BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
+MAX_CONTOURS_PER_LEVEL = 50  # only the largest; noise can give thousands of islands
+# marks of the signal statistics on the power bar and on saved color images
+STATISTIC_COLORS = {
+    "min": "#4f8fff",
+    "low": "#7cf2c8",  # 5th percentile
+    "median": "#ffffff",
+    "mean": "#9454ed",
+    "high": "#ffda44",  # 95th percentile
+    "peak": "#ff3b30",
+}
 # crosshairs across the image: RGB and dash length in px (0 = solid)
 CROSSHAIR_STYLES = {
     "peak": ((255, 60, 60), 0),
@@ -115,6 +126,7 @@ FIT_MAX_EVALUATIONS = 50
 
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 1 / 30
+METRICS_DEFAULT_HISTORY_S = 60
 METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
 # points kept per metric (~0.3 MB each); longer histories are sampled less often
 # (20 min: every 1/30 s, 24 h: every 2.4 s)

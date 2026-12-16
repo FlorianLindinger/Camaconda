@@ -127,7 +127,6 @@ BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
 ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
 QUALITY_ISSUE_COLOR = "#e5484d"
-QUALITY_OK = "None"  # the quality readout's text while no check reports a problem
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
 DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round fit
 
@@ -171,7 +170,8 @@ def readout_values(
     marker_positions
         (x, y) of the shown markers ("x_marker", "circle_marker"), y from the bottom.
     quality
-        (short text, details) of the measurement quality checks; None leaves it out.
+        (short text, details) of the measurement quality checks; None (no
+        problem) leaves it out.
 
     Notes
     -----
@@ -316,8 +316,7 @@ def readout_segments(
                 color, badge = LIMITED_FPS_COLOR, False
         if key == "quality":
             tooltip = quality_details or tooltip
-            if value != QUALITY_OK:
-                color, badge = QUALITY_ISSUE_COLOR, False
+            color, badge = QUALITY_ISSUE_COLOR, False
         if key in dimmed:
             color, badge = DIMMED_COLOR, False
         # the summary hover text is about the beam: no frame rates

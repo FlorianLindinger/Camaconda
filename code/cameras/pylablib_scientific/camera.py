@@ -32,6 +32,7 @@ class PylablibCamera(SdkCamera):
         self.serial_number = f"{self.family}:{self.serial}"
         self._camera: Any = None  # SDK object: the SDK has no type information
         self._first_frame: np.ndarray | None = None
+        self._bits: int | None = None  # of the chosen color mode
 
     def open(self) -> None:
         self._require_sdk()
@@ -51,7 +52,7 @@ class PylablibCamera(SdkCamera):
         if frame is None:
             raise ConnectionError(f"{self.type_name} camera sent no frame")
         self._first_frame = np.asarray(frame)
-        bits = settings.BIT_DEPTH.get(self.family)
+        bits = self._bits or settings.BIT_DEPTH.get(self.family)
         if bits:
             self.full_scale = float(2**bits - 1)
         elif np.issubdtype(self._first_frame.dtype, np.integer):
@@ -112,7 +113,20 @@ class Uc480Camera(PylablibCamera):
         camera = uc480.UC480Camera(
             cam_id=int(self.serial), backend=settings.UC480_BACKEND
         )
-        try_call(lambda: camera.set_color_mode(settings.UC480_COLOR_MODE))
+        modes = {f"mono{bits}": bits for bits in (8, 10, 12, 16)}
+        offered = {
+            modes[name]: name
+            for name in try_call(camera.get_all_color_modes, [])
+            if name in modes
+        }
+        bits = self.choose_bit_depth(offered)
+        self._bits, self.raw_calibration_suffix = None, ""
+        if bits is not None and try_call(
+            lambda: camera.set_color_mode(offered[bits]) or True, False
+        ):
+            self._bits = bits
+            if bits != settings.BIT_DEPTH["uc480"]:
+                self.raw_calibration_suffix = f"mono{bits}"
         return camera
 
 

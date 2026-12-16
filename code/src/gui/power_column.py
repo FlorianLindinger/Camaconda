@@ -6,6 +6,7 @@ import numpy as np
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QContextMenuEvent, QFont, QImage, QMouseEvent
 from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
+from src import config
 from src.analysis.processing import (
     PowerScale,
     colormap_indices,
@@ -134,7 +135,6 @@ class PowerColumn(QWidget):
                 status.colormap_name,
                 status.colormap_limits_percent,
                 status.colormap_log,
-                status.image_floor_percent,
                 status.two_photon_corrected,
                 rows,
             )
@@ -149,8 +149,6 @@ class PowerColumn(QWidget):
         if status.two_photon_corrected:
             signal = linearize_two_photon(signal, PowerScale(0, 100))
         levels = np.clip((signal - low) * (255 / (high - low)), 0, 255)
-        if status.image_floor_percent:
-            levels[levels < status.image_floor_percent * 2.55] = 0.0
         if status.colormap_log:
             log_color_levels(levels)
         indices = colormap_indices(levels, status.colormap_name)
@@ -172,9 +170,9 @@ class PowerColumn(QWidget):
 
 # --- Private helpers ---
 
-_MEDIAN_COLOR = "#ffffff"
-_MIN_COLOR = "#4f8fff"
-_LOW_COLOR = "#7cf2c8"
-_MEAN_COLOR = "#9454ed"
-_HIGH_COLOR = "#ffda44"
-_PEAK_COLOR = "#ff3b30"
+_MEDIAN_COLOR = config.STATISTIC_COLORS["median"]
+_MIN_COLOR = config.STATISTIC_COLORS["min"]
+_LOW_COLOR = config.STATISTIC_COLORS["low"]
+_MEAN_COLOR = config.STATISTIC_COLORS["mean"]
+_HIGH_COLOR = config.STATISTIC_COLORS["high"]
+_PEAK_COLOR = config.STATISTIC_COLORS["peak"]

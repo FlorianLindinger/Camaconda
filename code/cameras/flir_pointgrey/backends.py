@@ -9,6 +9,7 @@ Spinnaker and FlyCapture2 each bring their own driver; the camera works with the
 driver it currently uses. Both backends offer the same small ``SpinnakerBackend`` interface.
 """
 
+from functools import partial
 from typing import Any
 
 import numpy as np
@@ -34,6 +35,7 @@ class SpinnakerBackend:
         self.model = ""
         self.serial_number: str | int | None = None
         self.full_scale = 255.0
+        self.bit_depths: tuple[int, ...] = ()  # the camera offers, known after open
         self.exposure_limits_us: tuple[float, float] | None = None
         self.gain_limits_db: tuple[float, float] | None = None
 
@@ -132,12 +134,17 @@ class PySpinBackend(SpinnakerBackend):
         )
         if PySpin.IsAvailable(handling) and PySpin.IsWritable(handling):
             handling.SetIntValue(handling.GetEntryByName("NewestOnly").GetValue())
-        for pixel_format in _pixel_formats(prefer_16_bit):
-            value = getattr(PySpin, f"PixelFormat_{pixel_format}")
-            if try_call(lambda v=value: cam.PixelFormat.SetValue(v) or True, False):
-                self.configured_format = pixel_format
-                self.full_scale = _full_scale(pixel_format)
-                break
+        offered = [
+            bits
+            for bits in (16, 8)
+            if try_call(partial(self._set_mono, cam, PySpin, bits), False)
+        ]
+        self.bit_depths = tuple(sorted(offered))
+        if offered:
+            bits = max(offered) if prefer_16_bit else min(offered)
+            self._set_mono(cam, PySpin, bits)
+            self.configured_format = f"Mono{bits}"
+            self.full_scale = float(2**bits - 1)
         if disable_auto:
             try_call(lambda: cam.ExposureAuto.SetValue(PySpin.ExposureAuto_Off))
             try_call(lambda: cam.GainAuto.SetValue(PySpin.GainAuto_Off))
@@ -150,6 +157,10 @@ class PySpinBackend(SpinnakerBackend):
             lambda: (float(cam.Gain.GetMin()), float(cam.Gain.GetMax()))
         )
         cam.BeginAcquisition()
+
+    def _set_mono(self, cam: Any, pyspin: Any, bits: int) -> bool:
+        cam.PixelFormat.SetValue(getattr(pyspin, f"PixelFormat_Mono{bits}"))
+        return True
 
     def read(self, timeout_ms: int) -> np.ndarray | None:
         if self._cam is None:
@@ -228,14 +239,6 @@ def _importable(module: str) -> bool:
     import importlib.util
 
     return importlib.util.find_spec(module) is not None
-
-
-def _pixel_formats(prefer_16_bit: bool) -> list[str]:
-    return ["Mono16", "Mono8"] if prefer_16_bit else ["Mono8"]
-
-
-def _full_scale(pixel_format: str) -> float:
-    return 65535.0 if pixel_format == "Mono16" else 255.0
 
 
 def _no_camera_text(count: int, index: int) -> str:

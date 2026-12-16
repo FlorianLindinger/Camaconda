@@ -62,7 +62,6 @@ class DisplayControls:
             self.colormap_dropdown,
             self.cmap_radio,
             self.log_colors_checkbox,
-            self.image_floor_selector,
             self.cmap_min_selector,
             self.cmap_max_selector,
             self.cmap_range_label,
@@ -136,20 +135,6 @@ class DisplayControls:
             "Spread the colors over three decades below the color maximum (1000:1), "
             "to see faint wings and side lobes. Image, ROI view, power bar and saved "
             "color images; measurements and raw data are unaffected."
-        )
-        self.image_floor_selector = FloatSelector(
-            lambda v: setattr(window.settings, "image_floor_percent", v),
-            start_value=window.settings.image_floor_percent,
-            min_float=0.0,
-            max_float=100.0,
-            step=0.5,
-            decimals=1,
-            label="Image floor [%]",
-        )
-        self.image_floor_selector.setObjectName("image_floor_percent")
-        self.image_floor_selector.setToolTip(
-            "Map pixels below this percentage of the selected color range to its first color. "
-            "Zero disables the floor. Affects the live image and color saves."
         )
         self.cmap_min_selector = FloatSelector(
             lambda _v: window._on_custom_range_change(), start_value=0.0,

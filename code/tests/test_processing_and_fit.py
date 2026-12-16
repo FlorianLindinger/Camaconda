@@ -227,6 +227,19 @@ def test_beam_contours_follow_the_fwhm_and_1_over_e2_of_a_gaussian():
         np.testing.assert_array_equal(got, expected)
 
 
+def test_beam_contours_keep_only_the_largest_of_many():
+    from src import config
+
+    image = np.zeros((300, 300))
+    blocks = np.arange(300) % 20 < 8
+    image[np.ix_(blocks, blocks)] = 1000.0  # 225 islands of 8 x 8 px
+    image[100:140, 100:140] = 1000.0  # and a large one
+    (contours,) = beam_contours(image, (0.5,))
+    assert len(contours) == config.MAX_CONTOURS_PER_LEVEL
+    areas = [cv2.contourArea(contour) for contour in contours]
+    assert areas[0] == max(areas) > 1000
+
+
 def test_find_peak_skips_nan_and_infinite_values():
     image = np.zeros((10, 10), np.float32)
     image[5, 4] = 7
@@ -420,22 +433,10 @@ def test_size_overlays_draw_d4s_ellipse_centroid_and_d80_circle():
     assert tuple(blank[40, 40]) == d4s  # centroid at (50 - 30, 40 - 20) x 2
 
 
-def test_default_colormap_turns_white_at_99_percent_of_its_range():
-    from src.analysis.processing import apply_colormap
-
-    raw = np.array([[10, 108.99, 109, 109.50, 110, 120]])
-    default = apply_colormap(raw, (10, 110))
-    np.testing.assert_array_equal(
-        np.all(default == 255, axis=-1), [[False, False, True, True, True, True]]
-    )
-    jet = apply_colormap(raw, (10, 110), "Jet")
-    assert not np.any(np.all(jet == 255, axis=-1))
-
-
 def test_mode_observer_spectral_colormap():
     raw = np.array([[0, 64, 128, 192, 255]], dtype=np.uint8)
 
-    rgb = apply_colormap(raw, (0, 255), "Mode Observer")
+    rgb = apply_colormap(raw, (0, 255))
 
     np.testing.assert_array_equal(
         rgb, [[[1, 1, 3], [0, 217, 252], [48, 194, 35], [255, 145, 3], [255, 243, 247]]]
@@ -450,21 +451,10 @@ def test_mode_observer_full_range_matches_native_pixel_lookup():
     mono8 = np.arange(256, dtype=np.uint8).reshape(1, -1)
     mono16 = np.arange(65536, dtype=np.uint16).reshape(256, 256)
 
-    np.testing.assert_array_equal(apply_colormap(mono8, (0, 255), name), palette[mono8])
+    np.testing.assert_array_equal(apply_colormap(mono8, (0, 255)), palette[mono8])
     np.testing.assert_array_equal(
-        apply_colormap(mono16, (0, 65535), name), palette[mono16 >> 8]
+        apply_colormap(mono16, (0, 65535), "Default"), palette[mono16 >> 8]
     )
-
-
-def test_image_floor_only_changes_colors_below_the_threshold():
-    raw = np.array([[10, 29, 30, 50, 110]], dtype=np.uint16)
-    limits = (10, 110)
-    original = apply_colormap(raw, limits, "Mode Observer", log_scale=True)
-    rgb = apply_colormap(raw, limits, "Mode Observer", log_scale=True, floor_percent=20)
-
-    np.testing.assert_array_equal(rgb[:, 1], original[:, 0])
-    np.testing.assert_array_equal(rgb[:, 2:], original[:, 2:])
-    np.testing.assert_array_equal(raw, [[10, 29, 30, 50, 110]])
 
 
 def test_colormap_luts():
@@ -474,15 +464,11 @@ def test_colormap_luts():
         lut = colormap_lut(name)
         assert lut.shape == (256, 1, 3) and lut.dtype == np.uint8
     assert (colormap_lut("Gray")[:, 0, 0] == np.arange(256)).all()
-    default = colormap_lut("Default")[:, 0, :]
-    assert next(iter(COLORMAPS)) == "Default"
-    np.testing.assert_array_equal(default[0], [0, 0, 0])
+    assert next(iter(COLORMAPS)) == "Mode Observer"
+    assert "Default" not in COLORMAPS
     np.testing.assert_array_equal(
-        np.all(default == 255, axis=1).nonzero()[0], [253, 254, 255]
+        colormap_lut("Default"), colormap_lut("Mode Observer")
     )
-    np.testing.assert_array_equal(default[245:253], np.tile([189, 50, 221], (8, 1)))
-    assert np.all(default[:4] == default[:4, :1])  # gray until 1.5 %
-    assert default[23, 2] > default[23, 0]
 
     for name, levels in (("Gray 8", 8), ("Gray 64", 64)):
         gray = colormap_lut(name)[:, 0]

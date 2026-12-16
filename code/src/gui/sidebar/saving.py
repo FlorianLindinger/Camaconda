@@ -56,6 +56,7 @@ class SaveControls:
                 self.snapshot_button,
                 self.snapshot_seconds_selector,
                 self.snapshot_format_dropdown,
+                self.annotate_checkbox,
                 self.snapshot_path_selector,
                 self.file_naming_dropdown,
                 self.screenshot_checkbox,
@@ -104,6 +105,17 @@ class SaveControls:
             "'raw_minus_background'. CSV: the analyzed counts (minus the background "
             "when it is subtracted). PNG, NumPy and CSV get the settings in a .json file "
             "beside them."
+        )
+        self.annotate_checkbox = Checkbox(
+            lambda v: setattr(window.settings, "annotate_color_image", v),
+            "Annotate Color Image",
+            start_value=window.settings.annotate_color_image,
+        )
+        self.annotate_checkbox.setObjectName("annotate_color_image")
+        self.annotate_checkbox.setToolTip(
+            "Add a color bar with min, max, mean, median and percentiles, and below the "
+            "image the time, camera, pixel size, settings and fit. Applies to the PNG and "
+            "the TIFF's preview page; the raw data pages stay as they are."
         )
         self.snapshot_path_selector = SavePathSelector(
             "snapshots", "snapshot", "Snapshot path"

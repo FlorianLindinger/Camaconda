@@ -9,6 +9,7 @@ import sys
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime
+from decimal import Decimal
 from html import escape
 from pathlib import Path
 from typing import (
@@ -111,6 +112,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 log = logging.getLogger(__name__)
 
@@ -366,6 +368,7 @@ class ColoredProgressBar(QWidget):
             int(self.min_val * self._SCALE), int(self.max_val * self._SCALE)
         )
         self.progress.setValue(int(self.min_val * self._SCALE))
+        self.progress.value_scale = self._SCALE
         self.progress.setTextVisible(False)  # hide default text inside bar
 
         layout = QHBoxLayout()
@@ -590,6 +593,7 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         empty_at_minimum: bool = False,
         select_all_on_focus: bool = False,
         compact: bool = False,
+        significant_digits: int | None = None,
     ) -> None:
         super().__init__(
             restore_closed_state=restore_closed_state,
@@ -597,12 +601,15 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         )
         self._select_all_on_focus = select_all_on_focus
         self._compact = compact  # a narrow field without trailing zeros
+        self.significant_digits = significant_digits
         self.has_step_buttons = False
         self.slider: _NoWheelSlider | None = None  # see add_slider
         self._slider_range: tuple[float, float] | None = None
         self._slider_log = False
         self.widget = _FloatSpinBox(
-            empty_at_minimum=empty_at_minimum, trim_zeros=compact
+            empty_at_minimum=empty_at_minimum,
+            trim_zeros=compact,
+            significant_digits=significant_digits,
         )
 
         self.trigger_function = on_change
@@ -719,7 +726,7 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
             change = max(0.2 * value, 10.0 ** -self.widget.decimals())
             new = value + change if direction > 0 else value - change / 1.2
         else:
-            new = value + direction * self.widget.singleStep()
+            new = value + direction * self.widget.effective_step(direction)
         if self._slider_range is not None:  # but a typed value may lie beyond it
             low, high = self._slider_range
             new = min(max(new, min(low, value)), max(high, value))
@@ -757,6 +764,19 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         self.slider.setValue(round(fraction * self.slider.maximum()))
         del blocker
 
+    def trigger(self, *_signal_args: object) -> None:
+        if self.significant_digits is not None:
+            value = self.get()
+            rounded = float(format(value, f".{self.significant_digits}g"))
+            if self._slider_range is not None:
+                low, high = self._slider_range
+                # Keep values selected within the slider range within both limits.
+                if low <= value <= high:
+                    rounded = min(max(rounded, low), high)
+            if rounded != value:
+                self.set(rounded)
+        super().trigger()
+
     def _display_text(self, value: float) -> str:
         return self.widget.textFromValue(float(value))
 
@@ -768,9 +788,10 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         ]
         if self._compact:
             # as wide as with all decimals: the width stays while the slider moves
-            texts = [f"{self.get():.{self.widget.decimals()}f}"]
+            if self.significant_digits is None:
+                texts[-1] = f"{self.get():.{self.widget.decimals()}f}"
             suffix = self.widget.suffix()
-            text_width = self.widget.fontMetrics().horizontalAdvance(texts[0] + suffix)
+            text_width = self.widget.fontMetrics().horizontalAdvance(texts[-1] + suffix)
             self.widget.setFixedWidth(text_width + _spin_box_chrome(self.widget) + 6)
             return
         _fit_spin_box_width(self.widget, texts, padding=24, minimum=48)
@@ -1170,10 +1191,15 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
     def _list_entries(self) -> None:
         """Fill the list with the current entries (when it opens)."""
         current = self.get()
+        entries = self._entries()  # slow: the old entries stay meanwhile
+        if current and current not in dict(entries):
+            # dropping the selection would make the copies of this setting reset the
+            # open list
+            entries.append((current, f"{current} (not found)"))
         self.widget.blockSignals(True)
         self.widget.clear()
         self.widget.addItem(self.empty_text, "")
-        for key, description in self._entries():
+        for key, description in entries:
             self.widget.addItem(description, key)
             if key == current:
                 self.widget.setCurrentIndex(self.widget.count() - 1)
@@ -2019,6 +2045,7 @@ class Sidebar(QScrollArea):
         self.search.textChanged.connect(self._filter_settings)
         self._search_hidden: list[QWidget] = []
         self._search_expanded: dict[CollapsibleSection, bool] = {}
+        self._unsearched: QWidget | None = None
 
         # Toggle button
         self.toggle_button = QPushButton(button_label)
@@ -2108,12 +2135,19 @@ class Sidebar(QScrollArea):
     def _set_start_width(self) -> None:
         self.set_width(self._start_width)
 
+    def set_unsearched(self, section: QWidget) -> None:
+        """Leave out ``section`` while searching, e.g. copies of other settings."""
+        self._unsearched = section
+
     def _filter_settings(self, text: str) -> None:
+        # Important and Recently used can replace rows while a search is active.
         for widget in self._search_hidden:
-            widget.show()
+            if isValid(widget):
+                widget.show()
         self._search_hidden = []
         for section, expanded in self._search_expanded.items():
-            section.set(expanded)
+            if isValid(section):
+                section.set(expanded)
         self._search_expanded = {}
         words = text.casefold().split()
         if not words:
@@ -2124,7 +2158,10 @@ class Sidebar(QScrollArea):
             if (
                 isinstance(section, CollapsibleSection)
                 and not section.isHidden()
-                and not self._filter_section(section, words, False)
+                and (
+                    section is self._unsearched
+                    or not self._filter_section(section, words, False)
+                )
             ):
                 section.hide()
                 self._search_hidden.append(section)
@@ -2775,11 +2812,16 @@ class _FloatSpinBox(QDoubleSpinBox):
     """Number field that commits on Enter/focus-out, clamps, and ignores the wheel."""
 
     def __init__(
-        self, *, empty_at_minimum: bool = False, trim_zeros: bool = False
+        self,
+        *,
+        empty_at_minimum: bool = False,
+        trim_zeros: bool = False,
+        significant_digits: int | None = None,
     ) -> None:
         super().__init__()
         self._empty_at_minimum = empty_at_minimum
         self._trim_zeros = trim_zeros
+        self._significant_digits = significant_digits
         if empty_at_minimum:
             self.setSpecialValueText(" ")
 
@@ -2795,6 +2837,10 @@ class _FloatSpinBox(QDoubleSpinBox):
         return super().validate(text, pos)
 
     def textFromValue(self, val: float) -> str:
+        if self._significant_digits is not None:
+            # Keep fixed-point notation so the spin box can parse its own text.
+            rounded = Decimal(format(val, f".{self._significant_digits}g"))
+            return format(rounded, "f").replace(".", self.locale().decimalPoint())
         text = super().textFromValue(val)
         if self._trim_zeros and "." in text:
             text = text.rstrip("0").rstrip(".")
@@ -2818,8 +2864,21 @@ class _FloatSpinBox(QDoubleSpinBox):
                 self.setValue(self.maximum())
         self._to_end()
 
+    def effective_step(self, direction: int) -> float:
+        value = self.value()
+        if self._significant_digits is None or not value:
+            return self.singleStep()
+        magnitude = abs(value)
+        if value * direction < 0:
+            magnitude = math.nextafter(magnitude, 0)
+        exponent = Decimal(str(magnitude)).adjusted() - self._significant_digits + 1
+        return max(self.singleStep(), 10.0**exponent)
+
     def stepBy(self, steps: int) -> None:
-        super().stepBy(steps)
+        if self._significant_digits is None:
+            super().stepBy(steps)
+        else:
+            self.setValue(self.value() + steps * self.effective_step(steps))
         self._to_end()
 
     def _to_end_later(self) -> None:
@@ -2909,6 +2968,7 @@ class _TickedProgressBar(QProgressBar):
         "exposure": ("#111111", "#f2f2f2"),
     }
     GRAB_PX = 9  # how close (vertically) a press must be to grab an arrow
+    value_scale = 1.0  # bar units per shown unit
 
     def __init__(self) -> None:
         super().__init__()
@@ -3116,6 +3176,10 @@ class _TickedProgressBar(QProgressBar):
                 painter, r, self._level_y(r, fraction), QColor(fill), QColor(outline),
                 highlighted=key in (self._hover_level, self._dragging_level),
             )  # fmt: skip
+        if self._dragging_level is not None:
+            fraction = self._levels[self._dragging_level]
+            value = (self.minimum() + fraction * span) / self.value_scale
+            _draw_level_value(painter, r, self._level_y(r, fraction), f"{value:.0f}")
 
         if self._overlay_text:
             overlay_color = self.palette().color(QPalette.ColorRole.Text)
@@ -3236,6 +3300,25 @@ def _draw_level_handle(
     for offset in (-3, 0, 3):  # grip ridges
         ridge_y = top + tab_h // 2 + offset
         painter.drawLine(right - tab_w + 2, ridge_y, right - 2, ridge_y)
+    painter.restore()
+
+
+def _draw_level_value(painter: QPainter, rect: QRect, y: int, text: str) -> None:
+    """``text`` on a dark box just above the level at ``y`` (below it near the top)."""
+    painter.save()
+    font = painter.font()
+    font.setBold(True)
+    font.setPointSize(9)
+    painter.setFont(font)
+    height = painter.fontMetrics().height()
+    gap = 8  # clears the grip of the arrow
+    top = y - gap - height
+    if top < rect.top():
+        top = y + gap
+    box = QRect(rect.left(), top, rect.width(), height)
+    painter.fillRect(box, QColor(0, 0, 0, 210))
+    painter.setPen(QColor("white"))
+    painter.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
     painter.restore()
 
 

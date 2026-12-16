@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 from typing import TypeVar
 
 import numpy as np
-from cameras.flir_pointgrey.settings import PREFER_16_BIT
 from PySide6.QtCore import QObject, Signal
 from src import config
 from src.analysis.processing import ColormapMode, FitSummary, PowerScale
@@ -41,7 +40,8 @@ def _box() -> LockedValue[_T | None]:
 @dataclass
 class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
-    pointgrey_prefer_16_bit: bool = PREFER_16_BIT
+    annotate_color_image: bool = True  # color bar and details beside saved color images
+    bit_depth: int = 8  # the deepest offered one up to this, see Camera.bit_depths
     subtract_background: bool = False
     camera_average_frames: int = 1  # moving average before display, analysis and saving
     analysis_average_frames: int = 1  # additional moving average of the fit region
@@ -50,7 +50,6 @@ class Settings:
     colormap: str = config.DEFAULT_COLORMAP  # name in src.analysis.processing.COLORMAPS
     colormap_mode: ColormapMode = ColormapMode.RELATIVE
     colormap_custom_percent: tuple[float, float] = (0.0, 100.0)
-    image_floor_percent: float = 0.0
     profile_averages: dict[str, int] = field(default_factory=dict)
     fit_intensity_bounds: FitIntensityBounds = (
         (None, None),
@@ -111,7 +110,7 @@ class Settings:
     two_photon_correction: bool = False
     colormap_log: bool = False  # logarithmic colors (see processing.apply_colormap)
     peak_blur_px: float = 0.0  # Gaussian σ before searching the brightest pixel
-    metrics_history_s: float = 30.0  # the Metrics tab's history length
+    metrics_history_s: float = config.METRICS_DEFAULT_HISTORY_S
 
     @property
     def metrics_history_active(self) -> bool:
@@ -192,7 +191,6 @@ class Status:
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""
     colormap_log: bool = False
-    image_floor_percent: float = 0.0
     two_photon_corrected: bool = False
     # (pixels at or above 100 % in the full camera frame, all pixels)
     clipped_pixels: tuple[int, int] | None = None

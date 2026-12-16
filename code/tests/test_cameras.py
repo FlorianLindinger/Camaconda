@@ -472,8 +472,10 @@ def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     from cameras.flir_pointgrey.camera import list_spinnaker_cameras
 
     assert list_spinnaker_cameras() == ["Blackfly S"]
-    camera = PointGreyCamera(prefer_16_bit=True)
+    camera = PointGreyCamera()
+    camera.requested_bit_depth = 16
     camera.open()
+    assert camera.bit_depths == (8, 16)
     assert fake_pyspin.PixelFormat.value == "Mono16" and camera.full_scale == 65535.0
     assert fake_pyspin.ExposureAuto.value == "Off"
     assert fake_pyspin.GammaEnable.value is False  # linear response
@@ -583,14 +585,20 @@ def test_sdk_cameras_are_listed_by_serial_and_marked_untested(
     assert BaslerCamera.missing_software() is None
 
 
-def test_basler_uses_the_deepest_mono_format_without_automatics(
+def test_basler_uses_the_requested_bit_depth_without_automatics(
     fake_pylon: _FakeBaslerCamera,
 ):
     from cameras.basler import BaslerCamera
 
     camera = BaslerCamera("40012345")
     camera.open()
+    assert fake_pylon.PixelFormat.Value == "Mono8" and camera.full_scale == 255.0
+    assert camera.bit_depths == (8, 12) and camera.raw_calibration_suffix == "mono8"
+    camera.close()
+    camera.requested_bit_depth = 16  # chosen on another camera: the deepest here
+    camera.open()
     assert fake_pylon.PixelFormat.Value == "Mono12" and camera.full_scale == 4095.0
+    assert camera.raw_calibration_suffix == ""
     assert fake_pylon.ExposureAuto.Value == "Off" and fake_pylon.GainAuto.Value == "Off"
     assert camera.exposure_limits() == (19.0, 1e6)
     assert camera.gain_limits() == (0.0, 24.0)
@@ -619,11 +627,9 @@ def test_sdk_cameras_without_their_sdk_explain_what_to_install(
 
 def test_pylablib_families_keep_separate_calibrations():
     from cameras.pylablib_scientific import HamamatsuCamera, PcoCamera
-    from cameras.sdk_camera import best_mono_format, mono_full_scale
+    from cameras.sdk_camera import mono_full_scale
 
     assert HamamatsuCamera("0").calibration_key != PcoCamera("0").calibration_key
-    assert best_mono_format(["Mono8", "Mono10", "RGB8"]) == "Mono10"
-    assert best_mono_format(["RGB8"]) is None
     assert mono_full_scale("Mono14") == 16383.0
 
 
@@ -860,6 +866,33 @@ def test_flycapture_registers_its_dll_directory_once(
     assert flycapture.load_library() is lib
     assert flycapture.load_library() is lib
     assert directories == [str(tmp_path)]
+
+
+def test_flycapture_frame_validates_buffer_size_and_format():
+    from cameras.flir_pointgrey import flycapture
+
+    # Two padded Mono16 rows. The allocation includes unused trailing bytes.
+    words = (ctypes.c_uint16 * 6)(1, 257, 99, 513, 769, 99)
+    image = flycapture.Image(
+        rows=2,
+        cols=2,
+        stride=6,
+        pData=ctypes.cast(words, ctypes.POINTER(ctypes.c_ubyte)),
+        dataSize=10,
+        format=flycapture.PIXEL_FORMAT_MONO16,
+    )
+    np.testing.assert_array_equal(
+        flycapture.image_to_array(image), [[1, 257], [513, 769]]
+    )
+
+    image.dataSize = 9
+    with pytest.raises(flycapture.FlyCaptureError, match="buffer has 9 bytes; need 10"):
+        flycapture.image_to_array(image)
+
+    image.dataSize = 12
+    image.format = 0x00100000
+    with pytest.raises(flycapture.FlyCaptureError, match="unsupported pixel format"):
+        flycapture.image_to_array(image)
 
 
 def test_flycapture_rescans_the_bus_when_no_camera_is_listed():

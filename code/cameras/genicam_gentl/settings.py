@@ -8,7 +8,6 @@ automatically; list extra .cti files here.
 
 CTI_FILES: tuple[str, ...] = ()  # e.g. (r"C:\Program Files\...\ProducerU3V.cti",)
 SWITCH_OFF_AUTOMATICS = True  # auto exposure and auto gain off: comparable intensities
-PREFER_DEEPEST_MONO = True  # Mono12/Mono10 if offered, else Mono8
 FRAME_TIMEOUT_S = 1.0
 PIXEL_SIZE_UM = None  # None = set it in the GUI
 

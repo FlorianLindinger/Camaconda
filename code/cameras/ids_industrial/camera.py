@@ -9,7 +9,7 @@ import numpy as np
 
 from cameras.base import register_camera, try_call
 from cameras.ids_industrial import settings
-from cameras.sdk_camera import SdkCamera, best_mono_format, mono_full_scale
+from cameras.sdk_camera import SdkCamera
 
 IDS_PREFIX = "idspeak:"
 
@@ -79,9 +79,7 @@ class IdsPeakCamera(SdkCamera):
                 False,
             )
         ]
-        name = best_mono_format(available) if settings.PREFER_DEEPEST_MONO else "Mono8"
-        if name and try_call(lambda: pixel_format.SetCurrentEntry(name) or True, False):
-            self.full_scale = mono_full_scale(name)
+        self._set_mono_format(available, pixel_format.SetCurrentEntry)
         if settings.SWITCH_OFF_AUTOMATICS:
             try_call(lambda: nodes.FindNode("ExposureAuto").SetCurrentEntry("Off"))
             try_call(lambda: nodes.FindNode("GainAuto").SetCurrentEntry("Off"))

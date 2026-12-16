@@ -172,7 +172,7 @@ class FlyCaptureBackend(SpinnakerBackend):
         _check(lib, lib.fc2SetConfiguration(self._context, ctypes.byref(config)))
 
     def _set_pixel_format(self, prefer_16_bit: bool) -> None:
-        """Mono16 if the camera can, else Mono8 (Format7 mode 0, full sensor)."""
+        """Mono16 if wanted and offered, else Mono8 (Format7 mode 0, full sensor)."""
         lib = self._require_lib()
         info = Format7Info()
         supported = ctypes.c_int()
@@ -184,6 +184,11 @@ class FlyCaptureBackend(SpinnakerBackend):
         )
         if not supported.value:
             return  # keep the camera's current video mode
+        self.bit_depths = tuple(
+            bits
+            for bits, offered in ((8, PIXEL_FORMAT_MONO8), (16, PIXEL_FORMAT_MONO16))
+            if info.pixelFormatBitField & offered
+        )
         formats = (PIXEL_FORMAT_MONO16, PIXEL_FORMAT_MONO8) if prefer_16_bit else ()
         for pixel_format in (*formats, PIXEL_FORMAT_MONO8):
             if not info.pixelFormatBitField & pixel_format:
@@ -283,14 +288,24 @@ def load_library() -> ctypes.CDLL:
 def image_to_array(image: "Image") -> np.ndarray:
     """Copy of an fc2Image (Mono8 or Mono16) as a 2-D array."""
     rows, cols, stride = image.rows, image.cols, image.stride
-    dtype = np.uint16 if image.format == PIXEL_FORMAT_MONO16 else np.uint8
-    row_bytes = cols * np.dtype(dtype).itemsize
-    if not image.pData or rows == 0 or stride < row_bytes:
+    if image.format not in (PIXEL_FORMAT_MONO8, PIXEL_FORMAT_MONO16):
+        raise FlyCaptureError(f"unsupported pixel format 0x{image.format:08x}")
+    dtype = np.dtype(np.uint16 if image.format == PIXEL_FORMAT_MONO16 else np.uint8)
+    row_bytes = cols * dtype.itemsize
+    if not image.pData or rows == 0 or cols == 0 or stride < row_bytes:
         raise FlyCaptureError("empty or unsupported image")
-    raw = np.ctypeslib.as_array(image.pData, shape=(rows * stride,))
+    # Row padding is needed between rows, but may be absent after the last row.
+    required = (rows - 1) * stride + row_bytes
+    if image.dataSize < required:
+        raise FlyCaptureError(
+            f"image buffer has {image.dataSize} bytes; need {required}"
+        )
+    raw = np.ctypeslib.as_array(image.pData, shape=(required,))
     # Mono16 arrives in the PC's byte order (checked with a Blackfly BFLY-U3-23S6M:
-    # 12-bit values, left-aligned in 16 bit)
-    return raw.reshape(rows, stride)[:, :row_bytes].copy().view(dtype)
+    # 12-bit values, left-aligned in 16 bit).
+    return np.ndarray(
+        (rows, cols), dtype=dtype, buffer=raw, strides=(stride, dtype.itemsize)
+    ).copy()
 
 
 # --- C structures (FlyCapture2Defs_C.h) ---

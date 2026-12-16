@@ -338,6 +338,7 @@ def _copy_setting(original: _Copyable) -> tuple[QWidget, Callable[[], None]]:
         original.widget.decimals(),
         label,
         restore_closed_state=False,
+        significant_digits=original.significant_digits,
     )
     number.widget.setSpecialValueText(original.widget.specialValueText())
     number.widget.setSuffix(original.widget.suffix())
