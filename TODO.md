@@ -2,7 +2,18 @@
 ================= CAMACONDA ================
 ============================================
 
+ig should stop showing 13 and 50% lines if many of them. or on ly the largest with max numer
+
 -----------------------------
+
+
+
+test far zoomed in image if i should again do subpixels x3
+
+fix splash messages
+->built by. double click the powerbar on the left to reset max seen value indicator
+
+
 
 somehow fast way to label image. maybe field in tab. offer and default on.
 

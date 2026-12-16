@@ -20,6 +20,7 @@ class DataRayCamera(Camera):
     read_ahead = False  # ActiveX control: only its own thread may call it
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
+    power_messages_enabled = settings.POWER_MESSAGES_ENABLED
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = 0.0
     full_scale = settings.FULL_SCALE

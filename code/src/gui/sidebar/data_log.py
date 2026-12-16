@@ -21,10 +21,13 @@ from src.gui.bottom_bar import MODEL_FREE_SIZES
 from src.gui.qt_helpers import (
     Button,
     CollapsibleSection,
-    FilePathSelector,
     FloatSelector,
 )
-from src.gui.sidebar.saving import SNAPSHOT_ENDINGS, file_naming_dropdown
+from src.gui.sidebar.saving import (
+    SNAPSHOT_ENDINGS,
+    SavePathSelector,
+    file_naming_dropdown,
+)
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -80,9 +83,7 @@ class DataLogControls:
         )  # fmt: skip
         self.log_duration_selector.setObjectName("log_duration_min")
         self.log_duration_selector.setToolTip("Empty: until stopped")
-        self.log_path_selector = FilePathSelector(
-            start_value="log", label="Select Path", placeholder_text="Log file (.csv)"
-        )
+        self.log_path_selector = SavePathSelector("logs", "log", "Log file (.csv)")
         self.log_path_selector.setObjectName("log_path")
         self.log_path_selector.setToolTip("Relative paths are saved in captures/logs")
         self.log_naming_dropdown = file_naming_dropdown("log_file_naming")

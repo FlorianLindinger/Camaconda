@@ -30,4 +30,5 @@ DRIFT_PERCENT = 0.6  # slow background drift over one scenario loop
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
-POWER_WARNING_ENABLED = True
+POWER_WARNING_ENABLED = True  # red banner, red window and system alert
+POWER_MESSAGES_ENABLED = True  # "Power above ... %" messages in the output

@@ -29,7 +29,6 @@ from PySide6.QtGui import (
     QNativeGestureEvent,
     QPainter,
     QPainterPath,
-    QPainterPathStroker,
     QPen,
     QPixmap,
     QResizeEvent,
@@ -331,6 +330,8 @@ class XMarkerItem(QGraphicsRectItem):
         self._press_pos = QPointF()
         self._press_center = QPointF()
         self._user_positioned = False
+        # where it belongs: kept while a smaller image (no camera yet) limits it
+        self._wanted_center = img_rect.center()
         self.locked = False
         self.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
         self.update_size_for_image(img_rect)
@@ -421,13 +422,8 @@ class XMarkerItem(QGraphicsRectItem):
             self.img_rect = img_rect
         size = max(self._size, self._min_size)
         half_size = max(4.0, size * 0.5)
-        center = (
-            self.center_in_image()
-            if self.scene() is not None
-            else self.img_rect.center()
-        )
         self.setRect(-half_size, -half_size, half_size * 2.0, half_size * 2.0)
-        self.set_center(center.x(), center.y(), user_positioned=self._user_positioned)
+        self.setPos(self._clamped_center(self._wanted_center))
 
     def base_half_size(self) -> float:
         """Half the configured size in image pixels, without the zoom-out minimum."""
@@ -439,6 +435,7 @@ class XMarkerItem(QGraphicsRectItem):
     def set_center(self, x: float, y: float, *, user_positioned: bool = False) -> None:
         center = self._clamped_center(QPointF(float(x), float(y)))
         self.setPos(center)
+        self._wanted_center = center
         if user_positioned:
             self._user_positioned = True
 
@@ -453,12 +450,16 @@ class XMarkerItem(QGraphicsRectItem):
     def center_in_image(self) -> QPointF:
         return QPointF(self.pos())
 
+    def center_to_save(self) -> QPointF:
+        """The center, also when the present image is too small for it."""
+        return QPointF(self._wanted_center)
+
     def restore_state(
         self, x: float, y: float, *, user_positioned: bool = False
     ) -> None:
         self._user_positioned = bool(user_positioned)
         self.set_center(x, y, user_positioned=bool(user_positioned))
-        self._user_positioned = bool(user_positioned)
+        self._wanted_center = QPointF(float(x), float(y))
 
     def mousePressEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         if ev.button() != Qt.MouseButton.LeftButton or self.locked:
@@ -514,17 +515,52 @@ class XMarkerItem(QGraphicsRectItem):
 
 
 class CircleMarkerItem(XMarkerItem):
-    """Movable circle with a full hit area and a transparent center."""
+    """Circle to move by its inside and to resize, around its center, by its edge."""
 
-    def boundingRect(self):
-        return self.rect().adjusted(-3, -3, 3, 3)
+    EDGE_GRAB_SCREEN_PX = 6.0  # how close to the edge a press resizes
 
-    def shape(self):
-        outline = QPainterPath()
-        outline.addEllipse(self.rect())
-        stroker = QPainterPathStroker()
-        stroker.setWidth(6)
-        return outline.united(stroker.createStroke(outline))
+    def __init__(self, img_rect: QRectF, size: float) -> None:
+        self._view_scale = 1.0  # screen pixels per image pixel
+        self._resizing = False
+        self._grab_offset = 0.0  # pressed this far outside the edge [image px]
+        self._user_sized = False
+        super().__init__(img_rect, size)
+
+    @property
+    def user_diameter(self) -> float | None:
+        """Diameter [image px] set by the user, None for the default size."""
+        return self._size if self._user_sized else None
+
+    def set_diameter(self, diameter: float) -> None:
+        """Set the size [image px]; it is then kept at every zoom."""
+        self._user_sized = True
+        self._size = max(8.0, float(diameter))
+        self._min_size = 0.0
+        self.update_size_for_image()
+
+    def set_view_scale(self, screen_px_per_image_px: float) -> None:
+        if screen_px_per_image_px > 0:
+            self.prepareGeometryChange()  # the grab area follows the zoom
+            self._view_scale = screen_px_per_image_px
+        if not self._user_sized:
+            super().set_view_scale(screen_px_per_image_px)
+
+    def is_on_edge(self, position: QPointF) -> bool:
+        """Whether ``position`` (relative to the center) resizes instead of moving."""
+        radius, grab = self.half_size_in_image(), self._edge_grab()
+        # the middle of a small circle always moves it
+        inner = radius - min(grab, radius / 3)
+        return inner <= math.hypot(position.x(), position.y()) <= radius + grab
+
+    def boundingRect(self) -> QRectF:
+        margin = max(3.0, self._edge_grab())
+        return self.rect().adjusted(-margin, -margin, margin, margin)
+
+    def shape(self) -> QPainterPath:
+        grab = self._edge_grab()
+        path = QPainterPath()
+        path.addEllipse(self.rect().adjusted(-grab, -grab, grab, grab))
+        return path
 
     def paint(
         self,
@@ -538,6 +574,37 @@ class CircleMarkerItem(XMarkerItem):
         painter.setPen(self._build_pen())
         painter.drawEllipse(self.rect())
         painter.restore()
+
+    def hoverMoveEvent(self, ev: QGraphicsSceneHoverEvent) -> None:
+        super().hoverMoveEvent(ev)
+        if self.is_on_edge(ev.pos()):
+            self.setCursor(QCursor(_radial_cursor(ev.pos())))
+
+    def mousePressEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
+        super().mousePressEvent(ev)
+        self._resizing = self._dragging and self.is_on_edge(ev.pos())
+        distance = math.hypot(ev.pos().x(), ev.pos().y())
+        self._grab_offset = distance - self.half_size_in_image()
+
+    def mouseMoveEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
+        if not self._dragging or not self._resizing:
+            super().mouseMoveEvent(ev)
+            return
+        center = self.center_in_image()
+        away = ev.scenePos() - center
+        image = self.img_rect
+        # the circle stays in the image without moving its center
+        room = min(
+            center.x() - image.left(), image.right() - center.x(),
+            center.y() - image.top(), image.bottom() - center.y(),
+        )  # fmt: skip
+        radius = math.hypot(away.x(), away.y()) - self._grab_offset
+        self._user_positioned = True
+        self.set_diameter(2 * min(radius, room))
+        ev.accept()
+
+    def _edge_grab(self) -> float:
+        return self.EDGE_GRAB_SCREEN_PX / self._view_scale
 
 
 class ImageView(QGraphicsView):
@@ -573,6 +640,8 @@ class ImageView(QGraphicsView):
         self.setViewportUpdateMode(
             QGraphicsView.ViewportUpdateMode.BoundingRectViewportUpdate
         )
+        # a divider moved beside a zoomed image: it loses or gains the same on both sides
+        self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setOptimizationFlag(
@@ -656,6 +725,12 @@ class ImageView(QGraphicsView):
             self._clamp_zoom()
         else:
             self.reset_zoom()
+
+    def visible_fraction(self) -> float:
+        """Part of the image area that is shown (1 = the whole image)."""
+        image, shown = self.img_item.sceneBoundingRect(), self.visible_image_rect()
+        area = image.width() * image.height()
+        return shown.width() * shown.height() / area if area else 1.0
 
     def reset_zoom(self):
         """Show the whole image."""
@@ -783,6 +858,8 @@ class ImageView(QGraphicsView):
             self._queue_fit_in_view()
             for marker in self.markers:
                 marker.update_size_for_image(img_rect)
+                if not marker.has_user_position():
+                    marker.set_center(img_rect.center().x(), img_rect.center().y())
 
     def _clamp_roi_to_image(self, img_rect: QRectF):
         """Keep the ROI inside the image when the camera (and so the image size) changes."""
@@ -809,8 +886,11 @@ class ImageView(QGraphicsView):
         marker.setVisible(visible)
         if visible:
             if not marker.has_user_position():
-                center = self.current_roi().center()
-                marker.set_center(center.x(), center.y())
+                # the middle of the part on screen, so it is seen at every zoom
+                shown = self.visible_image_rect()
+                if shown.isEmpty():
+                    shown = self.img_item.sceneBoundingRect()
+                marker.set_center(shown.center().x(), shown.center().y())
             self._focus_marker(marker)
         else:
             marker.cancel_interaction()
@@ -950,11 +1030,13 @@ class ImageView(QGraphicsView):
         self.viewport().update()
 
     def get_saved_state(self) -> str:
-        """Save ROI and marker positions for the next session."""
+        """Save the ROI, the marker positions and the circle's size."""
         fields = [",".join(f"{v:.1f}" for v in self.get_roi_rect())]
         for marker in self.markers:
             x, y, positioned = self._marker_state(marker)
             fields.append(f"{x:.1f},{y:.1f},{positioned}")
+        if self.circle_marker.user_diameter is not None:
+            fields[-1] += f",{self.circle_marker.user_diameter:.1f}"
         return ";".join(fields)
 
     def restore_saved_state(self, text: object) -> None:
@@ -968,7 +1050,7 @@ class ImageView(QGraphicsView):
 
     @staticmethod
     def _marker_state(marker: XMarkerItem) -> tuple[float, float, int]:
-        center = marker.center_in_image()
+        center = marker.center_to_save()
         return center.x(), center.y(), int(marker.has_user_position())
 
     @staticmethod
@@ -976,7 +1058,9 @@ class ImageView(QGraphicsView):
         marker: XMarkerItem, state: Iterable[str | float]
     ) -> None:
         try:
-            x, y, positioned = (float(v) for v in state)
+            x, y, positioned, *diameter = (float(v) for v in state)
+            if diameter and isinstance(marker, CircleMarkerItem):
+                marker.set_diameter(diameter[0])
             marker.restore_state(x, y, user_positioned=bool(round(positioned)))
         except (TypeError, ValueError):
             pass
@@ -1374,3 +1458,14 @@ def _nice_length(value: float) -> float:
 
 
 _ROI_COLORS = tuple(qcolor(c) for c in config.ROI_RECT_COLORS)
+
+
+def _radial_cursor(direction: QPointF) -> Qt.CursorShape:
+    """Resize cursor along ``direction`` (from a circle's center to its edge)."""
+    angle = math.degrees(math.atan2(direction.y(), direction.x())) % 180
+    return (
+        Qt.CursorShape.SizeHorCursor,
+        Qt.CursorShape.SizeFDiagCursor,  # y runs down: 45° is the lower right
+        Qt.CursorShape.SizeVerCursor,
+        Qt.CursorShape.SizeBDiagCursor,
+    )[round(angle / 45) % 4]

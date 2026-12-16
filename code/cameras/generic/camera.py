@@ -20,6 +20,7 @@ class GenericCamera(Camera):
     type_name = "generic camera"
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
+    power_messages_enabled = settings.POWER_MESSAGES_ENABLED
     # OpenCV's own units (DirectShow: exposure as log2 of seconds, e.g. -6 = 1/64 s)
     exposure_unit = "OpenCV units"
     gain_unit = "OpenCV units"

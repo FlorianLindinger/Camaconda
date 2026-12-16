@@ -7,7 +7,8 @@ DEVICE_NAME_HINTS = ("point grey", "pointgrey", "blackfly", "grasshopper", "cham
 SWITCH_OFF_AUTOMATICS = (
     True  # auto exposure, auto gain and gamma off: comparable intensities
 )
-PREFER_16_BIT = True  # Mono16 if the camera offers it, else Mono8
+PREFER_16_BIT = False  # Use Mono8 for the beam preset
+BEAM_EXPOSURE_US = 24_000.0
 DEFAULT_GAIN_DB = 0.0  # used until a gain is set in the GUI
 FRAME_TIMEOUT_MS = 1000
 PIXEL_SIZE_UM = None  # e.g. 3.45 for Sony IMX sensors; None = from the model or the GUI
@@ -32,4 +33,5 @@ KNOWN_PIXEL_SIZES_UM = {
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0
-POWER_WARNING_ENABLED = True
+POWER_WARNING_ENABLED = True  # red banner, red window and system alert
+POWER_MESSAGES_ENABLED = True  # "Power above ... %" messages in the output

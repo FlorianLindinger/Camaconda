@@ -84,6 +84,7 @@ DEFAULT_BUTTON_PLACES = {
     "exposure": _BOTTOM,
     "visual_gain": _BOTTOM,
     "record": _TOP,
+    "captures": _TOP,
 }
 MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
 FIT_BOTTOM_VALUES = {
@@ -107,6 +108,7 @@ BOTTOM_BUTTONS = {
     "exposure": "Camera integration time",
     "visual_gain": "Visual gain",
     "record": "Start/stop recording",
+    "captures": "Open the captures folder",
     "measure": "Measure distance",
     "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
 }

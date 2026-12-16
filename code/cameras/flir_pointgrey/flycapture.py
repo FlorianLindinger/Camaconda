@@ -27,7 +27,7 @@ ERROR_TIMEOUT = 18
 ERROR_IMAGE_CONSISTENCY = 41
 
 # fc2PropertyType
-AUTO_EXPOSURE, GAMMA, SHUTTER, GAIN = 1, 6, 12, 13
+BRIGHTNESS, AUTO_EXPOSURE, GAMMA, SHUTTER, GAIN = 0, 1, 6, 12, 13
 
 # fc2PixelFormat, fc2GrabMode
 PIXEL_FORMAT_MONO8 = 0x80000000
@@ -107,6 +107,9 @@ class FlyCaptureBackend(SpinnakerBackend):
                 try_call(lambda p=prop: self._switch(p, on=False))
             for prop in (SHUTTER, GAIN):
                 try_call(lambda p=prop: self._set_manual(p, None))
+            brightness = try_call(lambda: self._property_info(BRIGHTNESS))
+            if brightness is not None and brightness.absValSupported:
+                try_call(lambda: self._set_manual(BRIGHTNESS, 0.0))
         shutter = try_call(lambda: self._property_info(SHUTTER))
         if shutter is not None and shutter.absValSupported:  # ms -> µs
             self.exposure_limits_us = (shutter.absMin * 1000.0, shutter.absMax * 1000.0)

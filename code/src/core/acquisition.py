@@ -20,6 +20,7 @@ import cv2
 import numpy as np
 from cameras import Camera, create_camera
 from cameras.file_source import FILE_PREFIX, FileCamera
+from cameras.flir_pointgrey.camera import PointGreyCamera
 from src import config
 from src.analysis.m2 import aperture_notes
 from src.analysis.processing import (
@@ -113,13 +114,20 @@ class CameraHandler:
     def connected(self) -> bool:
         return self.camera is not None
 
-    def connect(self, source: str) -> bool:
+    def connect(
+        self, source: str, *, pointgrey_prefer_16_bit: bool | None = None
+    ) -> bool:
         self.disconnect(quiet=True)
         if not source:
             return False
         camera = None
         try:
             camera = create_camera(source)
+            if (
+                isinstance(camera, PointGreyCamera)
+                and pointgrey_prefer_16_bit is not None
+            ):
+                camera.prefer_16_bit = pointgrey_prefer_16_bit
             camera.open()
             time.sleep(camera.wait_after_open_s)
             if not camera.is_connected():
@@ -838,7 +846,13 @@ class AcquisitionLoop:
             self._display_rgb
         )
         if shown or self.recorder.is_recording:
-            rgb = apply_colormap(display_frame, limits, colormap, settings.colormap_log)
+            rgb = apply_colormap(
+                display_frame,
+                limits,
+                colormap,
+                settings.colormap_log,
+                floor_percent=settings.image_floor_percent,
+            )
             signature = (
                 camera.calibration_key,
                 self._measurement_state,
@@ -1117,8 +1131,10 @@ class AcquisitionLoop:
         colormap_mode = settings.colormap_mode
         colormap = settings.colormap
         log_colors = settings.colormap_log
+        floor_percent = settings.image_floor_percent
         two_photon = settings.two_photon_correction
         info["digital_gain"] = digital_gain
+        info["image_floor_percent"] = floor_percent
         info["two_photon_correction"] = two_photon
 
         def job():
@@ -1138,7 +1154,9 @@ class AcquisitionLoop:
                 path = save_snapshot(
                     request.path_without_ending,
                     request.fmt,
-                    apply_colormap(shown, limits, colormap, log_colors),
+                    apply_colormap(
+                        shown, limits, colormap, log_colors, floor_percent=floor_percent
+                    ),
                     raw,
                     minus,
                     info,
@@ -1199,10 +1217,12 @@ class AcquisitionLoop:
             settings.digital_gain,
             settings.colormap,
             settings.colormap_log,
+            settings.image_floor_percent,
         )
         info = self.snapshot_info(clipped=average.clipped)
         info["averaged_frames"] = average.count
         info["digital_gain"] = settings.digital_gain
+        info["image_floor_percent"] = settings.image_floor_percent
         info["two_photon_correction"] = two_photon
 
         def job(request: FrameCapture = request):
@@ -1221,7 +1241,7 @@ class AcquisitionLoop:
             else:
                 path, error = None, ""
                 if request.path_without_ending is not None:
-                    mode, custom, gain, colormap, log_colors = colors
+                    mode, custom, gain, colormap, log_colors, floor_percent = colors
                     try:
                         limits = colormap_limits(
                             shown, mode, scale, subtracted, custom, digital_gain=gain
@@ -1229,7 +1249,13 @@ class AcquisitionLoop:
                         path = save_snapshot(
                             request.path_without_ending,
                             SnapshotFormat.TIFF,
-                            apply_colormap(shown, limits, colormap, log_colors),
+                            apply_colormap(
+                                shown,
+                                limits,
+                                colormap,
+                                log_colors,
+                                floor_percent=floor_percent,
+                            ),
                             raw,
                             minus,
                             info,
@@ -1523,7 +1549,9 @@ class AcquisitionLoop:
         if now < self._next_connect_try:
             return False
         source = self.settings.source
-        if self.camera.connect(source):
+        if self.camera.connect(
+            source, pointgrey_prefer_16_bit=self.settings.pointgrey_prefer_16_bit
+        ):
             # a new connection (also an automatic reconnect) starts with the
             # camera's own settings: send exposure and gain again
             self._connect_failures = 0
@@ -1753,7 +1781,11 @@ class AcquisitionLoop:
         fractions = [fraction for fraction, _color in config.BEAM_CONTOURS]
         wanted = [fraction for fraction in fractions if fraction in shown]
         # one entry per BEAM_CONTOURS level (empty when hidden), so colors stay matched
-        found = dict(zip(wanted, beam_contours(region, wanted)))
+        whole_image = region.shape == display_frame.shape
+        own_levels = whole_image or self.settings.contours_of_region
+        levels_from = None if own_levels else display_frame
+        contours = beam_contours(region, wanted, reference=levels_from)
+        found = dict(zip(wanted, contours))
         return tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
 
     def _overlay_thickness(self, rgb: np.ndarray, *, fine: bool = False) -> int:
@@ -1952,7 +1984,9 @@ class AcquisitionLoop:
             power_low, power_high = scale.to_percent(
                 (power_roi.min(), power_roi.max()), background_subtracted
             )
-        sample = power_roi[::4, ::4] if full_frame else power_roi
+        # marks on the power bar: about 130,000 pixels of a large region are plenty
+        step = 4 if full_frame else max(1, int((power_roi.size / 130_000) ** 0.5))
+        sample = power_roi[::step, ::step]
         p05, p50, p95 = scale.to_percent(
             np.percentile(sample, (5, 50, 95)), background_subtracted
         )
@@ -1996,6 +2030,7 @@ class AcquisitionLoop:
             colormap_limits_percent=(float(color_low), float(color_high)),
             colormap_name=colormap,
             colormap_log=self.settings.colormap_log,
+            image_floor_percent=self.settings.image_floor_percent,
             two_photon_corrected=two_photon,
             clipped_pixels=clipped_pixels,
             median_percent=float(p50),

@@ -2,8 +2,46 @@
 
 ## Unreleased
 
+### 2026-12-16
+
+- Added Beam as a second colormap with a 256-color RGB lookup table.
+- Point Grey starts in Mono8. The Camera section offers 16-bit capture and a Beam
+  preset for the full-frame view, exposure, gain and color settings. Color map includes an
+  adjustable Image floor for the preview and color saves.
+- Camera exposure controls show milliseconds when the driver reports an exposure time.
+
 ### 2026-12-15
 
+- Metrics: Max, Min and Pin (with its levels) are remembered for the next start, their labels
+  are on the left, plots end a little before the right edge. Arrange always gives the same
+  layout with related plots together, also used for a new layout. Titles say "(sub BG)" while
+  the background is subtracted; their hover text explains the value and its processing.
+- Fixed: Metrics showed the peak pixel plots although they were off in the sidebar.
+- Recently used lists a setting only when its value changed. Important also has rotation,
+  mirror, X, circle and peak crosshair; both sections can be moved (Sidebar section order).
+- Exposure and gain have − and + buttons; their bar fields are narrower. The bar's "Gain" is
+  named "Visual gain" (1.3 by default; a saved setting is kept), as it isn't the camera gain.
+- Fixed: "Select Path" only accepted existing files. "Select Folder…" keeps the file name and
+  the folder is shown below the field. New button for the captures folder, also on the bar.
+- Fixed: moving or hiding several tabs in a row went to a neighboring tab instead of the one
+  used before. The image tab says "Zoomed Image" only while zoomed in, and a divider takes
+  the same from both sides of a zoomed image.
+- A camera that starts zoomed in offers to zoom out (remembered per camera).
+- Bars: warnings and problems are orange, errors red; no "Quality problems: Disconnected".
+- The yellow power bar arrow starts at 50 %. `POWER_MESSAGES_ENABLED` in a camera's
+  `settings.py` sets the default for its high power messages. More splash screen lines.
+- Less computing per frame for the beam contours and, while zoomed in, for the power bar's
+  statistics.
+- The power bar shows the highest value as a number under "MAX".
+- The levels of the beam contours (50 % and 13.5 %) refer to the peak of the whole image, so
+  zooming doesn't change them. "Contours relative to ROI peak" uses the analyzed region's
+  peak, as before.
+- Right-click a Metrics plot to switch or reset its own pin, max and min lines. The buttons
+  above the plots switch a line off everywhere if any plot has it. Titles also say "(ROI)"
+  while only a part of the image is measured, and are cut off at the right when too long.
+- Fixed: with cameras larger than 640 × 512, X and circle lost their position at a restart.
+- Drag the circle's edge to resize it around its center; the size is remembered. X and circle
+  first appear in the middle of the shown part of the image.
 - Fixed: the window froze for seconds at a time (Windows could even close it as "not
   responding") after the metrics had been recorded for a while: each sample copied the whole
   history. Adding a sample now takes the same time however long the history is.

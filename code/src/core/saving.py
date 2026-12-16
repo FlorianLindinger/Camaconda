@@ -204,7 +204,12 @@ def saved_path_html(path: Path) -> str:
 def camera_data_path(camera: Camera) -> Path:
     module = type(camera).__module__.split(".")
     backend = module[-2] if len(module) > 2 else module[-1]
-    return config.CAMERA_DATA_DIR / backend / camera.calibration_key
+    folder = config.CAMERA_DATA_DIR / backend / camera.calibration_key
+    return (
+        folder / camera.raw_calibration_suffix
+        if camera.raw_calibration_suffix
+        else folder
+    )
 
 
 def load_dead_pixels(camera: Camera) -> tuple[tuple[int, int], ...]:

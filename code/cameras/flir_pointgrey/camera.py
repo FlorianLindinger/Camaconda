@@ -43,6 +43,7 @@ class PointGreyCamera(Camera):
     )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
+    power_messages_enabled = settings.POWER_MESSAGES_ENABLED
     exposure_unit = "µs"
     gain_unit = "dB"
     prefer_device_path = True
@@ -149,6 +150,7 @@ class PointGreyCamera(Camera):
                 "PointGrey serial changed while opening. Refresh the camera list."
             )
         self.full_scale = backend.full_scale
+        self.raw_calibration_suffix = "mono8" if backend.full_scale == 255 else ""
         self.serial_number = backend.serial_number
         if settings.PIXEL_SIZE_UM is None:
             # the SDKs don't report the pitch; a size remembered in the GUI still wins

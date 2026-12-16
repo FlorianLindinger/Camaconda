@@ -58,7 +58,11 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis import m2, stability
-from src.analysis.processing import colormap_indices, colormap_lut
+from src.analysis.processing import (
+    BEAM_COLORMAP,
+    colormap_indices,
+    colormap_lut,
+)
 from src.analysis.second_moments import second_moment_widths
 from src.core.acquisition import (
     AcquisitionLoop,
@@ -569,7 +573,7 @@ class HeightMapPanel(QWidget):
         normalized = np.clip((z - low) / max(high - low, 1e-12), 0, 1)
         normalized = np.nan_to_num(normalized)
         levels = normalized * (len(self._lut) - 1)
-        if colormap != "Default":
+        if colormap not in ("Default", BEAM_COLORMAP):
             levels = np.round(levels)
         rgb = self._lut[colormap_indices(levels, colormap)]
         self._colors = np.concatenate((rgb, np.ones((*rgb.shape[:2], 1))), axis=-1)

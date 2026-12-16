@@ -46,6 +46,7 @@ CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
 # ════════════════════════════════════════════════════════════════════════════════════════
 
 DEFAULT_COLORMAP = "Default"  # start value of the color map dropdown
+DEFAULT_VISUAL_GAIN = 1.3  # brightness of the shown image, not the camera's gain
 PERCENT_PER_KILOPERCENT = 1_000
 ROI_SUM_UNIT_TOOLTIP = (
     "Sum of the camera-range percentages for all pixels in the analyzed region. "

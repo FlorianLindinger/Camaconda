@@ -457,11 +457,22 @@ def fake_pyspin(monkeypatch: pytest.MonkeyPatch) -> _FakeSpinCamera:
     return camera
 
 
+def test_pointgrey_defaults_to_mono8(fake_pyspin: _FakeSpinCamera):
+    camera = PointGreyCamera()
+    camera.open()
+    try:
+        assert fake_pyspin.PixelFormat.value == "Mono8"
+        assert camera.full_scale == 255.0
+        assert camera.raw_calibration_suffix == "mono8"
+    finally:
+        camera.close()
+
+
 def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     from cameras.flir_pointgrey.camera import list_spinnaker_cameras
 
     assert list_spinnaker_cameras() == ["Blackfly S"]
-    camera = PointGreyCamera()
+    camera = PointGreyCamera(prefer_16_bit=True)
     camera.open()
     assert fake_pyspin.PixelFormat.value == "Mono16" and camera.full_scale == 65535.0
     assert fake_pyspin.ExposureAuto.value == "Off"

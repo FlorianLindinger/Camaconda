@@ -142,6 +142,7 @@ class PySpinBackend(SpinnakerBackend):
             try_call(lambda: cam.ExposureAuto.SetValue(PySpin.ExposureAuto_Off))
             try_call(lambda: cam.GainAuto.SetValue(PySpin.GainAuto_Off))
             try_call(lambda: cam.GammaEnable.SetValue(False))  # linear response
+            try_call(lambda: cam.BlackLevel.SetValue(0.0))
         self.exposure_limits_us = try_call(
             lambda: (float(cam.ExposureTime.GetMin()), float(cam.ExposureTime.GetMax()))
         )

@@ -208,6 +208,9 @@ def test_beam_contours_follow_the_fwhm_and_1_over_e2_of_a_gaussian():
     assert radius_fwhm == pytest.approx(1.177 * sigma, abs=1.2)
     assert radius_wide == pytest.approx(2 * sigma, abs=1.2)
     assert beam_contours(np.full((10, 10), 5.0), (0.5,)) == ((),)
+    # levels from another image: a brighter beam outside this region
+    brighter = beam_contours(beam, (0.5,), reference=3 * beam - 200)[0]
+    assert brighter == ()  # its half maximum is above this beam's peak
     noise = np.random.default_rng(0).normal(100, 5, (60, 60))
     assert beam_contours(noise, (0.5, 0.135)) == ((), ())  # no beam: no outlines
     shifted = beam_contours(beam + 300, (0.135,))[0]  # a dark level: same outline
@@ -427,6 +430,41 @@ def test_default_colormap_turns_white_at_99_percent_of_its_range():
     )
     jet = apply_colormap(raw, (10, 110), "Jet")
     assert not np.any(np.all(jet == 255, axis=-1))
+
+
+def test_beam_spectral_colormap():
+    raw = np.array([[0, 64, 128, 192, 255]], dtype=np.uint8)
+
+    rgb = apply_colormap(raw, (0, 255), "Beam")
+
+    np.testing.assert_array_equal(
+        rgb, [[[1, 1, 3], [0, 217, 252], [48, 194, 35], [255, 145, 3], [255, 243, 247]]]
+    )
+
+
+def test_beam_full_range_matches_native_pixel_lookup():
+    from src.analysis.processing import colormap_lut
+
+    name = "Beam"
+    palette = colormap_lut(name)[:, 0]
+    mono8 = np.arange(256, dtype=np.uint8).reshape(1, -1)
+    mono16 = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+
+    np.testing.assert_array_equal(apply_colormap(mono8, (0, 255), name), palette[mono8])
+    np.testing.assert_array_equal(
+        apply_colormap(mono16, (0, 65535), name), palette[mono16 >> 8]
+    )
+
+
+def test_image_floor_only_changes_colors_below_the_threshold():
+    raw = np.array([[10, 29, 30, 50, 110]], dtype=np.uint16)
+    limits = (10, 110)
+    original = apply_colormap(raw, limits, "Beam", log_scale=True)
+    rgb = apply_colormap(raw, limits, "Beam", log_scale=True, floor_percent=20)
+
+    np.testing.assert_array_equal(rgb[:, 1], original[:, 0])
+    np.testing.assert_array_equal(rgb[:, 2:], original[:, 2:])
+    np.testing.assert_array_equal(raw, [[10, 29, 30, 50, 110]])
 
 
 def test_colormap_luts():

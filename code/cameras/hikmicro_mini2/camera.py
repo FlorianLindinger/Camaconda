@@ -17,6 +17,7 @@ class HikmicroCamera(Camera):
     tested_on_hardware = False
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
+    power_messages_enabled = settings.POWER_MESSAGES_ENABLED
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
     zero_level = settings.ZERO_LEVEL

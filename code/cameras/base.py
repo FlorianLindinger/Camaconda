@@ -117,6 +117,7 @@ class Camera:
     run_self_correction_every_s: float = 0.0
     prefer_device_path: ClassVar[bool] = False
     source_identity: str = ""
+    raw_calibration_suffix: str = ""
     serial_number: int | str | None = None
     dead_pixels: tuple[tuple[int, int], ...] = ()
 

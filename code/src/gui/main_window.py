@@ -14,6 +14,8 @@ import numpy as np
 import pyapp_api
 from cameras import Camera, Source, camera_types, list_sources
 from cameras.file_source import FILE_PREFIX, FileCamera
+from cameras.flir_pointgrey.camera import PointGreyCamera
+from cameras.flir_pointgrey.settings import BEAM_EXPOSURE_US
 from cameras.simulated import SIMULATED_KEY
 from numpy.typing import ArrayLike
 from PySide6.QtCore import (
@@ -23,6 +25,7 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QRectF,
+    QSignalBlocker,
     QSize,
     Qt,
     QTimer,
@@ -63,6 +66,7 @@ from PySide6.QtWidgets import (
 from src import config
 from src.analysis.processing import (
     COLORMAPS,
+    BEAM_COLORMAP,
     ColormapMode,
     colormap_limits,
     gaussian_image,
@@ -135,8 +139,10 @@ from src.gui.qt_helpers import (
     ImageWindow,
     IntSelector,
     LoopThread,
+    ScrollingRow,
     complete_order,
     edit_item_order,
+    message_color,
 )
 from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.roi_view import RoiView
@@ -147,7 +153,13 @@ from src.gui.sidebar.bottom_bar import BarControls
 from src.gui.sidebar.camera import CameraControls
 from src.gui.sidebar.data_log import DataLogControls
 from src.gui.sidebar.dead_pixels import DeadPixelControls
-from src.gui.sidebar.display import POWER_BAR_FILLS, DisplayControls, RoiMode
+from src.gui.sidebar.display import (
+    POWER_BAR_FILLS,
+    START_ZOOM_CHOICES,
+    DisplayControls,
+    RoiMode,
+    StartZoom,
+)
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.saving import SNAPSHOT_ENDINGS, SaveControls
@@ -164,15 +176,23 @@ IMPORTANT_SETTINGS = (
     "take_background",
     "subtract_background",
     "camera_average_frames",
+    "rotation",
+    "mirror",
     "roi_mode",
+    "show_x",
+    "show_circle",
+    "crosshair_peak",
     "colormap",
     "colormap_mode",
     "digital_gain",
 )
+#: sidebar sections of copied settings: on top until the user moves them
+COPY_SECTIONS = ("Important", "Recently used")
 #: the long measurements' sidebar section and tab
 LONG_TERM_TITLE = "Long-term"
 FULL_IMAGE_TITLE = "Full Image"
-ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title in Zoomed mode
+ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title while zoomed in
+START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
 TAB_TOOLTIPS = {
     "full": "The live camera image with the overlays chosen under Image → Display",
     "metrics": "Beam power, size and position over time. Choose the plots in the "
@@ -219,7 +239,9 @@ class MainWindow(ImageWindow):
             | QLocale.NumberOption.RejectGroupSeparator
         )
         QLocale.setDefault(locale)
-        self.settings = Settings(colormap=config.DEFAULT_COLORMAP)
+        self.settings = Settings(
+            colormap=config.DEFAULT_COLORMAP, digital_gain=config.DEFAULT_VISUAL_GAIN
+        )
         self.shared = SharedData()
         self.signals = AppSignals()
         self.acquisition = AcquisitionLoop(self.settings, self.shared, self.signals)
@@ -310,15 +332,18 @@ class MainWindow(ImageWindow):
         self._banner_clear_since: float | None = None  # warning cause gone since
         self._banner_timer = QTimer(self, singleShot=True)
         self._banner_timer.timeout.connect(self._update_warning_banner)
+        self._start_zoom_checked: set[str] = set()  # cameras seen since the start
+        self._start_zoom_pending = False  # waiting for a new camera's first frame
         self._paused_source = ""  # source to connect again after "Disconnect"
         # gold signal bar arrow: only a mark to remember a level, no effect
         self._reminder_level = _fraction_or_none(
-            self.gui_state.value("power_bar/reminder_percent", 100.0)
+            self.gui_state.value("power_bar/reminder_percent", 50.0)
         )
         self._auto_exposure_hold_until = 0.0
         self._warned_minimum_exposure = False
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
         self.mode_banner = self._build_mode_banner()
+        self.start_zoom_banner = self._build_start_zoom_banner()
         self._build_sidebar()
         self._build_docks(Path(state_file_path).with_suffix(".diff.tiff"))
         self._build_shortcuts()
@@ -380,6 +405,38 @@ class MainWindow(ImageWindow):
         self.main_area_layout.insertWidget(1, banner)
         return banner
 
+    def _build_start_zoom_banner(self) -> ScrollingRow:
+        """Strip above the panels that asks about a camera that starts zoomed in."""
+        banner = ScrollingRow()
+        banner.setObjectName("start_zoom_banner")
+        self._start_zoom_label = QLabel()
+        self._start_zoom_label.setStyleSheet("color: #f5a524; font-weight: 700;")
+        banner.addWidget(self._start_zoom_label)
+        for text, tip, choice, zoom_out in (
+            ("Zoom out", "Show the whole image now", None, True),
+            ("Keep", "Stay zoomed in; ask again next time", None, False),
+            (
+                "Always zoom out",
+                "Start this camera with the whole image from now on",
+                StartZoom.ZOOM_OUT,
+                True,
+            ),
+            (
+                "Never warn again",
+                "Keep the zoom of this camera without asking from now on",
+                StartZoom.KEEP,
+                False,
+            ),
+        ):
+            if choice is not None:
+                tip += " (change it under Display → Zoomed in at start)"
+            answer = partial(self._answer_start_zoom, choice, zoom_out)
+            banner.addWidget(Button(answer, text, tooltip=tip))
+        banner.row.addStretch()
+        banner.hide()
+        self.main_area_layout.insertWidget(2, banner)
+        return banner
+
     def _build_sidebar(self) -> None:
         """Make the sidebar controls, then its sections in the saved order."""
         self.camera_controls = CameraControls(self)
@@ -426,7 +483,6 @@ class MainWindow(ImageWindow):
             self.bar_controls.section(),
             self.advanced_controls.section(),
         ]
-        self._sidebar_sections = {section.title: section for section in sections}
         self.camera_preferences = CameraPreferences(self.gui_state)
         self.important_settings = ImportantSettings(
             self.gui_state, list(IMPORTANT_SETTINGS)
@@ -449,6 +505,14 @@ class MainWindow(ImageWindow):
             self.recent_settings.section,
             *sections,
         )
+        self._sidebar_sections = {
+            section.title: section
+            for section in (
+                self.important_settings.section,
+                self.recent_settings.section,
+                *sections,
+            )
+        }
         self._apply_sidebar_order(
             self.gui_state.string_list("sidebar/section_order", [])
         )
@@ -463,15 +527,12 @@ class MainWindow(ImageWindow):
             "Data Log": LONG_TERM_TITLE,
             "Save": "Capture",
         }
-        self._sidebar_order = complete_order(
-            dict.fromkeys(groups.get(name, name) for name in saved),
-            self._sidebar_sections,
-        )
+        order = dict.fromkeys(groups.get(name, name) for name in saved)
+        missing = [name for name in COPY_SECTIONS if name not in order]
+        self._sidebar_order = complete_order([*missing, *order], self._sidebar_sections)
         self.sidebar.set_section_order(
             [
                 self.active_modes.section,  # always on top
-                self.important_settings.section,
-                self.recent_settings.section,
                 *(self._sidebar_sections[key] for key in self._sidebar_order),
             ]
         )
@@ -660,7 +721,8 @@ class MainWindow(ImageWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.status_readouts.hide()
-        self._quality: tuple[str, str] = (QUALITY_OK, "")  # (short text, details)
+        # (short text, details); None without a camera
+        self._quality: tuple[str, str] | None = None
         self.health_timer = QTimer(self)
         self.health_timer.timeout.connect(self._refresh_health)
         self.health_timer.start(250)
@@ -702,9 +764,10 @@ class MainWindow(ImageWindow):
         self.status_help_button.widget.setAccessibleName("Help")
         self.status_exposure_selector = FloatSelector(
             None, start_value=0.0, min_float=-1e6, max_float=1e7, step=1, decimals=2,
-            label="Exp.", label_pos="left", restore_closed_state=False,
+            label="Exp.", label_pos="left", restore_closed_state=False, compact=True,
         )  # fmt: skip
         self.status_exposure_selector.add_slider(inline=True)
+        self.status_exposure_selector.add_step_buttons()
         self.status_exposure_selector.trigger_function = (
             self.camera_controls.exposure_selector.set_and_trigger
         )
@@ -721,6 +784,13 @@ class MainWindow(ImageWindow):
             _stop_icon(),
         )
         self.status_record_button.widget.setIcon(self._record_icons[0])
+        self.status_captures_button = Button(
+            self._open_captures_folder, "", tooltip="Open the captures folder"
+        )
+        self.status_captures_button.widget.setAccessibleName("Open captures folder")
+        self.status_captures_button.widget.setIcon(
+            _folder_icon(self.palette().buttonText().color())
+        )
         self.status_report_button = Button(
             self._report_problem, "!", tooltip=REPORT_TEXT.removesuffix("…")
         )
@@ -772,6 +842,7 @@ class MainWindow(ImageWindow):
             "exposure": self.status_exposure_selector,
             "visual_gain": self.status_digital_gain_selector,
             "record": self.status_record_button,
+            "captures": self.status_captures_button,
             "measure": self.status_measure_button,
             "zoom": self.status_zoom_controls,
         }
@@ -875,6 +946,7 @@ class MainWindow(ImageWindow):
         for key, button in (
             ("snapshot", self.status_snapshot_button),
             ("record", self.status_record_button),
+            ("captures", self.status_captures_button),
         ):
             icon_size = round(16 * scale(key))
             button.widget.setIconSize(QSize(icon_size, icon_size))
@@ -886,6 +958,8 @@ class MainWindow(ImageWindow):
             message if len(message) <= 24 else message[:21] + "..."
         )
         self.status_message.setToolTip(message)
+        color = message_color(message)
+        self.status_message.setStyleSheet(f"color: {color};" if color else "")
         self._refresh_bottom_bar()
 
     def _sync_all(self):
@@ -1027,11 +1101,15 @@ class MainWindow(ImageWindow):
             self._colormap_history_timer.start()
 
     def _colormap_entries(self):
-        return list(dict.fromkeys(("Default", *self._recent_colormaps, *COLORMAPS)))
+        return list(
+            dict.fromkeys(
+                ("Default", BEAM_COLORMAP, *self._recent_colormaps, *COLORMAPS)
+            )
+        )
 
     def _commit_recent_colormap(self):
         name = self._committed_colormap
-        if name is None or name == "Default":
+        if name in (None, "Default", BEAM_COLORMAP):
             return
         self._recent_colormaps = list(dict.fromkeys((name, *self._recent_colormaps)))
         if not self.gui_state.do_not_save_on_next_close:
@@ -1048,6 +1126,8 @@ class MainWindow(ImageWindow):
         self._hide_bar_settings_in_important()
         self.stability_panel.set_quantities(self.settings.stability_quantities)
         self.roi_metrics_plot_widget.set_history_window(self.settings.metrics_history_s)
+        for key, checkbox in self.metrics_controls.metric_checkboxes.items():
+            self._set_metric_visible(key, checkbox.get())
         self._toggle_ruler(self.display_controls.ruler_checkbox.get())
         self.fit_controls.sync_width_controls()
         self._on_bottom_settings_change()
@@ -1113,11 +1193,7 @@ class MainWindow(ImageWindow):
         )
         self.display_controls.show_roi_checkbox.setEnabled(mode == RoiMode.ROI)
         self.display_controls.roi_same_cmap_checkbox.setEnabled(mode != RoiMode.FULL)
-        full_dock = self.docks.get("full")
-        if full_dock is not None:
-            full_dock.setWindowTitle(
-                ZOOMED_IMAGE_TITLE if mode == RoiMode.ZOOMED else FULL_IMAGE_TITLE
-            )
+        self._sync_image_title()
         roi_dock = self.docks.get("roi")
         if roi_dock is not None:
             if mode == RoiMode.ROI:
@@ -1131,6 +1207,63 @@ class MainWindow(ImageWindow):
                 self.docks["full"].show()
         if self._ui_built:
             self._refresh_bottom_bar()  # the zoom buttons depend on the mode
+
+    def _zoomed_in(self) -> bool:
+        """Whether the Zoomed mode shows only a part of the image."""
+        view = self.image_view
+        # rounding to whole screen pixels may cut a little off a fully shown image
+        return view.zoom_enabled and view.visible_fraction() < 0.99
+
+    def _sync_image_title(self) -> None:
+        dock = self.docks.get("full")
+        title = ZOOMED_IMAGE_TITLE if self._zoomed_in() else FULL_IMAGE_TITLE
+        if dock is not None and dock.windowTitle() != title:
+            dock.setWindowTitle(title)
+
+    def _check_start_zoom(self) -> None:
+        """Once per new camera: warn about or undo a zoom its first image starts with."""
+        if not self._zoomed_in():
+            self.start_zoom_banner.hide()
+        camera = self._camera
+        if (
+            not self._start_zoom_pending
+            or camera is None
+            or self._last_status.max_percent is None  # no frame of this camera yet
+        ):
+            return
+        self._start_zoom_pending = False
+        if not self._zoomed_in():
+            return
+        choice = self._start_zoom_choice(camera)
+        if choice == StartZoom.ZOOM_OUT:
+            self.image_view.reset_zoom()
+            self._sync_image_title()
+        elif choice == StartZoom.ASK:
+            shown = 100 * self.image_view.visible_fraction()
+            self._start_zoom_label.setText(
+                f"Zoomed in: only {shown:.0f} % of the camera image is shown and analyzed."
+            )
+            self.start_zoom_banner.show()
+
+    def _start_zoom_choice(self, camera: Camera) -> StartZoom:
+        value = self.camera_preferences.get(camera, START_ZOOM_PREFERENCE, 0.0)
+        try:
+            return StartZoom(int(value or 0))
+        except ValueError:
+            return StartZoom.ASK
+
+    def _set_start_zoom_choice(self, choice: int) -> None:
+        if self._camera is not None:
+            self.camera_preferences.set(self._camera, START_ZOOM_PREFERENCE, choice)
+
+    def _answer_start_zoom(self, choice: StartZoom | None, zoom_out: bool) -> None:
+        self.start_zoom_banner.hide()
+        if zoom_out:
+            self.image_view.reset_zoom()
+            self._sync_image_title()
+        if choice is not None:
+            self._set_start_zoom_choice(choice)
+            self.display_controls.start_zoom_dropdown.set(START_ZOOM_CHOICES[choice])
 
     def _zoom_region(self, factor: float) -> None:
         """Zoom in (``factor`` > 1) or out: the ROI in ROI mode, the view in Zoomed."""
@@ -1240,6 +1373,25 @@ class MainWindow(ImageWindow):
             selected = self.settings.size_plots
             self.settings.size_plots = selected | {key} if visible else selected - {key}
 
+    def _processing_notes(self) -> str:
+        """How the Metrics values are made, for the hover text of the plot titles."""
+        settings = self.settings
+        if self.display_controls.roi_mode_radio.get() == RoiMode.ROI:
+            region = "the red ROI rectangle"
+        else:
+            region = "the visible part" if self._zoomed_in() else "the full image"
+        notes = [f"Analyzed region: {region}."]
+        if settings.two_photon_correction:
+            notes.append("Two-photon correction (square root) is on.")
+        if settings.camera_average_frames > 1:
+            notes.append(f"Camera frames averaged: {settings.camera_average_frames}.")
+        if settings.metrics_average_frames > 1:
+            notes.append(
+                "Further averaging of power, peak position, D4σ and D80: "
+                f"{settings.metrics_average_frames} frames."
+            )
+        return "\n".join(notes)
+
     def _sync_required_fit_error_plot(self):
         # only when chosen: fit plots no longer pull the fit error plot in
         checkbox = self.metrics_controls.metric_checkboxes["fit_error"]
@@ -1281,6 +1433,8 @@ class MainWindow(ImageWindow):
 
     def _refresh_health(self) -> None:
         self._update_activity()
+        self._sync_image_title()
+        self._check_start_zoom()
         issues = self.acquisition.quality_flags()
         reasons = [reason for found in issues.values() for reason in found]
         details = "Measurement quality\n" + (
@@ -1298,9 +1452,8 @@ class MainWindow(ImageWindow):
         text = reasons[0].split(" — ")[0] if reasons else QUALITY_OK
         if len(reasons) > 1:
             text += f" (+{len(reasons) - 1})"
-        if not self.acquisition.camera.connected:
-            text = "Disconnected"
-        quality = (text, details)
+        connected = self.acquisition.camera.connected
+        quality = (text, details) if connected else None
         if quality != self._quality:
             self._quality = quality
             if self.bar_controls.readout_places["quality"].get() != BarPlacement.OFF:
@@ -1507,20 +1660,20 @@ class MainWindow(ImageWindow):
         # frames already on their way still show the old exposure
         fps = max(self.acquisition.fps or 30.0, 1.0)
         self._auto_exposure_hold_until = now + 1.0 + 3 / fps
-        unit = camera.exposure_unit
+        unit, divisor = _exposure_display_units(camera.exposure_unit)
         if new >= current * 0.999:
             if not self._warned_minimum_exposure:
                 self._warned_minimum_exposure = True
                 log.warning(
                     f"Peak at {peak:.0f} %, but the exposure is already at "
-                    f"its minimum ({current:.4g} {unit}). Reduce the light reaching the camera."
+                    f"its minimum ({current / divisor:.4g} {unit}). Reduce the light reaching the camera."
                 )
             return
         self._warned_minimum_exposure = False
-        self.camera_controls.exposure_selector.set_and_trigger(new)
+        self._set_native_exposure(new)
         log.warning(
             f"Peak reached {peak:.0f} % (limit {trigger:g} %): camera exposure "
-            f"lowered from {current:.4g} to {new:.4g} {unit}."
+            f"lowered from {current / divisor:.4g} to {new / divisor:.4g} {unit}."
         )
 
     # --- connection, signal scale, camera folder ---
@@ -1605,6 +1758,11 @@ class MainWindow(ImageWindow):
         if self._camera is None:
             return
         folder = camera_data_path(self._camera)
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _open_captures_folder(self) -> None:
+        folder = config.CAPTURES_DIR
         folder.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
@@ -1776,8 +1934,30 @@ class MainWindow(ImageWindow):
         self.roi_metrics_plot_widget.reset_history()
         self.metrics_loop.request_reset()
         self._load_camera_settings(camera)
+        if isinstance(camera, PointGreyCamera) and not self.camera_preferences.get(
+            camera, "beam_initialized", 0.0
+        ):
+            if self.settings.colormap == config.DEFAULT_COLORMAP:
+                self._set_beam_colors()
+            self.camera_preferences.set(camera, "beam_initialized", 1.0)
+        self._load_start_zoom(camera)
         self._sync_offline_controls(camera)
         self._refresh_bottom_bar()
+
+    def _load_start_zoom(self, camera: Camera | None) -> None:
+        live = camera is not None and not isinstance(camera, FileCamera)
+        dropdown = self.display_controls.start_zoom_dropdown
+        dropdown.setEnabled(live)
+        self.start_zoom_banner.hide()
+        self._start_zoom_pending = False
+        if camera is None or not live:
+            return
+        dropdown.set(START_ZOOM_CHOICES[self._start_zoom_choice(camera)])
+        # not again after a reconnection: the zoom is the user's choice by then
+        self._start_zoom_pending = (
+            camera.calibration_key not in self._start_zoom_checked
+        )
+        self._start_zoom_checked.add(camera.calibration_key)
 
     def _sync_offline_controls(self, camera: Camera | None) -> None:
         file = camera if isinstance(camera, FileCamera) else None
@@ -1999,7 +2179,7 @@ class MainWindow(ImageWindow):
                 else None
             ),
             fps_limit=self._last_status.fps_limit + self._speed_tips(),
-            quality_details=self._quality[1],
+            quality_details=self._quality[1] if self._quality else "",
         )
         fit_segments = segments.fit
         general_segments = segments.general
@@ -2011,7 +2191,11 @@ class MainWindow(ImageWindow):
             if self._control_bar[key] == place and not control.isHidden()
         ]
         controls = sum(
-            max(control.sizeHint().width(), control.minimumWidth()) + 5
+            min(
+                max(control.sizeHint().width(), control.minimumWidth()),
+                control.maximumWidth(),  # less than the hint with a fixed width
+            )
+            + 5
             for control in (self.status_controls[key] for key in shown)
         )
         activity = (
@@ -2158,7 +2342,7 @@ class MainWindow(ImageWindow):
         mode = self.display_controls.roi_mode_radio.get()
         if mode == RoiMode.ROI:
             roi = self.image_view.current_roi()
-        elif mode == RoiMode.ZOOMED:
+        elif mode == RoiMode.ZOOMED and self._zoomed_in():
             roi = visible
         else:
             roi = QRectF(0.0, 0.0, float(w), float(h))
@@ -2202,6 +2386,11 @@ class MainWindow(ImageWindow):
                 self._last_metrics_plot_draw_t = now
                 self.roi_metrics_plot_widget.set_fit_angle_dimmed(
                     self.settings.symmetric_fit
+                )
+                self.roi_metrics_plot_widget.set_processing(
+                    self.shared.background_subtracted.get(),
+                    self._processing_notes(),
+                    part_of_image=mode == RoiMode.ROI or self._zoomed_in(),
                 )
                 self.roi_metrics_plot_widget.update_plot(
                     series,
@@ -2336,6 +2525,9 @@ class MainWindow(ImageWindow):
         self._load_power_scale(camera)
         self._update_connect_button()
         self._sync_power_level()
+        pointgrey = isinstance(camera, PointGreyCamera)
+        self.camera_controls.pointgrey_16_bit.setVisible(pointgrey)
+        self.camera_controls.beam_preset.setVisible(pointgrey)
         self.camera_controls.correction_interval_selector.setVisible(
             camera is not None and camera.supports_self_correction
         )
@@ -2458,32 +2650,42 @@ class MainWindow(ImageWindow):
             # exposure times: logarithmic (equal slider steps = equal factors); OpenCV's
             # exposure is already a log2 value
             logarithmic = name == "exposure" and unit != "OpenCV units"
-            selector.set_slider_range(limits if unit else None, logarithmic=logarithmic)
+            display_unit, divisor = (
+                _exposure_display_units(unit) if name == "exposure" else (unit, 1.0)
+            )
+            display_limits = (
+                (limits[0] / divisor, limits[1] / divisor) if limits and unit else None
+            )
+            if name == "exposure":
+                self._configure_exposure_display(
+                    display_unit, display_limits, divisor, logarithmic
+                )
+            else:
+                selector.set_slider_range(display_limits)
             label = selector.label
             if label is not None:
                 label.setText(
-                    f"Camera {name} [{unit}]" if unit else f"Camera {name} (n/a)"
+                    f"Camera {name} [{display_unit}]"
+                    if unit
+                    else f"Camera {name} (n/a)"
                 )
                 if selector.slider is not None:
                     selector.slider.setAccessibleName(label.text())
                 selector.widget.setAccessibleName(label.text())
-            if name == "exposure":
-                bottom = self.status_exposure_selector
-                bottom.setEnabled(unit is not None)
-                bottom.set_slider_range(
-                    limits if unit else None, logarithmic=logarithmic
-                )
-                bottom.setToolTip(f"Camera exposure [{unit}]" if unit else "")
             stored = (
                 None
                 if isinstance(camera, FileCamera)
                 else self.camera_preferences.get(camera, name)
             )
+            if isinstance(camera, PointGreyCamera) and limits is not None:
+                if stored is None:
+                    stored = 0.0 if name == "gain" else BEAM_EXPOSURE_US
+                stored = min(max(stored, limits[0]), limits[1])
             setattr(self.settings, name, stored)
             if stored is not None:
-                selector.set(stored)
+                selector.set(stored / divisor)
                 if name == "exposure":
-                    self.status_exposure_selector.set(stored)
+                    self.status_exposure_selector.set(stored / divisor)
             elif name == "exposure" and unit is not None:
                 self._start_with_minimum_exposure(camera)
         self.dead_pixel_controls.update_label()
@@ -2494,12 +2696,11 @@ class MainWindow(ImageWindow):
         minimum = camera.minimum_exposure()
         if minimum is None:
             return
-        self.camera_controls.exposure_selector.set_and_trigger(
-            minimum
-        )  # also remembers it
+        self._set_native_exposure(minimum)  # also remembers it
+        unit, divisor = _exposure_display_units(camera.exposure_unit)
         log.info(
             f"First time with {camera.type_name}: camera exposure set to its minimum "
-            f"({minimum:g} {camera.exposure_unit})."
+            f"({minimum / divisor:g} {unit})."
         )
 
     def _on_pixel_size_change(self, value: float) -> None:
@@ -2521,11 +2722,92 @@ class MainWindow(ImageWindow):
         if changed and self._ui_built:
             self.m2_panel.refresh()
 
+    def _set_pointgrey_bit_depth(self, prefer_16_bit: bool) -> None:
+        if self.settings.pointgrey_prefer_16_bit == prefer_16_bit:
+            return
+        self.settings.pointgrey_prefer_16_bit = prefer_16_bit
+        if isinstance(self._camera, PointGreyCamera):
+            self._set_background_subtraction(False)
+            self._restore_background_on_connect = False
+            self.acquisition.request_reconnect()
+
+    def _set_beam_colors(self) -> None:
+        display = self.display_controls
+        display.colormap_dropdown.set_and_trigger(BEAM_COLORMAP)
+        display.cmap_radio.set_and_trigger(ColormapMode.ABSOLUTE)
+        display.digital_gain_selector.set_and_trigger(1.0)
+        display.log_colors_checkbox.set_and_trigger(False)
+        display.image_floor_selector.set_and_trigger(0.0)
+
+    def _apply_beam_preset(self) -> None:
+        camera = self._camera
+        if not isinstance(camera, PointGreyCamera):
+            return
+        controls = self.camera_controls
+        self._set_beam_colors()
+        controls.auto_exposure_checkbox.set_and_trigger(False)
+        controls.two_photon_checkbox.set_and_trigger(False)
+        self._on_subtract_background_change(False)
+        controls.camera_avg_selector.set_and_trigger(1)
+        controls.rotation_radio.set_and_trigger(0)
+        controls.mirror_checkbox.set_and_trigger(False)
+        limits = camera.exposure_limits()
+        if limits is not None:
+            self._set_native_exposure(
+                min(max(BEAM_EXPOSURE_US, limits[0]), limits[1])
+            )
+        if camera.gain_limits() is not None:
+            controls.gain_selector.set_and_trigger(0.0)
+        controls.pointgrey_16_bit.set_and_trigger(False)
+        display = self.display_controls
+        display.grid_lines_selector.set_and_trigger(0)
+        for overlay in (
+            display.show_x_checkbox,
+            display.show_circle_checkbox,
+            display.ruler_checkbox,
+            display.edge_numbers_checkbox,
+        ):
+            overlay.set_and_trigger(False)
+        self.image_view.reset_zoom()
+
+    def _configure_exposure_display(
+        self,
+        unit: str | None,
+        limits: tuple[float, float] | None,
+        divisor: float,
+        logarithmic: bool,
+    ) -> None:
+        bottom = self.status_exposure_selector
+        bottom.setEnabled(unit is not None)
+        bottom.setToolTip(f"Camera exposure [{unit}]" if unit else "")
+        for selector in (self.camera_controls.exposure_selector, bottom):
+            with QSignalBlocker(selector.widget):
+                selector.widget.setDecimals(5 if divisor != 1 else 2)
+                selector.widget.setSingleStep(1 / divisor)
+                selector.set_minimum(-1e6 / divisor)
+                selector.set_maximum(1e7 / divisor)
+                if selector is bottom:
+                    selector.widget.setSuffix(" ms" if unit == "ms" else "")
+            selector.set_slider_range(limits, logarithmic=logarithmic)
+
+    def _set_native_exposure(self, value: float) -> None:
+        unit = self._camera.exposure_unit if self._camera is not None else None
+        _, divisor = _exposure_display_units(unit)
+        self.camera_controls.exposure_selector.set_and_trigger(value / divisor)
+
+    def _on_exposure_change(self, displayed_value: float) -> None:
+        unit = self._camera.exposure_unit if self._camera is not None else None
+        _, divisor = _exposure_display_units(unit)
+        self._on_camera_control("exposure", displayed_value * divisor)
+
     def _on_camera_control(self, name: str, value: float) -> None:
         """Exposure/gain: the camera thread sends it to the camera."""
         setattr(self.settings, name, float(value))
-        if name == "exposure" and self.status_exposure_selector.get() != value:
-            self.status_exposure_selector.set(value)
+        if name == "exposure":
+            unit = self._camera.exposure_unit if self._camera is not None else None
+            _, divisor = _exposure_display_units(unit)
+            self.camera_controls.exposure_selector.set(value / divisor)
+            self.status_exposure_selector.set(value / divisor)
         if self._camera is not None:
             self.camera_preferences.set(self._camera, name, value)
 
@@ -2536,20 +2818,25 @@ class MainWindow(ImageWindow):
             min_float=0.1,
             max_float=10.0,
             step=0.1,
-            label="Gain" if inline else "Visual gain",
+            # unlike the camera gain; no-break space: one line in the narrow bar
+            label="Visual\u00a0gain" if inline else "Visual gain",
             label_pos="left" if inline else "top",
             restore_closed_state=not inline,
+            compact=inline,
         )
         selector.widget.setSuffix(" ×")
         # With two decimals, each logarithmic step must move at least 0.01 at 0.1×.
         slider = selector.add_slider(steps=46, inline=inline)
+        selector.add_step_buttons()
         selector.set_slider_range(
             (selector.get_minimum(), selector.get_maximum()), logarithmic=True
         )
         slider.setAccessibleName("Visual gain")
         selector.widget.setAccessibleName("Visual gain")
         selector.setToolTip(
-            "Software brightness. 1× leaves colors unchanged. Measurements and raw data are unaffected."
+            "Software brightness of the shown image. 1× leaves colors unchanged. "
+            "Measurements and raw data are unaffected, unlike with the camera gain, "
+            "which amplifies the signal in the camera itself."
         )
         selector.trigger_function = self._on_digital_gain_change
         return selector
@@ -3033,6 +3320,10 @@ def _camera_install_note(source: Source) -> str:
 _SCENE_DOCKS = ("full",)
 
 
+def _exposure_display_units(camera_unit: str | None) -> tuple[str | None, float]:
+    return ("ms", 1000.0) if camera_unit == "µs" else (camera_unit, 1.0)
+
+
 def _fraction_or_none(percent: object) -> float | None:
     """Saved percent (0..100) as a fraction of the signal bar; None if invalid."""
     if percent is None:
@@ -3055,6 +3346,18 @@ def _snapshot_icon(color: QColor) -> QIcon:
         painter.drawRoundedRect(QRectF(1.5, 5, 13, 9), 1.5, 1.5)
         painter.drawEllipse(QRectF(5.5, 7, 5, 5))
         painter.drawLine(5, 3, 10, 3)
+    return QIcon(pixmap)
+
+
+def _folder_icon(color: QColor) -> QIcon:
+    pixmap = QPixmap(64, 64)
+    pixmap.fill(Qt.GlobalColor.transparent)
+    with QPainter(pixmap) as painter:
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.scale(4, 4)
+        painter.setPen(QPen(color, 1.3))
+        corners = ((1.5, 13), (1.5, 3.5), (6, 3.5), (7.5, 5.5), (14.5, 5.5), (14.5, 13))
+        painter.drawPolygon(QPolygonF([QPointF(x, y) for x, y in corners]))
     return QIcon(pixmap)
 
 

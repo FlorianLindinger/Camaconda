@@ -2,9 +2,12 @@
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from src.core.saving import RecordingFormat, SnapshotFormat
+from PySide6.QtWidgets import QFileDialog, QLabel
+from src import config
+from src.core.saving import RecordingFormat, SnapshotFormat, resolve_save_path
 from src.gui.file_naming import FILE_NAMING
 from src.gui.qt_helpers import (
     Button,
@@ -36,11 +39,18 @@ class SaveControls:
         self._build_snapshot(window)
         self._build_screenshot(window)
         self._build_recording(window)
+        self.open_folder_button = Button(
+            window._open_captures_folder, "Open Captures Folder"
+        )
+        self.open_folder_button.setToolTip(
+            "Where relative paths are saved, with a folder for each kind of file"
+        )
 
     def section(self) -> CollapsibleSection:
         """The "Capture" sidebar section."""
         return CollapsibleSection(
             "Capture",
+            self.open_folder_button,
             CollapsibleSection(
                 "Snapshot",
                 self.snapshot_button,
@@ -95,10 +105,8 @@ class SaveControls:
             "when it is subtracted). PNG, NumPy and CSV get the settings in a .json file "
             "beside them."
         )
-        self.snapshot_path_selector = FilePathSelector(
-            start_value="snapshot",
-            label="Select Path",
-            placeholder_text="Snapshot path",
+        self.snapshot_path_selector = SavePathSelector(
+            "snapshots", "snapshot", "Snapshot path"
         )
         self.snapshot_path_selector.setObjectName("snapshot_path")
         self.snapshot_path_selector.setToolTip(
@@ -118,10 +126,8 @@ class SaveControls:
             "Save a PNG of the visible main panel and power bar with measurement "
             "details below"
         )
-        self.screenshot_path_selector = FilePathSelector(
-            start_value="screenshot",
-            label="Select Path",
-            placeholder_text="Screenshot path",
+        self.screenshot_path_selector = SavePathSelector(
+            "screenshots", "screenshot", "Screenshot path"
         )
         self.screenshot_path_selector.setObjectName("screenshot_path")
         self.screenshot_path_selector.setToolTip(
@@ -167,16 +173,67 @@ class SaveControls:
             None, label="Keep every n-th frame", start_value=1, min_int=1, max_int=10000
         )
         self.record_every_selector.setObjectName("recording_every_nth")
-        self.record_path_selector = FilePathSelector(
-            start_value="recording",
-            label="Select Path",
-            placeholder_text="Recording path",
+        self.record_path_selector = SavePathSelector(
+            "recordings", "recording", "Recording path"
         )
         self.record_path_selector.setObjectName("recording_path")
         self.record_path_selector.setToolTip(
             "Relative paths are saved in captures/recordings"
         )
         self.record_naming_dropdown = file_naming_dropdown("recording_file_naming")
+
+
+class SavePathSelector(FilePathSelector):
+    """Name or path of the files to save, with the folder they go to.
+
+    Parameters
+    ----------
+    group
+        Folder in captures/ for names without a folder.
+    start_value
+        The file name at first, without an ending.
+    placeholder
+        Text shown while the field is empty.
+    """
+
+    def __init__(self, group: str, start_value: str, placeholder: str) -> None:
+        self._group = group
+        super().__init__(label="Select Folder…", placeholder_text=placeholder)
+        self.folder_label = QLabel()
+        self.folder_label.setWordWrap(True)
+        self.folder_label.setEnabled(False)  # gray: a hint, not a control
+        layout = self.layout()
+        assert layout is not None  # made by FilePathSelector
+        layout.addWidget(self.folder_label)
+        self.path_box.textChanged.connect(self._show_folder)
+        self.set(start_value)
+
+    def choose_folder(self, folder: Path) -> None:
+        """Save into ``folder``, keeping the file name."""
+        name = resolve_save_path(self.get(), self._group).name
+        own = config.CAPTURES_DIR / self._group
+        inside = folder.is_relative_to(own)
+        path = folder.relative_to(own) / name if inside else folder / name
+        self.set_and_trigger(str(path))
+
+    def _on_open_file_path_menu(self, _checked: bool) -> None:
+        start = resolve_save_path(self.get(), self._group).parent
+        while not start.is_dir() and start != start.parent:
+            start = start.parent
+        folder = QFileDialog.getExistingDirectory(
+            self, "Select the folder to save in", str(start)
+        )
+        if folder:  # empty if the dialog was cancelled
+            self.choose_folder(Path(folder))
+
+    def _show_folder(self, _text: str) -> None:
+        folder = resolve_save_path(self.get(), self._group).parent
+        self.folder_label.setToolTip(str(folder))
+        if folder.is_relative_to(config.CAPTURES_DIR.parent):
+            folder = folder.relative_to(config.CAPTURES_DIR.parent)
+        # a zero-width space after each separator lets long paths wrap there
+        text = str(folder).replace("\\", "\\\u200b").replace("/", "/\u200b")
+        self.folder_label.setText(f"Folder: {text}")
 
 
 def file_naming_dropdown(name: str) -> Dropdown:

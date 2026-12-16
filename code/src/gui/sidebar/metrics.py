@@ -8,15 +8,15 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
 from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
+from src.gui.panels import LONG_TERM_FOLDER
 from src.gui.plots import ANGLE_PLOT_LABELS, METRIC_LABELS, SIZE_PLOT_LABELS
 from src.gui.qt_helpers import (
     Checkbox,
     CollapsibleSection,
-    FilePathSelector,
     FloatSelector,
     IntSelector,
 )
-from src.gui.sidebar.saving import file_naming_dropdown
+from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -150,8 +150,8 @@ class MetricsControls:
             "Record a video for the length of the run, with the Capture → Recording "
             "settings"
         )
-        self.run_path_selector = FilePathSelector(
-            start_value="run", label="Select Path", placeholder_text="Run file (.csv)"
+        self.run_path_selector = SavePathSelector(
+            LONG_TERM_FOLDER, "run", "Run file (.csv)"
         )
         self.run_path_selector.setObjectName("stability_path")
         self.run_path_selector.setToolTip(
