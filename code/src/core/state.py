@@ -6,6 +6,7 @@
 * ``AppSignals``: worker -> GUI notifications (Qt queues them into the GUI thread).
 """
 
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TypeVar
@@ -74,6 +75,7 @@ class Settings:
     show_fit_center: bool = False
     show_d4s_ellipse: bool = False  # with the D4σ centroid
     show_d80_circle: bool = False
+    power_histogram: bool = False  # pixel counts per level beside the power bar
     highlight_saturated: bool = True  # pixels at or above saturation_percent in color
     saturation_percent: float = 99.0  # highlight threshold, % of the power scale
     #: fractions of config.BEAM_CONTOURS to outline (measured, not fitted)
@@ -194,6 +196,8 @@ class Status:
     high_percent: float | None = None  # 95th percentile of the pixel sample
     mean_percent: float | None = None  # arithmetic mean over the active region
 
+    #: sampled pixels per level from 0 to 100 % signal; None: not shown
+    histogram: tuple[int, ...] | None = None
     roi_power_range_percent: tuple[float, float] | None = None
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""
@@ -275,6 +279,7 @@ class SharedData:
         default_factory=lambda: LockedValue(float("-inf"))
     )
     fit_fps: LockedValue[float | None] = field(default_factory=_box)
+    fit_lock: threading.Lock = field(default_factory=threading.Lock)
     fit_epoch: LockedValue[int] = field(default_factory=lambda: LockedValue(0))
     metrics_series: LockedValue[MetricSeries | None] = field(default_factory=_box)
     latest_metrics: LockedValue[MetricSample | None] = field(
@@ -287,6 +292,15 @@ class SharedData:
     annotations: LockedValue[ImageAnnotations] = field(
         default_factory=lambda: LockedValue(ImageAnnotations())
     )
+
+    def invalidate_fit(self) -> None:
+        """Discard queued and completed fits atomically with worker publication."""
+        with self.fit_lock:
+            self.fit_epoch.set(self.fit_epoch.get() + 1)
+            self.fit_job.set(None)
+            self.fit_result.set(None)
+            self.fit_limit_result.set(None)
+            self.fit_result_time.set(float("-inf"))
 
 
 class AppSignals(QObject):

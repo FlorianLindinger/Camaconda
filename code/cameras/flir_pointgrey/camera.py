@@ -176,7 +176,14 @@ class PointGreyCamera(Camera):
     def read(self) -> np.ndarray | None:
         if self._backend is None:
             return None
-        return self._backend.read(self.timeout_ms)
+        frame = self._backend.read(self.timeout_ms)
+        expected = np.uint8 if self._backend.full_scale == 255 else np.uint16
+        if frame is not None and (frame.ndim != 2 or frame.dtype != expected):
+            raise ValueError(
+                f"Point Grey expected monochrome {np.dtype(expected)}, "
+                f"received {frame.shape} {frame.dtype}"
+            )
+        return frame
 
     def is_connected(self) -> bool:
         return self._backend is not None and self._backend.is_connected()

@@ -3051,6 +3051,13 @@ class _TickedProgressBar(QProgressBar):
         self._dragging_level: str | None = None
         self._hover_level: str | None = None
 
+    def paint_colors(self, painter: QPainter, area: QRect) -> None:
+        """Fill ``area``, as high as the bar, with the bar's color at each level."""
+        if self._fill_image is not None:
+            painter.drawImage(area, self._fill_image)
+        elif self._chunk_color is not None:
+            painter.fillRect(area, self._chunk_color)
+
     def set_fill_image(self, image: QImage | None) -> None:
         self._fill_image = image
         self.update()

@@ -236,6 +236,11 @@ def test_hikmicro_reads_the_raw_rows(monkeypatch: pytest.MonkeyPatch):
     camera = hik.HikmicroCamera(0)
     camera.open()
     np.testing.assert_array_equal(camera.read(), raw)
+    frame = np.zeros((settings.FRAME_HEIGHT, settings.SENSOR_WIDTH, 3), np.uint8)
+    assert camera.read() is None
+    with pytest.raises(ConnectionError, match="raw"):
+        camera.open()
+    camera.close()
 
 
 def test_dataray_is_only_offered_when_installed_and_present(
@@ -929,3 +934,33 @@ def test_flycapture_rescans_the_bus_when_no_camera_is_listed():
     lib = _FakeFlyCaptureLib([2])
     assert flycapture._camera_count(lib, ctypes.c_void_p()) == 2
     assert lib.rescans == 0  # cameras found: no rescan
+
+
+def test_boson_requires_configured_monochrome_y16(monkeypatch: pytest.MonkeyPatch):
+    from unittest.mock import Mock
+
+    camera = BosonCamera(device_idx=0)
+    capture = Mock()
+    monkeypatch.setattr(camera, "_capture", capture)
+    shape = (camera.height, camera.width)
+    for bad in (
+        np.zeros(shape, np.uint8),
+        np.zeros((*shape, 3), np.uint8),
+        np.zeros((1, 1), np.uint16),
+    ):
+        capture.read.return_value = True, bad
+        with pytest.raises(ValueError, match="Y16"):
+            camera.read()
+    valid = np.zeros(shape, np.uint16)
+    capture.read.return_value = True, valid
+    assert camera.read() is valid
+
+
+def test_pointgrey_rejects_unexpected_depth(fake_pyspin: _FakeSpinCamera):
+    camera = PointGreyCamera()
+    camera.open()
+    try:
+        with pytest.raises(ValueError, match="uint8"):
+            camera.read()
+    finally:
+        camera.close()

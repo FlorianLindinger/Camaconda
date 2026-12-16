@@ -74,6 +74,7 @@ from tests.helpers import present, records, returns
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
     from src.gui.panels import M2Panel
+    from src.gui.plots import MetricsTimePlots
 
 
 def run_events_for(seconds: float) -> None:
@@ -353,6 +354,51 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     assert window.power_bar.get_fill_percent() == 75
     window.display_controls.power_bar_colormap.set_and_trigger(POWER_BAR_FILLS[1])
     assert progress._fill_image is None
+
+
+def test_power_bar_histogram_is_optional_and_aligned(window: "MainWindow"):
+    column = window.power_column
+    width = column.width()
+    assert not column.histogram.isVisible() and not window.settings.power_histogram
+    checkbox = window.display_controls.power_histogram_checkbox
+    checkbox.set_and_trigger(True)
+    run_events_for(0.05)
+    assert window.settings.power_histogram
+    bar, histogram = window.power_bar.progress, column.histogram
+    assert histogram.width() <= 2 * bar.width()
+    assert (histogram.y(), histogram.height()) == (bar.y(), bar.height())
+
+    window.display_controls.power_bar_colormap.set_and_trigger(POWER_BAR_FILLS[0])
+    status = Status(
+        max_percent=40.0,
+        histogram=(0, 1000, 10, 0),
+        colormap_name="Gray",
+        colormap_limits_percent=(0, 100),
+    )
+    window._on_status(status)
+    image = QImage(histogram.size(), QImage.Format.Format_ARGB32)
+    image.fill(0)
+    histogram.render(image, renderFlags=QWidget.RenderFlag(0))
+    quarter = image.height() // 4
+    lengths = [
+        sum(
+            image.pixelColor(x, level * quarter + quarter // 2).alpha() > 0
+            for x in range(image.width())
+        )
+        for level in range(4)
+    ]
+    assert lengths[0] == lengths[3] == 0
+    assert 0 < lengths[1] < lengths[2] == image.width()  # 0 % is at the bottom
+
+    # the bar's color at the same level
+    right = image.width() - 1
+    for gray in (0.375, 0.625):
+        shown = image.pixelColor(right, image.height() - round(gray * image.height()))
+        assert _rgb(shown) == pytest.approx((255 * gray,) * 3, abs=8)
+
+    checkbox.set_and_trigger(False)
+    run_events_for(0.05)
+    assert column.width() == width
 
 
 @pytest.mark.parametrize("peak", [60.0, 100.0])  # 100: the tag moves below the line
@@ -2720,7 +2766,7 @@ def test_metrics_default_layout_matches_the_six_plot_view(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.resize(1150, 980)
     window.docks["metrics"].raise_()
-    run_events_for(0.2)
+    _wait_for_metrics_layout(metrics)
 
     controls = window.metrics_controls
     assert (
@@ -3019,15 +3065,7 @@ def test_metrics_defers_painting_until_dock_resize_settles(window: "MainWindow")
     metrics = window.roi_metrics_plot_widget
     first, second = metrics.avg_plot, metrics.position_plots["peak_x"]
 
-    def wait_until_settled():
-        deadline = time.monotonic() + 2
-        run_events_for(0.15)
-        while metrics.is_resizing() and time.monotonic() < deadline:
-            run_events_for(0.1)
-        assert not metrics.is_resizing()
-
-    wait_until_settled()
-    assert not metrics.is_resizing()
+    _wait_for_metrics_layout(metrics)
     assert first.viewport().updatesEnabled()
     area = metrics.plot_area
     area.resizeDocks(
@@ -3039,7 +3077,7 @@ def test_metrics_defers_painting_until_dock_resize_settles(window: "MainWindow")
     assert metrics.is_resizing()
     assert not first.viewport().updatesEnabled()
     assert not second.viewport().updatesEnabled()
-    wait_until_settled()
+    _wait_for_metrics_layout(metrics)
     assert first.viewport().updatesEnabled()
     assert second.viewport().updatesEnabled()
 
@@ -4381,7 +4419,9 @@ def test_long_term_run_is_saved_without_blocking_the_window(
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     written = Event()
 
-    def slow_path(base: Path, ending: str, _overwrite: bool) -> Path:
+    def slow_path(
+        base: Path, ending: str, _overwrite: bool, _also: tuple[str, ...]
+    ) -> Path:
         written.wait(10)
         return base.with_name(base.name + ending)
 
@@ -4824,6 +4864,9 @@ def test_file_naming_options(
         QFileDialog, "getSaveFileName", returns((str(tmp_path / "x.tif"), ""))
     )
     assert window._output_target(base, ".tif") == (tmp_path / "x", True)
+    (tmp_path / "x.png").touch()
+    monkeypatch.setattr(QMessageBox, "question", returns(QMessageBox.StandardButton.No))
+    assert window._output_target(base, ".tif", also=(".png",)) is None
     monkeypatch.setattr(QFileDialog, "getSaveFileName", returns(("", "")))
     assert window._output_target(base, ".tif") is None
 
@@ -5307,6 +5350,17 @@ def test_m2_panel_fits_tilted_beams_along_their_own_axes(
 # --- Private helpers ---
 
 
+def _wait_for_metrics_layout(metrics: "MetricsTimePlots") -> None:
+    # First show queues arrangement, then sizing, then Qt applies the dock geometry.
+    deadline = time.monotonic() + 2
+    run_events_for(0.02)
+    while (
+        not metrics._arranged or metrics.is_resizing()
+    ) and time.monotonic() < deadline:
+        run_events_for(0.02)
+    assert metrics._arranged and not metrics.is_resizing()
+
+
 def _tab_bar_of(workspace: QMainWindow, dock: QDockWidget) -> QTabBar | None:
     """The tab bar that holds ``dock``'s tab."""
     for bar in workspace.findChildren(QTabBar):
@@ -5452,3 +5506,22 @@ def test_camera_diagnostics(window: "MainWindow"):
     panel.set(False)
     panel.refresh()
     assert not window.settings.diagnostics_visible
+
+
+def test_calibration_change_saves_run_without_overwriting_stats(
+    window: "MainWindow", tmp_path: Path
+):
+    old = tmp_path / "run_stats.csv"
+    old.write_text("original")
+    panel = window.stability_panel
+    panel.output_target = lambda: (tmp_path / "run", False)
+    window._set_pixel_size(2.0)
+    panel._on_start_stop()
+    panel.run.add(panel.run.start_time, {"fit_x_px": 90.0})
+    panel.run.add(panel.run.start_time + 1, {"fit_x_px": 91.0})
+    window._set_pixel_size(5.0)
+    assert not panel.run.running
+    panel.wait_until_saved()
+    assert old.read_text() == "original"
+    assert (tmp_path / "run_0_stats.csv").is_file()
+    assert "180.0" in (tmp_path / "run_0.csv").read_text(encoding="utf-8")

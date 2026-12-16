@@ -1,11 +1,29 @@
 """The signal column left of the image: the brightest pixel's signal as bar and number."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
+from math import log1p
 
 import numpy as np
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QContextMenuEvent, QFont, QImage, QMouseEvent
-from PySide6.QtWidgets import QLabel, QMenu, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QPoint, QRect, Qt
+from PySide6.QtGui import (
+    QContextMenuEvent,
+    QFont,
+    QImage,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+    QPalette,
+    QPolygon,
+    QRegion,
+)
+from PySide6.QtWidgets import (
+    QBoxLayout,
+    QLabel,
+    QMenu,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 from src import config
 from src.analysis.processing import (
     PowerScale,
@@ -44,10 +62,19 @@ class PowerColumn(QWidget):
         )
         unit = QLabel("[%]")  # the number above has no unit: it stays large
         # left-aligned where the bar starts; the column is only as wide as it needs
-        bar_margin = self.bar.contentsMargins().left()
         bar_layout = self.bar.layout()
-        if bar_layout is not None:
-            bar_margin += bar_layout.contentsMargins().left()
+        assert isinstance(bar_layout, QBoxLayout)  # made by ColoredProgressBar
+        bar_margin = (
+            self.bar.contentsMargins().left() + bar_layout.contentsMargins().left()
+        )
+        # in the bar's own layout: exactly as high as the bar
+        self.histogram = _LevelHistogram(
+            round(1.5 * self.bar.progress.sizeHint().width()),
+            self.bar.progress.paint_colors,
+        )
+        self.histogram.hide()
+        bar_layout.setSpacing(2)
+        bar_layout.insertWidget(0, self.histogram)
         for label in (self.value_label, unit):
             label.setAlignment(
                 Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
@@ -56,13 +83,19 @@ class PowerColumn(QWidget):
         value_width = bar_margin + self.value_label.fontMetrics().horizontalAdvance(
             "100.0"
         )
-        self.setFixedWidth(max(self.bar.sizeHint().width(), value_width + 2))
+        self._minimum_width = value_width + 2
+        self._fit_width()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(2)
         layout.addWidget(self.value_label)
         layout.addWidget(unit)
         layout.addWidget(self.bar, 1)
+
+    def set_histogram_shown(self, shown: bool) -> None:
+        """Show or hide the histogram left of the bar."""
+        self.histogram.setVisible(shown)
+        self._fit_width()
 
     def show_value(self, percent: float | None) -> None:
         """The brightest pixel's signal [%]; None clears the bar and shows "--"."""
@@ -100,6 +133,7 @@ class PowerColumn(QWidget):
             label = f"MAX\n{status.peak_hold_percent:.0f}"
             bar_markers.append((status.peak_hold_percent, _PEAK_COLOR, label))
         self.bar.set_markers(bar_markers)
+        self.histogram.set_counts(status.histogram or ())
         text = [
             "Brightest pixel. Double click, right click or Ctrl+P resets the peak.",
             "Power is a percentage of the configured camera range, not optical power in watts.",
@@ -141,6 +175,7 @@ class PowerColumn(QWidget):
         if key == self._fill_key:
             return
         self._fill_key = key
+        self.histogram.update()  # takes the bar's colors
         if key is None or status.colormap_limits_percent is None:
             progress.set_fill_image(None)
             return
@@ -157,6 +192,12 @@ class PowerColumn(QWidget):
             QImage(rgb.tobytes(), 1, rows, 3, QImage.Format.Format_RGB888).copy()
         )
 
+    def _fit_width(self) -> None:
+        layout = self.bar.layout()
+        if layout is not None:
+            layout.activate()  # its size hint with or without the histogram
+        self.setFixedWidth(max(self.bar.sizeHint().width(), self._minimum_width))
+
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         self._on_reset_peak()
         event.accept()
@@ -169,6 +210,57 @@ class PowerColumn(QWidget):
 
 
 # --- Private helpers ---
+
+
+class _LevelHistogram(QWidget):
+    """Pixels per signal level, growing to the left from the power bar beside it."""
+
+    def __init__(
+        self, width: int, paint_colors: Callable[[QPainter, QRect], None]
+    ) -> None:
+        super().__init__()
+        self._counts: tuple[int, ...] = ()
+        self._paint_colors = paint_colors
+        self.setFixedWidth(width)
+        self.setToolTip(
+            "Number of pixels at each level of the power bar, in the analyzed region "
+            "(a sample of large images). Logarithmic: the background would otherwise "
+            "hide the beam."
+        )
+
+    def set_counts(self, counts: Sequence[int]) -> None:
+        counts = tuple(counts)
+        if counts != self._counts:
+            self._counts = counts
+            self.update()
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        most = max(self._counts, default=0)
+        if not most:
+            return
+        area = self.rect().adjusted(0, 1, 0, -1)  # inside the bar's frame
+        per_level = area.height() / len(self._counts)
+        right, bottom = area.right() + 1, area.bottom() + 1
+        outline = [QPoint(right, bottom)]  # steps from the lowest level up
+        for level, count in enumerate(self._counts):
+            length = round(area.width() * log1p(count) / log1p(most))
+            if count:
+                length = max(1, length)
+            outline += [
+                QPoint(right - length, bottom - round(edge * per_level))
+                for edge in (level, level + 1)
+            ]
+        outline.append(QPoint(right, area.top()))
+        shape = QRegion(QPolygon(outline))
+        # a gray edge, as the lowest colors can be as dark as the window
+        edge = self.palette().color(QPalette.ColorRole.WindowText)
+        edge.setAlpha(130)
+        painter = QPainter(self)
+        painter.setClipRegion(shape)
+        painter.fillRect(area, edge)
+        painter.setClipRegion(shape.translated(1, 0))
+        self._paint_colors(painter, area)
+
 
 _MEDIAN_COLOR = config.STATISTIC_COLORS["median"]
 _MIN_COLOR = config.STATISTIC_COLORS["min"]

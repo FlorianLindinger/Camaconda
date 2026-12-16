@@ -1747,6 +1747,16 @@ def test_quality_flags_are_method_specific(
         loop.shutdown()
 
 
+def test_level_histogram_counts_pixels_between_0_and_100_percent():
+    scale = PowerScale(0, 255)
+    counts = acquisition._level_histogram(np.arange(256, dtype=np.uint8), scale, False)
+    assert len(counts) == config.POWER_HISTOGRAM_BINS
+    assert set(counts) == {2}  # 8 bit: no gaps or spikes between the levels
+    pixels = np.array([-20, 0, 127, 300, np.nan], np.float32)
+    counts = acquisition._level_histogram(pixels, scale, True)
+    assert (counts[0], counts[63], counts[-1], sum(counts)) == (2, 1, 1, 4)
+
+
 def test_peak_blur_moves_the_peak_position_but_not_the_maximum():
     settings = Settings(peak_blur_px=2.0)
     frame = np.zeros((40, 50), np.float32)
@@ -1846,7 +1856,7 @@ def test_background_starts_its_own_rolling_mean(
     np.testing.assert_array_equal(saved[0], np.full((4, 4), 10.75, np.float32))
 
 
-@pytest.mark.parametrize("change", ["shape", "averaging"])
+@pytest.mark.parametrize("change", ["shape", "averaging", "pixels", "correction"])
 def test_incompatible_capture_cancels_all_outputs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication, change: str
 ):
@@ -1865,6 +1875,8 @@ def test_incompatible_capture_cancels_all_outputs(
     loop.signals.diff_reference_finished.connect(records(differences))
     loop.signals.frame_capture_finished.connect(records(measurements))
     loop.signals.action_finished.connect(records(finished))
+    if change == "correction":
+        present(loop.camera.camera).dead_pixels = ((2, 2),)
     request = present(loop.request_background(float("inf")))
     loop.request_snapshot(tmp_path / "snap", SnapshotFormat.TIFF, 2, False)
     loop.request_frame_capture(2, tmp_path / "point")
@@ -1872,6 +1884,10 @@ def test_incompatible_capture_cancels_all_outputs(
     loop.step()
     if change == "averaging":
         settings.camera_average_frames = 2
+    elif change == "pixels":
+        present(loop.camera.camera).dead_pixels = ((3, 3),)
+    elif change == "correction":
+        settings.correct_dead_pixels = False
     request.until = 0
     loop.step()
     loop.shutdown()
@@ -1885,3 +1901,123 @@ def test_incompatible_capture_cancels_all_outputs(
     )
     assert ("snapshot",) in finished
     assert not list(tmp_path.rglob("*.tif*"))
+
+
+def test_roi_change_discards_queued_completed_and_inflight_fits(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path
+):
+    import json
+
+    import tifffile
+    from src.core.saving import SnapshotFormat
+
+    loop, settings, shared = make_loop(
+        monkeypatch, [np.full((80, 120), 12, np.uint16)] * 4
+    )
+    settings.fit_enabled = True
+    settings.roi_rect = (10, 20, 40, 40)
+    loop.step()
+    old = present(shared.fit_job.get())
+    result = (10.0, 30.0, 40.0, 12.0, 16.0, 0.0, 1.0, 0.01)
+    shared.fit_result.set(result)
+    shared.fit_result_time.set(time.time() - config.METRICS_FIT_FRESHNESS_S - 1)
+    assert "fit" not in loop.snapshot_info()
+    shared.fit_result_time.set(time.time())
+    assert "fit" in loop.snapshot_info()
+    loop.request_snapshot(tmp_path / "new", SnapshotFormat.RAW_TIFF, 1, False)
+    settings.roi_rect = (70, 20, 40, 40)
+    loop.step()
+    assert shared.fit_result.get() is None
+    assert present(shared.fit_job.get()).x0 != old.x0
+    worker = FitLoop(settings, shared)
+
+    def change_during_fit(_job: FitJob) -> FitResult:
+        settings.roi_rect = (1, 1, 3, 3)
+        loop.step()
+        return result
+
+    monkeypatch.setattr(worker, "_fit", change_during_fit)
+    worker.step()
+    assert shared.fit_result.get() is None and shared.fit_job.get() is None
+    loop.shutdown()
+    with tifffile.TiffFile(tmp_path / "new.tif") as tif:
+        info = json.loads(tif.pages.first.description)["camaconda_snapshot"]
+        assert info["roi_rect"] == [70, 20, 40, 40] and "fit" not in info
+
+
+def test_hidden_raw_recording_skips_coloring_and_overlays(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path
+):
+    from unittest.mock import Mock
+
+    from src.core.saving import RecordingFormat
+
+    loop, settings, shared = make_loop(
+        monkeypatch, [np.full((8, 8), 15, np.uint16)] * 3
+    )
+    settings.image_shown = False
+    loop.step()
+    color = Mock(side_effect=AssertionError("unexpected coloring"))
+    monkeypatch.setattr(acquisition, "apply_colormap", color)
+    loop.recorder.start(
+        tmp_path / "raw", RecordingFormat.RAW_TIFF, shared.power_scale.get(), 30
+    )
+    loop.step()
+    loop.shutdown()
+    assert loop.recorder.frames_written == 1
+    color.assert_not_called()
+
+
+def test_dead_pixel_change_clears_rolling_history(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    raw = np.full((16, 16), 10, np.uint16)
+    raw[4, 4] = 18
+    loop, settings, shared = make_loop(monkeypatch, [raw] * 3)
+    settings.camera_average_frames = 3
+    loop.step()
+    present(loop.camera.camera).dead_pixels = ((4, 4),)
+    loop.step()
+    assert present(shared.analysis_frame.get())[4, 4] == 10
+    settings.correct_dead_pixels = False
+    loop.step()
+    assert present(shared.analysis_frame.get())[4, 4] == 18
+    loop.shutdown()
+
+
+def test_resumed_fps_excludes_minimized_pause(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    from unittest.mock import Mock
+
+    loop, settings, _ = make_loop(monkeypatch, [np.full((8, 8), 12, np.uint16)] * 6)
+    clock = Mock(wraps=time)
+    monkeypatch.setattr(acquisition, "time", clock)
+    monkeypatch.setattr(config, "FPS_AVERAGING_FRAMES", 3)
+    for offset in (0, 60):
+        for i in range(3):
+            clock.perf_counter.return_value = offset + i / 30
+            loop.step()
+        assert loop.fps == pytest.approx(30)
+        settings.window_minimized = True
+        loop.step()
+        settings.window_minimized = False
+    loop.shutdown()
+
+
+@pytest.mark.parametrize(
+    "bad", [np.zeros((2, 2, 3)), np.empty((0, 3)), np.zeros((2, 2), complex)]
+)
+def test_bad_format_counts_as_read_failure(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, bad: np.ndarray
+):
+    valid = np.ones((3, 4), np.uint16)
+    patch_camera(monkeypatch, FakeCamera([bad, valid]))
+    handler = CameraHandler(AppSignals())
+    assert handler.connect("test")
+    try:
+        assert handler.read() is None
+        assert handler.read_failures == 1
+        assert handler.read() is valid
+    finally:
+        handler.disconnect()

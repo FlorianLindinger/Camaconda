@@ -8,6 +8,7 @@ import queue
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack
 from datetime import datetime
 from enum import Enum
 from html import escape
@@ -38,10 +39,10 @@ class SnapshotFormat(Enum):
 
     TIFF = ("TIFF: color + raw data", (".tif",))
     TIFF_PNG = ("TIFF + PNG: raw data and color image", (".tif", ".png"))
-    PNG = ("PNG: color image only", (".png",))
+    PNG = ("PNG: color image only", (".png", ".png.json"))
     RAW_TIFF = ("TIFF: raw data only", (".tif",))
-    NUMPY = ("NumPy .npz: raw data", (".npz",))
-    CSV = ("CSV: data as analyzed", (".csv",))
+    NUMPY = ("NumPy .npz: raw data", (".npz", ".npz.json"))
+    CSV = ("CSV: data as analyzed", (".csv", ".csv.json"))
 
     @property
     def label(self) -> str:
@@ -94,14 +95,14 @@ def unique_path(
     ``also``: further endings written beside it (e.g. ".png"); their files must be
     free under the same name too.
     """
-    path = path_without_ending.with_name(path_without_ending.name + ending)
-    if overwrite:
-        return path
+    base = path_without_ending
     i = 0
-    while any(path.with_suffix(e).exists() for e in (ending, *also)):
-        path = path_without_ending.with_name(f"{path_without_ending.name}_{i}{ending}")
+    while not overwrite and any(
+        base.with_name(base.name + suffix).exists() for suffix in (ending, *also)
+    ):
+        base = path_without_ending.with_name(f"{path_without_ending.name}_{i}")
         i += 1
-    return path
+    return base.with_name(base.name + ending)
 
 
 def strip_ending(path: Path, endings: list[str]) -> Path:
@@ -400,6 +401,32 @@ def timestamp() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
+def recording_memory_error(
+    raw: np.ndarray, fmt: RecordingFormat, count: int
+) -> str | None:
+    """Explain when the requested rolling history and its sums exceed the budget."""
+    if count <= 1:
+        return None
+    color = fmt is not RecordingFormat.RAW_TIFF
+    per_frame = (raw.nbytes if fmt.raw else 0) + (3 * raw.size if color else 0)
+    sums = 0
+    if fmt.raw:
+        sums += raw.size * RollingAverage.sum_dtype(raw.dtype, count).itemsize
+    if color:
+        sums += (
+            raw.size * 3 * RollingAverage.sum_dtype(np.dtype(np.uint8), count).itemsize
+        )
+    total = sums + count * per_frame
+    budget = config.RECORDING_AVERAGE_BYTES
+    if total <= budget:
+        return None
+    limit = max(1, (budget - sums) // per_frame)
+    return (
+        f"Recording average needs {total / 1024**2:.1f} MiB "
+        f"(limit {budget / 1024**2:g} MiB). Reduce averaging to {limit} frames or fewer."
+    )
+
+
 class VideoRecorder:
     """Records frames in a background thread so the camera loop never waits for the disk.
 
@@ -411,7 +438,7 @@ class VideoRecorder:
 
     def __init__(self, on_finished: Callable[[Path], None] | None = None):
         self.on_finished = on_finished
-        self._queue: queue.Queue[np.ndarray | None] = queue.Queue(
+        self._queue: queue.Queue[tuple[np.ndarray, np.ndarray | None]] = queue.Queue(
             maxsize=config.RECORDING_QUEUE_FRAMES
         )
         self._thread: threading.Thread | None = None
@@ -421,13 +448,16 @@ class VideoRecorder:
         self._accepting = False
         self._stopping = threading.Event()
         self._lock = threading.Lock()
+        self._producer_lock = (
+            threading.Lock()
+        )  # cleanup waits for averaging, Stop never does
         self.path: Path | None = None
         self.frames_written = 0
         self.frames_dropped = 0
         self.error: str | None = None  # why the last recording failed, if it did
         #: the last recording reached its maximum length (not stopped early)
         self.completed = False
-        self.companion: VideoRecorder | None = None  # the MP4 beside a raw TIFF
+        self._fmt = RecordingFormat.RAW_TIFF
         self._raw_average = RollingAverage()
         self._rgb_average = RollingAverage()
         self._max_seconds = 0.0
@@ -436,6 +466,15 @@ class VideoRecorder:
     @property
     def is_recording(self) -> bool:
         return self._accepting
+
+    @property
+    def needs_color(self) -> bool:
+        """Whether the next frame needs a color image for recording."""
+        return (
+            self._accepting
+            and self._fmt is not RecordingFormat.RAW_TIFF
+            and (self._average_frames > 1 or self._frame_counter % self._every_nth == 0)
+        )
 
     @property
     def progress(self) -> float | None:
@@ -487,24 +526,11 @@ class VideoRecorder:
         with_mp4 = fmt is RecordingFormat.RAW_TIFF_MP4
         also = (RecordingFormat.COLOR_MP4.ending,) if with_mp4 else ()
         self.path = unique_path(path_without_ending, fmt.ending, overwrite, also)
-        self.companion = None
-        if with_mp4:
-            self.companion = VideoRecorder()
-            self.companion.start(
-                self.path.with_suffix(""),
-                RecordingFormat.COLOR_MP4,
-                scale,
-                fps,
-                max_seconds,
-                every_nth,
-                overwrite=True,  # the TIFF's name is already free or chosen
-                signature=signature,
-                average_frames=average_frames,
-            )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fmt = fmt
         self._signature = signature
         self._layout: tuple[object, ...] | None = None
+        self._color_shape: tuple[int, ...] | None = None
         self._every_nth = max(1, int(every_nth))
         self._average_frames = max(1, int(average_frames))
         self._raw_average.reset()
@@ -522,7 +548,7 @@ class VideoRecorder:
         self._stopping = threading.Event()
         self._thread = threading.Thread(
             target=self._write_loop,
-            args=(self.path, fmt, scale, max(1.0, fps / self._every_nth), info),
+            args=(self.path, fmt, scale, fps / self._every_nth, info),
             name="video-recorder",
             daemon=True,
         )
@@ -533,42 +559,96 @@ class VideoRecorder:
     def add(
         self,
         raw: np.ndarray,
-        rgb: np.ndarray,
+        rgb: np.ndarray | None,
         *,
         signature: tuple[object, ...] | None = None,
     ) -> None:
+        """Queue the next compatible frame, averaging only the requested outputs.
+
+        Parameters
+        ----------
+        raw
+            Oriented camera counts.
+        rgb
+            Unannotated color frame, optional when needs_color is false.
+        signature
+            Capture settings that must stay constant throughout the recording.
+        """
+        with self._producer_lock:
+            self._add(raw, rgb, signature)
+
+    def _add(
+        self,
+        raw: np.ndarray,
+        rgb: np.ndarray | None,
+        signature: tuple[object, ...] | None,
+    ) -> None:
         if not self._accepting:
             return
-        if self.companion is not None:
-            self.companion.add(raw, rgb, signature=signature)
         if self._expired():
             self.completed = True
             self.stop(wait=False)
             return
-        if self._average_frames > 1:
-            raw = self._raw_average.add(raw, self._average_frames, fractional=True)
-            mean_rgb = self._rgb_average.add(rgb, self._average_frames, fractional=True)
-            rgb = np.clip(np.rint(mean_rgb), 0, 255).astype(np.uint8)
-        frame = raw if self._fmt.raw else rgb
-        layout = (self._fmt, raw.shape, raw.dtype, rgb.shape, rgb.dtype)
+        layout = (raw.shape, raw.dtype)
         if self._layout is None:
             self._layout = layout
-            self._buffer_limit = max(
-                1,
-                min(
-                    config.RECORDING_QUEUE_FRAMES,
-                    config.RECORDING_QUEUE_BYTES // max(1, frame.nbytes),
-                ),
-            )
             if self._signature is None:
                 self._signature = signature
         if layout != self._layout or signature != self._signature:
             self.stop(wait=False)
             log.warning("Recording stopped: camera settings or frame format changed")
             return
+        keep = self._frame_counter % self._every_nth == 0
+        color = self.needs_color
         self._frame_counter += 1
-        if (self._frame_counter - 1) % self._every_nth:
+        if not keep and self._average_frames == 1:
             return
+        if color and (
+            rgb is None
+            or rgb.ndim != 3
+            or rgb.shape[2] != 3
+            or rgb.dtype != np.uint8
+            or not rgb.size
+            or (self._fmt.raw and rgb.shape[:2] != raw.shape)
+            or (self._color_shape is not None and rgb.shape != self._color_shape)
+        ):
+            self.error = "Missing or incompatible color frame"
+            self.stop(wait=False)
+            return
+        if not color:
+            rgb = None
+        elif rgb is not None:
+            self._color_shape = rgb.shape
+        if self._average_frames > 1:
+            if self._frame_counter == 1:
+                plane = raw if self._fmt.raw or rgb is None else rgb[:, :, 0]
+                reason = recording_memory_error(plane, self._fmt, self._average_frames)
+                if reason:
+                    self.error = reason
+                    self.stop(wait=False)
+                    return
+            if not keep:
+                if self._fmt.raw:
+                    self._raw_average.accumulate(raw, self._average_frames)
+                if rgb is not None:
+                    self._rgb_average.accumulate(rgb, self._average_frames)
+                return
+            if self._fmt.raw:
+                raw = self._raw_average.add(raw, self._average_frames, fractional=True)
+            if rgb is not None:
+                mean = self._rgb_average.add(rgb, self._average_frames, fractional=True)
+                np.rint(mean, out=mean)
+                rgb = mean.astype(np.uint8)  # mean of uint8 values stays in range
+        if self._frame_counter == 1:
+            size = (raw.nbytes if self._fmt.raw else 0) + (
+                rgb.nbytes if rgb is not None else 0
+            )
+            self._buffer_limit = max(
+                1,
+                min(
+                    config.RECORDING_QUEUE_FRAMES, config.RECORDING_QUEUE_BYTES // size
+                ),
+            )
         # Only the acquisition thread enqueues, so a space cannot disappear
         # while we copy. The writer may free more slots.
         queued = self._queue.qsize()
@@ -587,10 +667,17 @@ class VideoRecorder:
         if queued >= self._buffer_limit:
             self.frames_dropped += 1
             return
-        try:
-            self._queue.put_nowait(np.array(frame, copy=True))
-        except queue.Full:
-            self.frames_dropped += 1
+        # A paired recording enqueues and drops both planes together.
+        frame = raw if self._fmt.raw else rgb
+        assert frame is not None
+        extra = rgb if self._fmt is RecordingFormat.RAW_TIFF_MP4 else None
+        if self._average_frames == 1:
+            frame = frame.copy()
+            if extra is not None:
+                extra = extra.copy()
+        with self._lock:
+            if self._accepting:
+                self._queue.put_nowait((frame, extra))
 
     def stop(self, wait: bool = True) -> None:
         """End the recording; the writer saves the queued frames first.
@@ -601,8 +688,6 @@ class VideoRecorder:
             self._accepting = False
             self._stopping.set()
             thread = self._thread
-        if self.companion is not None:
-            self.companion.stop(wait=wait)
         if wait and thread is not None and thread is not threading.current_thread():
             thread.join()
 
@@ -614,60 +699,63 @@ class VideoRecorder:
         fps: float,
         info: Mapping[str, object] | None = None,
     ) -> None:
-        writer = None
         try:
-            if fmt.raw:
-                writer = tifffile.TiffWriter(path)
-                first = True
-                for frame in self._queued_frames():
-                    description = (
-                        video_description(scale.zero_level, scale.full_scale, fps, info)
-                        if first
-                        else None
-                    )
-                    writer.write(
-                        frame,
-                        compression="zlib",
-                        compressionargs={"level": 1},
-                        predictor=frame.dtype.kind in "iu",
-                        description=description,
-                        metadata=None,
-                        extratags=(
-                            _windows_info("Camaconda recording", _RECORDING_COMMENT)
+            with ExitStack() as resources:
+                tif = None
+                video = None
+                for frame, extra in self._queued_frames():
+                    if fmt.raw and tif is None:
+                        tif = tifffile.TiffWriter(path)
+                        resources.callback(tif.close)
+                    color = extra if fmt.raw else frame
+                    if color is not None:
+                        if video is None:
+                            h, w = color.shape[:2]
+                            codec = (
+                                "MJPG" if fmt is RecordingFormat.COLOR_AVI else "mp4v"
+                            )
+                            target = path.with_suffix(".mp4") if fmt.raw else path
+                            video = cv2.VideoWriter(
+                                str(target), cv2.VideoWriter.fourcc(*codec), fps, (w, h)
+                            )
+                            resources.callback(video.release)
+                            if not video.isOpened():
+                                raise OSError(
+                                    f"could not open the {codec} video encoder at {fps:g} fps"
+                                )
+                        video.write(cv2.cvtColor(color, cv2.COLOR_RGB2BGR))
+                    if tif is not None:
+                        first = self.frames_written == 0
+                        tif.write(
+                            frame,
+                            compression="zlib",
+                            compressionargs={"level": 1},
+                            predictor=frame.dtype.kind in "iu",
+                            description=video_description(
+                                scale.zero_level, scale.full_scale, fps, info
+                            )
                             if first
-                            else ()
-                        ),
-                    )
-                    first = False
-                    self.frames_written += 1
-            else:
-                for frame in self._queued_frames():
-                    if writer is None:
-                        h, w = frame.shape[:2]
-                        codec = "MJPG" if fmt is RecordingFormat.COLOR_AVI else "mp4v"
-                        fourcc = cv2.VideoWriter.fourcc(*codec)
-                        writer = cv2.VideoWriter(str(path), fourcc, float(fps), (w, h))
-                        if not writer.isOpened():
-                            writer = None
-                            raise OSError(f"could not open the {codec} video encoder")
-                    writer.write(cv2.cvtColor(frame, cv2.COLOR_RGB2BGR))
+                            else None,
+                            metadata=None,
+                            extratags=(
+                                _windows_info("Camaconda recording", _RECORDING_COMMENT)
+                                if first
+                                else ()
+                            ),
+                        )
                     self.frames_written += 1
         except Exception as e:  # noqa: BLE001
             self.error = str(e) or type(e).__name__
-            self._accepting = False
         finally:
-            try:
-                if isinstance(writer, tifffile.TiffWriter):
-                    writer.close()
-                elif writer is not None:
-                    writer.release()
-            except OSError as error:
-                self.error = self.error or f"could not finalize the file: {error}"
-            finally:
-                if self.error is not None and self.on_finished is None:
-                    log.error(f"Recording failed: {self.error}")
-                if self.on_finished is not None:
-                    self.on_finished(path)
+            self.stop(wait=False)
+            with self._producer_lock:
+                self._raw_average.reset()
+                self._rgb_average.reset()
+                self._queue = queue.Queue(maxsize=config.RECORDING_QUEUE_FRAMES)
+            if self.error is not None and self.on_finished is None:
+                log.error(f"Recording failed: {self.error}")
+            if self.on_finished is not None:
+                self.on_finished(path)
 
     def _expired(self) -> bool:
         return (
@@ -675,7 +763,7 @@ class VideoRecorder:
             and time.perf_counter() - self._start_time >= self._max_seconds
         )
 
-    def _queued_frames(self) -> Iterator[np.ndarray]:
+    def _queued_frames(self) -> Iterator[tuple[np.ndarray, np.ndarray | None]]:
         """Queued frames until ``stop`` was called and the queue is empty."""
         while True:
             if self._accepting and self._expired():
@@ -684,11 +772,10 @@ class VideoRecorder:
             try:
                 frame = self._queue.get(timeout=0.05)
             except queue.Empty:
-                if self._stopping.is_set():
+                if self._stopping.is_set() and self._queue.empty():
                     return
                 continue
-            if frame is not None:
-                yield frame
+            yield frame
 
 
 # --- Private helpers ---

@@ -1427,7 +1427,7 @@ def _save_run(
     base, overwrite = target
     try:
         path = stability.save_csv(
-            unique_path(base, ".csv", overwrite),
+            unique_path(base, ".csv", overwrite, ("_stats.csv",)),
             series,
             units,
             stability.statistics(series, units),

@@ -46,7 +46,12 @@ class HikmicroCamera(Camera):
         capture.set(cv2.CAP_PROP_FPS, settings.FPS)
         capture.set(cv2.CAP_PROP_CONVERT_RGB, 0)
         success, frame = capture.read()
-        if not success or frame is None or frame.nbytes < self._frame_bytes:
+        if (
+            not success
+            or frame is None
+            or frame.nbytes != self._frame_bytes
+            or frame.dtype not in (np.uint8, np.uint16)
+        ):
             raise ConnectionError(
                 "the camera doesn't send its raw 256 x 392 stream; use it as a generic "
                 "camera instead (8 bit, no raw data)"
@@ -56,7 +61,12 @@ class HikmicroCamera(Camera):
         if self._capture is None:
             return None
         success, frame = self._capture.read()
-        if not success or frame is None or frame.nbytes < self._frame_bytes:
+        if (
+            not success
+            or frame is None
+            or frame.nbytes != self._frame_bytes
+            or frame.dtype not in (np.uint8, np.uint16)
+        ):
             return None
         start = settings.RAW_FIRST_ROW * settings.SENSOR_WIDTH * 2
         size = settings.SENSOR_WIDTH * settings.SENSOR_HEIGHT * 2
