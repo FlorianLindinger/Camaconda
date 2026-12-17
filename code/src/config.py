@@ -85,8 +85,10 @@ DOUBLE_LINES_FROM_PX = 360
 DOUBLE_OUTLINES_FROM_PX = 1440  # beam contours and the fit outline
 # images with at least this many pixels are outlined at half resolution (much faster)
 CONTOUR_HALF_RESOLUTION_PIXELS = 1_000_000
-# per level of BEAM_CONTOURS, only the largest; noise can give thousands of islands
-MAX_CONTOURS = {0.5: 20, 0.135: 40}
+# only the largest of a level; noise can give thousands of islands
+MAX_CONTOURS = 50
+# per level of BEAM_CONTOURS: smaller islands are left out [camera px]
+MIN_CONTOUR_PIXELS = {0.5: 2, 0.135: 4}
 # marks of the signal statistics on the power bar and on saved color images
 STATISTIC_COLORS = {
     "min": "#4f8fff",
@@ -106,7 +108,7 @@ CROSSHAIR_STYLES = {
     "fit": ((255, 255, 255), 3),
 }
 # fit error text color: (from this error in %, color)
-FIT_ERROR_THRESHOLDS = (5.0, 10.0, 15.0)  # yellow, orange, red [%]
+FIT_ERROR_THRESHOLDS = (10.0, 20.0, 35.0)  # yellow, orange, red [%]
 FIT_ERROR_COLORS = ("white", "#ffdf38", "#ff9b42", "#ff4b4b")
 
 # ROI rectangle

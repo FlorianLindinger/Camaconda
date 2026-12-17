@@ -92,6 +92,7 @@ class IdsPeakCamera(SdkCamera):
             self._gain_limits = try_call(
                 lambda: (float(gain.Minimum()), float(gain.Maximum()))
             )
+        self._read_pixel_size(lambda name: nodes.FindNode(name).Value())
         stream = self._device.DataStreams()[0].OpenDataStream()
         self._stream = stream
         payload = nodes.FindNode("PayloadSize").Value()

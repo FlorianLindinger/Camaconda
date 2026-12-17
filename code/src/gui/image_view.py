@@ -4,7 +4,6 @@ import math
 from collections.abc import Iterable, Sequence
 from enum import IntEnum
 
-import matplotlib.colors
 import numpy as np
 from PySide6.QtCore import (
     QEvent,
@@ -30,11 +29,13 @@ from PySide6.QtGui import (
     QNativeGestureEvent,
     QPainter,
     QPainterPath,
+    QPalette,
     QPen,
     QPixmap,
     QResizeEvent,
     QTransform,
     QWheelEvent,
+    qGray,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -63,7 +64,11 @@ THEME_REFRESH_EVENT_TYPES = {
 
 def qcolor(color_value: str) -> QColor:
     """Named/hex/matplotlib color -> QColor."""
-    r, g, b, a = matplotlib.colors.to_rgba(color_value)
+    if color_value.isalpha() and QColor.isValidColorName(color_value):
+        return QColor(color_value)  # the same CSS names as in matplotlib
+    from matplotlib.colors import to_rgba  # slow import: not while starting
+
+    r, g, b, a = to_rgba(color_value)
     return QColor(round(r * 255), round(g * 255), round(b * 255), round(a * 255))
 
 
@@ -448,6 +453,7 @@ class XMarkerItem(QGraphicsRectItem):
 
     def cancel_interaction(self):
         self._dragging = False
+        self.update()
 
     def center_in_image(self) -> QPointF:
         return QPointF(self.pos())
@@ -468,6 +474,7 @@ class XMarkerItem(QGraphicsRectItem):
             return super().mousePressEvent(ev)
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         self._dragging = True
+        self.update()  # a circle shows its center meanwhile
         self._press_pos = ev.scenePos()
         self._press_center = self.center_in_image()
         ev.accept()
@@ -483,6 +490,7 @@ class XMarkerItem(QGraphicsRectItem):
 
     def mouseReleaseEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
         self._dragging = False
+        self.update()
         super().mouseReleaseEvent(ev)
 
     def _move_by(self, dx: float, dy: float) -> None:
@@ -520,6 +528,7 @@ class CircleMarkerItem(XMarkerItem):
     """Circle to move by its inside and to resize, around its center, by its edge."""
 
     EDGE_GRAB_SCREEN_PX = 6.0  # how close to the edge a press resizes
+    CENTER_CROSS_SCREEN_PX = 8.0  # arm length of the cross shown while dragging
 
     def __init__(self, img_rect: QRectF, size: float) -> None:
         self._view_scale = 1.0  # screen pixels per image pixel
@@ -580,6 +589,16 @@ class CircleMarkerItem(XMarkerItem):
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.setPen(self._build_pen())
         painter.drawEllipse(self.rect())
+        if self._dragging:
+            arm = min(
+                self.CENTER_CROSS_SCREEN_PX / self._view_scale,
+                self.half_size_in_image() / 2,
+            )
+            painter.drawLine(QPointF(-arm, 0), QPointF(arm, 0))
+            # two parts: where lines cross, the difference mode would undo itself
+            gap = 1 / self._view_scale
+            painter.drawLine(QPointF(0, -arm), QPointF(0, -gap))
+            painter.drawLine(QPointF(0, gap), QPointF(0, arm))
         painter.restore()
 
     def hoverMoveEvent(self, ev: QGraphicsSceneHoverEvent) -> None:
@@ -608,7 +627,20 @@ class CircleMarkerItem(XMarkerItem):
         radius = math.hypot(away.x(), away.y()) - self._grab_offset
         self._user_positioned = True
         self.set_diameter(2 * min(radius, room))
+        self._redraw_label()
         ev.accept()
+
+    def mouseReleaseEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
+        super().mouseReleaseEvent(ev)
+        self._redraw_label()
+
+    @property
+    def is_resizing(self) -> bool:
+        return self._dragging and self._resizing
+
+    def _redraw_label(self) -> None:
+        if (scene := self.scene()) is not None:
+            scene.update()  # the view draws the diameter outside the circle
 
     def _edge_grab(self) -> float:
         return self.EDGE_GRAB_SCREEN_PX / self._view_scale
@@ -744,6 +776,12 @@ class ImageView(QGraphicsView):
         image, shown = self.img_item.sceneBoundingRect(), self.visible_image_rect()
         area = image.width() * image.height()
         return shown.width() * shown.height() / area if area else 1.0
+
+    @property
+    def zoomed_in(self) -> bool:
+        """Whether the zoom shows only a part of the image."""
+        # rounding to whole screen pixels may cut a little off a fully shown image
+        return self._zoom_enabled and self.visible_fraction() < 0.99
 
     def reset_zoom(self):
         """Show the whole image."""
@@ -1134,6 +1172,14 @@ class ImageView(QGraphicsView):
             self._draw_measurement(painter)
         if self._highlighted_pixels:
             self._draw_highlighted_pixels(painter)
+        if self.circle_marker.is_resizing:
+            self._draw_circle_diameter(painter)
+        if self.zoomed_in:
+            self._draw_zoom_badge(painter)
+
+    def scrollContentsBy(self, dx: int, dy: int) -> None:
+        super().scrollContentsBy(dx, dy)
+        self.viewport().update()  # what is drawn at a fixed place must not move along
 
     def set_highlighted_pixels(self, pixels: list[tuple[int, int]]) -> None:
         """Circle these (x, y) image pixels, e.g. dead pixel candidates; [] = none."""
@@ -1226,6 +1272,79 @@ class ImageView(QGraphicsView):
                 painter.setPen(color)
                 painter.drawText(middle + QPointF(offset, offset), text)
         painter.restore()
+
+    def _draw_circle_diameter(self, painter: QPainter) -> None:
+        """The circle's diameter above it, or inside where the view ends."""
+        circle = self.circle_marker
+        diameter = 2 * circle.half_size_in_image()
+        text = f"⌀ {diameter:.1f} px"
+        if self._pixel_size_um:
+            text = (
+                f"⌀ {_length_text(diameter * self._pixel_size_um)} ({diameter:.1f} px)"
+            )
+        center = circle.center_in_image()
+        top = self.viewportTransform().map(center - QPointF(0, diameter / 2))
+        painter.save()
+        painter.resetTransform()
+        font = QFont(painter.font())
+        font.setBold(True)
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        width = metrics.horizontalAdvance(text)
+        left = min(max(top.x() - width / 2, 4), self.viewport().width() - width - 4)
+        baseline = top.y() - metrics.descent() - 4
+        if baseline < metrics.ascent() + 4:
+            baseline = max(top.y(), 0) + metrics.ascent() + 6
+        for color, offset in ((QColor(0, 0, 0, 220), 1), (QColor("#ffe14d"), 0)):
+            painter.setPen(color)
+            painter.drawText(QPointF(left + offset, baseline + offset), text)
+        painter.restore()
+
+    def _draw_zoom_badge(self, painter: QPainter) -> None:
+        """Say in the top right corner that only a part of the image is shown."""
+        painter.save()
+        painter.resetTransform()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        font = QFont(painter.font())
+        font.setBold(True)
+        painter.setFont(font)
+        text = "Zoomed"
+        size = QFontMetrics(font).size(0, text)
+        badge = QRectF(0, 0, size.width() + 16, size.height() + 8)
+        badge.moveTopRight(QPointF(self.viewport().width() - 8, 8))
+        field = self._contrast_color(badge)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(field)
+        painter.drawRoundedRect(badge, 4, 4)
+        painter.setPen(QColor("black" if qGray(field.rgb()) > 127 else "white"))
+        painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, text)
+        painter.restore()
+
+    def _contrast_color(self, area: QRectF) -> QColor:
+        """Inverted mean color of the image below ``area`` (viewport pixels)."""
+        pixmap = self.img_item.pixmap()
+        shown = self.viewportTransform().inverted()[0].mapRect(area)
+        shown = shown.intersected(self.img_item.sceneBoundingRect())
+        if shown.isEmpty():  # beside the image
+            return self.palette().color(QPalette.ColorRole.WindowText)
+        ratio = pixmap.devicePixelRatio()
+        pixels = QRectF(shown.topLeft() * ratio, shown.size() * ratio).toAlignedRect()
+        mean = (
+            pixmap.copy(pixels.intersected(pixmap.rect()))
+            .toImage()
+            .scaled(
+                1,
+                1,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            .pixelColor(0, 0)
+        )
+        inverted = QColor(255 - mean.red(), 255 - mean.green(), 255 - mean.blue())
+        gray = qGray(mean.rgb())
+        if abs(qGray(inverted.rgb()) - gray) < 80:  # medium colors invert to themselves
+            return QColor("black" if gray > 127 else "white")
+        return inverted
 
     def _draw_ruler(self, painter: QPainter) -> None:
         """Scale bar in the bottom left corner, drawn in screen pixels (stays sharp)."""

@@ -1337,6 +1337,10 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
         if tooltip:
             self.toggle.setToolTip(tooltip)
         self.toggle.toggled.connect(self._apply_expanded)
+        # only for the user's clicks, and once the opened content has its size
+        self.toggle.clicked.connect(
+            lambda: QTimer.singleShot(0, self, self._scroll_into_view)
+        )
         self.widget = self.toggle
         self.fixed = False  # always open, see the class docstring
         self.content = QWidget()
@@ -1413,6 +1417,20 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
                 Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
             )
         self.content.setVisible(bool(expanded))
+
+    def _scroll_into_view(self) -> None:
+        """Scroll down to show the start of the opened content if it is out of sight."""
+        area = self.parentWidget()
+        while area is not None and not isinstance(area, QScrollArea):
+            area = area.parentWidget()
+        if area is None or not self.content.isVisible():
+            return
+        viewport = area.viewport()
+        top = self.content.mapTo(viewport, QPoint(0, 0)).y()
+        # a little is enough to see that it opened: the header stays near the mouse
+        shown = min(self.content.height(), round(0.4 * viewport.height()))
+        bar = area.verticalScrollBar()
+        bar.setValue(bar.value() + max(0, top + shown - viewport.height()))
 
 
 class Button(QWidget):

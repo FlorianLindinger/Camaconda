@@ -70,6 +70,7 @@ class DisplayControls:
             self.cmap_use_roi_range_button,
             self.power_bar_colormap,
             self.power_histogram_checkbox,
+            self.reset_peak_checkbox,
             expanded=False,
         )
 
@@ -176,6 +177,15 @@ class DisplayControls:
         self.power_histogram_checkbox.setToolTip(
             "Number of pixels at each level, left of the power bar (logarithmic, in the "
             "analyzed region)"
+        )
+        self.reset_peak_checkbox = Checkbox(
+            lambda v: setattr(window.settings, "reset_peak_on_exposure", v),
+            "Reset power bar max on exposure change",
+            start_value=window.settings.reset_peak_on_exposure,
+        )
+        self.reset_peak_checkbox.setObjectName("reset_peak_on_exposure")
+        self.reset_peak_checkbox.setToolTip(
+            "The red line at the highest reading starts again when the exposure changes"
         )
         self.cmap_range_label = LiveLabel("Current full range: —")
         self.cmap_roi_range_label = LiveLabel("Current ROI range: —")

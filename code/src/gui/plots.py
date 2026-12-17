@@ -13,7 +13,16 @@ import numpy as np
 import pyqtgraph as pg
 from numpy.typing import ArrayLike
 from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent
-from PySide6.QtCore import QEvent, QObject, QRectF, QSignalBlocker, QSize, Qt, QTimer
+from PySide6.QtCore import (
+    QByteArray,
+    QEvent,
+    QObject,
+    QRectF,
+    QSignalBlocker,
+    QSize,
+    Qt,
+    QTimer,
+)
 from PySide6.QtGui import (
     QAction,
     QColor,
@@ -67,6 +76,9 @@ ANGLE_PLOT_LABELS = {
 }
 FIT_ANGLE_DIMMED_PEN = "#808080"  # the angle of a symmetric fit isn't fitted
 #: highest/lowest-value lines of the metric plots: (light theme, dark theme)
+# vertical lines at changes of the exposure and of the ROI size (light and dark theme)
+EXPOSURE_MARK_COLOR = "#d08a1e"
+REGION_MARK_COLOR = "#8a8a8a"
 EXTREME_LINE_COLORS = {"max": ("#d0021b", "#ff5c5c"), "min": ("#0a5ad6", "#5ca8ff")}
 METRIC_LABELS = {
     "width": "Average fit width",
@@ -104,7 +116,8 @@ METRIC_HELP = {
     "fit_y": "Vertical center of the Gaussian fit, from the bottom edge.",
     "peak_x": "Horizontal position of the brightest pixel, from the left edge.",
     "peak_y": "Vertical position of the brightest pixel, from the bottom edge.",
-    "fit_error": "Remaining difference between the image and the Gaussian fit.",
+    "fit_error": "Difference between the beam's shape and the Gaussian fit, relative to "
+    "the beam: 0 % is a perfect Gaussian. Noise and background hardly count.",
     "fit_d_short": "Shorter 1/e² diameter of the Gaussian fit.",
     "fit_d_long": "Longer 1/e² diameter of the Gaussian fit.",
     "d4s_minor": "Shorter second-moment (ISO 11146) diameter.",
@@ -311,9 +324,17 @@ class MetricTimePlot(LivePlot):
             )
             line.setZValue(10)
             self._extremes[kind] = _Extreme(line)
+        # over the full height, without any effect on the axis ranges
+        self.exposure_marks, self.region_marks = (
+            pg.VTickGroup(pen=pg.mkPen(color, width=1, style=Qt.PenStyle.DashLine))
+            for color in (EXPOSURE_MARK_COLOR, REGION_MARK_COLOR)
+        )
+        for marks in (self.exposure_marks, self.region_marks):
+            self.plot_item.addItem(marks, ignoreBounds=True)
         self.apply_theme()
         self._t = np.empty(0)
         self._y = np.empty(0)
+        self._max_from = 0  # index of the first sample the max line may take
         self._drawn_view: tuple[float, float, int] | None = None  # None: every sample
         # a later event: pyqtgraph changes the range while it paints
         self._detail_timer = QTimer(self, singleShot=True, interval=0)
@@ -332,8 +353,15 @@ class MetricTimePlot(LivePlot):
             line.label.setColor(color)
 
     def update_plot(
-        self, t: ArrayLike, y: ArrayLike, xlim: tuple[float, float] | None = None
+        self,
+        t: ArrayLike,
+        y: ArrayLike,
+        xlim: tuple[float, float] | None = None,
+        *,
+        max_from: int = 0,
     ) -> None:
+        """Show ``y``; the max line takes no samples before index ``max_from``."""
+        self._max_from = max_from
         t = np.asarray(t, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
         self._t, self._y = t, y
@@ -345,6 +373,16 @@ class MetricTimePlot(LivePlot):
         if xlim is not None:
             self.getViewBox().setXRange(*xlim, padding=0)
         self._sync_marker_bounds(t, markers)
+
+    def mark_changes(self, exposure: np.ndarray, region: np.ndarray) -> None:
+        """Vertical lines where the exposure and the ROI size changed (time axis)."""
+        for marks, times in (
+            (self.exposure_marks, exposure),
+            (self.region_marks, region),
+        ):
+            if not np.array_equal(times, marks.xvals):
+                marks.setXVals(times)
+                marks.update()
 
     def get_current_value(self) -> float | None:
         finite = self._y[np.isfinite(self._y)]
@@ -418,6 +456,7 @@ class MetricTimePlot(LivePlot):
         self._t = self._y = np.empty(0)
         self._drawn_view = None
         self.clear_pin()
+        self.mark_changes(np.empty(0), np.empty(0))
         for kind, extreme in self._extremes.items():
             self.set_extreme_tracking_enabled(kind, extreme.enabled)
         self._sync_marker_bounds()
@@ -490,9 +529,16 @@ class MetricTimePlot(LivePlot):
 
     def _update_extremes(self) -> None:
         value = self.get_current_value()
-        if value is not None:
-            for kind in self._extremes:
-                self.include_in_extreme(kind, value)
+        if value is None:
+            return
+        self.include_in_extreme("min", value)
+        if np.isfinite(self._y[self._max_from :]).any():
+            self.include_in_extreme("max", value)
+
+    def restart_max(self) -> None:
+        """Let the max line start again with the next samples."""
+        self._max_from = self._y.size
+        self.set_extreme_tracking_enabled("max", self.tracks_extreme("max"))
 
 
 class FitErrorPlot(MetricTimePlot):
@@ -545,7 +591,9 @@ class MetricsTimePlots(QWidget):
         super().__init__()
         self.setObjectName("metrics_plot_layout")
         self._resize_timer = QTimer(self, singleShot=True, interval=120)
-        self._resize_timer.timeout.connect(self._resume_plot_painting)
+        self._resize_timer.timeout.connect(self._on_resized)
+        self._settle_timer = QTimer(self, singleShot=True, interval=1000)
+        self._settle_timer.timeout.connect(self._forget_saved_layout)
         colors = METRIC_LINE_COLORS
         self.avg_plot, self.max_plot, self.mean_plot, self.int_plot = (
             MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
@@ -581,6 +629,9 @@ class MetricsTimePlots(QWidget):
         self._plot_order = list(self._metric_plots)
         self._pinned: set[MetricTimePlot] = set()  # plots with a pin line
         self._arranged = False  # a new layout is arranged when it is first shown
+        # restored layout, until the panel has been shown at its size: a tab in the
+        # background is tiny, which would squeeze the plots to equal sizes
+        self._saved_layout: QByteArray | None = None
         # restored lines, until the first values arrive: unit of the lengths and the
         # levels of each line by plot
         self._saved_unit: str | None = None
@@ -590,6 +641,12 @@ class MetricsTimePlots(QWidget):
         # per plot: history time [s] up to which its data was reset
         self._reset_after: dict[MetricTimePlot, float] = {}
         self._latest_t: float | None = None
+        #: start the max lines again at a new exposure, and those of the mean and sum
+        #: also at a new ROI size
+        self.reset_max_on_change = True
+        self._region_plots = {self.mean_plot, self.int_plot}
+        # count of exposure changes and ROI pixels of the newest sample shown
+        self._conditions: tuple[float, float] | None = None
         one_plot = " in every plot (right-click a plot for only that one)"
         self.pin_button = _toggle("📌", f"Pin the current value{one_plot}")
         self.track_max_button = _toggle(
@@ -773,12 +830,7 @@ class MetricsTimePlots(QWidget):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        if not self._arranged:
-            QTimer.singleShot(0, self._arrange_first)  # once it has its size
-
-    def _arrange_first(self) -> None:
-        if not self._arranged:
-            self.arrange_plots()
+        self._resize_timer.start()  # lays out the plots, once the panel has its size
 
     def _set_title(self, plot: MetricTimePlot, title: str) -> None:
         self._titles[plot] = title
@@ -813,13 +865,26 @@ class MetricsTimePlots(QWidget):
     def is_resizing(self) -> bool:
         return self._resize_timer.isActive()
 
-    def _resume_plot_painting(self) -> None:
+    def _on_resized(self) -> None:
         for plot in self._metric_plots.values():
             plot.viewport().setUpdatesEnabled(True)
+        if self.visibleRegion().isEmpty():  # another tab is in front
+            return
+        if not self._arranged:
+            self.arrange_plots()
+        elif self._saved_layout is not None:
+            # The panel can still grow a little, e.g. when its title bar folds. Qt
+            # would spread that evenly and flatten the tall plots with every start.
+            self._restore_layout(self._saved_layout)
+            if not self._settle_timer.isActive():
+                self._settle_timer.start()
+
+    def _forget_saved_layout(self) -> None:
+        self._saved_layout = None
 
     def get_saved_state(self) -> dict[str, object]:
         return {
-            "layout": self.plot_area.saveState(),
+            "layout": self._saved_layout or self.plot_area.saveState(),
             "arranged": self._arranged,
             "order": self._plot_order,
             "x_range": self._custom_x_range,
@@ -878,7 +943,12 @@ class MetricsTimePlots(QWidget):
             self.set_custom_x_range(*limits)
         self.restore_lines_state(state)
         self._arranged = bool(state.get("arranged", True))
-        self.plot_area.restoreState(state["layout"])
+        self._restore_layout(state["layout"])
+        self._saved_layout = state["layout"]  # again once the panel has its size
+        self._resize_timer.start()
+
+    def _restore_layout(self, layout: QByteArray) -> None:
+        self.plot_area.restoreState(layout)
         for plot, dock in self.plot_docks.items():
             if (
                 self.plot_area.dockWidgetArea(dock)
@@ -1032,6 +1102,7 @@ class MetricsTimePlots(QWidget):
         The result depends only on which plots are shown and the size of the panel.
         """
         self._arranged = True
+        self._saved_layout = None
         self._plot_order = [key for group in METRIC_GROUPS for key in group]
         shown = [
             key
@@ -1139,11 +1210,34 @@ class MetricsTimePlots(QWidget):
             self._reset_after.clear()  # the history restarted (new connection)
         self._latest_t = float(t[-1])
 
+        pixels = series["pixels"]
+        exposures = series.get("exposure_changes", np.zeros(t.size))
+        exposure_times = _change_times(t, exposures) - t[-1]
+        region_times = _change_times(t, pixels) - t[-1]
+        self._restart_max_lines(float(t[-1]), float(exposures[-1]), float(pixels[-1]))
+        other_exposure = exposures != exposures[-1]
+        other_region = other_exposure | (pixels != pixels[-1])
+        if not self.reset_max_on_change:
+            other_exposure = other_region = np.zeros(t.size, dtype=bool)
+
         def show(plot: MetricTimePlot, data: np.ndarray) -> None:
             shown = keep
             if (cutoff := self._reset_after.get(plot)) is not None:
                 shown = keep & (t > cutoff)
-            plot.update_plot(t_past[shown], data[shown])
+            by_region = plot in self._region_plots
+            older = np.flatnonzero(
+                (other_region if by_region else other_exposure)[shown]
+            )
+            plot.update_plot(
+                t_past[shown],
+                data[shown],
+                max_from=int(older[-1]) + 1 if older.size else 0,
+            )
+            start = t_past[shown][0] if shown.any() else 0.0
+            plot.mark_changes(
+                exposure_times[exposure_times > start],
+                region_times[region_times > start] if by_region else np.empty(0),
+            )
 
         roi_sum = series["mean"] * series["pixels"] / config.PERCENT_PER_KILOPERCENT
         # average fit diameter, in px while the pixel size is unset
@@ -1185,6 +1279,17 @@ class MetricsTimePlots(QWidget):
         for plot in self._pinned:
             if not plot.has_pin():
                 plot.set_pin_value(plot.get_current_value())
+
+    def _restart_max_lines(self, now: float, exposure: float, pixels: float) -> None:
+        """Restart the max lines whose values are no longer comparable."""
+        before, self._conditions = self._conditions, (exposure, pixels)
+        if before is None or now < _CONDITIONS_SETTLE_S or not self.reset_max_on_change:
+            return
+        for plot in self._metric_plots.values():
+            if before[0] != exposure or (
+                before[1] != pixels and plot in self._region_plots
+            ):
+                plot.restart_max()
 
     def _apply_saved_levels(self, unit: str) -> None:
         """Put the restored lines at their levels; lengths only in the same unit."""
@@ -1238,6 +1343,7 @@ class MetricsTimePlots(QWidget):
     def reset_history(self) -> None:
         self._data_x_min = None
         self._reset_after.clear()
+        self._conditions = None
         self._latest_t = None
         history = self._history_window or config.METRICS_MAX_HISTORY_S
         leader = self._time_leader
@@ -1340,7 +1446,9 @@ class ProfilePlot(LivePlot):
     def __init__(self) -> None:
         self._max_lines: list[pg.InfiniteLine] = []  # first: the base applies the theme
         super().__init__(x_label="Relative pixel", y_label="Power [%]")
-        self.getViewBox().setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
+        view_box = self.getViewBox()
+        view_box.setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
+        view_box.steady_auto_y = True
         self.legend = self.addLegend(offset=(5, 5))
         self.curves = [
             self.plot([], [], name=name) for name in ("horizontal", "vertical")
@@ -1610,6 +1718,23 @@ def _column_breaks(keys: Sequence[str], columns: int) -> tuple[int, ...]:
         return max(lengths) - min(lengths), torn
 
     return min(combinations(range(1, len(keys)), columns - 1), key=cost)
+
+
+# a new camera's remembered ROI and exposure are set in this time: no change by the user
+_CONDITIONS_SETTLE_S = 1.0
+# changes that follow each other faster, as while dragging, count as one
+_CHANGE_BURST_S = 0.5
+
+
+def _change_times(t: np.ndarray, values: np.ndarray) -> np.ndarray:
+    """Times between the samples where ``values`` changes; a burst counts once."""
+    known = np.isfinite(values)  # gaps have no value
+    t, values = t[known], values[known]
+    new = np.flatnonzero(np.diff(values)) + 1
+    new = new[t[new] >= _CONDITIONS_SETTLE_S]
+    if new.size:  # the last change of each burst
+        new = new[np.append(np.diff(t[new]) > _CHANGE_BURST_S, True)]
+    return (t[new - 1] + t[new]) / 2
 
 
 def _time_limits(history: float) -> dict[str, float]:

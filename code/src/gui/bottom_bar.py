@@ -11,6 +11,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import IntEnum
+from itertools import takewhile
 from math import isfinite
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
@@ -23,6 +24,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QMouseEvent,
     QPainter,
+    QPainterPath,
     QPaintEvent,
 )
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QToolTip
@@ -350,6 +352,8 @@ def readout_segments(
         color = None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)
+            if color == config.FIT_ERROR_COLORS[0]:  # a good fit: like the others
+                color = None
         badge = bool(color)
         if key == "fps" and fps_limit:
             tooltip += f"\nLimited by {fps_limit}"
@@ -405,6 +409,7 @@ class BottomReadoutLabel(QLabel):
         self._release_timer.setSingleShot(True)
         self._release_timer.timeout.connect(self.clear_selection)
         self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setContentsMargins(_GROUP_PAD, 0, _GROUP_PAD, 0)  # for the boxes
 
     def set_segments(self, fit: list[Segment], general: list[Segment]) -> None:
         """Show these readouts, or once the selection is gone."""
@@ -586,6 +591,8 @@ class BottomReadoutLabel(QLabel):
             remaining = rect.right() - x + 1
             if remaining <= (4 if badge else 0):
                 break
+            if (count := _group_length(segments, index)) > 1:
+                self._paint_group_box(painter, segments[index : index + count], x, rect)
             slot = self._slots.get(_segment_name(text))
             full_length = len(text)
             text = metrics.elidedText(
@@ -614,6 +621,30 @@ class BottomReadoutLabel(QLabel):
                 (QRect(x, rect.top(), full_width, rect.height()), tooltip)
             )
             x += max(full_width, slot.width if slot is not None else 0)
+
+    def _paint_group_box(
+        self, painter: QPainter, group: list[Segment], x: int, rect: QRect
+    ) -> None:
+        """A box behind the values of "Fit:" or "ROI:", darker behind that heading."""
+        width = min(self._slots_width(group), rect.right() + 1 - x)
+        box = QRectF(
+            x - _GROUP_PAD, rect.top() + 1, width + 2 * _GROUP_PAD, rect.height() - 2
+        )
+        heading = QRectF(box)
+        heading.setWidth(
+            _GROUP_PAD + self.fontMetrics().horizontalAdvance(group[0][0] + " ") - 1
+        )
+        fill = self.palette().windowText().color()
+        outline = QPainterPath()
+        outline.addRoundedRect(box, 4, 4)
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fill.setAlphaF(0.1)
+        painter.fillPath(outline, fill)
+        fill.setAlphaF(0.2)
+        painter.setClipPath(outline)
+        painter.fillRect(heading, fill)
+        painter.restore()
 
     def _paint_selection(
         self, painter: QPainter, text: str, left: int, rect: QRect, start: int
@@ -737,6 +768,18 @@ class _Slot:
         self.width = max(self.width, width)
         if now - self.since >= KEEP_WIDTH_S:
             self.width, self.widest, self.since = self.widest, width, now
+
+
+#: room left and right of the text in the box of a group [px]
+_GROUP_PAD = 4
+
+
+def _group_length(segments: list[Segment], index: int) -> int:
+    """How many segments the group that starts at ``index`` has; 1: no group."""
+    if segments[index][0].startswith(" "):
+        return 1  # inside a group
+    followers = takewhile(lambda s: s[0].startswith(" "), segments[index + 1 :])
+    return 1 + sum(1 for _ in followers)
 
 
 def _joined(segments: list[Segment]) -> str:

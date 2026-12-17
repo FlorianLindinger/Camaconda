@@ -5,8 +5,9 @@ A subclass names its SDK (``sdk_module``, ``install_hint``), lists the connected
 ``<key_prefix><serial number>``, so a camera keeps its entry when the USB order changes.
 """
 
+import math
 from collections.abc import Callable, Iterable
-from typing import ClassVar
+from typing import ClassVar, SupportsFloat
 
 from cameras.base import Camera, Source, module_available, try_call
 
@@ -33,6 +34,7 @@ class SdkCamera(Camera):
         self.model = ""
         self._exposure_limits: tuple[float, float] | None = None
         self._gain_limits: tuple[float, float] | None = None
+        self._ask_pixel_size = self.pixel_size_um is None  # not set in settings.py
 
     @classmethod
     def sdk_installed(cls) -> bool:
@@ -93,6 +95,27 @@ class SdkCamera(Camera):
         if bits != self.bit_depths[-1]:
             self.raw_calibration_suffix = f"mono{bits}"
         return True
+
+    def _read_pixel_size(self, read: Callable[[str], SupportsFloat]) -> None:
+        """Take the pixel size from the camera unless its settings.py sets one.
+
+        Parameters
+        ----------
+        read
+            Returns the value of a GenICam feature by name; raises if it is missing.
+        """
+        if not self._ask_pixel_size:
+            return
+        # the sensor's own pixels [µm]: binned or skipped ones are larger in the image
+        size = try_call(lambda: float(read("SensorPixelWidth")), 0.0)
+        for name in ("BinningHorizontal", "DecimationHorizontal"):
+            size *= max(try_call(lambda name=name: float(read(name)), 1.0), 1.0)
+        self._set_pixel_size(size)
+
+    def _set_pixel_size(self, size_um: float) -> None:
+        """Use a size the camera reported; cameras without a value may report 0."""
+        valid = math.isfinite(size_um) and size_um > 0
+        self.pixel_size_um = size_um if valid else None
 
     def _require_sdk(self):
         """Import the SDK module or explain what to install."""

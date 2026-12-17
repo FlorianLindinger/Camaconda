@@ -70,6 +70,17 @@ class MetricsControls:
         self.redraw_fps_label.setToolTip(
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )
+        self.reset_max_checkbox = Checkbox(
+            window._on_reset_metrics_max,
+            "Reset max on exposure or ROI change",
+            start_value=True,
+        )
+        self.reset_max_checkbox.setObjectName("metrics_reset_max_on_exposure")
+        self.reset_max_checkbox.setToolTip(
+            "The max lines of the plots start again at a new exposure, those of mean "
+            "power and ROI sum also at a new ROI size.\nVertical dashed lines mark the "
+            "changes in either case: orange for the exposure, gray for the ROI size."
+        )
         default_plots = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
@@ -126,6 +137,7 @@ class MetricsControls:
             self.metrics_avg_selector,
             self.d4s_rate_selector,
             self.d80_rate_selector,
+            self.reset_max_checkbox,
             CollapsibleSection(
                 "Plots", *self.metric_checkboxes.values(), self.normalize_d80
             ),

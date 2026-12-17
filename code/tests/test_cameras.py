@@ -103,7 +103,7 @@ def test_list_sources_filters_serial_ports_and_reports_usb_metadata(
     assert SIMULATED_KEY not in sources
 
 
-def test_list_sources_leaves_out_a_driver_without_a_camera(
+def test_list_sources_leaves_out_a_drivers_video_device(
     monkeypatch: pytest.MonkeyPatch,
 ):
     from cameras.flir_pointgrey import camera as pointgrey
@@ -123,8 +123,11 @@ def test_list_sources_leaves_out_a_driver_without_a_camera(
 
     monkeypatch.setattr(pointgrey, "backend_class", lambda: Backend)
     assert videos() == ["1: Iriun Webcam (virtual)"]  # its index stays
-    names.append("Blackfly SN 1")
-    assert videos()[0] == "0: Point Grey Camera (FLIR / Point Grey)"
+    names.append("Blackfly SN 1")  # one connected camera: one entry
+    assert videos() == ["1: Iriun Webcam (virtual)"]
+    assert [s.key for s in list_sources() if s.key.startswith("pointgrey:")] == [
+        "pointgrey:sn:1"
+    ]
 
     def no_sdk() -> None:
         raise ImportError
@@ -595,6 +598,11 @@ def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     camera.close()
 
 
+def _attributes(values: dict[str, float]) -> types.SimpleNamespace:
+    """Fake pylablib camera that knows these attributes."""
+    return types.SimpleNamespace(get_attribute_value=values.__getitem__)
+
+
 class _PylonNode:
     def __init__(
         self,
@@ -704,6 +712,63 @@ def test_basler_uses_the_requested_bit_depth_without_automatics(
     assert not fake_pylon.opened and not camera.is_connected()
     with pytest.raises(ConnectionError, match="serial 1"):
         BaslerCamera("1").open()
+
+
+def test_basler_pixel_size_comes_from_the_camera_if_it_reports_one(
+    fake_pylon: _FakeBaslerCamera,
+):
+    from cameras.basler import BaslerCamera
+
+    camera = BaslerCamera("40012345")
+    camera.open()
+    assert camera.pixel_size_um is None  # not reported: set it in the GUI
+    camera.close()
+    vars(fake_pylon)["SensorPixelWidth"] = _PylonNode(4.8)
+    vars(fake_pylon)["BinningHorizontal"] = _PylonNode(2)
+    camera.open()
+    assert camera.pixel_size_um == 9.6  # two sensor pixels per image pixel
+    camera.close()
+
+
+@pytest.mark.parametrize(
+    ("family", "sdk_camera", "expected"),
+    [
+        (
+            "Uc480Camera",
+            types.SimpleNamespace(
+                hcam=1,
+                lib=types.SimpleNamespace(
+                    is_GetSensorInfo=returns(types.SimpleNamespace(wPixelSize=465))
+                ),
+            ),
+            4.65,
+        ),
+        ("HamamatsuCamera", _attributes({"IMAGE DETECTOR PIXEL WIDTH": 6.5}), 6.5),
+        ("AndorCamera", _attributes({"PixelWidth": 6.5}), 6.5),
+        ("AndorCamera", _attributes({}), None),
+        ("PcoCamera", _attributes({}), None),
+    ],
+)
+def test_pylablib_pixel_size_comes_from_the_camera_if_it_reports_one(
+    monkeypatch: pytest.MonkeyPatch,
+    family: str,
+    sdk_camera: types.SimpleNamespace,
+    expected: float | None,
+):
+    from cameras.pylablib_scientific import camera as module
+
+    vars(sdk_camera).update(
+        get_device_info=returns(None),
+        start_acquisition=returns(None),
+        wait_for_frame=returns(True),
+        read_newest_image=returns(np.zeros((2, 3), np.uint16)),
+    )
+    camera_class = getattr(module, family)
+    monkeypatch.setattr(camera_class, "_require_sdk", returns(None))
+    monkeypatch.setattr(camera_class, "_open_camera", returns(sdk_camera))
+    camera = camera_class("0")
+    camera.open()
+    assert camera.pixel_size_um == expected
 
 
 def test_sdk_cameras_without_their_sdk_explain_what_to_install(

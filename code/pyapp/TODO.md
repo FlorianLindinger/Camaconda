@@ -1,16 +1,22 @@
 # App TODO
 
-ask AI for GUI improvemnt ideas 
+
+
+
+
+
+
+
+should i rememerb fit params for camera?  problab not? per intefcae i guess but offset and so on is quite per cam?
+
+is full iomage or 100$ btter test
 
 check all tabs and settings.
 
 look at anntoated photo
 
-is 50 a good numebr for 50% and 13% areas? maybe even differnt numbers
-
 make it use bar space fully on half laptop screen. maybe larer?
 
-do i want fit fps? other fps?
 
 update it uptodate with template
 
@@ -24,6 +30,8 @@ check if snapshot annotation number are good in settings
 think about what buttons i want in metrics if not enoug . and generally. space. it doesnt progessively move out buttons if enpough space. ask AI to improve
 
 what is currently: make everywhere add date and time as default for if name taken. prompt to replace? auto add i guess which is good eungth. hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
+
+make defualt exactly how i want to use actually 
 
 ## Next
   

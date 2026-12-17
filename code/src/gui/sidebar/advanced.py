@@ -71,6 +71,14 @@ class AdvancedControls:
             "for the connected camera; remembered for it. The banner follows its own "
             "setting."
         )
+        self.power_notification_checkbox = Checkbox(
+            label="Windows notification at 100 % power", start_value=False
+        )
+        self.power_notification_checkbox.setObjectName("power_notification")
+        self.power_notification_checkbox.setToolTip(
+            "Also show a Windows notification when the power reaches 100 % of the "
+            "camera range. The banner and the flashing taskbar button appear without it."
+        )
         self.hide_integrated_camera = Checkbox(
             label="Hide integrated cameras", start_value=False
         )
@@ -154,6 +162,7 @@ class AdvancedControls:
                 self.max_power_selector,
                 self.disable_power_warning_checkbox,
                 self.disable_power_messages_checkbox,
+                self.power_notification_checkbox,
             ),
             CollapsibleSection(
                 "Camera list",

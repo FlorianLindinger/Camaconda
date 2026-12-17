@@ -705,9 +705,17 @@ class MainWindow(ImageWindow):
             self._on_metrics_visibility()
         if key in self.profile_panels:
             self._sync_profile_averages()
+        if key == "height_map" and visible:
+            # every dock is visible for a moment while the window is built: load
+            # OpenGL (about 1 s) only if the 3D tab is still in front afterwards
+            QTimer.singleShot(0, self, self._load_3d_view_if_shown)
         if key in _SCENE_DOCKS and visible:
             QTimer.singleShot(0, self._repaint_image)  # skipped while hidden
         QTimer.singleShot(0, self._sync_fit_demand)
+
+    def _load_3d_view_if_shown(self) -> None:
+        if "height_map" in self._visible_docks:
+            self.height_map_panel.load_3d_view()
 
     def _sync_profile_averages(self, *_):
         self.settings.profile_averages = {
@@ -1272,9 +1280,7 @@ class MainWindow(ImageWindow):
 
     def _zoomed_in(self) -> bool:
         """Whether the Zoomed mode shows only a part of the image."""
-        view = self.image_view
-        # rounding to whole screen pixels may cut a little off a fully shown image
-        return view.zoom_enabled and view.visible_fraction() < 0.99
+        return self.image_view.zoomed_in
 
     def _sync_image_title(self) -> None:
         dock = self.docks.get("full")
@@ -1390,6 +1396,9 @@ class MainWindow(ImageWindow):
     def _on_normalize_d80(self, enabled: bool) -> None:
         self.roi_metrics_plot_widget.set_d80_normalized(enabled)
         self._refresh_bottom_bar()
+
+    def _on_reset_metrics_max(self, enabled: bool) -> None:
+        self.roi_metrics_plot_widget.reset_max_on_change = enabled
 
     def _on_metrics_history_change(self, seconds: float) -> None:
         self.settings.metrics_history_s = float(seconds)
@@ -2037,6 +2046,8 @@ class MainWindow(ImageWindow):
         if self._power_warning_enabled() and QApplication.platformName() == "windows":
             if not pyapp_api.flash():
                 QApplication.alert(self, 6000)
+            if not self.advanced_controls.power_notification_checkbox.get():
+                return
             self._show_tray_message(
                 "Camaconda high power warning",
                 f"Full-frame raw power reached {value:.1f} % of camera full scale.",
@@ -2689,10 +2700,15 @@ class MainWindow(ImageWindow):
         """PNG of the visible panels with the title text and settings written below."""
         shot = self.main_widget.grab().toImage()
         self.height_map_panel.paint_3d_into(shot, self.main_widget)
+        x_marker, circle = self.image_view.markers
         lines = screenshot_lines(
             self._last_status,
             self.settings,
             self._camera.description if self._camera else "no camera",
+            self._marker_position(x_marker) if x_marker.isVisible() else None,
+            (*self._marker_position(circle), 2 * circle.half_size_in_image())
+            if circle.isVisible()
+            else None,
         )
         image = annotate(shot, lines, self.font())
         controls = self.save_controls
@@ -3046,14 +3062,13 @@ class MainWindow(ImageWindow):
             None,
             start_value=self.settings.digital_gain,
             min_float=1.0,
-            max_float=10.0,
+            max_float=5.0,
             step=0.1,
             label="Gain" if inline else "Visual gain",
             label_pos="left" if inline else "top",
             restore_closed_state=not inline,
             compact=inline,
         )
-        selector.widget.setSuffix(" ×")
         # With two decimals, each logarithmic step must move at least 0.01 at 1×.
         slider = selector.add_slider(steps=100, inline=inline)
         selector.add_step_buttons()
@@ -3063,7 +3078,8 @@ class MainWindow(ImageWindow):
         slider.setAccessibleName("Visual gain")
         selector.widget.setAccessibleName("Visual gain")
         selector.setToolTip(
-            "Software brightness of the shown image. 1× leaves colors unchanged. "
+            "Makes the shown image brighter so weak parts are easier to see: at 2, the "
+            "color map reaches its top color at half the range. 1 changes nothing. "
             "Measurements and raw data are unaffected, unlike with the camera gain, "
             "which amplifies the signal in the camera itself."
         )

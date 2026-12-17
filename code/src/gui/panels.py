@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pyqtgraph as pg
-from matplotlib.ticker import MaxNLocator
 from numpy.typing import ArrayLike
 from PySide6.QtCore import (
     QEvent,
@@ -562,7 +561,6 @@ class HeightMapPanel(QWidget):
 
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
-        self.load_3d_view()
         self._redraws, self._redraws_since = 0, time.monotonic()
         self._redraw_rate_timer.start()
 
@@ -1736,6 +1734,8 @@ def _roi_crop(
 
 def _ticks(low: float, high: float) -> list[float]:
     """About five round tick values within ``low``..``high``."""
+    from matplotlib.ticker import MaxNLocator  # slow import: not while starting
+
     values = MaxNLocator(nbins=5).tick_values(low, high)
     span = max(high - low, 1e-12)
     return [v for v in values if low - 1e-9 * span <= v <= high + 1e-9 * span]

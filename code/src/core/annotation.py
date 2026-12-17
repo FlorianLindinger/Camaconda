@@ -10,6 +10,7 @@ from src.analysis.processing import FitSummary, PowerScale, apply_colormap
 
 #: what can be left out of a saved color image: key -> name in the sidebar
 ANNOTATIONS = {
+    "overlays": "Overlays of the live image",
     "color_bar": "Color bar",
     "min_max": "Min and max",
     "mean_median": "Mean and median",
@@ -24,6 +25,12 @@ ANNOTATIONS = {
     "fit_levels": "Fit amplitude, offset and error",
     "beam_sizes": "D4σ and D80",
 }
+
+
+def enlarged(rgb: np.ndarray) -> tuple[np.ndarray, int]:
+    """``rgb`` large enough for readable text and thin lines, and the factor used."""
+    zoom = max(1, -(-_MIN_LONG_SIDE // max(rgb.shape[:2])))
+    return rgb.repeat(zoom, axis=0).repeat(zoom, axis=1), zoom
 
 
 def annotate_image(
@@ -52,8 +59,7 @@ def annotate_image(
     hidden
         Keys of ``ANNOTATIONS`` to leave out. Without the color bar there are no marks.
     """
-    zoom = max(1, -(-_MIN_LONG_SIDE // max(rgb.shape[:2])))
-    rgb = np.ascontiguousarray(rgb.repeat(zoom, axis=0).repeat(zoom, axis=1))
+    rgb = np.ascontiguousarray(enlarged(rgb)[0])
     height, width = rgb.shape[:2]
     font = QFont("Segoe UI")
     font.setPixelSize(int(np.clip(min(height, width) // 40, 12, 48)))
