@@ -74,6 +74,9 @@ class Camera:
     is_simulated: ClassVar[bool] = False
     #: True for the type that takes every video device no other type claims (generic).
     is_fallback: ClassVar[bool] = False
+    #: True for a type that also finds cameras of other types: the dropdown leaves out
+    #: those that another type lists with the same serial number.
+    finds_other_types: ClassVar[bool] = False
     #: False until someone checked the type on a real camera; the dropdown then says so.
     tested_on_hardware: ClassVar[bool] = True
     #: (Python module the type imports, pip package that provides it) pairs. Missing
@@ -294,6 +297,12 @@ def list_sources(all_installs: bool = False) -> list[Source]:
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
     own_sources = {cls: cls.list_sources() for cls in camera_types()}
+    serials = {
+        _key_serial(source)
+        for cls, own in own_sources.items()
+        if not cls.finds_other_types
+        for source in own
+    }
     for index, (name, path) in enumerate(devices):
         cls = camera_type_for_device(name)
         type_text = ""
@@ -341,6 +350,8 @@ def list_sources(all_installs: bool = False) -> list[Source]:
                 )
     for cls in camera_types():
         own = own_sources[cls]
+        if cls.finds_other_types:
+            own = [source for source in own if _key_serial(source) not in serials]
         if not cls.tested_on_hardware:
             own = [
                 replace(source, description=f"{source.description} [{UNTESTED_NOTE}]")
@@ -493,6 +504,11 @@ def _compatible_wheel(folder: Path, pattern: str) -> Path | None:
 def _shown_package(package: str) -> str:
     """A package as the dropdown shows it: a wheel by its file name, not its full path."""
     return Path(package).name if package.endswith(".whl") else package
+
+
+def _key_serial(source: Source) -> str:
+    """The end of the source key: the serial number for types that know it."""
+    return source.key.rpartition(":")[2].casefold()
 
 
 def _video_key(path: str) -> str:

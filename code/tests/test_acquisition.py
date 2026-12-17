@@ -1008,6 +1008,10 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
         loop._apply_camera_controls(present(loop.camera.camera))
         assert loop._peak_hold == (None if reset else 99)
         assert loop._exposure_changes == changes + 1
+        assert loop._exposure_time(camera) == settings.exposure
+    camera.exposure_unit = "OpenCV units"  # no time
+    assert np.isnan(loop._exposure_time(camera))
+    camera.exposure_unit = "us"
     settings.exposure = 100.0
     loop._apply_camera_controls(present(loop.camera.camera))
     camera.exposures = [100.0, 100.0]

@@ -161,7 +161,9 @@ def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
     without_fit_consumers(window)  # on by default
     window.docks["full"].raise_()
     run_events_for(0.1)
-    assert window.bar_controls.readout_places["fit_fps"].get() == BarPlacement.BOTTOM
+    fit_fps = window.bar_controls.readout_places["fit_fps"]
+    assert fit_fps.get() == BarPlacement.OFF  # by default
+    fit_fps.set_and_trigger(BarPlacement.BOTTOM)
     assert not window.settings.fit_enabled
 
     window.fit_controls.show_fit_checkbox.set_and_trigger(True)
@@ -573,8 +575,11 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
         == first.settings.digital_gain
         == gain
     )
-    first.display_controls.digital_gain_selector.widget.setValue(0.1)
-    assert first.settings.digital_gain == 1  # the lowest
+    for value in (0.1, 250):  # beyond the slider
+        first.display_controls.digital_gain_selector.widget.setValue(value)
+        assert first.settings.digital_gain == value
+        assert first.status_digital_gain_selector.get() == value
+    first.display_controls.digital_gain_selector.widget.setValue(1)
     QTest.keyClick(
         present(first.display_controls.digital_gain_selector.slider), Qt.Key.Key_Right
     )
@@ -638,7 +643,7 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
         and second.status_message.isHidden()
     )
     assert second.bar_controls.readout_places["fit_error"].get() == BarPlacement.OFF
-    assert second.fit_controls.error_thresholds == (3, 20, 35)
+    assert second.fit_controls.error_thresholds == (3, 10, 15)
     assert second.height_map_panel.get_saved_state() == [-5.0, None]
     assert second.height_map_panel.height_locks[0].isChecked()
     assert (
@@ -3051,12 +3056,53 @@ def test_profile_y_range_keeps_still_for_small_changes(qapp: QApplication):
     assert 20 <= y_range(20.0)[1] < 40
 
 
+def test_metrics_max_lines_scale_with_the_exposure(window: "MainWindow"):
+    from src.gui.plots import MaxOnExposure
+
+    metrics = window.roi_metrics_plot_widget
+    window.metrics_controls.max_on_exposure.set_and_trigger(MaxOnExposure.SCALE)
+    metrics.track_max_button.setChecked(True)
+    samples: list[dict[str, float]] = []
+
+    def add(power: float, time_ms: float, changes: int, clipped: bool = False) -> None:
+        sample = {f"{key}_px": 50.0 for key in metrics.position_plots}
+        sample |= {"fit_d_short_px": 50, "fit_d_long_px": 50, "pixels": 1000}
+        sample |= {"t": len(samples), "max": power, "mean": power / 2}
+        sample |= {"exposure_time": time_ms, "exposure_changes": changes}
+        samples.append(sample | {"clipped": clipped})
+        metrics.update_plot(
+            {key: np.array([s[key] for s in samples], float) for key in samples[0]}
+        )
+
+    def line() -> tuple[float | None, str]:
+        plot = metrics.max_plot
+        label = plot._extremes["max"].line.label
+        return plot.extreme_value("max"), label.toPlainText()
+
+    add(80, 10, 0)
+    add(60, 10, 0)
+    add(20, 5, 1)  # half the exposure: 80 % would be 40 % now
+    assert line() == (40, "≈ MAX")
+    assert metrics.mean_plot.extreme_value("max") == 20
+    assert metrics.avg_plot.extreme_value("max") == 50  # started again
+    add(45, 5, 1)
+    assert line() == (45, "MAX")  # measured
+    add(100, 5, 1, clipped=True)
+    add(50, 2.5, 2)
+    assert line() == (50, "MAX")  # unknown how high the clipped one was
+    add(30, np.nan, 3)
+    assert line() == (30, "MAX")
+
+
 def test_exposure_change_restarts_the_metrics_max_lines(window: "MainWindow"):
+    from src.gui.plots import MaxOnExposure
+
     metrics = window.roi_metrics_plot_widget
     metrics.track_max_button.setChecked(True)
     metrics.track_min_button.setChecked(True)
-    checkbox = window.metrics_controls.reset_max_checkbox
-    assert checkbox.get() and window.settings.reset_peak_on_exposure
+    choice = window.metrics_controls.max_on_exposure
+    assert choice.get() == MaxOnExposure.RESET
+    assert window.settings.reset_peak_on_exposure
 
     def update(peaks: list[float], widths: list[float], changes: list[float]) -> None:
         count = len(peaks)
@@ -3083,7 +3129,7 @@ def test_exposure_change_restarts_the_metrics_max_lines(window: "MainWindow"):
     assert maxima() == (30, 45)
     marks = metrics.max_plot.exposure_marks
     assert list(marks.xvals) == [-1.5]  # between the samples; the newest is at 0
-    checkbox.set_and_trigger(False)
+    choice.set_and_trigger(MaxOnExposure.KEEP)
     update([80, 60, 20, 30, 10], [50, 40, np.nan, 45, 41], [3, 3, 4, 4, 5])
     assert maxima() == (30, 45)
     assert list(marks.xvals) == [-2.5, -0.5]
@@ -3690,10 +3736,12 @@ def test_bar_readouts_merge_roi_power_flag_limits_and_count_y_upward():
     )
     assert values["peak_y"][1] == 7  # row 2 of 10, counted from the bottom
     keys = ["fps", "roi_max", "roi_sum", "quality"]
-    fps, *roi, quality = readout_segments(
+    segments = readout_segments(
         values, keys, set(keys), fps_limit="processing (5 of 40 ms)",
         quality_details=details,
-    ).general  # fmt: skip
+    )  # fmt: skip
+    (quality,) = segments.fit  # on the left with the fit values, also without any
+    fps, *roi = segments.general
     assert fps[1] == LIMITED_FPS_COLOR and "Limited by processing" in fps[3]
     assert "".join(s[0] for s in roi) == "ROI: max: 60.0 [%] · sum: 3690 k%"
     assert "1 k% (kilopercent)" in roi[-1][3]
@@ -3857,6 +3905,43 @@ def test_metrics_width_in_px_reset_and_markers_in_y_range(window: "MainWindow"):
     assert metrics.mean_plot._y.size == 0
 
 
+def test_metrics_average_line_is_centered(window: "MainWindow"):
+    window.threads[0].pause()  # the values come from this test
+    run_events_for(0.3)
+    metrics = window.roi_metrics_plot_widget
+    t = np.arange(81) / 8
+    plot = metrics.max_plot
+
+    def line(y: np.ndarray, breaks: np.ndarray | None = None) -> np.ndarray:
+        plot.update_plot(t - t[-1], y, breaks=breaks)
+        return present(plot.average_curve.getData()[1])
+
+    assert plot.average_window == config.METRICS_AVERAGE_LINE_S > 0  # on by default
+    window.metrics_controls.average_line_selector.set_and_trigger(2)
+    ramp = line(1000 + t)
+    np.testing.assert_allclose(ramp[8:-8], 1000 + t[8:-8])  # no delay
+    assert ramp[-1] == pytest.approx(1010 - 0.5)  # only the earlier half
+    assert ramp[0] == pytest.approx(1000.5)
+    # a step after an exposure change stays sharp; missing values don't count
+    step = np.where(t < 5, 20.0, 80.0)
+    step[10:14] = np.nan
+    np.testing.assert_allclose(
+        line(step, breaks=np.array([40])), np.where(t < 5, 20.0, 80.0)
+    )
+    # an axis turning past 90° is not averaged to 0°
+    plot = metrics.angle_plots["fit_angle"]
+    angles = line(np.where(np.arange(t.size) % 2, 89.0, -89.0))
+    assert (np.abs(angles) > 88.9).all()
+
+    plot = metrics.max_plot
+    window.metrics_controls.average_line_checkbox.set_and_trigger(False)
+    assert plot.average_curve.getData()[0] is None
+    window.metrics_controls.average_line_selector.set_and_trigger(0.1)
+    assert plot.average_window == 0
+    window.metrics_controls.average_line_checkbox.set_and_trigger(True)
+    np.testing.assert_allclose(line(step), step)  # shorter than one sample
+
+
 @pytest.mark.parametrize("preserve_gaps", [True, False])
 def test_long_time_plots_draw_what_the_screen_can_show(
     qapp: QApplication, preserve_gaps: bool
@@ -3968,7 +4053,7 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
 
     metrics = window.roi_metrics_plot_widget
     series = {key: np.arange(4.0) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)}
-    series["fit_error_percent"] = np.array([1.0, 10.0, 20.0, 35.0])
+    series["fit_error_percent"] = np.array([1.0, 5.0, 10.0, 15.0])
     fit_error = window.metrics_controls.metric_checkboxes["fit_error"]
     fit_error.set_and_trigger(False)  # fit plots alone don't show it
     assert window.metrics_controls.metric_checkboxes["width"].get()
@@ -3976,13 +4061,13 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
     fit_error.set_and_trigger(True)
     assert not metrics.plot_docks[metrics.fit_error_plot].isHidden()
     metrics.update_plot(series)
-    assert metrics.fit_error_plot.get_current_value() == 35.0
+    assert metrics.fit_error_plot.get_current_value() == 15.0
     brushes = metrics.fit_error_plot.samples.scatter.data["brush"]
     assert [brush.color().name() for brush in brushes] == [
         "#ffffff",
         *config.FIT_ERROR_COLORS[1:],
     ]
-    window.fit_controls.fit_error_fields[0].set_and_trigger(12)
+    window.fit_controls.fit_error_fields[0].set_and_trigger(8)
     assert (
         metrics.fit_error_plot.samples.scatter.data["brush"][1].color().name()
         == "#ffffff"
@@ -4002,12 +4087,12 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
     window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.TOP)
     window._last_status = Status(
         fps=20,
-        fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.22), None),
+        fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.12), None),
         fit_limits=("min width [px]", "ROI edge", "ROI width", "max width [µm]"),
     )
     window._refresh_bottom_bar()
     fit = window.status_readouts
-    assert "Fit: Err: 22 %" in fit.text()
+    assert "Fit: Err: 12 %" in fit.text()
     assert "fit limit" not in fit.text()  # the quality readout reports it
     window.acquisition.camera.camera = Camera()
     window._refresh_quality()
@@ -4708,6 +4793,63 @@ def test_view_and_metrics_lines_are_remembered_per_camera(window: "MainWindow"):
         assert metrics.max_plot.pin_value is None
 
 
+def test_orientation_and_color_range_are_remembered_per_camera(window: "MainWindow"):
+    from cameras import Camera
+    from src.core.acquisition import FrameInfo
+
+    window.threads[0].pause()  # the frames come from this test
+    run_events_for(0.3)
+    controls, colors = window.camera_controls, window.display_controls
+    settings, view = window.settings, window.image_view
+
+    def connect(serial: str) -> None:
+        camera = Camera()
+        camera.serial_number = serial
+        window._on_source_changed(None)
+        window._on_source_changed(camera)
+        window._last_status = Status(max_percent=50)
+
+    def show(rotation: int) -> None:
+        shape = (300, 200) if rotation % 180 else (200, 300)
+        window.acquisition.frame_info = FrameInfo(
+            captured=0, sequence=1, shape=(200, 300), dtype="uint8", minimum=0,
+            maximum=1, clipped=0, rotation=rotation, mirror=False, averaged=1,
+            image_shape=shape, clipped_window=False, controls=(), failed=(),
+        )  # fmt: skip
+        window.shared.display_frame.set(np.zeros(shape, np.float32))
+        window.shared.display_rgb.set(np.zeros((*shape, 3), np.uint8))
+        run_events_for(0.2)
+
+    def image_settings() -> tuple[object, ...]:
+        limits = settings.colormap_custom_percent
+        return settings.rotation_deg, settings.mirror, settings.colormap_mode, limits
+
+    # the settings of an older version, shared by all cameras, go to the first one
+    controls.rotation_radio.set_and_trigger(1)
+    controls.mirror_checkbox.set_and_trigger(True)
+    colors.cmap_max_selector.set_and_trigger(40)
+    colors.cmap_radio.set_and_trigger(ColormapMode.CUSTOM)
+    first = image_settings()
+    assert first == (90, True, ColormapMode.CUSTOM, (0, 40))
+    connect("A")
+    assert image_settings() == first
+    show(90)
+    view.set_roi_rect((20, 220, 60, 70))
+    connect("B")
+    assert image_settings() == (0, False, ColormapMode.ABSOLUTE, (0, 100))
+    show(0)
+    controls.mirror_checkbox.set_and_trigger(True)
+    connect("A")
+    assert image_settings() == first
+    show(0)  # read before the rotation applied: no place for the ROI yet
+    assert window._camera_view_pending
+    show(90)
+    assert not window._camera_view_pending
+    assert view.get_roi_rect() == (20, 220, 60, 70)
+    connect("B")
+    assert image_settings() == (0, True, ColormapMode.ABSOLUTE, (0, 100))
+
+
 def test_whole_image_shrinks_with_the_view(qapp: QApplication):
     from src.gui.image_view import ImageView
 
@@ -4882,7 +5024,7 @@ def test_messages_and_quality_in_the_bars(
     window._refresh_quality()
     window._refresh_bottom_bar()
     warning = "Quality problems: ROI outside image"
-    assert window.status_readouts.general_segments[0][0] == warning
+    assert window.status_readouts.fit_segments[-1][0] == warning  # beside the fit
     assert warning not in window.top_readouts.text()
     label = window.status_readouts
     label.grab()  # painting finds out where each readout is
@@ -5222,9 +5364,9 @@ def test_long_quality_note_leaves_room_for_the_frame_rates(
     assert places[-1] == "FPS: 30"
     window._quality = ("Ellipse reaches the ROI edge " * 20, "details")
     window._refresh_bottom_bar()
-    shown = [s[0] for s in label.general_segments]
-    assert shown[1:] == places
-    assert shown[0].startswith("Quality problems: ") and shown[0].endswith("…")
+    assert [s[0] for s in label.general_segments] == places
+    note = label.fit_segments[-1][0]
+    assert note.startswith("Quality problems: ") and note.endswith("…")
 
 
 def test_live_label_waits_while_its_text_is_selected(qapp: QApplication):

@@ -101,9 +101,9 @@ and print a warning on connection. Reports are welcome.
 
 ### Camera settings
 
-- Pixel size, exposure, gain and background are stored per camera unit. Units are identified
-  by serial number when available, otherwise by device path; in that case, verify the
-  calibration after changing USB ports.
+- Pixel size, exposure, gain, background, rotation, mirroring and color range are stored per
+  camera unit. Units are identified by serial number when available, otherwise by device
+  path; in that case, verify the calibration after changing USB ports.
 - Cameras start in 8 bit. **Camera → Bit depth** offers higher depths where available.
 - Without a saved exposure, a camera starts at its shortest exposure to avoid saturating the
   sensor.
@@ -210,7 +210,7 @@ measurements or raw data.
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
 The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems**
-appears at the bottom right by default when clipping, a missing background or a large fit
+appears beside the fit values at the bottom by default when clipping, a missing background or a large fit
 error could make a measurement unreliable. The fit error is the difference between the shape of
 the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams give 40 % or more. Hover over the warning for details. Click it, or
 **Capture → Check Conditions**, for a list of everything that is fine or needs attention.
@@ -218,6 +218,8 @@ the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams giv
 ### Tabs
 
 - **Metrics** plots widths, power and positions over time, with up to 24 h of history.
+  A second line shows the average over 0.5 s around each time, without delay (**Metrics →
+  Average line** in the sidebar).
   Vertical dashed lines mark changes of the exposure (orange) and, for mean power and ROI sum,
   of the ROI size (gray).
 - **Profile Mean** and **Profile Max** show horizontal and vertical profiles with the fitted

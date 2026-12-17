@@ -100,10 +100,14 @@ class CameraControls:
             label_pos="top",
         )
         self.rotation_radio.setObjectName("rotation")
-        self.rotation_radio.setToolTip("Rotate the image (counter-clockwise)")
+        self.rotation_radio.setToolTip(
+            "Rotate the image (counter-clockwise). Remembered per camera unit."
+        )
         self.mirror_checkbox = Checkbox(lambda v: setattr(s, "mirror", v), "Mirror")
         self.mirror_checkbox.setObjectName("mirror")
-        self.mirror_checkbox.setToolTip("Mirror the image left-right")
+        self.mirror_checkbox.setToolTip(
+            "Mirror the image left-right. Remembered per camera unit."
+        )
         self.camera_avg_selector = IntSelector(
             lambda v: setattr(s, "camera_average_frames", v),
             label="Average frames", start_value=1, min_int=1, max_int=1000,

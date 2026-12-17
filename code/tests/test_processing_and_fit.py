@@ -303,10 +303,16 @@ def test_beam_contours_leave_out_islands_of_a_few_pixels(
     monkeypatch.setattr(processing, "_smoothed", unchanged)
     image = np.zeros((60, 60))
     image[30:40, 30:40] = 1000.0
-    for column, pixels in ((5, 1), (10, 2), (15, 3), (20, 4)):
+    for column, pixels in ((5, 3), (10, 4), (20, 11), (40, 12)):
         image[10, column : column + pixels] = 1000.0
     levels = beam_contours(image, (0.5, 0.135))
     assert [len(contours) for contours in levels] == [4, 2]
+
+
+def test_beam_contours_keep_a_beam_of_one_pixel():
+    image = np.zeros((60, 60))
+    image[30, 30] = 1000.0
+    assert [len(contours) for contours in beam_contours(image, (0.5, 0.135))] == [1, 1]
 
 
 def test_beam_contours_of_large_images_stay_in_place(monkeypatch: pytest.MonkeyPatch):

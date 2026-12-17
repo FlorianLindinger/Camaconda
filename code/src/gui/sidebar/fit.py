@@ -94,7 +94,7 @@ class FitControls:
         self.fit_rate_selector.setObjectName("fit_max_rate_hz")
         self.fit_rate_selector.setToolTip(
             "Fits started per second at most (0 = as fast as the computer can). "
-            "Lower it to save CPU; Fit FPS in the bottom bar shows the actual rate."
+            "Lower it to save CPU; the Fit FPS bar readout (off by default) shows the actual rate."
         )
         self.fit_intensity_fields: dict[str, list[FloatSelector]] = {}
         for name in ("amplitude", "offset", "peak"):
@@ -136,7 +136,7 @@ class FitControls:
                 None, start_value=default, min_float=0, max_float=100,
                 decimals=1, step=1, label=f"{color} at [%]",
             )  # fmt: skip
-            field.setObjectName(f"fit_error_{color.lower()}_from_percent")
+            field.setObjectName(f"fit_error_{color.lower()}_percent")
             field.trigger_function = self._on_error_threshold_change
             field.setToolTip(
                 "The fit error has this color from this value on; from yellow on,\n"

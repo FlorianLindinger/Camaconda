@@ -836,6 +836,13 @@ class AcquisitionLoop:
                 "frame_max_percent": max_percent,
                 "measurement_state": self._measurement_state,
                 "exposure_changes": self._exposure_changes,
+                # NaN unless the signal is proportional to it
+                "exposure_time": (
+                    self._exposure_time(camera)
+                    if subtracted and not two_photon and not offline
+                    else np.nan
+                ),
+                "clipped": float(self.frame_info.clipped_window),
                 "fps": np.nan if self._fps is None else self._fps,
             }
             if self._fps is not None:
@@ -1643,6 +1650,12 @@ class AcquisitionLoop:
                 conditions[f"{name}_unit"] = unit
         return conditions
 
+    def _exposure_time(self, camera: Camera) -> float:
+        """The applied exposure; NaN if unknown or not in a unit of time."""
+        if camera.exposure_unit in (None, "OpenCV units"):  # log2 values
+            return np.nan
+        return float(self._applied_controls.get("exposure", np.nan))
+
     def correct_dead_pixels(
         self, raw: np.ndarray, *, force: bool = False
     ) -> np.ndarray:
@@ -2329,6 +2342,8 @@ class MetricsLoop:
                 *ANGLE_KEYS,
                 "fit_error_percent",
                 "exposure_changes",
+                "exposure_time",
+                "clipped",
             ),
             config.METRICS_HISTORY_POINTS,
         )

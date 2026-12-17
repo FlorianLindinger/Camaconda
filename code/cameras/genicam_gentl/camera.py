@@ -1,6 +1,6 @@
 """Any GenICam camera through harvesters and an installed GenTL producer. Untested.
 
-A camera may also appear under its vendor's own type (Basler, IDS peak, ...); use either.
+A camera that its vendor's own type (Basler, IDS peak, ...) lists too is left out here.
 """
 
 import os
@@ -25,6 +25,7 @@ class GenICamCamera(SdkCamera):
     pip_requirements = (("harvesters", "harvesters"),)
     install_hint = "pip install harvesters + a GenTL producer (.cti)"
     key_prefix = GENICAM_PREFIX
+    finds_other_types = True
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED

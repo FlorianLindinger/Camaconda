@@ -75,7 +75,7 @@ BOTTOM_READOUTS = {
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
 #: Start placements (unlisted readouts start "Off"). Fit values sit on the
-#: left, with the measurement quality, ROI signal and rates on the right.
+#: left, followed by the measurement quality, with ROI signal and rates on the right.
 DEFAULT_READOUT_PLACES = {
     "fit_x": _BOTTOM,
     "fit_y": _BOTTOM,
@@ -84,7 +84,6 @@ DEFAULT_READOUT_PLACES = {
     "roi_max": _BOTTOM,
     "roi_mean": _BOTTOM,
     "roi_sum": _BOTTOM,
-    "fit_fps": _BOTTOM,
     "fps": _BOTTOM,
 }
 #: start placements of the bar buttons: the camera, averaging, background and saving
@@ -163,7 +162,8 @@ Segment = tuple[str, str | None, bool, str]
 class ReadoutSegments:
     """The shown readouts, split the way the bottom bar lays them out."""
 
-    fit: list[Segment] = field(default_factory=list)  # left-aligned
+    #: left-aligned, with the quality problems after the fit values
+    fit: list[Segment] = field(default_factory=list)
     general: list[Segment] = field(default_factory=list)  # right of the fit group
     rates: list[Segment] = field(default_factory=list)  # dropped first if too long
     details: list[str] = field(default_factory=list)  # all hover text lines
@@ -312,10 +312,12 @@ def readout_segments(
     -----
     Two or more of the ROI signal readouts merge into one, e.g. "ROI: max: ... · mean: ...".
     Fit values in a row form one group, e.g. "Fit: Err: 5 % · Diam: 61 · H-pos: 7 [px]".
+    The quality problems follow the left-aligned fit values, whatever the ``order``.
     """
     dimmed = dimmed or {}
     thresholds = tuple(fit_error_thresholds)
     result = ReadoutSegments()
+    quality: list[Segment] = []
     fit_keys = FIT_BOTTOM_VALUES | {"fit_error"}
     roi_shown = [
         key
@@ -361,7 +363,9 @@ def readout_segments(
                 color, badge = LIMITED_FPS_COLOR, False
         if key == "quality":
             tooltip = quality_details or tooltip
-            color, badge = QUALITY_ISSUE_COLOR, False
+            result.details.append(tooltip)
+            quality.append((f"{short}: {value}", QUALITY_ISSUE_COLOR, False, tooltip))
+            continue
         if key in dimmed:
             color, badge = DIMMED_COLOR, False
         # the summary hover text is about the beam: no frame rates
@@ -382,11 +386,12 @@ def readout_segments(
             is_fit=is_fit,
             is_rate=key in BOTTOM_RATE_READOUTS,
         )
+    result.fit += quality
     return result
 
 
 class BottomReadoutLabel(QLabel):
-    """The readout text: fit readouts on the left, the others right-aligned.
+    """The readout text: fit and quality on the left, the others right-aligned.
 
     Hovering a readout shows its own hover text. Dragging selects text and a double
     click selects a number; the readouts stand still while something is selected.

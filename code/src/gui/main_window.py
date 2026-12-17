@@ -127,6 +127,7 @@ from src.gui.plots import (
     PLOT_HELP,
     SIZE_PLOT_LABELS,
     LivePlot,
+    MaxOnExposure,
     MetricsTimePlots,
 )
 from src.gui.power_column import PowerColumn
@@ -196,6 +197,10 @@ BIT_DEPTH_STATE = "camera/bit_depth"  # used for every camera that offers a choi
 IMAGE_VIEW_PREFERENCE = "image_view"  # per camera: ROI, markers and zoom
 ALIGNMENT_PREFERENCE = "alignment"  # per camera: target for each image orientation
 METRICS_LINES_PREFERENCE = "metrics_lines"  # per camera: max, min and pin lines
+IMAGE_SETTINGS_PREFERENCE = "image_settings"  # per camera: orientation, color range
+#: set once any camera has its own image settings; until then, the settings of older
+#: versions, shared by all cameras, apply to a camera without its own
+OWN_IMAGE_SETTINGS_STATE = "camera/own_image_settings"
 START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
 TAB_TOOLTIPS = {
     "full": "The live camera image with the overlays chosen under Image → Display",
@@ -347,6 +352,7 @@ class MainWindow(ImageWindow):
         self._banner_timer.timeout.connect(self._update_warning_banner)
         self._start_zoom_checked: set[str] = set()  # cameras seen since the start
         self._camera_view_pending = False  # waiting for its first frame as well
+        self._camera_turned = False  # it changed the rotation: first frames are older
         self._camera_image_shown = False  # else: a message like "No Camera Selected"
         self._start_zoom_pending = False  # waiting for a new camera's first frame
         self._paused_source = ""  # source to connect again after "Disconnect"
@@ -1397,8 +1403,15 @@ class MainWindow(ImageWindow):
         self.roi_metrics_plot_widget.set_d80_normalized(enabled)
         self._refresh_bottom_bar()
 
-    def _on_reset_metrics_max(self, enabled: bool) -> None:
-        self.roi_metrics_plot_widget.reset_max_on_change = enabled
+    def _on_metrics_max_choice(self, choice: int | None) -> None:
+        self.roi_metrics_plot_widget.max_on_exposure = MaxOnExposure(choice or 0)
+
+    def _on_metrics_average_line(self, *_: object) -> None:
+        controls = self.metrics_controls
+        shown = controls.average_line_checkbox.get()
+        self.roi_metrics_plot_widget.set_average_window(
+            controls.average_line_selector.get() if shown else 0.0
+        )
 
     def _on_metrics_history_change(self, seconds: float) -> None:
         self.settings.metrics_history_s = float(seconds)
@@ -2070,6 +2083,8 @@ class MainWindow(ImageWindow):
             self.dead_pixel_controls.forget_history()
         self._camera = camera
         self._load_camera_limits(camera)
+        if new_camera and camera is not None and _remembers_view(camera):
+            self._load_image_settings(camera)
         if camera is not None:
             self._disconnected_source = None
             connected_key = self.acquisition.camera.source
@@ -2126,10 +2141,23 @@ class MainWindow(ImageWindow):
         self._refresh_bottom_bar()
 
     def _save_camera_view(self) -> None:
-        """Remember ROI, markers, zoom and Metrics lines for the connected camera."""
+        """Remember orientation, colors, ROI, zoom, ... for the connected camera."""
         camera = self._camera
         if camera is None or not _remembers_view(camera):
             return
+        self.camera_preferences.set_state(
+            camera,
+            IMAGE_SETTINGS_PREFERENCE,
+            {
+                "rotation": self.camera_controls.rotation_radio.get(),
+                "mirror": self.camera_controls.mirror_checkbox.get(),
+                "colormap_mode": self.display_controls.cmap_radio.get(),
+                "colormap_min": self.display_controls.cmap_min_selector.get(),
+                "colormap_max": self.display_controls.cmap_max_selector.get(),
+            },
+        )
+        if not self.gui_state.do_not_save_on_next_close:
+            self.gui_state.setValue(OWN_IMAGE_SETTINGS_STATE, True)
         self.camera_preferences.set_state(
             camera,
             METRICS_LINES_PREFERENCE,
@@ -2146,10 +2174,45 @@ class MainWindow(ImageWindow):
             },
         )
 
+    def _load_image_settings(self, camera: Camera) -> None:
+        """Orientation and color range of ``camera``, or the defaults if it is new."""
+        state = self.camera_preferences.get_state(camera, IMAGE_SETTINGS_PREFERENCE)
+        if not state and not self.gui_state.value(
+            OWN_IMAGE_SETTINGS_STATE, False, type=bool
+        ):
+            return
+
+        def number(name: str, default: float) -> float:
+            value = state.get(name)
+            return value if isinstance(value, (int, float)) else default
+
+        before = self.settings.rotation_deg
+        self.camera_controls.rotation_radio.set_and_trigger(int(number("rotation", 0)))
+        self.camera_controls.mirror_checkbox.set_and_trigger(bool(state.get("mirror")))
+        colors = self.display_controls
+        colors.cmap_min_selector.set(number("colormap_min", 0.0))
+        colors.cmap_max_selector.set(number("colormap_max", 100.0))
+        colors.cmap_radio.set_and_trigger(
+            int(number("colormap_mode", ColormapMode.ABSOLUTE))
+        )
+        self._camera_turned = self.settings.rotation_deg != before
+
     def _restore_camera_view(self) -> None:
         """Once a new camera's image is shown: its ROI, markers and zoom."""
         if self._camera is None or self._last_status.max_percent is None:
             return  # no frame of this camera yet
+        if self._camera_turned:
+            # an image of the former rotation would move the ROI and end the zoom
+            info = self.acquisition.frame_info
+            frame = self.shared.display_frame.get()
+            if (
+                info is None
+                or frame is None
+                or info.rotation != self.settings.rotation_deg
+                or info.image_shape[:2] != frame.shape[:2]
+            ):
+                return
+            self._camera_turned = False
         self._camera_view_pending = False
         view = self.camera_preferences.get_state(self._camera, IMAGE_VIEW_PREFERENCE)
         if view:
@@ -2453,7 +2516,7 @@ class MainWindow(ImageWindow):
             label.segment_width(fit_segments + general_segments) + message - available
         )
         if excess > 0:
-            general_segments = label.shorten_quality(general_segments, excess)
+            fit_segments = label.shorten_quality(fit_segments, excess)
         if label.segment_width(fit_segments + general_segments) + message > available:
             if "help" in shown:
                 shown.remove("help")
@@ -3061,8 +3124,8 @@ class MainWindow(ImageWindow):
         selector = FloatSelector(
             None,
             start_value=self.settings.digital_gain,
-            min_float=1.0,
-            max_float=5.0,
+            min_float=0.01,  # the smallest positive value with two decimals
+            max_float=1e6,
             step=0.1,
             label="Gain" if inline else "Visual gain",
             label_pos="left" if inline else "top",
@@ -3072,14 +3135,14 @@ class MainWindow(ImageWindow):
         # With two decimals, each logarithmic step must move at least 0.01 at 1×.
         slider = selector.add_slider(steps=100, inline=inline)
         selector.add_step_buttons()
-        selector.set_slider_range(
-            (selector.get_minimum(), selector.get_maximum()), logarithmic=True
-        )
+        selector.set_slider_range((1.0, 5.0), logarithmic=True)
         slider.setAccessibleName("Visual gain")
         selector.widget.setAccessibleName("Visual gain")
         selector.setToolTip(
             "Makes the shown image brighter so weak parts are easier to see: at 2, the "
-            "color map reaches its top color at half the range. 1 changes nothing. "
+            "color map reaches its top color at half the range. 1 changes nothing, less "
+            "makes it darker. The slider covers 1 to 5; the field takes any positive "
+            "value. "
             "Measurements and raw data are unaffected, unlike with the camera gain, "
             "which amplifies the signal in the camera itself."
         )

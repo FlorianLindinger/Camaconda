@@ -62,7 +62,9 @@ class BosonCamera(Camera):
     def list_sources(cls) -> list[Source]:
         ports = [(port, desc) for port, desc, flir in list_com_ports() if flir]
         videos = _video_paths()
-        if not videos or (len(videos) == 1 and len(ports) <= 1):
+        if len(videos) == 1 and len(ports) <= 1:
+            return []  # the video device's entry opens the port as well
+        if not videos:
             return [
                 Source(port, f"{port}: {desc} (FLIR Boson)") for port, desc in ports
             ]

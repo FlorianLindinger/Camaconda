@@ -124,14 +124,15 @@ class DisplayControls:
             on_change=window._on_colormap_mode_change,
             button_labels=["Image", "100%", "Custom"],
             columns=3,
-            start_value=0,
+            start_value=window.settings.colormap_mode,
             label="Color Range",
             label_pos="top",
         )
         self.cmap_radio.setObjectName("colormap_mode")
         self.cmap_radio.setToolTip(
-            "Image maps colors to the current image minimum and maximum. "
-            "100% maps to 0–100% power. Custom uses your limits."
+            "100% maps colors to 0–100% power: the same color is always the same level. "
+            "Image maps them to the current image minimum and maximum, for weak "
+            "beams. Custom uses your limits. Remembered per camera unit."
         )
         self.log_colors_checkbox = Checkbox(
             window._on_log_colors_change, "Logarithmic colors"
