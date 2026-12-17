@@ -13,7 +13,7 @@ code/
                        simulated/ provides the test beam
   src/
     config.py          developer settings (paths, colors, update rates)
-    core/              state, acquisition threads, saving, data log, utilities
+    core/              state, acquisition threads, saving, utilities
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     gui/               main window, panels, plots, image and ROI views, docks, bars,
                        sidebar/ (one module per sidebar section), reusable Qt widgets

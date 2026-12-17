@@ -1,6 +1,7 @@
 import ctypes
 import struct
 import sys
+import time
 import types
 from collections.abc import Callable, Iterable
 from functools import partial
@@ -257,6 +258,36 @@ def test_dataray_is_only_offered_when_installed_and_present(
     assert DataRayCamera.list_sources()
     monkeypatch.setattr(backend, "control_bitness", lambda: set())
     assert DataRayCamera.list_sources() == []
+
+
+@pytest.mark.parametrize("events", [True, False])
+def test_dataray_accepts_identical_frames_the_control_announced(
+    monkeypatch: pytest.MonkeyPatch, events: bool
+):
+    from cameras.dataray_wincam import DataRayCamera, settings
+    from cameras.dataray_wincam import camera as backend
+
+    camera = DataRayCamera()
+    ready = [1, 0, 1]  # frames announced during each wait
+
+    def wait(_seconds: float) -> None:
+        for _ in range(ready.pop(0) if events and ready else 0):
+            camera._events.DataReady()
+        time.sleep(0.001)
+
+    monkeypatch.setattr(backend, "_wait_for_events", wait)
+    monkeypatch.setattr(settings, "FRAME_TIMEOUT_S", 0.05)
+    data = iter([None])  # the first frame is not there yet
+    camera._control = types.SimpleNamespace(
+        GetWinCamDataAsVariant=lambda: next(data, (1.0, 2.0, 3.0, 4.0)),
+        GetVerticalPixels=lambda: 2,
+        GetHorizontalPixels=lambda: 2,
+        CaptureIsFullResolution=returns(True),
+    )
+    assert camera.read() is not None
+    second = camera.read()  # the same counts again
+    assert (second is not None) == events
+    assert camera.read() is None  # no further event
 
 
 # --- FLIR Boson serial commands ---
@@ -518,6 +549,8 @@ def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     np.testing.assert_array_equal(frame, fake_pyspin.frame)
     camera.set_exposure(50.0)
     assert fake_pyspin.ExposureTime.value == 50.0
+    fake_pyspin.ExposureTime.value = 49.7  # the camera's nearest step
+    assert (camera.actual_exposure(), camera.actual_gain()) == (49.7, 0.0)
     assert camera.is_connected() and "Blackfly S" in camera.description
     assert camera.pixel_size_um is None  # unknown model: set it in the GUI
     camera.close()

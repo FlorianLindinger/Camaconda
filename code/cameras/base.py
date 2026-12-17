@@ -204,6 +204,14 @@ class Camera:
         """Only called if ``gain_unit`` is set (from the camera thread)."""
         raise NotImplementedError
 
+    def actual_exposure(self) -> float | None:
+        """The exposure in use as the camera reports it; None = it can't tell."""
+        return None
+
+    def actual_gain(self) -> float | None:
+        """The gain in use as the camera reports it; None = it can't tell."""
+        return None
+
     def exposure_limits(self) -> tuple[float, float] | None:
         """(shortest, longest) exposure in ``exposure_unit``, known after ``open``.
 

@@ -385,8 +385,42 @@ def test_gaussian_image_peaks_at_center():
     assert image.max() == pytest.approx(11.0)
 
 
+def test_running_statistics_match_those_of_the_whole_series():
+    from src.analysis.stability import RunningStatistics, statistics
+
+    rng = np.random.default_rng(2)
+    t = np.arange(500) / 10
+    series = {"t": t, "max": 1e4 + rng.normal(size=500) + 0.02 * t}
+    series |= {key: rng.normal(50, 2, 500) for key in ("fit_x", "fit_y")}
+    series["fit_x"][100:140] = np.nan
+    series["fit_y"][:60] = np.nan
+    running = RunningStatistics()
+    for start, end in ((0, 1), (1, 1), (1, 50), (50, 330), (330, 500)):
+        running.add({key: values[start:end] for key, values in series.items()})
+    rows, expected = running.rows({}), statistics(series, {})
+    assert [row["quantity"] for row in rows] == [row["quantity"] for row in expected]
+    power = rows[0]
+    assert power["mean"] == pytest.approx(series["max"].mean())
+    assert power["std"] == pytest.approx(series["max"].std(ddof=1))
+    assert power["drift_per_min"] == pytest.approx(
+        60 * np.polyfit(t, series["max"], 1)[0]
+    )
+    for row, whole in zip(rows, expected):
+        numbers = {k: v for k, v in whole.items() if not isinstance(v, str)}
+        assert {k: v for k, v in row.items() if k in numbers} == pytest.approx(
+            numbers, nan_ok=True
+        )
+    assert [r["quantity"] for r in running.rows({}, ["max"])] == ["Peak power"]
+
+
 def test_stability_statistics(tmp_path: Path):
-    from src.analysis.stability import convert, save_csv, statistics, statistics_text
+    from src.analysis.stability import (
+        append_csv,
+        convert,
+        save_csv,
+        statistics,
+        statistics_text,
+    )
 
     t = np.arange(100) * 0.1
     samples = {
@@ -404,6 +438,11 @@ def test_stability_statistics(tmp_path: Path):
     assert "Peak power [%]" in statistics_text(list(rows.values()))
     save_csv(tmp_path / "run.csv", series, units, list(rows.values()))
     assert "Max power" in (tmp_path / "run_stats.csv").read_text(encoding="utf-8")
+    append_csv(tmp_path / "parts.csv", {k: v[:30] for k, v in series.items()}, units, 0)
+    append_csv(tmp_path / "parts.csv", {k: v[30:] for k, v in series.items()}, units, 0)
+    save_csv(tmp_path / "dated.csv", series, units, [], 0)
+    parts = (tmp_path / "parts.csv").read_bytes()
+    assert parts == (tmp_path / "dated.csv").read_bytes()
     # without a pixel size the lengths stay in pixels (the fit plots used to stay empty)
     series, units = convert(samples, ("fit_x",), None)
     assert units == {"fit_x": "px"} and np.isfinite(series["fit_x"]).all()
@@ -547,22 +586,6 @@ def test_colormap_luts():
     np.testing.assert_array_equal(colormap_lut("Black Hot"), colormap_lut("Gray")[::-1])
 
 
-def test_data_logger(tmp_path: Path):
-    from src.core.data_log import DataLogger
-
-    logger = DataLogger()
-    logger.start(tmp_path / "log.csv", ["max", "fps"], interval_s=0.01)
-    import time
-
-    for value in range(3):
-        logger.add({"max": value, "fps": 30})
-        time.sleep(0.02)
-    logger.stop()
-    lines = (tmp_path / "log.csv").read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "time,elapsed [s],ROI max power [%],camera fps"
-    assert len(lines) == 4
-
-
 def test_fit_summary_without_pixel_size():
     summary = FitSummary.from_fit((1, 12.5, 7.0, 10.0, 20.0, 0.0, 0, 0.03), None)
     assert summary.d_short_um is None
@@ -626,12 +649,44 @@ def test_fit_caustic_recovers_m2_waist_and_rayleigh_length():
     assert fit.diameter_um([z0])[0] == pytest.approx(d0, rel=1e-6)
 
 
+@pytest.mark.parametrize("offset", [1000.0, 5000.0, -5000.0])
+@pytest.mark.parametrize("half_range", [1.0, 30.0])
+def test_fit_caustic_does_not_depend_on_where_z_is_zero(
+    offset: float, half_range: float
+):
+    from src.analysis.m2 import fit_caustic
+
+    z = np.linspace(-half_range, half_range, 13)
+    z_r = half_range / 3
+    noise = 1 + 0.01 * np.random.default_rng(5).standard_normal(z.size)
+    d = 100 * np.sqrt(1 + ((z - 0.1 * half_range) / z_r) ** 2) * noise
+    near, far = fit_caustic(z, d, 1030), fit_caustic(z + offset, d, 1030)
+    assert near is not None and far is not None
+    assert far.waist_position_mm - offset == pytest.approx(
+        near.waist_position_mm, abs=1e-8
+    )
+    for name in (
+        "m2",
+        "waist_diameter_um",
+        "rayleigh_length_mm",
+        "divergence_mrad",
+        "m2_sigma",
+        "waist_diameter_sigma_um",
+        "waist_position_sigma_mm",
+    ):
+        assert getattr(far, name) == pytest.approx(getattr(near, name), rel=1e-7)
+    np.testing.assert_allclose(far.diameter_um(z + offset), near.diameter_um(z))
+    a, b, c = near.coefficients
+    np.testing.assert_allclose(np.sqrt(a + b * z + c * z * z), near.diameter_um(z))
+
+
 def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path: Path):
     from src.analysis.m2 import M2Point, fit_caustic, load_csv, save_csv
 
     assert fit_caustic([0, 1], [100, 110], 1030) is None
     assert fit_caustic([0, 0, 0, 1], [100, 101, 99, 110], 1030) is None
-    assert fit_caustic([0, 1, 2, 3], [100, 100, 100, 100], 1030) is None
+    for z in (np.arange(4), np.linspace(-3, 7, 12), np.arange(5) + 5000):
+        assert fit_caustic(z, np.full(len(z), 137.3), 1030) is None
     points = [
         M2Point(1.0, 50.0, 60.0, 2.0, "z_+1.000mm.tif", 90, True, "a; b"),
         M2Point(2.0, 55.0, 65.0, None),
@@ -780,42 +835,6 @@ def test_beam_contour_stays_thin_on_a_small_camera_frame():
     )
     changed_rows = np.flatnonzero(np.any(image[:, 200] != 100, axis=1))
     np.testing.assert_array_equal(changed_rows, [99, 100, 101, 299, 300, 301])
-
-
-def test_frame_log_skips_cached_and_repeated_measurements(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    import time
-    from datetime import datetime
-
-    from src.core.data_log import DataLogger
-
-    now = 10.0
-    monkeypatch.setattr(time, "monotonic", lambda: now)
-    monkeypatch.setattr(time, "perf_counter", lambda: now)
-    logger = DataLogger()
-    path = logger.start(tmp_path / "frames.csv", ["max"], 1, 5, frame_based=True)
-    sample = {
-        "sequence": 1,
-        "captured_at": 9,
-        "acquired_at": 123.5,
-        "measured_at": 124,
-        "max": 80,
-    }
-    assert logger.add(sample) and logger.rows == 0
-    sample.update(sequence=2, captured_at=10)
-    assert logger.add(sample)
-    now += 1
-    assert logger.add(sample) and logger.rows == 1
-    sample.update(sequence=3, captured_at=11, acquired_at=124.5)
-    assert logger.add(sample) and logger.rows == 2
-    now += 5
-    assert not logger.add(sample)
-    _, first, second = path.read_text().splitlines()
-    assert first.startswith(
-        datetime.fromtimestamp(123.5).isoformat(timespec="milliseconds")
-    )
-    assert ",1.000,80,3," in second
 
 
 def test_repeated_positions_do_not_inflate_caustic_coverage():

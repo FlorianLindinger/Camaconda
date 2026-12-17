@@ -98,7 +98,7 @@ class AdvancedControls:
         self.always_awake_checkbox.setObjectName("always_awake")
         self.always_awake_checkbox.setToolTip(
             "Keep the screen and computer on while Camaconda is open (Windows). "
-            "Off: only during captures, logs and long-term runs."
+            "Off: only during captures and long-term runs."
         )
         self.simulate_warning_checkbox = Checkbox(
             lambda _v: window._update_warning_banner(), "Simulate High Power Warning"

@@ -1,4 +1,4 @@
-"""Sidebar "Metrics" and "Long-term → Run" sections: plots and recorded quantities."""
+"""Sidebar "Metrics" and "Long-term" sections: plots and recorded quantities."""
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
@@ -81,15 +81,36 @@ class MetricsControls:
             if key == "sum":
                 checkbox.setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
             self.metric_checkboxes[key] = checkbox
-        self.stability_checkboxes: dict[str, Checkbox] = {}
-        for key, label, _unit in stability.QUANTITIES:
-            checkbox = Checkbox(
-                lambda _v: window._on_stability_quantities(),
-                label,
-                start_value=key in stability.DEFAULT_QUANTITIES,
-            )
-            checkbox.setObjectName(f"stability_{key}")
-            self.stability_checkboxes[key] = checkbox
+        #: in the CSV files; and those also shown in the Long-term tab
+        self.record_checkboxes: dict[str, Checkbox] = {}
+        self.run_plot_checkboxes: dict[str, Checkbox] = {}
+        for checkboxes, name, default, tip in (
+            (
+                self.record_checkboxes,
+                "stability_record",
+                stability.LABELS,
+                (
+                    "Write {} to the run's CSV files. A change during a run applies to "
+                    "the next one."
+                ),
+            ),
+            (
+                self.run_plot_checkboxes,
+                "stability",
+                stability.DEFAULT_QUANTITIES,
+                "Show plot and statistics of {} in the Long-term tab (if recorded)",
+            ),
+        ):
+            for key, label in stability.LABELS.items():
+                checkbox = Checkbox(
+                    lambda _v: window._on_stability_quantities(),
+                    label,
+                    start_value=key in default,
+                )
+                checkbox.setObjectName(f"{name}_{key}")
+                checkbox.setToolTip(tip.format(label))
+                checkboxes[key] = checkbox
+        self._build_size_rates(window)
         self._build_run_settings()
 
     def metrics_section(self) -> CollapsibleSection:
@@ -102,6 +123,8 @@ class MetricsControls:
             "Metrics",
             rate_row,
             self.metrics_avg_selector,
+            self.d4s_rate_selector,
+            self.d80_rate_selector,
             CollapsibleSection(
                 "Plots", *self.metric_checkboxes.values(), self.normalize_d80
             ),
@@ -116,21 +139,48 @@ class MetricsControls:
             self.redraw_fps_label.setText(text)
 
     def run_section(self) -> CollapsibleSection:
-        """The "Run" part of the Long-term section (the Long-term tab's settings)."""
+        """The "Long-term" section: the settings of the Long-term tab."""
         return CollapsibleSection(
-            "Run",
-            CollapsibleSection("Quantities", *self.stability_checkboxes.values()),
+            "Long-term",
+            CollapsibleSection(
+                "Record", *self.record_checkboxes.values(), expanded=False
+            ),
+            CollapsibleSection(
+                "Plot", *self.run_plot_checkboxes.values(), expanded=False
+            ),
             self.run_every_selector,
             self.run_record_checkbox,
             self.run_path_selector,
             self.run_naming_dropdown,
-            tooltip="A run in the Long-term tab: plots and statistics (mean, spread, "
-            "drift) of the chosen quantities, saved as CSV at its end",
+            expanded=False,
+            tooltip="Measurements over minutes to days (Long-term tab): "
+            "samples and statistics (mean, spread, drift) saved as CSV",
         )
+
+    def _build_size_rates(self, window: MainWindow) -> None:
+        settings = window.settings
+        self.d4s_rate_selector = FloatSelector(
+            lambda v: setattr(settings, "d4s_rate_hz", float(v)),
+            start_value=config.D4S_MAX_RATE_HZ, min_float=0, max_float=200, step=1,
+            decimals=1, label="Max D4σ rate [Hz]", empty_at_minimum=True,
+        )  # fmt: skip
+        self.d4s_rate_selector.setObjectName("d4s_max_rate_hz")
+        self.d80_rate_selector = FloatSelector(
+            lambda v: setattr(settings, "d80_rate_hz", float(v)),
+            start_value=config.D80_MAX_RATE_HZ, min_float=0, max_float=200, step=1,
+            decimals=1, label="Max D80 rate [Hz]", empty_at_minimum=True,
+        )  # fmt: skip
+        self.d80_rate_selector.setObjectName("d80_max_rate_hz")
+        for selector in (self.d4s_rate_selector, self.d80_rate_selector):
+            selector.setToolTip(
+                "Measured this often per second at most, for readouts, plots and "
+                "long-term runs. Empty: with every metrics sample. Lower it for a "
+                "higher frame rate with large images."
+            )
 
     def _build_run_settings(self) -> None:
         self.run_every_selector = FloatSelector(
-            None, start_value=0.0, min_float=0.0, max_float=3600.0, step=0.1,
+            None, start_value=0.1, min_float=0.0, max_float=3600.0, step=0.1,
             decimals=2, label="Sample every [s]", empty_at_minimum=True,
         )  # fmt: skip
         self.run_every_selector.setObjectName("stability_every_s")
@@ -145,7 +195,7 @@ class MetricsControls:
             "settings"
         )
         self.run_path_selector = SavePathSelector(
-            LONG_TERM_FOLDER, "run", "Run file (.csv)"
+            LONG_TERM_FOLDER, "long_term", "Long-term file (.csv)"
         )
         self.run_path_selector.setObjectName("stability_path")
         self.run_path_selector.setToolTip(

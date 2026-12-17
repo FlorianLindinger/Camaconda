@@ -28,6 +28,9 @@ class DataRayCamera(Camera):
     def __init__(self):
         self._control: Any = None  # the DataRay ActiveX control (COM, untyped)
         self._last_frame: np.ndarray | None = None
+        self._events = _FrameEvents()
+        self._events_read = 0  # count at the last frame
+        self._event_connection: object = None  # disconnects once it is dropped
 
     @classmethod
     def list_sources(cls) -> list[Source]:
@@ -63,6 +66,11 @@ class DataRayCamera(Camera):
         self._control = control
         try_call(lambda: setattr(control, "CameraSelect", settings.CAMERA_INDEX))
         try_call(control.StopDevice)
+        self._events = _FrameEvents()
+        self._events_read = 0
+        self._event_connection = try_call(
+            lambda: comtypes.client.GetEvents(control, self._events)
+        )
         if not control.StartDriver():
             raise ConnectionError("the DataRay driver did not start")
         control.StartDevice()
@@ -76,7 +84,10 @@ class DataRayCamera(Camera):
             return None
         deadline = time.monotonic() + settings.FRAME_TIMEOUT_S
         while time.monotonic() < deadline:
-            data = try_call(control.GetWinCamDataAsVariant)
+            count = self._events.count
+            # without events, only a frame that differs from the last one is surely new
+            waiting = count > 0 and count == self._events_read
+            data = None if waiting else try_call(control.GetWinCamDataAsVariant)
             if data:
                 height, width = (
                     control.GetVerticalPixels(),
@@ -86,17 +97,21 @@ class DataRayCamera(Camera):
                     height, width = height // 2, width // 2
                 frame = np.asarray(data, dtype=np.float64)[: height * width]
                 frame = frame.reshape(height, width).astype(np.uint16)
-                if self._last_frame is None or not np.array_equal(
-                    frame, self._last_frame
+                if (
+                    count > 0
+                    or self._last_frame is None
+                    or not np.array_equal(frame, self._last_frame)
                 ):
                     self._last_frame = frame
+                    self._events_read = count
                     return frame
-            time.sleep(0.01)  # no new frame yet
+            _wait_for_events(0.01)  # no new frame yet
         return None
 
     def close(self) -> None:
         if self._control is not None:
             try_call(self._control.StopDevice)
+        self._event_connection = None
         self._control = None
 
     @property
@@ -130,3 +145,23 @@ def control_bitness() -> set[int]:
 # --- Private helpers ---
 
 _PYTHON_BITS = 64 if sys.maxsize > 2**32 else 32
+
+
+class _FrameEvents:
+    """Receives the control's events; ``count`` is the number of frames so far."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def DataReady(self, *_args: object) -> None:
+        self.count += 1
+
+
+def _wait_for_events(seconds: float) -> None:
+    """Let the control deliver its events to this thread for ``seconds``."""
+    try:
+        from comtypes.client import PumpEvents
+
+        PumpEvents(seconds)
+    except (ImportError, OSError):  # no COM here
+        time.sleep(seconds)

@@ -57,6 +57,7 @@ ROI_SUM_UNIT_TOOLTIP = (
 # sidebar
 SIDEBAR_MAX_WIDTH_PX = 400  # wider only spreads the settings out
 RECENT_SETTINGS = 5  # copies of the last changed settings in "Recently used" (default)
+RECENT_LABELS = 10  # labels for saved files offered again
 RECENT_SETTINGS_MAX = 20  # most selectable under Advanced; this many names are kept
 DEAD_PIXEL_UNDO_STEPS = 20  # changes "Undo Last Change" remembers
 COLORMAP_HISTORY_DELAY_MS = 10 * 60 * 1000
@@ -136,6 +137,9 @@ FIT_MAX_DIMENSION_PX = 160  # larger crops are shrunk before fitting
 FIT_MAX_EVALUATIONS = 50
 
 CONTOUR_MAX_RATE_HZ = 15.0  # beam contours measured per second at most
+# beam sizes measured per second at most: they take longest on large images
+D4S_MAX_RATE_HZ = 10.0
+D80_MAX_RATE_HZ = 5.0
 
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 1 / 30

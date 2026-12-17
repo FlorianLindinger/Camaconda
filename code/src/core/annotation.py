@@ -14,7 +14,7 @@ ANNOTATIONS = {
     "min_max": "Min and max",
     "mean_median": "Mean and median",
     "percentiles": "5 % and 95 %",
-    "time_camera": "Time and camera",
+    "time_camera": "Time, camera and label",
     "image_size": "Image and pixel size",
     "roi": "ROI size and position",
     "camera_settings": "Exposure, gain, averaging, background",
@@ -206,7 +206,9 @@ def detail_lines(
     lines = [
         ""
         if "time_camera" in hidden
-        else f"{info.get('time')}   {info.get('camera') or ''}",
+        else "   ".join(
+            str(info[key]) for key in ("time", "camera", "label") if info.get(key)
+        ),
         "   ".join(pixels),
         "" if "camera_settings" in hidden else "   ".join(used),
         fit_text,

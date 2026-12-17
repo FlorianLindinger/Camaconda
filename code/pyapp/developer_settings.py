@@ -144,10 +144,8 @@ splash_screen_messages = [
     "Right-click a plot for its settings",
     "Drag a tab out to see panels side by side",
     "Ctrl+Alt+click: mark a dead pixel",
-    "Arrow keys move the ROI, Shift: faster",
-    "Noisy? Average frames under Camera",
     "Odd beam shape? Use D4σ, not the fit",
-    "Help in the bottom bar lists all shortcuts",
+    "\"?\" button in the bottom left lists all shortcuts",
     "Built with PyApp-Template launcher",
 ]
 # Start automatically when this Windows user signs in. Run Setup to apply or remove the Startup shortcut.

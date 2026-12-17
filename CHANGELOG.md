@@ -2,6 +2,38 @@
 
 ## 2026-12-17
 
+- Long-term combines the former Run and Log. One run records every quantity by default,
+  now including full image peak power, fit angle and error, D4σ minor and major width and
+  camera FPS. The sidebar chooses separately what is recorded and what the tab plots. Samples
+  are kept every 0.1 s, and files are called long_term by default. The log's columns for frame
+  number, measurement state and measurement times no longer exist, nor does its Ctrl+L shortcut.
+- A Label field beside the snapshot button adds a label to the names and metadata of saved
+  files. Enter saves a snapshot, recent labels are offered, and the label is kept after a
+  restart. It replaces default names such as snapshot and is added to other names.
+- File names can contain {date}, {time}, {label}, {camera}, {exposure} and {num}. The next name
+  is shown below the field.
+- Capture → Session saves all files of an experiment in one folder with camera, calibration,
+  settings and notes.
+- Capture → Check Conditions, or a click on the quality warning, lists what could spoil a
+  measurement.
+- The Alignment tab shows the distance and direction from the beam to a target position,
+  also full screen.
+- Metrics has maximum rates for D4σ (10 Hz) and D80 (5 Hz). Long-term statistics are updated
+  with the new samples only. Unchanged images from files are not measured and fitted again.
+- DataRay WinCam accepts identical consecutive images if the camera reports a new frame.
+- Point Grey cameras report the exposure and gain in use, which saved files now contain.
+- Long-term runs write their samples to a file ending in _unfinished.csv every 5 s. It is
+  deleted once the run is saved and stays after a crash or if saving fails.
+- The fit, D4σ and D80 stored with or written on a saved image are measured on that image,
+  instead of taken from the live view.
+- The horizontal position shown for the X and circle markers was 0.5 px larger than measured
+  beam positions at the same place.
+- CSV snapshots include the two-photon correction, like the analysis.
+- M² fits give the same results and uncertainties wherever z is zero. Far from zero, such as
+  at 5000 mm, they could fail or report a wrong uncertainty.
+- Exposure and visual gain are to the right of the saving buttons in the top bar, and the gain
+  slider there is 50 % longer.
+- The message about a missing camera serial number is an [Info] instead of a warning.
 - The folder of saved files is chosen with a small **…** button beside the file name.
 - README.md is for users and for adding cameras. Code layout, tests and checks moved to
   code/README.md.

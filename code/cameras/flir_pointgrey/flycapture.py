@@ -137,6 +137,14 @@ class FlyCaptureBackend(SpinnakerBackend):
     def set_gain_db(self, value: float) -> None:
         self._set_manual(GAIN, float(value))
 
+    def exposure_us(self) -> float | None:
+        shutter = self._get(SHUTTER)
+        return shutter.absValue * 1000.0 if shutter.absControl else None
+
+    def gain_db(self) -> float | None:
+        gain = self._get(GAIN)
+        return float(gain.absValue) if gain.absControl else None
+
     def is_connected(self):
         lib = self._lib
         return (

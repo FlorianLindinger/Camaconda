@@ -11,8 +11,15 @@ from decimal import Decimal
 from enum import IntEnum
 from math import isfinite
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QContextMenuEvent, QHelpEvent, QPainter, QPaintEvent
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QHelpEvent,
+    QMouseEvent,
+    QPainter,
+    QPaintEvent,
+)
 from PySide6.QtWidgets import QApplication, QLabel, QMenu, QToolTip
 from src import config
 from src.analysis.processing import fit_error_color
@@ -79,12 +86,13 @@ DEFAULT_BUTTON_PLACES = {
     "averaging": _TOP,
     "background": _TOP,
     "subtract": _TOP,
+    "label": _TOP,
     "snapshot": _TOP,
     "screenshot": _TOP,
-    "exposure": _TOP,
-    "visual_gain": _TOP,
     "record": _TOP,
     "captures": _TOP,
+    "exposure": _TOP,
+    "visual_gain": _TOP,
 }
 MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
 FIT_BOTTOM_VALUES = {
@@ -103,12 +111,14 @@ BOTTOM_BUTTONS = {
     "auto_exposure": "Auto-lower exposure",
     "background": "Take background",
     "subtract": "Subtract background",
+    "label": "Label for saved files",
     "snapshot": "Snapshot",
     "screenshot": "Annotated screenshot",
-    "exposure": "Camera integration time",
-    "visual_gain": "Visual gain",
     "record": "Start/stop recording",
     "captures": "Open the captures folder",
+    "exposure": "Camera integration time",
+    "visual_gain": "Visual gain",
+    "conditions": "Check conditions",
     "measure": "Measure distance",
     "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
 }
@@ -127,6 +137,7 @@ BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
 ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
 QUALITY_ISSUE_COLOR = "#e5484d"
+QUALITY_TITLE = "Measurement quality"  # starts the hover text of that readout
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
 DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round fit
 
@@ -337,6 +348,8 @@ class BottomReadoutLabel(QLabel):
     Hovering a readout shows its own hover text.
     """
 
+    quality_clicked = Signal()
+
     def __init__(self):
         super().__init__()
         self.fit_segments: list[Segment] = []
@@ -359,6 +372,14 @@ class BottomReadoutLabel(QLabel):
                 QToolTip.hideText()
             return True
         return super().event(event)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        text = self.tooltip_at(event.position().toPoint())
+        if event.button() == Qt.MouseButton.LeftButton and text.startswith(
+            QUALITY_TITLE
+        ):
+            self.quality_clicked.emit()
+        super().mouseReleaseEvent(event)
 
     def tooltip_at(self, position: QPoint) -> str:
         """Hover text of the readout at ``position``; '' between readouts."""

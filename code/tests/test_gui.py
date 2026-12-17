@@ -924,7 +924,7 @@ def test_tabs_messages_and_status_bar(
     run_events_for(0.3)
     assert not window.settings.metrics_enabled
     window.stability_panel.duration_selector.set(0.05)  # 3 s
-    window.stability_panel._on_start_stop()
+    window.stability_panel.toggle()
     run_events_for(4.5)
     assert not window.stability_panel.run.running
     assert "Peak power" in window.stability_panel.stats_label.text()
@@ -965,20 +965,19 @@ def test_feedback_uses_only_launcher_with_camera_context(
     browser.assert_not_called()
 
 
-def test_completed_stability_and_timed_log_link_to_saved_data(
+def test_completed_long_term_run_links_to_saved_data(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     notices: list[tuple[object, ...]] = []
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     monkeypatch.setattr("src.gui.panels.notify_saved", records(notices))
-    monkeypatch.setattr("src.gui.sidebar.data_log.notify_saved", records(notices))
     panel = window.stability_panel
-    panel._on_start_stop()  # stopped by hand: saved, but no notification
+    panel.toggle()  # stopped by hand: saved, but no notification
     panel.run.add(panel.run.start_time, {"max": 10.0})
-    panel._on_start_stop()
+    panel.toggle()
     panel.wait_until_saved()
-    assert notices == [] and list((tmp_path / "long-term").glob("run_*.csv"))
-    panel._on_start_stop()
+    assert notices == [] and list((tmp_path / "long-term").glob("long_term_*.csv"))
+    panel.toggle()
     panel.run.add(panel.run.start_time, {"max": 10.0})
     panel.run.add(panel.run.start_time + panel.run.duration_s, {"max": 11.0})
     panel.refresh()
@@ -988,26 +987,6 @@ def test_completed_stability_and_timed_log_link_to_saved_data(
     assert (title, message) == ("Long-term run finished", "2 samples saved")
     assert isinstance(path, Path) and path.is_file()
     assert path.read_text(encoding="utf-8").startswith("date and time,t [s],")
-    controls = window.data_log_controls
-    controls.log_duration_selector.set(1)
-    controls.toggle()
-    window.shared.latest_metrics.set(
-        {
-            "sequence": 1,
-            "captured_at": time.perf_counter(),
-            "acquired_at": time.time(),
-            "measured_at": time.time(),
-            "max": 10,
-        }
-    )
-    controls.tick()
-    controls.logger._start -= 61
-    controls.tick()
-    assert not controls.logger.running
-    assert notices[1:] == [
-        ("Long-term log finished", "1 row saved", controls.logger.path)
-    ]
-    assert present(controls.logger.path).is_file()
 
 
 def test_keep_awake_until_recording_flush_and_snapshot_finish(
@@ -1044,7 +1023,7 @@ def test_keep_awake_for_stability_without_camera_frames(
     monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
     panel = window.stability_panel
     monkeypatch.setattr(panel.duration_selector, "get", lambda: 0.001)
-    panel._on_start_stop()
+    panel.toggle()
     assert (
         calls == [True]
         and window.settings.capture_active
@@ -1073,66 +1052,42 @@ def test_always_awake_outlasts_a_capture_and_ends_with_the_window(
     assert calls == [True, False]
 
 
-def test_stability_records_the_quantities_chosen_in_the_sidebar(window: "MainWindow"):
-    panel = window.stability_panel
-    shown = {key for key, plot in panel.plots.items() if not plot.isHidden()}
-    assert shown == {"max", "fit_x", "fit_y", "fit_d"}  # the defaults
-    window.metrics_controls.stability_checkboxes["fit_d"].set_and_trigger(False)
-    window.metrics_controls.stability_checkboxes["centroid_x"].set_and_trigger(True)
-    assert panel.quantities == ("max", "fit_x", "fit_y", "centroid_x")
+def test_long_term_quantities_to_record_and_to_plot(window: "MainWindow"):
+    from src.analysis import stability
+
+    panel, controls = window.stability_panel, window.metrics_controls
+
+    def shown() -> set[str]:
+        return {key for key, plot in panel.plots.items() if not plot.isHidden()}
+
+    assert panel.quantities == tuple(stability.LABELS)  # everything by default
+    assert shown() == {"max", "fit_x", "fit_y", "fit_d"}
+    controls.run_plot_checkboxes["fit_d"].set_and_trigger(False)
+    controls.run_plot_checkboxes["centroid_x"].set_and_trigger(True)
+    assert shown() == {"max", "fit_x", "fit_y", "centroid_x"}
+    controls.record_checkboxes["centroid_x"].set_and_trigger(False)
+    assert shown() == {"max", "fit_x", "fit_y"}  # plots need the recorded values
+    assert not controls.run_plot_checkboxes["centroid_x"].isEnabled()
+    assert set(panel.quantities) == set(stability.LABELS) - {"centroid_x"}
     assert window.settings.stability_quantities == set(panel.quantities)
-    assert panel.plots["fit_d"].isHidden() and not panel.plots["centroid_x"].isHidden()
     window._set_pixel_size(None)
     panel.run.start(60)
     for i in range(3):  # fit centers in pixels: shown although no pixel size is set
         panel.run.add(panel.run.start_time + i, {"max": 50.0, "fit_x_px": 10.0 + i})
     panel.refresh()
     assert "Fit center x [px]" in panel.stats_label.text()
+    assert "Fit center y" not in panel.stats_label.text()  # no values
+    for i in range(3, 6):  # only the new samples are added to the statistics
+        panel.run.add(panel.run.start_time + i, {"max": 50.0, "fit_x_px": 10.0 + i})
+    panel._next_update = 0.0
+    panel.refresh()
+    row = next(
+        line for line in panel.stats_label.text().splitlines() if "center x" in line
+    )
+    assert row.split()[4:] == ["12.5", "1.87", "15", "5", "60"]
     title = present(panel.plots["fit_x"].plotItem).titleLabel.text
     assert "[px]" in title
     panel.run.stop()
-
-
-def test_keep_awake_releases_after_data_log_write_failure(
-    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    calls: list[bool] = []
-    monkeypatch.setattr("src.gui.main_window.set_windows_awake", calls.append)
-    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-
-    def fail(_values):
-        raise OSError("disk write failed")
-
-    monkeypatch.setattr(window.data_log_controls.logger, "add", fail)
-    window.data_log_controls.toggle()
-    assert calls == [True] and window.data_log_controls.logger.running
-    window.data_log_controls.tick()
-    assert calls == [True, False]
-    assert (
-        not window.data_log_controls.logger.running
-        and not window.settings.capture_active
-    )
-
-
-def test_data_log_writes_csv(
-    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    from src import config
-
-    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    without_fit_consumers(window)  # only the log needs the fit
-    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-    window.data_log_controls.log_path_selector.set("log")
-    window.data_log_controls.log_interval_selector.set(0.2)
-    run_events_for(1.0)
-    window.data_log_controls.toggle()
-    assert window.settings.fit_enabled
-    run_events_for(1.5)
-    window.data_log_controls.toggle()
-    assert not window.settings.fit_enabled
-    lines = (tmp_path / "logs" / "log.csv").read_text(encoding="utf-8").splitlines()
-    assert lines[0].startswith("time,elapsed [s],brightest pixel")
-    assert len(lines) >= 5
 
 
 def test_second_moments_and_height_map(window: "MainWindow"):
@@ -1141,59 +1096,19 @@ def test_second_moments_and_height_map(window: "MainWindow"):
     window.bar_controls.readout_places["d4s_major"].set_and_trigger(BarPlacement.BOTTOM)
     window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.BOTTOM)
     window.docks["height_map"].raise_()
-    run_events_for(2.0)
+    deadline = time.monotonic() + 30  # a busy computer connects and measures slowly
+    while (
+        not all(size in window.status_readouts.text() for size in ("D4σ", "D80"))
+        and time.monotonic() < deadline
+    ):
+        run_events_for(0.1)
     assert "D4σ" in window.status_readouts.text()
     assert "D80" in window.status_readouts.text()
-    assert "Fit err" not in window.status_readouts.text()
     window.bar_controls.readout_places["d4s_major"].set_and_trigger(BarPlacement.OFF)
     window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.OFF)
     run_events_for(0.3)
     assert not window.settings.bottom_size_readouts
     assert not window.shared.beam_sizes.get()
-
-
-def test_csv_automatically_requests_sizes_without_enabling_readouts(
-    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    import csv
-
-    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
-    window.data_log_controls.log_interval_selector.set(0.1)
-    # no size readout of its own (D4σ average is on by default)
-    window.bar_controls.readout_places["d4s_average"].set_and_trigger(BarPlacement.OFF)
-    for i in range(window.data_log_controls.log_metrics_list.count()):
-        item = window.data_log_controls.log_metrics_list.item(i)
-        wanted = item.data(Qt.ItemDataRole.UserRole) in {"d4s_minor_px", "d80_px"}
-        item.setCheckState(Qt.CheckState.Checked if wanted else Qt.CheckState.Unchecked)
-    window.data_log_controls.toggle()
-    assert window.settings.logged_sizes == {"d4s_minor", "d80"}
-
-    def wait_for(condition: Callable[[], object], seconds: float = 10) -> None:
-        deadline = time.monotonic() + seconds
-        while not condition() and time.monotonic() < deadline:
-            run_events_for(0.05)
-
-    # the log copies the latest metrics sample: wait until it has both sizes and a
-    # few rows were written after that (slow CI machines take a while)
-    wait_for(
-        lambda: (
-            {"d4s_minor_px", "d80_px"} <= set(window.shared.latest_metrics.get() or {})
-        )
-    )
-    rows = window.data_log_controls.logger.rows
-    wait_for(lambda: window.data_log_controls.logger.rows >= rows + 2)
-    window.data_log_controls.stop()
-    assert not window.settings.logged_sizes
-    assert not window.settings.bottom_size_readouts
-    assert "D80" not in window.status_readouts.text()
-    with present(window.data_log_controls.logger.path).open(
-        encoding="utf-8", newline=""
-    ) as handle:
-        assert any(
-            float(row["D4σ minor [px]"] or 0) > 0 and float(row["D80 [px]"] or 0) > 0
-            for row in csv.DictReader(handle)
-        )
 
 
 def test_tab_controls_and_profile_fit_legend(window: "MainWindow"):
@@ -1501,13 +1416,189 @@ def test_snapshot_and_screenshot_paths(
     from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    window.save_controls.snapshot_path_selector.set("test/beam.tif")
-    assert window._snapshot_base_path() == tmp_path / "snapshots" / "test" / "beam"
-    assert window._snapshot_base_path("screenshots") == (
-        tmp_path / "screenshots" / "test" / "beam"
+    selector = window.save_controls.snapshot_path_selector
+    selector.set("test/beam.tif")
+    assert selector.target() == tmp_path / "snapshots" / "test" / "beam"
+    selector.set(str(tmp_path / "beam.tif"))
+    assert selector.target() == tmp_path / "beam"
+
+
+def test_label_names_the_files_saved_with_it(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    requests: list[tuple[Path, str]] = []
+
+    def request_snapshot(base: Path, *_args: object, **_kwargs: object) -> None:
+        requests.append((base, window.settings.label))
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    monkeypatch.setattr(window.acquisition, "request_snapshot", request_snapshot)
+    monkeypatch.setattr(type(window.acquisition.camera), "connected", True)
+    field = window.status_label_field
+    assert window.top_bar.isAncestorOf(field) and field.isVisible()  # on by default
+    editor = present(field.widget.lineEdit())
+    editor.setFocus()
+    QTest.keyClicks(editor, "GaSe 45°/2")
+    assert window.save_controls.label_field.get() == "GaSe 45°/2"
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    base = tmp_path / "snapshots" / "GaSe 45°_2"  # no new folder
+    assert requests == [(base, "GaSe 45°/2")]
+    assert editor.selectedText() == "GaSe 45°/2"  # ready for the next one
+    window._on_action_finished("snapshot")
+    selector = window.save_controls.snapshot_path_selector
+    selector.set("{label}_{num}")
+    base.parent.mkdir(parents=True)
+    (base.parent / "other_007.tif").touch()
+    QTest.keyClicks(editor, "b")
+    QTest.keyClick(editor, Qt.Key.Key_Return)
+    assert requests[-1] == (base.with_name("b_008"), "b")
+    for control in (field, window.save_controls.label_field):
+        items = [control.widget.itemText(i) for i in range(control.widget.count())]
+        assert items == ["b", "GaSe 45°/2"]
+
+
+def test_label_is_kept_after_a_restart(window: "MainWindow", tmp_path: Path):
+    from src.gui.main_window import MainWindow
+
+    run_events_for(0.3)  # the saved state is restored once events run
+    editor = present(window.status_label_field.widget.lineEdit())
+    QTest.keyClicks(editor, "GaSe")
+    window.close()
+    second = MainWindow(state_file_path=tmp_path / "state.ini")
+    try:
+        second.show()
+        run_events_for(0.3)
+        assert second.settings.label == "GaSe"
+        assert second.status_label_field.get() == "GaSe"
+        assert second.save_controls.label_field.get() == "GaSe"
+    finally:
+        second.close()
+
+
+def test_alignment_shows_the_distance_to_a_remembered_target(window: "MainWindow"):
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    panel = window.alignment_panel
+    assert not window.settings.alignment_shown
+    window.docks["alignment"].raise_()
+    run_events_for(0.1)
+    assert window.settings.alignment_shown
+    deadline = time.monotonic() + 10
+    # connecting loads the camera's pixel size, maybe after the first position
+    while (
+        window._camera is None or panel.view.state.beam is None
+    ) and time.monotonic() < deadline:
+        run_events_for(0.1)
+    window.threads[2].pause()  # the metrics loop would replace the samples below
+    run_events_for(0.2)
+    window._set_pixel_size(2.0)
+    assert panel.view.lines() == ["No target"]
+    panel.beam_button.widget.click()
+    assert panel.view.state.offset == (0, 0) and panel.view.state.aligned
+    panel._timer.stop()
+
+    def show(x: float, y: float) -> list[str]:
+        sample = {"centroid_x_px": x, "centroid_y_px": y, "measured_at": time.time()}
+        window.shared.latest_metrics.set(sample)
+        panel.refresh()
+        return panel.view.lines()
+
+    panel.set_target((100.0, 50.0))
+    assert show(106.0, 42.0) == ["Δx +12.0 µm", "Δy −16.0 µm", "r 20.0 µm"]
+    assert not panel.view.state.aligned
+    show(103.0, 54.0)
+    assert panel.view.state.aligned  # 10 µm = the tolerance
+    window._set_pixel_size(None)
+    assert show(106.0, 42.0)[2] == "r 10.0 px"
+    window.settings.mirror = True  # another orientation: the target would be wrong
+    assert show(106.0, 42.0) == ["No target"]
+    window.settings.mirror = False
+    assert show(106.0, 42.0)[2] == "r 10.0 px"
+    window.image_view.x_marker.set_center(20.5, 30.5, user_positioned=True)
+    panel.marker_button.widget.click()
+    height = window.image_view.img_item.sceneBoundingRect().height()
+    assert panel.view.state.target == (20, height - 31)
+    panel.show_full_screen()
+    view = present(panel.full_screen_view)
+    assert view.isFullScreen() and view.state == panel.view.state
+    QTest.keyClick(view, Qt.Key.Key_Escape)
+    assert panel.full_screen_view is None
+
+
+def test_check_conditions_follows_the_camera(window: "MainWindow"):
+    from src.gui.readiness import readiness_checks
+
+    window._check_conditions()
+    dialog = present(window._readiness_dialog)
+    assert "1 to look at" in dialog.summary.text()  # no camera
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    deadline = time.monotonic() + 10
+    while window._camera is None and time.monotonic() < deadline:
+        run_events_for(0.1)
+    window._set_pixel_size(None)
+    run_events_for(1)
+    problems = {c.key: c.problems for c in window._readiness()}
+    assert (
+        problems["camera"] == () and problems["background"] and problems["pixel_size"]
     )
-    window.save_controls.snapshot_path_selector.set(str(tmp_path / "beam.tif"))
-    assert window._snapshot_base_path("screenshots") == tmp_path / "beam"
+    buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+    buttons["Show Setting"].click()
+    run_events_for(0.3)
+    assert window.camera_controls.pixel_size_selector.isVisible()
+    window._set_pixel_size(3.0)
+    buttons["Take Background"].click()
+    deadline = time.monotonic() + 10
+    while not window.settings.subtract_background and time.monotonic() < deadline:
+        run_events_for(0.1)
+    run_events_for(0.6)
+    problems = {check.key: check.problems for check in window._readiness()}
+    assert problems["background"] == () == problems["pixel_size"]
+    # every quality problem shows up somewhere
+    flags = {
+        "General": ["Camera average still filling", "ROI outside image", "New problem"],
+        "Gaussian": ["Fit error 50% — review fit", "Fit average still filling"],
+        "D80": ["D80 circle reaches ROI edge — enlarge ROI"],
+    }
+    window.settings.fit_enabled = True
+    checks = readiness_checks(flags, window._camera, window.settings, ["d80_px"])
+    listed = sorted(problem for check in checks for problem in check.problems)
+    assert listed == sorted(problem for found in flags.values() for problem in found)
+
+
+def test_session_collects_new_files_in_its_folder(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    import json
+
+    from src.core import session
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    deadline = time.monotonic() + 5
+    while window._camera is None and time.monotonic() < deadline:
+        run_events_for(0.1)
+    controls = window.save_controls.session
+    controls.start("GaSe: test")
+    folder = present(session.active_session())
+    assert folder.parent == tmp_path and folder.name.endswith("_GaSe_ test")
+    assert folder.name in window.windowTitle()
+    for selector, group in zip(
+        window.path_selectors, ("snapshots", "screenshots", "recordings", "long-term")
+    ):
+        assert selector.target().parent == folder / group
+    window._set_pixel_size(3.5)
+    controls.end()
+    assert session.active_session() is None and folder.name not in window.windowTitle()
+    assert window.path_selectors[0].target().parent == tmp_path / "snapshots"
+    document = json.loads((folder / "session.json").read_text("utf-8"))
+    (camera,) = document["cameras"].values()
+    assert camera["pixel_size_um"] == 3.5 and document["camaconda_version"]
+    window.gui_state.load_profile(folder / "settings.json")  # a usable GUI profile
+    controls.open(tmp_path)  # no session there
+    assert session.active_session() is None
+    controls.open(folder)
+    assert session.active_session() == folder
+    window.close()
+    assert session.active_session() is None
 
 
 def test_screenshot_without_camera_saves_a_standalone_png(
@@ -2116,11 +2207,9 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
         window.save_controls.record_button,
     ):
         assert sections["Capture"].isAncestorOf(control)
-    for control in (
-        window.data_log_controls.log_button,
-        window.metrics_controls.run_every_selector,
-    ):
-        assert sections["Long-term"].isAncestorOf(control)
+    assert sections["Long-term"].isAncestorOf(
+        window.metrics_controls.run_every_selector
+    )
     assert sections["Camera"].isAncestorOf(
         window.camera_controls.correction_interval_selector
     )
@@ -2545,7 +2634,7 @@ def test_gui_profile_round_trips_settings_on_next_start(
     try:
         first.display_controls.grid_lines_selector.set_and_trigger(7)
         first.display_controls.cmap_min_selector.set_and_trigger(12.5)
-        first.data_log_controls.log_metrics_list.restore_saved_state(["max", "d80_px"])
+        first.metrics_controls.record_checkboxes["d80"].set_and_trigger(False)
         first.gui_state.setValue("camera/HIKMICRO Mini2/gain", 3.75)
         first.gui_state.setValue("sidebar/section_order", ["Colors", "Camera"])
         monkeypatch.setattr(QFileDialog, "getSaveFileName", returns((str(profile), "")))
@@ -2560,7 +2649,6 @@ def test_gui_profile_round_trips_settings_on_next_start(
     run_events_for(0.05)
     try:
         second.display_controls.grid_lines_selector.set_and_trigger(3)
-        second.data_log_controls.log_metrics_list.restore_saved_state(["sum"])
         notices = []
         monkeypatch.setattr(QFileDialog, "getOpenFileName", returns((str(profile), "")))
         monkeypatch.setattr(QMessageBox, "information", records(notices))
@@ -2576,10 +2664,7 @@ def test_gui_profile_round_trips_settings_on_next_start(
         run_events_for(0.1)
         assert restored.display_controls.grid_lines_selector.get() == 7
         assert restored.display_controls.cmap_min_selector.get() == 12.5
-        assert restored.data_log_controls.log_metrics_list.get_saved_state() == [
-            "max",
-            "d80_px",
-        ]
+        assert not restored.metrics_controls.record_checkboxes["d80"].get()
         assert (
             restored.gui_state.value("camera/HIKMICRO Mini2/gain", type=float) == 3.75
         )
@@ -4473,13 +4558,54 @@ def test_long_term_run_is_saved_without_blocking_the_window(
 
     monkeypatch.setattr("src.gui.panels.unique_path", slow_path)
     panel = window.stability_panel
-    panel._on_start_stop()
+    panel.toggle()
     panel.run.add(panel.run.start_time, {"max": 10.0})
-    panel._on_start_stop()  # returns while the file is still being written
-    assert not list(tmp_path.rglob("run_*.csv"))
+    panel.toggle()  # returns while the file is still being written
+    assert not list(tmp_path.rglob("long_term_*.csv"))
     written.set()
     panel.wait_until_saved()
-    assert len(list(tmp_path.rglob("run_*.csv"))) == 1
+    assert len(list(tmp_path.rglob("long_term_*.csv"))) == 1
+
+
+def test_unfinished_long_term_run_is_on_disk_until_it_is_saved(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    monkeypatch.setattr("src.gui.panels.BACKUP_PERIOD_S", 0.0)
+    window.metrics_controls.run_every_selector.set(0)  # every sample
+    panel = window.stability_panel
+    folder = tmp_path / "long-term"
+
+    def record(*values: float) -> list[str]:
+        for value in values:
+            panel.run.add(panel.run.start_time, {"max": value})
+        panel.refresh()
+        panel._save_executor.submit(int).result()  # waits for the writing
+        (path,) = folder.glob("*_unfinished.csv")
+        return path.read_text(encoding="utf-8").splitlines()
+
+    panel.toggle()
+    assert len(record(10.0, 11.0)) == 3  # with the titles
+    lines = record(12.0)
+    assert lines[0].startswith("date and time,t [s],max [%]")
+    assert [float(line.split(",")[2]) for line in lines[1:]] == [10, 11, 12]
+    panel.toggle()
+    panel.wait_until_saved()
+    assert not list(folder.glob("*_unfinished.csv"))
+    assert len(list(folder.glob("long_term_*.csv"))) == 2  # samples and statistics
+
+    def disk_full(*_args: object) -> Path:
+        raise OSError("disk full")
+
+    panel.toggle()
+    record(20.0)
+    panel._save_executor.submit(int).result()
+    monkeypatch.setattr("src.gui.panels.stability.save_csv", disk_full)
+    panel.run.add(panel.run.start_time, {"max": 21.0})
+    panel.toggle()
+    panel.wait_until_saved()
+    (path,) = folder.glob("*_unfinished.csv")  # keeps all samples
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 3
 
 
 def test_resizing_a_zoomed_image_keeps_its_center(qapp: QApplication):
@@ -4541,6 +4667,11 @@ def test_messages_and_quality_in_the_bars(
     warning = "Quality problems: ROI outside image"
     assert window.status_readouts.general_segments[-1][0] == warning
     assert warning not in window.top_readouts.text()
+    label = window.status_readouts
+    label.grab()  # painting finds out where each readout is
+    rect = next(r for r, text in label._hover_areas if text.startswith("Measurement"))
+    QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=rect.center())
+    assert present(window._readiness_dialog).isVisible()
     window.bar_controls.readout_places["quality"].set_and_trigger(BarPlacement.TOP)
     assert warning in window.top_readouts.text()
     assert warning not in window.status_readouts.text()
@@ -4642,6 +4773,11 @@ def test_bottom_controls_font_marker_positions_and_fit_alignment(window: "MainWi
     )
     assert "X H/V" in window.status_readouts.text()
     assert "O H/V" in window.status_readouts.text()
+    # the center of the pixel in column 20, like a beam measured there
+    height = window.image_view.img_item.sceneBoundingRect().height()
+    for marker in (window.image_view.x_marker, window.image_view.circle_marker):
+        marker.set_center(20.5, 30.5, user_positioned=True)
+        assert window._marker_position(marker) == (20, height - 31)
 
 
 def test_3d_fit_wire_has_segments_above_and_below_measured_surface(
@@ -5584,7 +5720,7 @@ def test_calibration_change_saves_run_without_overwriting_stats(
     panel = window.stability_panel
     panel.output_target = lambda: (tmp_path / "run", False)
     window._set_pixel_size(2.0)
-    panel._on_start_stop()
+    panel.toggle()
     panel.run.add(panel.run.start_time, {"fit_x_px": 90.0})
     panel.run.add(panel.run.start_time + 1, {"fit_x_px": 91.0})
     window._set_pixel_size(5.0)
