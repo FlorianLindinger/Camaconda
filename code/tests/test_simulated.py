@@ -17,6 +17,8 @@ from numpy.typing import ArrayLike
 
 from tests.helpers import present
 
+pytestmark = pytest.mark.smoke
+
 SPAN = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL
 
 

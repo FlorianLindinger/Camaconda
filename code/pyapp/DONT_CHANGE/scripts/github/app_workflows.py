@@ -17,7 +17,12 @@ FILE_PREFIX = "pyapp-app-"
 
 def wanted_workflows(s: Union[ModuleType, SimpleNamespace]) -> List[str]:
     """github_actions, or none in PyApp-Template itself, which tests with its own pyapp-template-*.yml."""
-    return [] if s.program_name == "PyApp-Template" else list(s.github_actions)
+    if s.program_name == "PyApp-Template":
+        return []
+    workflows = list(s.github_actions)
+    if getattr(s, "test_runs", {}).get("scheduled"):
+        workflows.append("scheduled")
+    return workflows
 
 
 def sync_app_workflows(

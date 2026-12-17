@@ -245,6 +245,7 @@ PROTECTED_SETTING_NAMES = [
     "enable_log_for_terminal_start",
     "main_environment",
     "github_actions",
+    "test_runs",
     "input_postfix",
     "input_prefix",
     "instance_policy",

@@ -4,7 +4,7 @@
 
 Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
-- **Layout:** [README.md, "Code layout"](README.md#code-layout). `code/main.py` starts the GUI;
+- **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
   moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable widgets
   in `qt_helpers.py`).
@@ -18,12 +18,15 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
-  display needed. The full suite takes about 5 minutes (mostly `test_gui.py`) and the pre-push hook
-  runs it, so don't run it for interface changes; select the tests by name, e.g.
+  display needed. The full suite takes several minutes (mostly `test_gui.py`). For interface
+  changes, select the tests by name, e.g.
   `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui.py -k status_bar`.
   (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
-- **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly", "tests"]`: Ruff and Pyrefly (strict preset in
-  `pyproject.toml`) on each commit, the full test suite on each push.
+- **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly"]` checks each commit. Push tests run once
+  through PyApp's `test_runs` setting in `code/pyapp/developer_settings.py`. Development
+  branches run tests marked `@pytest.mark.smoke`. Main, tags and GitHub Actions run all
+  automatic tests. To reproduce a development push, use
+  `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests --suite smoke`.
 
 ## PyApp-Template
 

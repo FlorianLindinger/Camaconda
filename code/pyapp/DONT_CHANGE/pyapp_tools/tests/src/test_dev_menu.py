@@ -1,6 +1,7 @@
 """The dev tools menu offers every command exactly once."""
 
 import contextlib
+import io
 import os
 import sys
 import tempfile
@@ -709,6 +710,62 @@ class AppTestsTests(unittest.TestCase):
             migration.run_first_migration_check()
             migration.run_first_migration_check()
         find.assert_called_once()
+
+    def test_menu_choices_and_manual_exclusion(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import app_tests, suite_runner
+
+        self.assertEqual(dev_tools.MENU_ARGUMENTS["run-tests"], ["--choose"])
+        with mock.patch.object(app_tests, "ask", side_effect=["1", "2", "3", "q"]), mock.patch.object(
+            app_tests, "print_choices"
+        ):
+            self.assertEqual([app_tests._choose_suite() for _ in range(4)], ["all", "smoke", "manual", None])
+        for suite in ("smoke", "standard", "all", "slow"):
+            self.assertFalse(suite_runner.selected(suite, "test_device", ["manual", "smoke"]))
+        self.assertTrue(suite_runner.selected("all", "test_something", ["slow"]))
+        self.assertFalse(suite_runner.selected("standard", "test_something", ["slow"]))
+
+    def test_unittest_discovery_runs_only_the_selected_tests(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import suite_runner
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "test_sample.py").write_text(
+                "import unittest\nclass Sample(unittest.TestCase):\n"
+                "    def test_smoke_one(self): pass\n"
+                "    def test_normal(self): pass\n"
+                "    def test_manual_hardware(self): pass\n",
+                encoding="utf-8",
+            )
+            for suite, expected in (("smoke", 1), ("all", 2), ("manual", 1), ("slow", 0)):
+                errors = io.StringIO()
+                with mock.patch.object(sys, "path", sys.path.copy()), mock.patch.dict(
+                    sys.modules
+                ), contextlib.redirect_stderr(errors):
+                    code = suite_runner.main(suite, "unittest", ["discover", "-s", folder, "-v"])
+                self.assertEqual(code, 0 if expected else 5, errors.getvalue())
+                self.assertIn(f"Ran {expected} test", errors.getvalue())
+                self.assertEqual("test_manual_hardware" in errors.getvalue(), suite == "manual")
+
+    def test_empty_configured_suite_fails_and_ci_can_be_disabled(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import app_tests
+        from pyapp.DONT_CHANGE.scripts.errors import SetupError
+
+        with contextlib.ExitStack() as stack:
+            settings = types.SimpleNamespace(test_runs={"github_actions": None, "scheduled": "slow"})
+            stack.enter_context(mock.patch.object(app_tests, "settings", return_value=settings))
+            stack.enter_context(mock.patch.object(app_tests, "pytest_config", return_value=None))
+            stack.enter_context(mock.patch.object(app_tests, "test_folders", return_value=[Path("tests")]))
+            prepare = stack.enter_context(mock.patch.object(app_tests, "prepare"))
+            prepare.return_value = types.SimpleNamespace(exe="python", flags=[])
+            stack.enter_context(mock.patch.object(app_tests, "has_pytest", return_value=True))
+            stack.enter_context(mock.patch("builtins.print"))
+            run = stack.enter_context(mock.patch.object(app_tests.subprocess, "run"))
+            app_tests.cmd_run_tests(["--event", "github_actions"])
+            run.assert_not_called()
+            run.return_value.returncode = 5
+            with self.assertRaisesRegex(SetupError, "slow.*zero tests"):
+                app_tests.cmd_run_tests(["--event", "scheduled"])
+            self.assertIn("slow", run.call_args.args[0])
 
     def test_no_tests_at_all_is_a_note_not_a_failure(self):
         from pyapp.DONT_CHANGE.scripts.dev_tools import app_tests

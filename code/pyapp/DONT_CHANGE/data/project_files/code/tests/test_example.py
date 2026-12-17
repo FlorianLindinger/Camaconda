@@ -35,7 +35,7 @@ def average(numbers: list[float]) -> float:
 class AverageTests(unittest.TestCase):
     """Tests of average(): replace them with tests of your own code."""
 
-    def test_average_of_three_numbers(self) -> None:
+    def test_smoke_average_of_three_numbers(self) -> None:
         result = average([1, 2, 6])  # 1. call your code
         self.assertEqual(result, 3)  # 2. check the result
 

@@ -149,6 +149,31 @@ class HookChecksTests(unittest.TestCase):
         self.assertEqual(names("pre-push", ["leaks", "tests"]), ["run-tests"])
         self.assertEqual(run_app_hooks.commands("pre-push", ["leaks"]), [])
 
+    def test_suites_follow_destinations_and_keep_uncertain_updates(self):
+        plan = run_app_hooks.test_plan
+        runs = {"push": "smoke", "push_main": "all", "commit_main": "standard"}
+        dev = "refs/heads/main aaa refs/heads/dev bbb"
+        main = "refs/heads/dev aaa refs/heads/main bbb"
+        tag = "HEAD aaa refs/tags/v1 000"
+        delete = "(delete) 000 refs/heads/main ccc"
+        with mock.patch.object(run_app_hooks, "git", return_value="") as git:
+            self.assertEqual(plan("pre-push", runs, dev)[0], "smoke")
+            self.assertEqual(plan("pre-push", runs, main)[0], "all")
+            self.assertEqual(plan("pre-push", runs, tag)[0], "all")
+            self.assertIsNone(plan("pre-push", runs, delete)[0])
+            self.assertEqual(plan("pre-push", runs, dev + "\n" + delete)[0], "smoke")
+            self.assertEqual(plan("pre-push", runs, main + "\n" + dev)[0], "all")
+            git.return_value = "refs/heads/main"
+            self.assertEqual(plan("pre-commit", runs, "")[0], "standard")
+            git.return_value = "refs/heads/dev"
+            self.assertIsNone(plan("pre-commit", runs, "")[0])
+            git.return_value = "README.md\0guide.rst\0"
+            self.assertIsNone(plan("pre-push", runs, dev)[0])
+            git.return_value = "main.py\0README.md\0"
+            self.assertEqual(plan("pre-push", runs, dev)[0], "smoke")
+            git.side_effect = ["README.md\0", ""]
+            self.assertEqual(plan("pre-push", runs, dev + "\n" + main)[0], "all")
+
     def test_hooks_use_the_uv_the_launcher_found(self):
         with tempfile.TemporaryDirectory() as folder:
             uv = Path(folder, "uv.exe")

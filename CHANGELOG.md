@@ -2,8 +2,22 @@
 
 ## Unreleased
 
+### 2026-12-17
+
+- The folder of saved files is chosen with a small **…** button beside the file name.
+- README.md is for users and for adding cameras. Code layout, tests and checks moved to
+  code/README.md.
+
 ### 2026-12-16
 
+- PyApp runs smoke tests on development pushes and skips documentation-only updates.
+  Main, tags and GitHub Actions retain the full automatic suite.
+- Settings search waits for a pause in typing and updates only changed rows. Narrow
+  status bars avoid repeatedly showing and hiding controls that do not fit.
+- Advanced → Debug groups the simulated beam, warning test, camera diagnostics and
+  camera types folder. Quality warnings appear at the bottom right by default.
+- Shortened image and plot menus. Shared fit, background and color controls remain
+  in the sidebar.
 - Changing the analyzed region clears old Gaussian fits. Changes to dead-pixel correction
   reset rolling averages and cancel incompatible captures. Changing camera or pixel size
   stops and saves the current long-term run.

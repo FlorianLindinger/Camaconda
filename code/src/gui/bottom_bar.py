@@ -58,13 +58,13 @@ BOTTOM_READOUTS = {
     "quality": "Measurement quality problems",
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
-#: start placements (unlisted readouts start "Off"): the measurement quality on top, the
-#: fitted beam position and size, the ROI signal and update rates below
+#: Start placements (unlisted readouts start "Off"). Fit values sit on the
+#: left, with the ROI signal, rates and measurement quality on the right.
 DEFAULT_READOUT_PLACES = {
     "fit_x": _BOTTOM,
     "fit_y": _BOTTOM,
     "fit_average": _BOTTOM,
-    "quality": _TOP,
+    "quality": _BOTTOM,
     "roi_max": _BOTTOM,
     "roi_mean": _BOTTOM,
     "roi_sum": _BOTTOM,

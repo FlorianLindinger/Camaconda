@@ -23,12 +23,11 @@ class PlotMenus:
         self.image_menu: QMenu | None = None  # kept alive while it is open
 
     def install(self) -> None:
-        """Give every plot panel and the 3D height map its settings menu."""
+        """Attach settings menus to plots with panel-specific shortcuts."""
         window = self._window
         groups = {
             "metrics": window.roi_metrics_plot_widget.tracked_plots,
             "stability": window.stability_panel.plots.values(),
-            "m2": (window.m2_panel.plot,),
             **{key: (panel.plot,) for key, panel in window.profile_panels.items()},
         }
         for panel, plots in groups.items():
@@ -53,8 +52,6 @@ class PlotMenus:
             ("Show X", display.show_x_checkbox),
             ("Show Circle", display.show_circle_checkbox),
             ("Show Ruler", display.ruler_checkbox),
-            ("Coordinates on edges", display.edge_numbers_checkbox),
-            ("Subtract background", window.camera_controls.bg_checkbox),
         ):
             _add_plot_setting(menu, text, control)
         menu.addSeparator()
@@ -78,46 +75,10 @@ class PlotMenus:
 
     def _populate(self, menu: QMenu, panel: str) -> None:
         window = self._window
-        fit_controls = window.fit_controls
-        metrics_controls = window.metrics_controls
         menu.clear()
-        self._add_region_menu(menu)
-        _add_plot_setting(
-            menu, "Show ROI outline", window.display_controls.show_roi_checkbox
-        )
-        _add_plot_setting(
-            menu, "Subtract background", window.camera_controls.bg_checkbox
-        )
         if panel == "height_map":
             self._add_height_map_settings(menu)
-            return
-        if panel == "m2":
-            m2_panel = window.m2_panel
-            _add_plot_setting(menu, "Frames per point", m2_panel.frames_selector)
-            _add_plot_setting(menu, "Wavelength [nm]", m2_panel.wavelength_selector)
-            _add_plot_setting(
-                menu, "Save image per point", m2_panel.save_image_checkbox
-            )
-            return
-        _add_plot_setting(
-            menu, "Fit average frames", fit_controls.analysis_avg_selector
-        )
-        fit = menu.addMenu("Fit")
-        for text, control in (
-            ("Symmetric Gaussian", fit_controls.symmetric_fit_checkbox),
-            ("Allow center outside ROI", fit_controls.fit_center_outside_roi),
-            ("Allow widths larger than ROI", fit_controls.fit_width_larger_than_roi),
-        ):
-            _add_plot_setting(fit, text, control)
-        unit = fit_controls.fit_width_unit.get()
-        widths = (
-            fit_controls.fit_width_um_fields
-            if unit == "µm"
-            else fit_controls.fit_width_fields
-        )
-        for text, control in zip(("Min width", "Max width"), widths):
-            _add_plot_setting(fit, f"{text} [{unit}] (0 = no limit)", control)
-        if panel in window.profile_panels:
+        elif panel in window.profile_panels:
             profile = window.profile_panels[panel]
             _add_plot_setting(menu, "Show fit in profile", profile.show_fit)
             _add_plot_setting(menu, "Average profile frames", profile.average_frames)
@@ -132,39 +93,22 @@ class PlotMenus:
             menu.addAction(button.text(), button.click)
         elif panel == "metrics":
             metrics = window.roi_metrics_plot_widget
+            metrics_controls = window.metrics_controls
             _add_plot_setting(
                 menu, "History [s]", metrics_controls.metrics_seconds_selector
             )
             _add_plot_setting(
                 menu, "Metrics average frames", metrics_controls.metrics_avg_selector
             )
-            _add_plot_setting(
-                menu, "Max redraw FPS (0 = unlimited)", metrics_controls.redraw_rate
-            )
             _add_plot_setting(menu, "Show X axis", metrics.show_x_axis)
-            _add_plot_setting(
-                menu, "Record while not shown", metrics.background_history
-            )
-            _add_plot_setting(
-                menu, "D80 as 1/e² diameter", metrics_controls.normalize_d80
-            )
             plots = menu.addMenu("Show plots")
             for key, control in metrics_controls.metric_checkboxes.items():
                 if not control.isHidden():
                     _add_plot_setting(plots, METRIC_LABELS[key], control)
-            thresholds = fit.addMenu("Fit error colors")
-            for color, control in zip(
-                ("Yellow", "Orange", "Red"), fit_controls.fit_error_fields
-            ):
-                _add_plot_setting(thresholds, f"{color} at [%]", control)
 
     def _add_height_map_settings(self, menu: QMenu) -> None:
-        window = self._window
-        display = window.display_controls
-        height_map = window.height_map_panel
-        _add_plot_setting(
-            menu, "Average frames", window.camera_controls.camera_avg_selector
-        )
+        # Also used by the Options button. These controls have no sidebar rows.
+        height_map = self._window.height_map_panel
         _add_plot_setting(
             menu, "Max redraw FPS (0 = unlimited)", height_map.rate_selector
         )
@@ -176,27 +120,9 @@ class PlotMenus:
             height_map.shading,
         ):
             label = control.label
-            action = menu.addAction(label.text() if label else control.objectName())
-            action.setCheckable(True)
-            action.setChecked(control.get())
-            action.triggered.connect(control.set_and_trigger)
-        colors = menu.addMenu("Colors")
-        for name in window._colormap_entries():
-            action = colors.addAction(name)
-            action.setCheckable(True)
-            action.setChecked(name == display.colormap_dropdown.get())
-            action.triggered.connect(partial(self._select_colormap, name))
-        color_range = menu.addMenu("Color range")
-        for value, label in enumerate(("Image", "100%", "Custom")):
-            action = color_range.addAction(label)
-            action.setCheckable(True)
-            action.setChecked(value == display.cmap_radio.get())
-            action.triggered.connect(partial(_choose_option, display.cmap_radio, value))
-        _add_plot_setting(color_range, "Min [%]", display.cmap_min_selector)
-        _add_plot_setting(color_range, "Max [%]", display.cmap_max_selector)
-        color_range.addAction(
-            "Use current ROI range", lambda: window._use_current_range(roi=True)
-        )
+            _add_plot_setting(
+                menu, label.text() if label else control.objectName(), control
+            )
         views = menu.addMenu("View")
         for name, button in height_map.view_buttons.items():
             views.addAction(name, button.click)
@@ -209,9 +135,6 @@ class PlotMenus:
             action.setChecked(lock.isChecked())
             action.triggered.connect(lock.setChecked)
             _add_plot_setting(heights, f"{label} height [%]", field)
-
-    def _select_colormap(self, name: str, _checked: bool = False) -> None:
-        self._window.display_controls.colormap_dropdown.set_and_trigger(name)
 
 
 # --- Private helpers ---

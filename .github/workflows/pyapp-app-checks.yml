@@ -40,4 +40,4 @@ jobs:
         shell: cmd
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
-        run: call code\pyapp\DONT_CHANGE\B\run.bat dev run-tests < NUL
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev run-tests --event github_actions < NUL

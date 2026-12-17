@@ -146,7 +146,7 @@ from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.roi_view import RoiView
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.active_modes import ActiveModes
-from src.gui.sidebar.advanced import REPORT_TEXT, AdvancedControls
+from src.gui.sidebar.advanced import REPORT_TEXT, SIMULATED_LABEL, AdvancedControls
 from src.gui.sidebar.bottom_bar import BarControls
 from src.gui.sidebar.camera import CameraControls
 from src.gui.sidebar.data_log import DataLogControls
@@ -1024,7 +1024,7 @@ class MainWindow(ImageWindow):
                 0, (selected, "Offline — " + Path(selected[len(FILE_PREFIX) :]).name)
             )
         if self.advanced_controls.simulated_beam_checkbox.get():
-            entries.insert(0, (SIMULATED_KEY, "Debug: Simulated Beam"))
+            entries.insert(0, (SIMULATED_KEY, SIMULATED_LABEL))
         return entries
 
     def _restore_camera_selection(self):
@@ -2214,19 +2214,11 @@ class MainWindow(ImageWindow):
             quality=self._quality,
         )
         buttons = self._update_bottom_controls()
-        for key, control in self.status_controls.items():
-            control.setVisible(key in buttons)
-        # the sidebar shows the messages itself while it is open
-        show_message = (
-            self.bar_controls.messages.get() != BarPlacement.OFF
-            and not self.sidebar.is_expanded()
-        )
-        self.status_message.setVisible(show_message)
         for place in self._bars:
-            self._set_bar_readouts(place, values)
+            self._set_bar_readouts(place, values, buttons)
 
     def _set_bar_readouts(
-        self, place: BarPlacement, values: dict[str, Readout]
+        self, place: BarPlacement, values: dict[str, Readout], buttons: set[str]
     ) -> None:
         """Fill one bar's readouts; drop the help button and rates if too narrow."""
         bar = self._bars[place]
@@ -2257,11 +2249,7 @@ class MainWindow(ImageWindow):
         general_segments = segments.general
         rate_segments = segments.rates
         label = self._bar_readouts[place]
-        shown = [
-            key
-            for key, control in self.status_controls.items()
-            if self._control_bar[key] == place and not control.isHidden()
-        ]
+        shown = {key for key in buttons if self._control_bar[key] == place}
         controls = sum(
             min(
                 max(control.sizeHint().width(), control.minimumWidth()),
@@ -2275,7 +2263,11 @@ class MainWindow(ImageWindow):
             if place == BarPlacement.BOTTOM and self.status_activity.text()
             else 0
         )
-        show_message = self._message_bar == place and not self.status_message.isHidden()
+        show_message = (
+            self._message_bar == place
+            and self.bar_controls.messages.get() != BarPlacement.OFF
+            and not self.sidebar.is_expanded()
+        )
         message = (
             self.status_message.sizeHint().width() + 5
             if show_message and self.status_message.text()
@@ -2289,7 +2281,6 @@ class MainWindow(ImageWindow):
         available = width - controls - activity - 40
         if label.segment_width(fit_segments + general_segments) + message > available:
             if "help" in shown:
-                self.status_help_button.hide()
                 shown.remove("help")
                 available += self.status_help_button.sizeHint().width() + 5
             general_segments = [
@@ -2299,8 +2290,15 @@ class MainWindow(ImageWindow):
                 label.segment_width(fit_segments + general_segments) + message
                 > available
             ):
-                self.status_message.hide()
                 show_message = False
+
+        # Apply the final layout once. Otherwise each refresh briefly reveals
+        # controls that did not fit on the previous frame either.
+        for key, control in self.status_controls.items():
+            if self._control_bar[key] == place:
+                control.setVisible(key in shown)
+        if self._message_bar == place:
+            self.status_message.setVisible(show_message)
         label.fit_segments = fit_segments
         label.general_segments = general_segments
         segments = fit_segments + general_segments

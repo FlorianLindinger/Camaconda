@@ -1,7 +1,7 @@
 #!/bin/sh
-# The app's Git hooks. git_hooks in developer_settings.py chooses the checks; Setup points Git
+# The app's Git hooks. git_hooks and test_runs choose the checks. Setup points Git
 # here (core.hooksPath). Each hook runs, stopping at the first failure:
-#   1. the launcher's checks (pyapp_tools/src/run_app_hooks.py: "leaks", "ruff", "tests"),
+#   1. the launcher's checks (pyapp_tools/src/run_app_hooks.py),
 #   2. the app's own hook code/git_hooks/<hook>, if there is one (committed: every clone has it),
 #   3. .git/hooks/<hook>, if there is one (this clone only; core.hooksPath would hide it otherwise).
 # To skip them once: git commit --no-verify, git push --no-verify
@@ -36,7 +36,7 @@ fi
 
 # Git clients show stderr when a hook fails; stdout can be left out of their error dialog.
 if [ -f "$launcher/pyapp_tools/src/run_app_hooks.py" ]; then
-    "$python" -B "$launcher/pyapp_tools/src/run_app_hooks.py" "$hook" < /dev/null >&2 || exit 1
+    feed | "$python" -B "$launcher/pyapp_tools/src/run_app_hooks.py" "$hook" >&2 || exit 1
 fi
 
 common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"

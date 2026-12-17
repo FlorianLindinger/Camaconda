@@ -82,6 +82,8 @@ APP_WORKFLOWS = (
 )
 # Checks an app can choose in git_hooks (scripts/github/app_hooks.py).
 GIT_HOOKS = ("leaks", "ruff", "pyrefly", "tests")
+TEST_EVENTS = ("commit", "commit_main", "push", "push_main", "github_actions", "scheduled")
+AUTO_SUITES = ("smoke", "standard", "slow", "all")
 APP_CHECK_EXCLUDES_HELP = "use a list of repository-relative folder paths without wildcards, commas or '..'"
 BOOLEANS = (
     "show_splash_screen_for_no_terminal_start",
@@ -483,6 +485,13 @@ def is_jump_list_separator(entry: str) -> bool:
     return entry in ("SEPARATOR", "separator") or re.fullmatch(r"SEPARATOR_[1-9][0-9]*", entry) is not None
 
 
+def valid_test_runs(value: object) -> bool:
+    """Only non-manual suites can run automatically."""
+    return isinstance(value, dict) and all(
+        key in TEST_EVENTS and (suite is None or suite in AUTO_SUITES) for key, suite in value.items()
+    )
+
+
 def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
     """Raise SettingsError listing every unusable setting."""
     s = module or settings()
@@ -588,6 +597,11 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "git_hooks",
         lambda v: isinstance(v, (list, tuple)) and all(name in GIT_HOOKS for name in v),
         "use a list of " + ", ".join(repr(name) for name in GIT_HOOKS),
+    )
+    need(
+        "test_runs",
+        valid_test_runs,
+        f"use a dictionary with keys {', '.join(TEST_EVENTS)} and values {', '.join(AUTO_SUITES)} or None",
     )
     need(
         "package_indexes",

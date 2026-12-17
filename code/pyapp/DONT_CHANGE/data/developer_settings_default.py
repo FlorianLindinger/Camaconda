@@ -321,8 +321,17 @@ github_actions: List[str] = ["leaks-main", "checks-main"]
 #             environment; errors listed in pyrefly-baseline.json in the project folder do not block
 #   "tests"   before each push: the app's tests (like the dev tool run-tests)
 # Your own hooks go in code/git_hooks (e.g. code/git_hooks/pre-commit); they run after these.
-# To skip the hooks once: git commit --no-verify / git push --no-verify. [] turns them off.
+# An empty list turns off these checks. Configure test_runs separately below.
 git_hooks: List[str] = ["leaks"]
+
+# Which app tests run automatically. Leave empty to keep the git_hooks "tests" behavior and
+# the usual CI run. Example: {"commit": None, "push": "smoke", "push_main": "all",
+# "github_actions": "all"}. Optional "commit_main" overrides "commit" on main. "push_main"
+# applies to main and tags. "scheduled" adds a weekly GitHub workflow. Run Setup after changes.
+# Suites: "smoke", "standard" (no slow tests), "slow", "all" (includes slow), None (off).
+# Named suites exclude manual tests unless requested. Use @pytest.mark.smoke, .slow or
+# .manual, or name unittest methods test_smoke_..., test_slow_... or test_manual_....
+test_runs: Dict[str, Optional[str]] = {}
 
 # ========================================
 # ==== ADVANCED ==========================

@@ -32,6 +32,21 @@ class SyncTests(unittest.TestCase):
     def sync(self, wanted: List[str]):
         return sync_app_workflows(wanted, str(self.source), str(self.target))
 
+    def test_scheduled_tests_are_opt_in_and_manual_is_never_automatic(self):
+        app = SimpleNamespace(program_name="App", github_actions=["checks-all"], test_runs={"scheduled": "slow"})
+        self.assertEqual(wanted_workflows(app), ["checks-all", "scheduled"])
+        source = DONT_CHANGE / "data/workflows"
+        target = self.target / "pyapp-app-scheduled.yml"
+        sync_app_workflows(wanted_workflows(app), str(source), str(self.target))
+        self.assertIn("run-tests --event scheduled", target.read_text())
+        app.test_runs.clear()
+        sync_app_workflows(wanted_workflows(app), str(source), str(self.target))
+        self.assertFalse(target.exists())
+        for rule in ({"push": "manual"}, {"unknown": "all"}):
+            fixture = support.temporary_settings(lambda text, rule=rule: text + f"test_runs = {rule!r}\n")
+            with fixture as (_, load), self.assertRaisesRegex(SettingsError, "test_runs"):
+                config.validate(load())
+
     def test_the_template_itself_gets_no_app_workflows(self):
         actions = ["leaks-main", "checks-main"]
         self.assertEqual(wanted_workflows(SimpleNamespace(program_name="App", github_actions=actions)), actions)
