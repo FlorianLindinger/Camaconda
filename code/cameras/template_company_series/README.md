@@ -10,8 +10,8 @@
    `open()`, `read()`, and `close()`. For a device with its own discovery protocol,
    add `list_sources()` and `from_key()` in place of video-device matching.
 4. Test discovery and frame reading with the camera or a fake device. Then decorate
-   the completed class with `@register_camera`, import it in the new folder's
-   `__init__.py`, and add the folder to the import list in `code/cameras/__init__.py`.
+   the completed class with `@register_camera` (from `cameras.base`), import it in
+   the new folder's `__init__.py`, and add the folder to the import list in `code/cameras/__init__.py`.
 
 The template is disabled until those registration steps are done.
 
@@ -30,7 +30,7 @@ The template is disabled until those registration steps are done.
 
 | What | Default | Set it when |
 |---|---|---|
-| `tested_on_hardware = False` | `True` | Nobody has tried it on a real camera yet; the dropdown then says *untested*. |
+| `tested_on_hardware = False` | `True` | Nobody has tried it on a real camera yet; the dropdown then says *untested*. Already set in the template. |
 | `pip_requirements` | none | The backend imports a pip package; the dropdown then offers to install it. |
 | `missing_software()` | `None` | Something else must be installed (vendor driver, DLL); return what. |
 | `usb_vendor_ids` | none | The cameras connect over USB: a plugged-in one then makes the dropdown offer the missing package or the setup steps. |

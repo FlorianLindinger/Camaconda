@@ -1,6 +1,7 @@
 """Camera interface and registry. See README.md "Adding a camera"."""
 
 import importlib.util
+import logging
 import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -17,6 +18,8 @@ from cameras.discovery import (
     list_video_devices,
     usb_arrival_order,
 )
+
+log = logging.getLogger(__name__)
 
 VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
 UNTESTED_NOTE = "untested"  # dropdown mark of camera types not yet tried on hardware
@@ -291,12 +294,15 @@ def list_sources(all_installs: bool = False) -> list[Source]:
     """All dropdown entries: video devices (with detected type), then each type's own.
 
     Install and setup entries follow for camera types with a connected USB camera, or
-    for every type missing a pip package if ``all_installs``.
+    for every type missing a pip package if ``all_installs``. An error in one type is
+    logged and leaves the entries of the others.
     """
     sources = []
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
-    own_sources = {cls: cls.list_sources() for cls in camera_types()}
+    own_sources: dict[type[Camera], list[Source]] = {
+        cls: _ask_type(cls, cls.list_sources, []) for cls in camera_types()
+    }
     serials = {
         _key_serial(source)
         for cls, own in own_sources.items()
@@ -309,9 +315,11 @@ def list_sources(all_installs: bool = False) -> list[Source]:
         if cls is not None:
             # without a path it is only a driver: skip it if the type lists the camera
             # itself, by serial number, or if no camera is behind it
-            if not path and (own_sources[cls] or not cls.has_camera()):
+            if not path and (
+                own_sources[cls] or not _ask_type(cls, cls.has_camera, True)
+            ):
                 continue
-            missing = cls.missing_software()
+            missing = _ask_type(cls, cls.missing_software, None)
             notes = [cls.type_name]
             if not cls.tested_on_hardware:
                 notes.append(UNTESTED_NOTE)
@@ -439,8 +447,22 @@ def try_call(function: Callable[[], T], default: D | None = None) -> T | D | Non
 # --- Private helpers ---
 
 _camera_types: list[type[Camera]] = []
+#: errors of camera types already logged: the dropdown lists the cameras often
+_logged_errors: set[tuple[str, str]] = set()
 #: device paths of cameras that a program provides, e.g. for a phone's camera
 _SOFTWARE_DEVICE_PATH = "\\\\?\\root#"
+
+
+def _ask_type(cls: type[Camera], function: Callable[[], T], default: D) -> T | D:
+    """``function()`` of a camera type; ``default`` and a log entry if it raises."""
+    try:
+        return function()
+    except Exception as error:  # must not hide the other cameras
+        problem = (cls.type_name, repr(error))
+        if problem not in _logged_errors:
+            _logged_errors.add(problem)
+            log.exception(f"Could not look for {cls.type_name} cameras")
+        return default
 
 
 def _install_sources(all_installs: bool) -> list[Source]:
@@ -450,11 +472,11 @@ def _install_sources(all_installs: bool) -> list[Source]:
     setups = []
     for cls in camera_types():
         seen = bool(connected.intersection(cls.usb_vendor_ids))
-        packages = cls.missing_packages()
+        packages = _ask_type(cls, cls.missing_packages, ())
         if packages and (all_installs or seen):
             groups.setdefault(packages, []).append(cls)
         elif seen and not packages:
-            missing = cls.missing_software()
+            missing = _ask_type(cls, cls.missing_software, None)
             if missing:
                 setups.append(
                     Source(

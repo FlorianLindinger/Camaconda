@@ -4,9 +4,9 @@ from collections.abc import Callable
 
 import numpy as np
 from numpy.typing import ArrayLike
-from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QPushButton, QVBoxLayout
 from src import config
-from src.gui.plots import ProfilePlot
+from src.gui.plots import LazyPlotPanel, ProfilePlot
 from src.gui.qt_widgets import (
     ButtonsOrMenu,
     Checkbox,
@@ -16,7 +16,7 @@ from src.gui.qt_widgets import (
 )
 
 
-class ProfilePanel(QWidget):
+class ProfilePanel(LazyPlotPanel):
     """Profile plot with frame averaging, fit, max tracking, pin and a reference.
 
     Parameters
@@ -37,8 +37,8 @@ class ProfilePanel(QWidget):
     ) -> None:
         super().__init__()
         self._reduce = np.max if key == "profile_max" else np.mean
-        self.plot = ProfilePlot()
-        layout = QVBoxLayout(self)
+        self._plot: ProfilePlot | None = None  # made when it is needed
+        layout = self._layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
         header = ScrollingRow()
         self.show_fit = Checkbox(on_fit_toggled, label="Show Fit", start_value=True)
@@ -46,11 +46,11 @@ class ProfilePanel(QWidget):
         self.show_fit.setObjectName(name)
         self.show_fit.setToolTip("Dashed profiles of the Gaussian fit (runs the fit)")
         pin = _toggle_button("📌", "Pin the current profile peaks")
-        pin.toggled.connect(self.plot.set_pin_lines_enabled)
+        pin.toggled.connect(self._show_pins)
         track = _toggle_button(
             "Max", "Show the highest profile peaks since switching on"
         )
-        track.toggled.connect(self.plot.set_max_tracking_enabled)
+        track.toggled.connect(self._track_max)
         self.redraw_rate = FloatSelector(
             start_value=1 / config.PROFILE_PLOT_REFRESH_S,
             min_float=0,
@@ -93,10 +93,14 @@ class ProfilePanel(QWidget):
         self.axis_buttons = ButtonsOrMenu(
             "Axes",
             (
-                ("Auto Y", self.plot.auto_y, "Fit the y axis to the profiles"),
+                (
+                    "Auto Y",
+                    lambda: self.plot.auto_y(),
+                    "Fit the y axis to the profiles",
+                ),
                 (
                     "Fix Y",
-                    self.plot.fix_y,
+                    lambda: self.plot.fix_y(),
                     "Fit the y axis to the current profiles once and keep it",
                 ),
             ),
@@ -116,7 +120,23 @@ class ProfilePanel(QWidget):
             header.addWidget(control, optional=not needed)
         header.row.addStretch()
         layout.addWidget(header)
-        layout.addWidget(self.plot, 1)
+        layout.addStretch(1)  # the plot's place
+
+    @property
+    def plot(self) -> ProfilePlot:
+        self.build_plots()
+        assert self._plot is not None  # made by _make_plots
+        return self._plot
+
+    def _make_plots(self) -> None:
+        self._plot = ProfilePlot()
+        self._layout.takeAt(self._layout.count() - 1)  # the stretch
+        self._layout.addWidget(self._plot, 1)
+
+    def reset_history(self) -> None:
+        """Clear the plot, e.g. for another camera."""
+        if self._plot is not None:
+            self._plot.reset_history()
 
     def show_profiles(
         self,
@@ -170,7 +190,15 @@ class ProfilePanel(QWidget):
         else:
             self.show_reference.set_and_trigger(True)
 
+    def _show_pins(self, shown: bool) -> None:
+        self.plot.set_pin_lines_enabled(shown)
+
+    def _track_max(self, enabled: bool) -> None:
+        self.plot.set_max_tracking_enabled(enabled)
+
     def _draw_reference(self) -> None:
+        if self._plot is None:
+            return  # nothing was drawn yet, so there is no reference either
         reference = self._reference if self.show_reference.get() else None
         if reference is None:
             self.plot.set_reference()
