@@ -75,14 +75,15 @@ class MetricsControls:
             window._on_metrics_max_choice,
             ["Reset", "Scale", "Keep"],  # in the order of MaxOnExposure
             columns=3,
-            start_value=MaxOnExposure.RESET,
+            start_value=MaxOnExposure.SCALE,
             label="Max lines on exposure change",
             label_pos="top",
         )
         self.max_on_exposure.setObjectName("metrics_max_on_exposure")
         self.max_on_exposure.setToolTip(
-            "Reset: the max lines start again at a new exposure, those of mean power and "
-            "ROI sum also at a new ROI size.\n"
+            "Reset: the max lines start again at a new exposure. That of mean power also "
+            "starts again at a new ROI size, and that of ROI sum only without background "
+            "subtraction.\n"
             "Scale: like Reset, but the max of peak power, mean power and ROI sum is "
             "multiplied by new / old exposure time and marked ≈ MAX until a measured "
             "value is higher. Needs background subtraction, an exposure in units of time "

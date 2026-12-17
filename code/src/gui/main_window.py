@@ -169,20 +169,20 @@ log = logging.getLogger(__name__)
 
 FIT_METRIC_PLOTS = {"width", "fit_x", "fit_y", "fit_d_short", "fit_d_long", "fit_angle"}
 #: object names of the settings in the sidebar's Important section until the user
-#: chooses others (Advanced → Interface → Important settings)
+#: chooses others (Advanced → Interface → Important settings); it leaves out those that
+#: a bar shows
 IMPORTANT_SETTINGS = (
+    "camera_source",
+    "pixel_size",
     "camera_exposure",
     "camera_gain",
-    "camera_source",
     "take_background",
     "subtract_background",
     "camera_average_frames",
-    "rotation",
-    "mirror",
     "roi_mode",
+    "show_fit_ellipse",
     "show_x",
     "show_circle",
-    "crosshair_peak",
     "colormap",
     "colormap_mode",
     "digital_gain",
@@ -193,7 +193,9 @@ COPY_SECTIONS = ("Important", "Recently used")
 LONG_TERM_TITLE = "Long-term"
 FULL_IMAGE_TITLE = "Full Image"
 ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title while zoomed in
-BIT_DEPTH_STATE = "camera/bit_depth"  # used for every camera that offers a choice
+#: per source key, as the depth is needed before the camera is open and tells its serial
+#: number; the keys of cameras that offer a choice contain it
+BIT_DEPTH_STATE = "camera/bit_depths/{}"
 IMAGE_VIEW_PREFERENCE = "image_view"  # per camera: ROI, markers and zoom
 ALIGNMENT_PREFERENCE = "alignment"  # per camera: target for each image orientation
 METRICS_LINES_PREFERENCE = "metrics_lines"  # per camera: max, min and pin lines
@@ -305,9 +307,6 @@ class MainWindow(ImageWindow):
             self.gui_state.string_list("bottom_bar/readout_order", ["fit_error"]),
             BOTTOM_READOUTS,
         )
-        bits = self.gui_state.value(BIT_DEPTH_STATE, self.settings.bit_depth, type=int)
-        assert isinstance(bits, int)  # by its type argument
-        self.settings.bit_depth = bits
         self._recent_cameras = self.gui_state.string_list("camera/recent_successes", [])
         self._recent_colormaps = [
             name
@@ -1127,6 +1126,11 @@ class MainWindow(ImageWindow):
                 log.log(PROBLEM, "Long-term run stopped because the camera changed")
                 self.stability_panel.stop()
             self.settings.exposure = self.settings.gain = None
+            bits = self.gui_state.value(
+                BIT_DEPTH_STATE.format(key), Settings.bit_depth, type=int
+            )
+            assert isinstance(bits, int)  # by its type argument
+            self.settings.bit_depth = bits  # before the source: used to connect
             self.settings.source = key
             self._disconnected_source = None
             self._update_warning_banner(immediate=True)
@@ -3071,7 +3075,7 @@ class MainWindow(ImageWindow):
         if bits == self.settings.bit_depth:
             return
         self.settings.bit_depth = bits
-        self.gui_state.setValue(BIT_DEPTH_STATE, bits)
+        self.gui_state.setValue(BIT_DEPTH_STATE.format(self.settings.source), bits)
         self._set_background_subtraction(False)
         self._restore_background_on_connect = False
         self.acquisition.request_reconnect()

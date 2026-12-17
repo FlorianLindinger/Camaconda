@@ -740,9 +740,10 @@ class MetricsTimePlots(QWidget):
         # per plot: history time [s] up to which its data was reset
         self._reset_after: dict[MetricTimePlot, float] = {}
         self._latest_t: float | None = None
-        #: for the max lines; unless kept, those of the mean and sum also start again
+        #: for the max lines; unless kept, those of `_region_dependent` also start again
         #: at a new ROI size
-        self.max_on_exposure = MaxOnExposure.RESET
+        self.max_on_exposure = MaxOnExposure.SCALE
+        self._background_subtracted = False
         self._signal_plots = {self.max_plot, self.mean_plot, self.int_plot}
         self._region_plots = {self.mean_plot, self.int_plot}
         # count of exposure changes and ROI pixels of the newest sample shown
@@ -910,6 +911,7 @@ class MetricsTimePlots(QWidget):
         part_of_image
             Whether only the ROI or the visible part of the image is measured.
         """
+        self._background_subtracted = background_subtracted
         shown = (("ROI", part_of_image), ("sub BG", background_subtracted))
         title_notes = ", ".join(note for note, applies in shown if applies)
         if title_notes != self._title_notes:
@@ -1331,6 +1333,7 @@ class MetricsTimePlots(QWidget):
         new_region = new_exposure | (np.diff(pixels, prepend=pixels[0]) != 0)
         if self.max_on_exposure == MaxOnExposure.KEEP:
             other_exposure = other_region = np.zeros(t.size, dtype=bool)
+        region_dependent = self._region_dependent()
 
         def show(plot: MetricTimePlot, data: np.ndarray) -> None:
             shown = keep
@@ -1338,7 +1341,7 @@ class MetricsTimePlots(QWidget):
                 shown = keep & (t > cutoff)
             by_region = plot in self._region_plots
             older = np.flatnonzero(
-                (other_region if by_region else other_exposure)[shown]
+                (other_region if plot in region_dependent else other_exposure)[shown]
             )
             plot.update_plot(
                 t_past[shown],
@@ -1412,13 +1415,21 @@ class MetricsTimePlots(QWidget):
         ):
             return
         scale = self.max_on_exposure == MaxOnExposure.SCALE
+        region_dependent = self._region_dependent()
         for plot in self._metric_plots.values():
-            new_region = before[1] != pixels and plot in self._region_plots
+            new_region = before[1] != pixels and plot in region_dependent
             if before[0] == exposure and not new_region:
                 continue
             scalable = scale and not new_region and plot in self._signal_plots
             if not (scalable and plot.scale_max(exposure_time)):
                 plot.restart_max()
+
+    def _region_dependent(self) -> set[MetricTimePlot]:
+        """Plots whose values aren't comparable between ROI sizes."""
+        if self._background_subtracted:
+            # empty pixels add about nothing to the sum: it stays the beam's power
+            return self._region_plots - {self.int_plot}
+        return self._region_plots
 
     def _apply_saved_levels(self, unit: str) -> None:
         """Put the restored lines at their levels; lengths only in the same unit."""

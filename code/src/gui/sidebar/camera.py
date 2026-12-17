@@ -56,6 +56,7 @@ class CameraControls:
             max_float=1000.0, step=0.1, decimals=2, label="Pixel size [µm]",
             select_all_on_focus=True,
         )  # fmt: skip
+        self.pixel_size_selector.setObjectName("pixel_size")  # for its copies
         self.pixel_size_selector.widget.setSpecialValueText("Unset")
         self.pixel_size_selector.setEnabled(False)
         self.pixel_size_selector.restore_closed_state = False  # remembered per camera
@@ -130,7 +131,7 @@ class CameraControls:
         self.bit_depth_dropdown.setToolTip(
             "Bits per pixel the camera sends. More bits resolve weak signals more finely; "
             "8 bit needs less data per frame, which can be faster. Changing this "
-            "reconnects the camera and needs a new background."
+            "reconnects the camera and needs a new background. Remembered per camera."
         )
         self.bit_depth_dropdown.hide()  # until a camera offers a choice
         self.two_photon_checkbox = Checkbox(

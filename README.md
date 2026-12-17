@@ -104,7 +104,8 @@ and print a warning on connection. Reports are welcome.
 - Pixel size, exposure, gain, background, rotation, mirroring and color range are stored per
   camera unit. Units are identified by serial number when available, otherwise by device
   path; in that case, verify the calibration after changing USB ports.
-- Cameras start in 8 bit. **Camera → Bit depth** offers higher depths where available.
+- Cameras start in 8 bit. **Camera → Bit depth** offers higher depths where available
+  and is remembered per camera.
 - Without a saved exposure, a camera starts at its shortest exposure to avoid saturating the
   sensor.
 - Fixed properties of each camera type, such as the raw values for 0 % and 100 %, are defined

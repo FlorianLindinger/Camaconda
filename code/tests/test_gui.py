@@ -2134,6 +2134,9 @@ def test_bit_depth_choice_is_offered_only_by_cameras_with_several(
 
     reconnect = Mock()
     monkeypatch.setattr(window.acquisition, "request_reconnect", reconnect)
+    window.threads[0].pause()  # no connection to these cameras
+    window._apply_camera_selection("basler:1")
+    reconnect.reset_mock()
     dropdown = window.camera_controls.bit_depth_dropdown
     window._on_source_changed(Camera())
     assert dropdown.isHidden()
@@ -2144,8 +2147,11 @@ def test_bit_depth_choice_is_offered_only_by_cameras_with_several(
     reconnect.assert_not_called()
     dropdown.widget.setCurrentText("12 bit")
     assert window.settings.bit_depth == 12
-    assert window.gui_state.value("camera/bit_depth", type=int) == 12
     reconnect.assert_called_once()
+    window._apply_camera_selection("basler:2")
+    assert window.settings.bit_depth == 8  # its own choice
+    window._apply_camera_selection("basler:1")
+    assert window.settings.bit_depth == 12
 
 
 def test_sidebar_search_survives_replacing_hidden_recent_settings(window: "MainWindow"):
@@ -2391,8 +2397,10 @@ def test_moving_several_tabs_out_goes_back_through_the_chosen_tabs(
 def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     window: "MainWindow",
 ):
+    from cameras import Camera
     from src.gui.bottom_bar import BAR_BUTTON_SETTINGS
     from src.gui.main_window import IMPORTANT_SETTINGS
+    from src.gui.qt_widgets import FloatSelector
 
     important = window.important_settings
     places = window.bar_controls.button_places
@@ -2405,6 +2413,14 @@ def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     # every default exists; those on a bar are left out
     assert len(important.copies) == len(IMPORTANT_SETTINGS) - len(on_bars)
     assert set(IMPORTANT_SETTINGS) <= set(important.labels())
+    camera = Camera()
+    camera.serial_number = "A"
+    window._on_source_changed(camera)
+    important._sync()
+    pixel_size = important.copies[1]  # below the camera
+    assert isinstance(pixel_size, FloatSelector) and pixel_size.isEnabled()
+    pixel_size.set_and_trigger(5.5)
+    assert window.settings.pixel_size_um == 5.5
     places["exposure"].set_and_trigger(BarPlacement.OFF)
     assert len(important.copies) == len(IMPORTANT_SETTINGS) - len(on_bars) + 1
     important.set_names(["colormap", "camera_exposure"])
@@ -3060,7 +3076,7 @@ def test_metrics_max_lines_scale_with_the_exposure(window: "MainWindow"):
     from src.gui.plots import MaxOnExposure
 
     metrics = window.roi_metrics_plot_widget
-    window.metrics_controls.max_on_exposure.set_and_trigger(MaxOnExposure.SCALE)
+    assert window.metrics_controls.max_on_exposure.get() == MaxOnExposure.SCALE
     metrics.track_max_button.setChecked(True)
     samples: list[dict[str, float]] = []
 
@@ -3101,7 +3117,7 @@ def test_exposure_change_restarts_the_metrics_max_lines(window: "MainWindow"):
     metrics.track_max_button.setChecked(True)
     metrics.track_min_button.setChecked(True)
     choice = window.metrics_controls.max_on_exposure
-    assert choice.get() == MaxOnExposure.RESET
+    choice.set_and_trigger(MaxOnExposure.RESET)
     assert window.settings.reset_peak_on_exposure
 
     def update(peaks: list[float], widths: list[float], changes: list[float]) -> None:
@@ -3155,6 +3171,25 @@ def test_new_roi_size_restarts_only_the_mean_and_sum_max_lines(window: "MainWind
     assert list(metrics.mean_plot.region_marks.xvals) == pytest.approx([-4.85])
     assert len(metrics.max_plot.region_marks.xvals) == 0
     assert len(metrics.mean_plot.exposure_marks.xvals) == 0
+
+
+@pytest.mark.parametrize("subtracted", [True, False])
+def test_sum_max_line_at_a_smaller_roi(window: "MainWindow", subtracted: bool):
+    metrics = window.roi_metrics_plot_widget
+    metrics.track_max_button.setChecked(True)
+    metrics.set_processing(subtracted, "")
+    t = np.array([0.0, 5.0, 10.0])
+    pixels = np.array([4000.0, 4000.0, 1000.0])
+    keys = ("max", "fit_d_short_px", "fit_d_long_px")
+    keys += tuple(f"{key}_px" for key in metrics.position_plots)
+    series = {key: np.ones(3) for key in keys}
+    series |= {"t": t, "pixels": pixels, "mean": np.array([20.0, 25.0, 90.0])}
+    for count in range(1, len(t) + 1):
+        metrics.update_plot({key: data[:count] for key, data in series.items()})
+    assert metrics.mean_plot.extreme_value("max") == 90
+    expected = 100 if subtracted else 90  # the beam's power, or mostly background
+    assert metrics.int_plot.extreme_value("max") == pytest.approx(expected)
+    assert len(metrics.int_plot.region_marks.xvals) == 1  # marked in any case
 
 
 def test_metrics_lines_are_remembered(window: "MainWindow"):
