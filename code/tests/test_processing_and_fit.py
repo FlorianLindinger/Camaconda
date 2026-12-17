@@ -240,16 +240,15 @@ def test_beam_contours_follow_the_fwhm_and_1_over_e2_of_a_gaussian():
 
 
 def test_beam_contours_keep_only_the_largest_of_many():
-    from src import config
-
     image = np.zeros((300, 300))
     blocks = np.arange(300) % 20 < 8
     image[np.ix_(blocks, blocks)] = 1000.0  # 225 islands of 8 x 8 px
     image[100:140, 100:140] = 1000.0  # and a large one
-    (contours,) = beam_contours(image, (0.5,))
-    assert len(contours) == config.MAX_CONTOURS_PER_LEVEL
-    areas = [cv2.contourArea(contour) for contour in contours]
-    assert areas[0] == max(areas) > 1000
+    levels = beam_contours(image, (0.5, 0.135))
+    assert [len(contours) for contours in levels] == [20, 40]
+    for contours in levels:
+        areas = [cv2.contourArea(contour) for contour in contours]
+        assert areas[0] == max(areas) > 1000
 
 
 def test_beam_contours_of_large_images_stay_in_place(monkeypatch: pytest.MonkeyPatch):

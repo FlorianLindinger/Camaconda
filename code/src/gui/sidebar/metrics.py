@@ -4,7 +4,7 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QWidget
 from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
@@ -15,6 +15,7 @@ from src.gui.qt_widgets import (
     CollapsibleSection,
     FloatSelector,
     IntSelector,
+    LiveLabel,
 )
 from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
 
@@ -65,7 +66,7 @@ class MetricsControls:
             "Limit how often the Metrics plots are redrawn (0 = unlimited). Lower it "
             "if the window feels slow. The history is sampled separately."
         )
-        self.redraw_fps_label = QLabel("now: —")
+        self.redraw_fps_label = LiveLabel("now: —")
         self.redraw_fps_label.setToolTip(
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )

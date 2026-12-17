@@ -34,7 +34,7 @@ from src.analysis.processing import (
 )
 from src.core.state import Status
 from src.gui.bottom_bar import clipped_text
-from src.gui.qt_widgets import ColoredProgressBar
+from src.gui.qt_widgets import ColoredProgressBar, LiveLabel
 
 
 class PowerColumn(QWidget):
@@ -52,7 +52,7 @@ class PowerColumn(QWidget):
         self.bar.progress.set_tick_overlay(True, tick_count=11)
         self.bar.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Expanding)
         # the value shows the real number, also above 100 %; the bar stops at the top
-        self.value_label = QLabel("--")
+        self.value_label = LiveLabel("--")
         font = QFont(self.value_label.font())
         font.setBold(True)
         font.setPointSize(15)

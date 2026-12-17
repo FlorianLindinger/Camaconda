@@ -5,17 +5,22 @@ colors the enabled ones, and `BottomReadoutLabel` draws them. The main window ow
 widgets and decides what fits.
 """
 
+import re
+import time
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from decimal import Decimal
 from enum import IntEnum
 from math import isfinite
 
-from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
+    QFocusEvent,
     QHelpEvent,
+    QKeyEvent,
+    QKeySequence,
     QMouseEvent,
     QPainter,
     QPaintEvent,
@@ -26,6 +31,7 @@ from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status
 from src.core.utils import flip_y
+from src.gui.qt_widgets import HOLD_SELECTION_S
 
 
 class BarPlacement(IntEnum):
@@ -51,6 +57,8 @@ BOTTOM_READOUTS = {
     "d4s_average": "D4σ average width",
     "d4s_angle": "D4σ angle",
     "d80": "D80",
+    # first of the right-aligned ones: it comes and goes without moving the others
+    "quality": "Measurement quality problems",
     "frame_max": "Full image peak power",
     "clipped": "Clipped pixels (full image, at or above 100 %)",
     "roi_max": "ROI peak power",
@@ -58,15 +66,14 @@ BOTTOM_READOUTS = {
     "roi_sum": "ROI sum",
     "peak_x": "Peak pixel horizontal",
     "peak_y": "Peak pixel vertical",
-    "fps": "Camera FPS",
     "fit_fps": "Fit FPS",
+    "fps": "Camera FPS",
     "x_marker": "X marker position (horizontal, vertical)",
     "circle_marker": "Circle marker position (horizontal, vertical)",
-    "quality": "Measurement quality problems",
 }
 _TOP, _BOTTOM = BarPlacement.TOP, BarPlacement.BOTTOM
 #: Start placements (unlisted readouts start "Off"). Fit values sit on the
-#: left, with the ROI signal, rates and measurement quality on the right.
+#: left, with the measurement quality, ROI signal and rates on the right.
 DEFAULT_READOUT_PLACES = {
     "fit_x": _BOTTOM,
     "fit_y": _BOTTOM,
@@ -75,8 +82,8 @@ DEFAULT_READOUT_PLACES = {
     "roi_max": _BOTTOM,
     "roi_mean": _BOTTOM,
     "roi_sum": _BOTTOM,
-    "fps": _BOTTOM,
     "fit_fps": _BOTTOM,
+    "fps": _BOTTOM,
 }
 #: start placements of the bar buttons: the camera, averaging, background and saving
 #: controls on top
@@ -138,7 +145,9 @@ ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
 QUALITY_ISSUE_COLOR = "#e5484d"
 QUALITY_TITLE = "Measurement quality"  # starts the hover text of that readout
+QUALITY_NAME = "Quality problems"
 READOUT_SEPARATOR = "  |  "  # between the bottom bar readouts
+KEEP_WIDTH_S = 10.0  # a readout keeps the width of its longest text for this long
 DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round fit
 
 #: (short label, value or ready text, unit)
@@ -244,7 +253,7 @@ def readout_values(
             x, y = marker_positions[key]
             power_values[key] = (text, f"{x * scale:.0f}/{y * scale:.0f}", unit)
     if quality is not None:
-        power_values["quality"] = ("Quality problems", quality[0], "")
+        power_values["quality"] = (QUALITY_NAME, quality[0], "")
     rates: dict[str, Readout] = {"fps": ("FPS", status.fps, "")}
     if fit_enabled:
         rates["fit_fps"] = ("Fit FPS", status.fit_fps, "")
@@ -345,7 +354,8 @@ def readout_segments(
 class BottomReadoutLabel(QLabel):
     """The readout text: fit readouts on the left, the others right-aligned.
 
-    Hovering a readout shows its own hover text.
+    Hovering a readout shows its own hover text. Dragging selects text and a double
+    click selects a number; the readouts stand still while something is selected.
     """
 
     quality_clicked = Signal()
@@ -355,9 +365,45 @@ class BottomReadoutLabel(QLabel):
         self.fit_segments: list[Segment] = []
         self.general_segments: list[Segment] = []
         self._hover_areas: list[tuple[QRect, str]] = []  # filled while painting
+        #: (left, shown text, its start in ``text()``) of each readout, likewise
+        self._text_areas: list[tuple[int, str, int]] = []
+        self._slots: dict[str, _Slot] = {}
+        self._selection = (0, 0)  # where it began and its end, in ``text()``
+        self._pressed_at: QPoint | None = None
+        self._waiting: tuple[list[Segment], list[Segment]] | None = None
+        self._release_timer = QTimer(self)
+        self._release_timer.setSingleShot(True)
+        self._release_timer.timeout.connect(self.clear_selection)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
+
+    def set_segments(self, fit: list[Segment], general: list[Segment]) -> None:
+        """Show these readouts, or once the selection is gone."""
+        if self._pressed_at is not None or self.selected_text():
+            self._waiting = fit, general
+            return
+        self._waiting = None
+        self.fit_segments, self.general_segments = fit, general
+        self._update_slots()
+        self.setText(READOUT_SEPARATOR.join(text for text, *_ in fit + general))
+        self.update()
+
+    def selected_text(self) -> str:
+        start, end = sorted(self._selection)
+        return self.text()[start:end]
+
+    def clear_selection(self) -> None:
+        """Deselect and show the latest values."""
+        self._release_timer.stop()
+        self._pressed_at = None
+        self._selection = (0, 0)
+        if self._waiting is not None:
+            self.set_segments(*self._waiting)
+        self.update()
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         menu = QMenu(self)
+        if selected := self.selected_text():
+            menu.addAction("Copy", lambda: QApplication.clipboard().setText(selected))
         menu.addAction(
             "Copy readouts", lambda: QApplication.clipboard().setText(self.text())
         )
@@ -373,13 +419,62 @@ class BottomReadoutLabel(QLabel):
             return True
         return super().event(event)
 
+    def changeEvent(self, event: QEvent) -> None:
+        if event.type() == QEvent.Type.FontChange:
+            self._slots.clear()
+        super().changeEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mousePressEvent(event)
+            return
+        self.clear_selection()
+        self._pressed_at = event.position().toPoint()
+        index = self._index_at(self._pressed_at.x())
+        self._selection = (index, index)
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._pressed_at is None:
+            super().mouseMoveEvent(event)
+            return
+        position = event.position().toPoint()
+        moved = (position - self._pressed_at).manhattanLength()
+        if self.selected_text() or moved >= QApplication.startDragDistance():
+            self._select(self._selection[0], self._index_at(position.x()))
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        index = self._index_at(event.position().toPoint().x())
+        for match in _NUMBER_OR_WORD.finditer(self.text()):
+            if match.start() <= index <= match.end():
+                self._select(*match.span())
+                break
+
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        text = self.tooltip_at(event.position().toPoint())
-        if event.button() == Qt.MouseButton.LeftButton and text.startswith(
-            QUALITY_TITLE
-        ):
+        if event.button() != Qt.MouseButton.LeftButton:
+            super().mouseReleaseEvent(event)
+            return
+        self._pressed_at = None
+        if self.selected_text():
+            self._release_timer.start(round(HOLD_SELECTION_S * 1000))
+            return
+        self.clear_selection()
+        if self.tooltip_at(event.position().toPoint()).startswith(QUALITY_TITLE):
             self.quality_clicked.emit()
-        super().mouseReleaseEvent(event)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        if event.matches(QKeySequence.StandardKey.Copy) and self.selected_text():
+            QApplication.clipboard().setText(self.selected_text())
+        elif event.key() == Qt.Key.Key_Escape and self.selected_text():
+            self.clear_selection()
+        else:
+            super().keyPressEvent(event)
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        if event.reason() != Qt.FocusReason.PopupFocusReason:  # its own menu
+            self.clear_selection()
+        super().focusOutEvent(event)
 
     def tooltip_at(self, position: QPoint) -> str:
         """Hover text of the readout at ``position``; '' between readouts."""
@@ -393,28 +488,52 @@ class BottomReadoutLabel(QLabel):
             max(0, len(segments) - 1) * advance(READOUT_SEPARATOR)
         )
 
+    def shorten_quality(self, segments: list[Segment], excess: int) -> list[Segment]:
+        """``segments`` with the quality readout about ``excess`` px shorter.
+
+        Its name always stays; the hover text has everything.
+        """
+        metrics = self.fontMetrics()
+        result = []
+        for text, color, badge, tooltip in segments:
+            if _segment_name(text) == QUALITY_NAME:
+                shortest = metrics.horizontalAdvance(f"{QUALITY_NAME}: …")
+                width = max(shortest, metrics.horizontalAdvance(text) - excess)
+                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, width)
+            result.append((text, color, badge, tooltip))
+        return result
+
     def paintEvent(self, event: QPaintEvent) -> None:
         rect = self.contentsRect()
         self._hover_areas = []
+        self._text_areas = []
+        fit_total = self._slots_width(self.fit_segments)
+        general_total = self._slots_width(self.general_segments)
+        if fit_total + 8 + general_total > rect.width():  # no room to spare
+            self._slots.clear()
+            fit_total = self.segment_width(self.fit_segments)
+            general_total = self.segment_width(self.general_segments)
         with QPainter(self) as painter:
-            fit_width = min(rect.width(), self.segment_width(self.fit_segments))
+            fit_width = min(rect.width(), fit_total)
             fit_rect = QRectF(
                 rect.left(), rect.top(), fit_width, rect.height()
             ).toRect()
-            self._paint_segments(painter, self.fit_segments, fit_rect)
+            self._paint_segments(painter, self.fit_segments, fit_rect, 0)
             left = rect.left() + fit_width + (8 if fit_width else 0)
             width = min(
                 max(0, rect.right() + 1 - left),
-                self.segment_width(self.general_segments),
+                general_total,
             )
             general_rect = QRectF(
                 rect.right() + 1 - width, rect.top(), width, rect.height()
             ).toRect()
-            self._paint_segments(painter, self.general_segments, general_rect)
+            start = sum(len(s[0]) + len(READOUT_SEPARATOR) for s in self.fit_segments)
+            self._paint_segments(painter, self.general_segments, general_rect, start)
 
     def _paint_segments(
-        self, painter: QPainter, segments: list[Segment], rect: QRect
+        self, painter: QPainter, segments: list[Segment], rect: QRect, start: int
     ) -> None:
+        """Draw ``segments``; the first one begins at ``start`` in ``text()``."""
         metrics = self.fontMetrics()
         normal = self.palette().windowText().color()
         divider = QColor(normal)
@@ -435,6 +554,8 @@ class BottomReadoutLabel(QLabel):
             remaining = rect.right() - x + 1
             if remaining <= (4 if badge else 0):
                 break
+            slot = self._slots.get(_segment_name(text))
+            full_length = len(text)
             text = metrics.elidedText(
                 text, Qt.TextElideMode.ElideRight, remaining - (4 if badge else 0)
             )
@@ -452,11 +573,80 @@ class BottomReadoutLabel(QLabel):
                 Qt.AlignmentFlag.AlignVCenter,
                 text,
             )
+            text_left = x + (2 if badge else 0)
+            self._text_areas.append((text_left, text, start))
+            self._paint_selection(painter, text, text_left, rect, start)
+            start += full_length + len(READOUT_SEPARATOR)
             full_width = width + (4 if badge else 0)
             self._hover_areas.append(
                 (QRect(x, rect.top(), full_width, rect.height()), tooltip)
             )
-            x += full_width
+            x += max(full_width, slot.width if slot is not None else 0)
+
+    def _paint_selection(
+        self, painter: QPainter, text: str, left: int, rect: QRect, start: int
+    ) -> None:
+        """Draw the selected part of one readout again, highlighted."""
+        first, last = (
+            min(max(index - start, 0), len(text)) for index in sorted(self._selection)
+        )
+        if first == last:
+            return
+        advance = self.fontMetrics().horizontalAdvance
+        begin, end = left + advance(text[:first]), left + advance(text[:last])
+        area = QRect(begin, rect.top(), end - begin, rect.height())
+        palette = self.palette()
+        painter.save()
+        painter.setClipRect(area)
+        painter.fillRect(area, palette.highlight())
+        painter.setPen(palette.highlightedText().color())
+        # the whole text again: each letter stays exactly where it was
+        painter.drawText(
+            QRect(left, rect.top(), advance(text) + 1, rect.height()),
+            Qt.AlignmentFlag.AlignVCenter,
+            text,
+        )
+        painter.restore()
+
+    def _select(self, start: int, end: int) -> None:
+        self._selection = (start, end)
+        self.setFocus(Qt.FocusReason.MouseFocusReason)  # for Ctrl+C
+        self.update()
+
+    def _index_at(self, x: int) -> int:
+        """The position in ``text()`` nearest to ``x``."""
+        advance = self.fontMetrics().horizontalAdvance
+        positions = (
+            (abs(left + advance(text[:index]) - x), start + index)
+            for left, text, start in self._text_areas
+            for index in range(len(text) + 1)
+        )
+        return min(positions, default=(0, 0))[1]
+
+    def _update_slots(self) -> None:
+        now = time.monotonic()
+        segments = self.fit_segments + self.general_segments
+        self._slots = {
+            _segment_name(segment[0]): self._slots.get(
+                _segment_name(segment[0]), _Slot(since=now)
+            )
+            for segment in segments
+        }
+        for segment in segments:
+            slot = self._slots[_segment_name(segment[0])]
+            slot.update(self.segment_width([segment]), now)
+
+    def _slots_width(self, segments: list[Segment]) -> int:
+        """Like `segment_width` with the widths that the readouts keep."""
+        if not self._slots:
+            return self.segment_width(segments)
+        separator = self.fontMetrics().horizontalAdvance(READOUT_SEPARATOR)
+        widths = [
+            max(self.segment_width([s]), slot.width if slot is not None else 0)
+            for s in segments
+            for slot in [self._slots.get(_segment_name(s[0]))]
+        ]
+        return sum(widths) + max(0, len(segments) - 1) * separator
 
 
 def clipped_text(status: Status) -> str | None:
@@ -498,6 +688,27 @@ def fit_limit_help(reason: str) -> str:
 
 
 # --- Private helpers ---
+
+_NUMBER_OR_WORD = re.compile(r"[-−+]?\d+(?:\.\d+)?(?:e[-+]?\d+)?|[^\W\d]+")
+
+
+@dataclass
+class _Slot:
+    """Room for one readout: changing digits must not move its neighbors."""
+
+    since: float  # time.monotonic() of the last shrinking
+    width: int = 0
+    widest: int = 0  # since then
+
+    def update(self, width: int, now: float) -> None:
+        self.widest = max(self.widest, width)
+        self.width = max(self.width, width)
+        if now - self.since >= KEEP_WIDTH_S:
+            self.width, self.widest, self.since = self.widest, width, now
+
+
+def _segment_name(text: str) -> str:
+    return text.partition(":")[0]
 
 
 def _scaled(value: float | None, scale: float) -> float | None:

@@ -5,7 +5,6 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 from enum import IntEnum
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QLabel
 from src import config
 from src.gui.qt_widgets import (
     Button,
@@ -14,6 +13,7 @@ from src.gui.qt_widgets import (
     Dropdown,
     FloatSelector,
     IntSelector,
+    LiveLabel,
     RadioButtons,
 )
 
@@ -177,8 +177,8 @@ class DisplayControls:
             "Number of pixels at each level, left of the power bar (logarithmic, in the "
             "analyzed region)"
         )
-        self.cmap_range_label = QLabel("Current full range: —")
-        self.cmap_roi_range_label = QLabel("Current ROI range: —")
+        self.cmap_range_label = LiveLabel("Current full range: —")
+        self.cmap_roi_range_label = LiveLabel("Current ROI range: —")
         self.cmap_use_current_button = Button(
             window._use_current_range, "Use current full range"
         )
