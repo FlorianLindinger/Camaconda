@@ -60,6 +60,13 @@ class SpinnakerBackend:
     def set_gain_db(self, value: float) -> None:
         raise NotImplementedError
 
+    def exposure_us(self) -> float | None:
+        """The exposure in use: the camera rounds to its own steps."""
+        raise NotImplementedError
+
+    def gain_db(self) -> float | None:
+        raise NotImplementedError
+
     def is_connected(self) -> bool:
         raise NotImplementedError
 
@@ -184,6 +191,14 @@ class PySpinBackend(SpinnakerBackend):
         if cam is not None and pyspin is not None:
             try_call(lambda: cam.GainAuto.SetValue(pyspin.GainAuto_Off))
             cam.Gain.SetValue(float(value))
+
+    def exposure_us(self) -> float | None:
+        cam = self._cam
+        return float(cam.ExposureTime.GetValue()) if cam is not None else None
+
+    def gain_db(self) -> float | None:
+        cam = self._cam
+        return float(cam.Gain.GetValue()) if cam is not None else None
 
     def is_connected(self):
         cam = self._cam

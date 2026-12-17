@@ -76,9 +76,9 @@ class CausticFit:
 
     def diameter_um(self, z_mm: ArrayLike) -> np.ndarray:
         """Fitted diameter at ``z_mm``."""
-        a, b, c = self.coefficients
-        z = np.asarray(z_mm, dtype=np.float64)
-        return np.sqrt(np.maximum(a + b * z + c * z * z, 0.0))
+        # not from a + b z + c z²: far from z = 0 its terms cancel and lose precision
+        distance = np.asarray(z_mm, dtype=np.float64) - self.waist_position_mm
+        return np.hypot(self.waist_diameter_um, self.divergence_mrad * distance)
 
     def coverage(self, z_mm: ArrayLike) -> tuple[int, int]:
         """Positions within one Rayleigh length of the waist and beyond two."""
@@ -129,17 +129,22 @@ def fit_caustic(
     z, d = z[valid], d[valid]
     if np.unique(z).size < 3 or not wavelength_nm > 0:
         return None
-    design = np.column_stack((np.ones_like(z), z, z * z))
+    # fit over u = (z - center) / scale in -1..1: at z far from 0 the columns 1, z, z²
+    # are almost parallel and the fit fails
+    center = z.mean()
+    scale = np.abs(z - center).max()
+    u = (z - center) / scale
+    design = np.column_stack((np.ones_like(u), u, u * u))
     (a, b, c), *_ = np.linalg.lstsq(design, d * d, rcond=None)
-    s = a * c - b * b / 4  # (d0 Θ)², > 0 for a real waist
-    if c <= 0 or s <= 0:
+    s = a * c - b * b / 4  # (d0 Θ scale)², > 0 for a real waist
+    if c <= 1e-12 * (d * d).max() or s <= 0:  # a constant width leaves rounding errors
         return None
-    z0 = -b / (2 * c)  # mm
+    z0 = center - scale * b / (2 * c)  # mm
     d0 = np.sqrt(s / c)  # µm
-    theta = np.sqrt(c)  # µm/mm = mrad
+    theta = np.sqrt(c) / scale  # µm/mm = mrad
     # d0 [µm] * Θ [mrad = 1e-3 rad] / λ [µm]
-    k = np.pi * 1e-3 / (4 * wavelength_nm * 1e-3)
-    m2 = k * np.sqrt(s)  # d0 Θ = sqrt(s)
+    k = np.pi * 1e-3 / (4 * wavelength_nm * 1e-3) / scale
+    m2 = k * np.sqrt(s)  # d0 Θ = sqrt(s) / scale
     sigmas = [math.nan] * 3
     if len(z) > 3:
         residual = d * d - design @ (a, b, c)
@@ -153,18 +158,23 @@ def fit_caustic(
         gradients = (
             (k * c / (2 * root), -k * b / (4 * root), k * a / (2 * root)),  # M²
             (1 / (2 * d0), -b / (4 * c * d0), b * b / (8 * c * c * d0)),  # d0
-            (0.0, -1 / (2 * c), b / (2 * c * c)),  # z0
+            (0.0, -scale / (2 * c), scale * b / (2 * c * c)),  # z0
         )
         sigmas = [
             float(np.sqrt(max(g @ cov @ g, 0.0))) for g in map(np.array, gradients)
         ]
+    slope, curvature = b / scale, c / scale**2  # at the center, in µm²/mm and µm²/mm²
     return CausticFit(
         m2=float(m2),
         waist_diameter_um=float(d0),
         waist_position_mm=float(z0),
         rayleigh_length_mm=float(d0 / theta),
         divergence_mrad=float(theta),
-        coefficients=(float(a), float(b), float(c)),
+        coefficients=(
+            float(a - slope * center + curvature * center**2),
+            float(slope - 2 * curvature * center),
+            float(curvature),
+        ),
         m2_sigma=sigmas[0],
         waist_diameter_sigma_um=sigmas[1],
         waist_position_sigma_mm=sigmas[2],

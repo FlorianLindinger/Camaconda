@@ -83,6 +83,8 @@ class Settings:
         fraction for fraction, _color in config.BEAM_CONTOURS
     )
     contour_rate_hz: float = config.CONTOUR_MAX_RATE_HZ  # at most; 0: every frame
+    d4s_rate_hz: float = config.D4S_MAX_RATE_HZ  # at most; 0: every metrics sample
+    d80_rate_hz: float = config.D80_MAX_RATE_HZ
     #: shorter image sides where overlay lines change their width; 0: never
     half_pixel_lines_below_px: int = config.HALF_PIXEL_LINES_BELOW_PX
     double_lines_from_px: int = config.DOUBLE_LINES_FROM_PX
@@ -98,12 +100,12 @@ class Settings:
     visible_shape: tuple[int, int] | None = None
     metrics_enabled: bool = False
     metrics_in_background: bool = False
-    logging_enabled: bool = False  # the data logger needs metrics samples
+    alignment_shown: bool = False  # the Alignment tab needs beam positions
     bottom_size_readouts: frozenset[str] = frozenset()
-    logged_sizes: frozenset[str] = frozenset()
     size_plots: frozenset[str] = frozenset()
     window_minimized: bool = False
     capture_active: bool = False
+    label: str = ""  # the user's, stored with saved files
     pixel_size_um: float | None = None
     # camera units (see Camera.exposure_unit); None = leave the camera as it is:
     exposure: float | None = None

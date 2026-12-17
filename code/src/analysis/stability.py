@@ -1,7 +1,9 @@
 """Statistics of a stability measurement (pointing, signal and width over time)."""
 
 import csv
-from collections.abc import Iterable, Mapping, Sequence
+import math
+import os
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import TypedDict
@@ -13,6 +15,7 @@ LENGTH = "length"  # unit placeholder: µm with a pixel size, else px
 #: (key, label, unit) of the quantities a stability run can record
 QUANTITIES = (
     ("max", "Peak power", "%"),
+    ("frame_max_percent", "Full image peak power", "%"),
     ("mean", "Mean power", "%"),
     ("sum", "Integrated ROI power", "%·px/1000"),
     ("fit_x", "Fit center x", LENGTH),
@@ -21,15 +24,20 @@ QUANTITIES = (
     ("fit_d_short", "Fit minor diameter", LENGTH),
     ("fit_d_long", "Fit major diameter", LENGTH),
     ("fit_ellipticity", "Fit ellipticity", ""),
+    ("fit_angle_deg", "Fit angle", "°"),
+    ("fit_error_percent", "Fit error", "%"),
     ("centroid_x", "Centroid x", LENGTH),
     ("centroid_y", "Centroid y", LENGTH),
     ("peak_x", "Peak pixel x", LENGTH),
     ("peak_y", "Peak pixel y", LENGTH),
     ("d4s_average", "D4σ width", LENGTH),
+    ("d4s_minor", "D4σ minor width", LENGTH),
+    ("d4s_major", "D4σ major width", LENGTH),
     ("d80", "D80 width", LENGTH),
+    ("fps", "Camera FPS", ""),
 )
 LABELS = {key: label for key, label, _unit in QUANTITIES}
-#: recorded unless chosen otherwise: signal and pointing of the fitted beam
+#: plotted unless chosen otherwise: signal and pointing of the fitted beam
 DEFAULT_QUANTITIES = ("max", "fit_x", "fit_y", "fit_d")
 #: positions: plotted as the change from their mean
 RELATIVE = frozenset(("fit_x", "fit_y", "centroid_x", "centroid_y", "peak_x", "peak_y"))
@@ -77,50 +85,84 @@ def convert(
     return series, units
 
 
+class RunningStatistics:
+    """Statistics of a growing series without going through all of it again."""
+
+    def __init__(self) -> None:
+        self._moments: dict[str, _Moments] = {}
+        # of x and y where both are finite, for the radial pointing
+        self._pointing = _Moments(), _Moments()
+
+    def add(self, series: Mapping[str, np.ndarray]) -> None:
+        """Include the new samples in ``series`` ("t" and the quantities)."""
+        t = series["t"]
+        for key, values in series.items():
+            if key != "t":
+                self._moments.setdefault(key, _Moments()).add(t, values)
+        x, y = series.get("fit_x"), series.get("fit_y")
+        if x is not None and y is not None:
+            both = np.isfinite(x) & np.isfinite(y)
+            for moments, values in zip(self._pointing, (x, y)):
+                moments.add(t[both], values[both])
+
+    def mean(self, key: str) -> float:
+        """Mean of the finite values so far; 0 without any."""
+        return self._moments[key].mean if key in self._moments else 0.0
+
+    def rows(
+        self, units: Mapping[str, str], keys: Collection[str] | None = None
+    ) -> list[StabilityStatistics]:
+        """Mean, std, relative std, peak-to-peak and drift per minute of ``keys``.
+
+        ``keys`` None: of every quantity. The pointing needs both fit centers.
+        """
+        rows: list[StabilityStatistics] = []
+        for key, label, _unit in QUANTITIES:
+            m = self._moments.get(key)
+            if m is None or m.count < 2 or (keys is not None and key not in keys):
+                continue
+            std = math.sqrt(m.squares / (m.count - 1))
+            rows.append(
+                {
+                    "quantity": label,
+                    "unit": units.get(key, ""),
+                    "mean": m.mean,
+                    "std": std,
+                    "rel_std_percent": abs(std / m.mean) * 100
+                    if m.mean
+                    else float("nan"),
+                    "peak_to_peak": m.high - m.low,
+                    "drift_per_min": m.products / m.t_squares * 60
+                    if m.t_squares > 0
+                    else float("nan"),
+                    "samples": m.count,
+                }
+            )
+        x, y = self._pointing
+        if x.count >= 2 and (keys is None or {"fit_x", "fit_y"} <= set(keys)):
+            rows.append(
+                {
+                    "quantity": "Pointing (radial RMS)",
+                    "unit": units.get("fit_x", ""),
+                    "mean": float("nan"),
+                    "std": math.sqrt((x.squares + y.squares) / x.count),
+                    "rel_std_percent": float("nan"),
+                    "peak_to_peak": float("nan"),
+                    "drift_per_min": float("nan"),
+                    "samples": self._moments["fit_x"].count,
+                }
+            )
+        return rows
+
+
 def statistics(
     series: Mapping[str, np.ndarray], units: Mapping[str, str]
 ) -> list[StabilityStatistics]:
-    """Per quantity: mean, std, relative std, peak-to-peak and linear drift per minute."""
-    t = series.get("t", np.asarray([]))
-    rows: list[StabilityStatistics] = []
-    for key, label, _unit in QUANTITIES:
-        values = series.get(key)
-        if values is None:
-            continue
-        valid = np.isfinite(values)
-        if valid.sum() < 2:
-            continue
-        v, tv = values[valid], t[valid]
-        mean = float(np.mean(v))
-        std = float(np.std(v, ddof=1))
-        drift = float(np.polyfit(tv, v, 1)[0] * 60) if np.ptp(tv) > 0 else float("nan")
-        rows.append(
-            {
-                "quantity": label,
-                "unit": units.get(key, ""),
-                "mean": mean,
-                "std": std,
-                "rel_std_percent": abs(std / mean) * 100 if mean else float("nan"),
-                "peak_to_peak": float(np.ptp(v)),
-                "drift_per_min": drift,
-                "samples": int(valid.sum()),
-            }
-        )
-    pointing = _radial_pointing_std(series)
-    if pointing is not None:
-        rows.append(
-            {
-                "quantity": "Pointing (radial RMS)",
-                "unit": units.get("fit_x", ""),
-                "mean": float("nan"),
-                "std": pointing,
-                "rel_std_percent": float("nan"),
-                "peak_to_peak": float("nan"),
-                "drift_per_min": float("nan"),
-                "samples": int(np.isfinite(series["fit_x"]).sum()),
-            }
-        )
-    return rows
+    """`RunningStatistics` of a whole series at once."""
+    running = RunningStatistics()
+    if "t" in series:
+        running.add(series)
+    return running.rows(units)
 
 
 def statistics_text(rows: Sequence[StabilityStatistics]) -> str:
@@ -159,12 +201,7 @@ def save_csv(
         Unix time of t = 0; adds a first column with the local date and time.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    keys = [k for k in series if len(series[k])]
-    header = ["t [s]" if k == "t" else _column(k, units.get(k, "")) for k in keys]
-    columns: list[Iterable[object]] = [series[k] for k in keys]
-    if start_time is not None and len(series.get("t", ())):
-        header.insert(0, "date and time")
-        columns.insert(0, [_local_time(start_time + t) for t in series["t"]])
+    header, columns = _table(series, units, start_time)
     with path.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
         writer.writerow(header)
@@ -187,7 +224,49 @@ def save_csv(
     return path
 
 
+def append_csv(
+    path: Path,
+    series: Mapping[str, np.ndarray],
+    units: Mapping[str, str],
+    start_time: float,
+) -> None:
+    """Add samples to a file like that of `save_csv` and wait until they are on disk.
+
+    Parameters
+    ----------
+    path
+        Created with its header if missing.
+    series, units, start_time
+        As for `save_csv`; always the same quantities for one file.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header, columns = _table(series, units, start_time)
+    is_new = not path.exists()
+    with path.open("a", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        if is_new:
+            writer.writerow(header)
+        writer.writerows(zip(*columns))
+        f.flush()
+        os.fsync(f.fileno())
+
+
 # --- Private helpers ---
+
+
+def _table(
+    series: Mapping[str, np.ndarray],
+    units: Mapping[str, str],
+    start_time: float | None,
+) -> tuple[list[str], list[Iterable[object]]]:
+    """Titles and columns of the samples file."""
+    keys = [k for k in series if len(series[k])]
+    header = ["t [s]" if k == "t" else _column(k, units.get(k, "")) for k in keys]
+    columns: list[Iterable[object]] = [series[k] for k in keys]
+    if start_time is not None and len(series.get("t", ())):
+        header.insert(0, "date and time")
+        columns.insert(0, [_local_time(start_time + t) for t in series["t"]])
+    return header, columns
 
 
 def _local_time(unix_time: float) -> str:
@@ -198,15 +277,34 @@ def _column(key: str, unit: str) -> str:
     return f"{key} [{unit}]" if unit else key
 
 
-def _radial_pointing_std(series: Mapping[str, np.ndarray]) -> float | None:
-    x, y = series.get("fit_x"), series.get("fit_y")
-    if x is None or y is None:
-        return None
-    valid = np.isfinite(x) & np.isfinite(y)
-    if valid.sum() < 2:
-        return None
-    dx, dy = x[valid] - x[valid].mean(), y[valid] - y[valid].mean()
-    return float(np.sqrt(np.mean(dx * dx + dy * dy)))
+class _Moments:
+    """Sums over finite values and their times, relative to the means (Chan et al.)."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.mean = self.t_mean = 0.0
+        self.squares = self.t_squares = self.products = 0.0  # Σdv², Σdt², Σdt·dv
+        self.low, self.high = math.inf, -math.inf
+
+    def add(self, t: np.ndarray, values: np.ndarray) -> None:
+        finite = np.isfinite(values)
+        t, values = t[finite], values[finite]
+        new = values.size
+        if not new:
+            return
+        mean, t_mean = float(values.mean()), float(t.mean())
+        dv, dt = values - mean, t - t_mean
+        step, t_step = mean - self.mean, t_mean - self.t_mean
+        total = self.count + new
+        shared = self.count * new / total
+        self.squares += float(dv @ dv) + step * step * shared
+        self.t_squares += float(dt @ dt) + t_step * t_step * shared
+        self.products += float(dt @ dv) + step * t_step * shared
+        self.mean += step * new / total
+        self.t_mean += t_step * new / total
+        self.low = min(self.low, float(values.min()))
+        self.high = max(self.high, float(values.max()))
+        self.count = total
 
 
 def _fmt(value: float | None) -> str:

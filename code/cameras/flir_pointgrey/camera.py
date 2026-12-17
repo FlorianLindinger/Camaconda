@@ -163,6 +163,12 @@ class PointGreyCamera(Camera):
         if self._backend is not None:
             self._backend.set_exposure_us(value)
 
+    def actual_exposure(self) -> float | None:
+        return self._backend.exposure_us() if self._backend is not None else None
+
+    def actual_gain(self) -> float | None:
+        return self._backend.gain_db() if self._backend is not None else None
+
     def exposure_limits(self) -> tuple[float, float] | None:
         return self._backend.exposure_limits_us if self._backend is not None else None
 

@@ -3,7 +3,7 @@
 Camaconda is a live laser beam profiler for Windows. It displays a camera image in false
 color, fits a rotated two-dimensional Gaussian, measures ISO 11146 second-moment widths
 (D4σ) and D80, plots profiles and trends over time, warns when the camera approaches
-saturation, and saves snapshots, recordings and CSV logs.
+saturation, and saves snapshots, recordings and long-term measurements.
 
 ![Camaconda showing a tilted Gaussian fit and beam contours beside six live Metrics plots](code/src/docs/camaconda.png)
 
@@ -33,8 +33,9 @@ the Gaussian fit.*
   angle, center, fit error), ISO 11146 D4σ widths, D80, centroid, peak position and M².
 - **Views:** full image and region of interest, profiles, metrics over time, 3D surface and
   live difference against a reference.
+- **Alignment:** distance of the beam from a target position, also full screen.
 - **Capture:** snapshots with raw data and metadata, raw TIFF and video recordings, annotated
-  screenshots, and CSV logs of long-term measurements.
+  screenshots, long-term measurements as CSV, and session folders with labeled files.
 - **Power warnings:** high-power banner, saturated-pixel highlighting and optional automatic
   exposure reduction.
 - **Cameras:** FLIR Boson, FLIR/Point Grey machine-vision cameras, generic Windows video
@@ -163,7 +164,6 @@ Every setting has a tooltip, and the search field above the sidebar finds settin
 | --- | --- |
 | Ctrl+S | Save snapshot |
 | Ctrl+R | Start or stop recording |
-| Ctrl+L | Start or stop long-term log |
 | Ctrl+B | Take background |
 | Ctrl+P | Reset the peak line of the power bar |
 | Ctrl+Alt+click on the image | Mark or unmark a dead pixel |
@@ -209,20 +209,29 @@ measurements or raw data.
 
 The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems**
 appears at the bottom right by default when clipping, a missing background or a large fit
-error could make a measurement unreliable. Hover over the warning for details.
+error could make a measurement unreliable. Hover over the warning for details. Click it, or
+**Capture → Check Conditions**, for a list of everything that is fine or needs attention.
 
 ### Tabs
 
 - **Metrics** plots widths, power and positions over time, with up to 24 h of history.
 - **Profile Mean** and **Profile Max** show horizontal and vertical profiles with the fitted
   Gaussian and an optional reference.
-- **Long-term** records selected quantities for a set duration and reports mean, standard
-  deviation, peak-to-peak, drift and pointing stability. Changing the camera or pixel size
-  stops the run and saves the samples collected so far.
+- **Long-term** records measured quantities for a set duration or until stopped, by
+  default all of them every 0.1 s, and reports mean, standard deviation, peak-to-peak, drift
+  and pointing stability. The sidebar chooses what is recorded and what the tab plots. D4σ and
+  D80 have their own maximum rates under **Metrics**; samples between two measurements are
+  empty (`nan`) in the CSV file. Changing the camera or pixel size
+  stops the run and saves the samples collected so far. During the run, a CSV file ending in
+  `_unfinished.csv` receives the samples every 5 s. It is deleted once the run is saved, so one
+  that is still there after a crash holds the samples of the interrupted run.
 - **3D** shows the analyzed region as a rotatable surface.
 - **M²** fits a caustic to widths captured at several positions and gives M², waist, Rayleigh
   length, divergence and astigmatism. It reports how many more positions ISO 11146 requires.
 - **Diff** compares the live image with a reference, or two saved TIFF files with each other.
+- **Alignment** shows how far the beam is from a target, with an arrow for the way to move it
+  and a circle that turns green within the tolerance. The target is remembered for each camera
+  and image orientation. **Full Screen** makes it readable from afar.
 
 ### Power warnings
 
@@ -243,7 +252,20 @@ Files are saved under `captures/` unless another folder is selected.
   budget for buffered frames and running sums. If the requested interval is too long,
   reduce **Average over [s]** using the frame limit in the message and the camera FPS.
   **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
-- **Log** (Ctrl+L) writes selected metrics to CSV.
+
+**Label** beside the snapshot button is added to the names and metadata of the files saved from
+then on, also after a restart. Enter saves a snapshot, and the list offers recent labels.
+It replaces default names such as `snapshot` and is added to the end of names you choose.
+
+File names may contain placeholders, which the **{ }** button inserts: `{date}`, `{time}`,
+`{label}`, `{camera}`, `{exposure}` and `{num}`, a number that counts up in the folder. For
+example, `{date}_{label}_{num}` gives `2026-12-17_GaSe_001`. The line below the field shows the
+next name.
+
+**Session → New Session** saves everything with a relative path in one new folder in `captures/`
+until the session ends or Camaconda closes: snapshots, screenshots, recordings, long-term runs
+and M² measurements. The folder also gets `session.json` with the cameras and their calibration,
+`settings.json`, which **Advanced** can import, and `notes.txt` once **Notes** is opened.
 
 ### Troubleshooting
 
@@ -273,12 +295,15 @@ percent = (
     / (info["power_full_scale"] - info["power_zero_level"])
     * 100
 )
-fit = info.get("fit")  # diameters, angle and center if a fit was available
+fit = info.get("fit")  # diameters, angle and center if the fit was on and worked
 ```
 
 Images are stored rotated and mirrored as displayed (`rotation_deg`, `mirror`). Array
 indices count rows from the top; Camaconda's displayed y coordinate is
-`height − 1 − row`. PNG snapshots store the same metadata in `snapshot.png.json`.
+`height − 1 − row`. The fit, D4σ and D80 stored or written on an image are measured on that
+image. PNG, NumPy and CSV snapshots store the metadata in a file beside them, such as
+`snapshot.png.json`. CSV snapshots contain the values used for analysis, after any background
+subtraction and two-photon correction.
 
 ### Raw recordings
 
@@ -327,10 +352,11 @@ cv2.COLOR_GRAY2BGR)` instead of `applyColorMap` for grayscale video.
 
 ### CSV files
 
-Logs, long-term runs and M² sessions are CSV files with a header row, for example
-`pandas.read_csv("captures/logs/log.csv", parse_dates=["time"])`. Columns named *power* contain
-camera power in percent. The ROI sum is the sum of the percentages of all pixels in the analyzed
-region, given in k% (1000 percentage points; *%·px/1000* in CSV headings).
+Long-term runs and M² sessions are CSV files with a header row, for example
+`pandas.read_csv("captures/long-term/long_term.csv", parse_dates=["date and time"])`. The powers
+`max`, `mean` and `frame_max_percent` are camera power in percent. The ROI `sum` is the sum of the
+percentages of all pixels in the analyzed region, given in k% (1000 percentage points;
+*%·px/1000* in CSV headings).
 
 ## Development
 

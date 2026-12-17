@@ -5,20 +5,22 @@ in its own thread. They talk to the GUI only through ``state.Settings`` (read),
 ``state.SharedData`` (mailboxes) and ``state.AppSignals`` (notifications).
 """
 
+import copy
 import logging
 import math
 import multiprocessing
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import cv2
 import numpy as np
 from cameras import Camera, create_camera
+from cameras.base import try_call
 from cameras.file_source import FILE_PREFIX, FileCamera
 from src import config
 from src.analysis.m2 import aperture_notes
@@ -351,6 +353,7 @@ class SnapshotRequest:
     frames: int | None  # None: average until ``until`` (perf_counter time)
     overwrite: bool
     until: float = 0.0
+    label: str = ""  # that of the request: the user may type the next one meanwhile
     average: FrameAccumulator = field(init=False)
 
     def __post_init__(self) -> None:
@@ -420,10 +423,18 @@ class FrameInfo:
 class AcquisitionLoop:
     """Camera thread: read -> background -> orient -> average -> color map -> hand over."""
 
-    def __init__(self, settings: Settings, shared: SharedData, signals: AppSignals):
+    def __init__(
+        self,
+        settings: Settings,
+        shared: SharedData,
+        signals: AppSignals,
+        fit: Callable[[FitJob], FitResult | None] | None = None,
+    ):
+        """``fit`` fits saved images (``FitLoop.fit``); None: they are saved without."""
         self.settings = settings
         self.shared = shared
         self.signals = signals
+        self._fit_saved_image = fit
         self.camera = CameraHandler(signals)
         self.recorder = VideoRecorder(on_finished=self._on_recording_finished)
         self._save_executor = ThreadPoolExecutor(
@@ -436,7 +447,8 @@ class AcquisitionLoop:
         self._shown_message: tuple[str, str] | None = None  # no-camera image text
         self._display_rgb: np.ndarray | None = None  # last colored image
         self._last_connected_source = ""
-        self._applied_controls: dict[str, float] = {}  # confirmed by the camera
+        self._requested_controls: dict[str, float] = {}  # accepted by the camera
+        self._applied_controls: dict[str, float] = {}  # what it really uses
         # name -> (value, perf_counter time of the next try) after a failed write
         self._failed_controls: dict[str, tuple[float, float]] = {}
         self._peak_lock = threading.Lock()
@@ -486,6 +498,7 @@ class AcquisitionLoop:
         self._last_status_time = float("-inf")
         self._last_status: Status | None = None
         self._last_fit_submit = float("-inf")
+        self._last_fit_key: tuple[object, ...] | None = None
         self._contours: tuple[tuple[np.ndarray, ...], ...] = ()
         self._contours_scope: tuple[object, ...] | None = None  # what they belong to
         self._contours_due = 0.0  # time.perf_counter() of the next ones
@@ -540,6 +553,7 @@ class AcquisitionLoop:
         else:
             until = time.perf_counter() + max(0.0, float(seconds))
             request = SnapshotRequest(path_without_ending, fmt, None, overwrite, until)
+        request.label = self.settings.label
         self._snapshot_request = request
 
     def request_frame_capture(
@@ -806,8 +820,8 @@ class AcquisitionLoop:
         self.shared.analysis_frame.set(display_frame)
         if (
             settings.metrics_history_active
-            or settings.logging_enabled
             or settings.stability_enabled
+            or settings.alignment_shown
             or settings.visible_size_readouts
         ):
             count = 1 if offline else settings.metrics_average_frames
@@ -820,6 +834,7 @@ class AcquisitionLoop:
                 "acquired_at": acquired_at,
                 "frame_max_percent": max_percent,
                 "measurement_state": self._measurement_state,
+                "fps": np.nan if self._fps is None else self._fps,
             }
             if self._fps is not None:
                 metadata["fps"] = self._fps
@@ -830,7 +845,9 @@ class AcquisitionLoop:
         else:
             self._clear_metrics_frame()
         self.shared.display_frame.set(display_frame)
-        if fit_region is not None:
+        if fit_region is not None and not (
+            offline is not None and self._keep_offline_fit()
+        ):
             self._submit_fit_job(display_frame, fit_region)
         self._collect_profiles(
             display_frame, analysis_scope, single=offline is not None
@@ -1057,6 +1074,11 @@ class AcquisitionLoop:
                 problem = _conditions_mismatch(
                     self._background_conditions, self._control_conditions(camera)
                 )
+                # older backgrounds store what was asked for, not what the camera used
+                if problem and not _conditions_mismatch(
+                    self._background_conditions, dict(self._requested_controls)
+                ):
+                    problem = None
         if problem:
             log.log(PROBLEM, f"{problem}")
             self._background_problem = problem
@@ -1159,10 +1181,11 @@ class AcquisitionLoop:
         scale = self.shared.power_scale.get()
         info = self.snapshot_info(clipped=average.clipped)
         info["averaged_frames"] = average.count
+        info["label"] = request.label
         two_photon = settings.two_photon_correction
         info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
-        color_image = self._color_image_function(settings, scale, info)
+        color_image = self._saved_image_function(settings, scale, info)
 
         def job():
             try:
@@ -1178,6 +1201,7 @@ class AcquisitionLoop:
                     minus,
                     info,
                     request.overwrite,
+                    shown,
                 )
                 self.signals.print_html.emit(saved_path_html(path))
             except Exception:
@@ -1187,25 +1211,33 @@ class AcquisitionLoop:
 
         self._save_executor.submit(job)
 
-    def _color_image_function(
+    def _saved_image_function(
         self, settings: Settings, scale: PowerScale, info: dict[str, object]
     ) -> Callable[[np.ndarray, bool], np.ndarray]:
-        """Coloring of a saved image with the settings of now, for the save thread.
+        """Measures and colors a saved image with the settings of now (save thread).
 
         The returned function takes the image and whether its background is subtracted.
+        It replaces the fit and its quality flags in ``info``, which come from the live
+        image, with those of the saved image, and returns the color image.
         """
+        settings = copy.copy(settings)  # they may change before the image is saved
         mode = settings.colormap_mode
         custom = settings.colormap_custom_percent
         gain = settings.digital_gain
         colormap, log_colors = settings.colormap, settings.colormap_log
         annotated = settings.annotate_color_image
         roi = settings.roi_rect if settings.use_roi else None
-        fit = self._fresh_fit()
         pixel_size_um = settings.pixel_size_um
-        sizes = self.shared.beam_sizes.get()
+        live_sizes = self.shared.beam_sizes.get() or {}
+        requested = settings.visible_size_readouts | {
+            key for key in ("d80", "d4s_average") if f"{key}_px" in live_sizes
+        }
         hidden = settings.hidden_annotations
 
         def color(shown: np.ndarray, subtracted: bool) -> np.ndarray:
+            fit, sizes = self._measure_saved_image(
+                shown, subtracted, settings, scale, requested, info
+            )
             limits = colormap_limits(
                 shown, mode, scale, subtracted, custom, digital_gain=gain
             )
@@ -1234,6 +1266,57 @@ class AcquisitionLoop:
             )
 
         return color
+
+    def _measure_saved_image(
+        self,
+        shown: np.ndarray,
+        subtracted: bool,
+        settings: Settings,
+        scale: PowerScale,
+        requested: Collection[str],
+        info: dict[str, object],
+    ) -> tuple[FitResult | None, dict[str, float]]:
+        """Fit and beam sizes of a saved image, also written to its ``info``."""
+        rect = settings.roi_rect if settings.use_roi else None
+        bounds = _roi_bounds(shown, rect)
+        sizes: dict[str, float] = {}
+        if bounds is not None:
+            x0, y0, x1, y1 = bounds
+            sizes = _measure_beam_sizes(
+                shown[y0:y1, x0:x1].astype(np.float32),
+                requested,
+                settings.pixel_size_um,
+                (x0, y0),
+            )
+        flags = info["quality_flags"]
+        assert isinstance(flags, dict)
+        for name in ("Gaussian", "D4σ", "D80"):
+            flags.pop(name, None)
+        info.pop("fit", None)
+        fit = None
+        if settings.fit_enabled and self._fit_saved_image is not None:
+            problems = ["No fit of the saved image — check ROI"]
+            job = None
+            region = _fit_region_bounds(shown, settings)
+            if region is not None:
+                x0, y0, x1, y1 = region
+                crop = shown[y0:y1, x0:x1], x0, y0
+                job = _make_fit_job(shown.shape, crop, settings, scale, subtracted)
+            if job is not None:
+                try:
+                    fit = self._fit_saved_image(job)
+                except Exception:  # the image is still worth saving
+                    log.exception("Error fitting the saved image")
+                if fit is not None and not all(math.isfinite(v) for v in fit):
+                    fit = None
+                if fit is not None:
+                    limits = _near_fit_limits(job, fit)
+                    problems = _fit_problems(fit, limits, bounds, settings)
+                    info["fit"] = _fit_info(fit, settings.pixel_size_um)
+            if problems:
+                flags["Gaussian"] = problems
+        flags.update(_size_flags(sizes))
+        return fit, sizes
 
     def _collect_capture_frame(
         self,
@@ -1280,7 +1363,7 @@ class AcquisitionLoop:
         info["averaged_frames"] = average.count
         info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
-        color_image = self._color_image_function(settings, scale, info)
+        color_image = self._saved_image_function(settings, scale, info)
 
         def job(request: FrameCapture = request):
             subtracted = average.corrected is not None
@@ -1398,20 +1481,8 @@ class AcquisitionLoop:
             ):
                 gaussian.append("No recent fit — wait or check ROI")
             else:
-                if fit[7] * 100 >= settings.fit_warning_percent:
-                    gaussian.append(f"Fit error {fit[7] * 100:.2f}% — review fit")
-                if limits and limits[0] is fit and limits[1]:
-                    gaussian.append("Check fit limits: " + ", ".join(limits[1]))
-                if rect is not None:
-                    left, top, right, bottom = rect
-                    _, x, y, dx, dy, angle, *_ = fit
-                    c, s = math.cos(angle), math.sin(angle)
-                    if math.hypot(dx * c, dy * s) / 2 >= min(
-                        x - left + 0.5, right - x - 0.5
-                    ) or math.hypot(dx * s, dy * c) / 2 >= min(
-                        y - top + 0.5, bottom - y - 0.5
-                    ):
-                        gaussian.append("Ellipse reaches the ROI edge — enlarge ROI")
+                reasons = limits[1] if limits and limits[0] is fit else ()
+                gaussian += _fit_problems(fit, reasons, rect, settings)
             if (
                 not isinstance(camera, FileCamera)
                 and max(1, self._analysis_average.buffered_frames)
@@ -1422,11 +1493,7 @@ class AcquisitionLoop:
             flags["General"] = general
         if gaussian:
             flags["Gaussian"] = gaussian
-        sizes = self.shared.beam_sizes.get() or {}
-        if sizes.get("d4s_truncated"):
-            flags["D4σ"] = ["Three-diameter window crosses ROI edge — enlarge ROI"]
-        if sizes.get("d80_truncated"):
-            flags["D80"] = ["D80 circle reaches ROI edge — enlarge ROI"]
+        flags.update(_size_flags(self.shared.beam_sizes.get() or {}))
         return flags
 
     def snapshot_info(self, *, clipped: bool = False) -> dict[str, object]:
@@ -1437,6 +1504,7 @@ class AcquisitionLoop:
         scale = self.shared.power_scale.get()
         info: dict[str, object] = {
             "time": timestamp(),
+            "label": settings.label,
             "quality_flags": self.quality_flags(clipped=clipped),
             "camera": camera.description if camera else None,
             "pixel_size_um": settings.pixel_size_um,
@@ -1467,24 +1535,15 @@ class AcquisitionLoop:
             )
         for name in ("exposure", "gain"):
             requested = getattr(settings, name)
-            if requested != info[name]:
+            used = info[name]
+            if requested is None or not isinstance(used, (int, float)):
+                same = requested == used
+            else:
+                same = math.isclose(requested, used, rel_tol=1e-6)
+            if not same:
                 info[f"requested_{name}"] = requested
         if fit is not None:
-            summary = FitSummary.from_fit(fit, settings.pixel_size_um)
-            fit_info = {
-                "d_short_um": summary.d_short_um,
-                "d_long_um": summary.d_long_um,
-                "ellipticity": summary.ellipticity,
-                "angle_deg": summary.angle_deg,
-                "center_x_px": summary.center_x_px,
-                "center_y_px": summary.center_y_px,
-                "error_percent": summary.error_percent,
-            }
-            if settings.pixel_size_um is None:
-                fit_info.update(
-                    d_short_px=summary.d_short_px, d_long_px=summary.d_long_px
-                )
-            info["fit"] = fit_info
+            info["fit"] = _fit_info(fit, settings.pixel_size_um)
         return info
 
     def _fresh_fit(self) -> FitResult | None:
@@ -1512,7 +1571,7 @@ class AcquisitionLoop:
             if (
                 unit is None
                 or value is None
-                or self._applied_controls.get(name) == value
+                or self._requested_controls.get(name) == value
             ):
                 continue
             failed = self._failed_controls.get(name)
@@ -1524,6 +1583,7 @@ class AcquisitionLoop:
             except Exception as e:  # noqa: BLE001
                 self._control_changed(camera)
                 # the camera's actual value is unknown now
+                self._requested_controls.pop(name, None)
                 self._applied_controls.pop(name, None)
                 self._failed_controls[name] = (
                     value,
@@ -1533,7 +1593,9 @@ class AcquisitionLoop:
                     log.log(PROBLEM, f"Could not set the {name} to {value} {unit}: {e}")
                 continue
             self._control_changed(camera)
-            self._applied_controls[name] = value
+            self._requested_controls[name] = value
+            actual = try_call(getattr(camera, f"actual_{name}"))
+            self._applied_controls[name] = value if actual is None else actual
             self._failed_controls.pop(name, None)
 
     def _control_changed(self, camera: Camera) -> None:
@@ -1597,6 +1659,7 @@ class AcquisitionLoop:
             self._connect_failures = 0
             self._settling = 0
             self._measurement_state += 1
+            self._requested_controls = {}
             self._applied_controls = {}
             self._failed_controls = {}
             self.reset_display()
@@ -1663,41 +1726,6 @@ class AcquisitionLoop:
             profiles[key] = (averaged[:width], averaged[width:])
         self.shared.profiles.set((bounds, profiles))
 
-    def _fit_intensity_bounds_counts(
-        self, image_range: float = 0.0
-    ) -> FitIntensityBounds:
-        """The fit's intensity limits in camera counts (they may be set in %).
-
-        Without a maximum the amplitude is limited to 100 % of the camera range, or to
-        ``image_range`` (counts) if the fitted image spans more than that.
-        """
-        settings = self.settings
-        scale = self.shared.power_scale.get()
-        (a_min, a_max), *others = settings.fit_intensity_bounds
-        if a_max is None:
-            a_max = max(scale.span, image_range)
-            if settings.fit_intensity_unit == "%":
-                a_max = a_max / scale.span * 100.0
-            a_max = max(a_max, a_min or 0.0)
-        offset, peak = others
-        if settings.fit_intensity_unit != "%":
-            return (a_min, a_max), offset, peak
-        subtracted = bool(self.shared.background_subtracted.get())
-
-        def counts(value: float | None, *, amplitude: bool) -> float | None:
-            if value is None:
-                return None
-            if amplitude:  # a height above the offset: only the span counts
-                return float(value) / 100.0 * scale.span
-            return float(scale.to_raw(value, subtracted))
-
-        (o_min, o_max), (p_min, p_max) = offset, peak
-        return (
-            (counts(a_min, amplitude=True), counts(a_max, amplitude=True)),
-            (counts(o_min, amplitude=False), counts(o_max, amplitude=False)),
-            (counts(p_min, amplitude=False), counts(p_max, amplitude=False)),
-        )
-
     def _average_fit_region(
         self, frame: np.ndarray, count: int
     ) -> tuple[np.ndarray, int, int] | None:
@@ -1706,7 +1734,8 @@ class AcquisitionLoop:
         Only this part (the ROI and a margin) is averaged: averaging whole large frames
         cost more than the rest of the processing.
         """
-        region = self._fit_region_bounds(frame) if self.settings.fit_enabled else None
+        settings = self.settings
+        region = _fit_region_bounds(frame, settings) if settings.fit_enabled else None
         if region != self._fit_region:
             self._analysis_average.reset()
             self._fit_region = region
@@ -1714,24 +1743,6 @@ class AcquisitionLoop:
             return None
         x0, y0, x1, y1 = region
         return self._analysis_average.add(frame[y0:y1, x0:x1], count), x0, y0
-
-    def _fit_region_bounds(self, frame: np.ndarray) -> tuple[int, int, int, int] | None:
-        """(x0, y0, x1, y1) of the fitted crop: the ROI plus 20 % on each side."""
-        settings = self.settings
-        h, w = frame.shape[:2]
-        if not settings.use_roi or settings.roi_rect is None:
-            return 0, 0, w, h
-        roi = _roi_bounds(frame, settings.roi_rect)
-        if roi is None:
-            return None
-        rx, ry, right, bottom = roi
-        rw, rh = right - rx, bottom - ry
-        pad_x, pad_y = int(rw * 0.2), int(rh * 0.2)  # fit a bit around the ROI
-        x0, y0 = max(0, rx - pad_x), max(0, ry - pad_y)
-        x1, y1 = min(w, rx + rw + pad_x), min(h, ry + rh + pad_y)
-        if x1 - x0 < 8 or y1 - y0 < 8:
-            return None
-        return x0, y0, x1, y1
 
     def _submit_fit_job(
         self, frame: np.ndarray, region: tuple[np.ndarray, int, int] | None = None
@@ -1744,7 +1755,7 @@ class AcquisitionLoop:
         if not settings.fit_enabled or self.shared.fit_job.get() is not None:
             return
         if region is None:
-            crop = self._fit_region_bounds(frame)
+            crop = _fit_region_bounds(frame, settings)
             if crop is None:
                 return
             x0, y0, x1, y1 = crop
@@ -1755,56 +1766,44 @@ class AcquisitionLoop:
             return
         self._last_fit_submit = now
         epoch = self.shared.fit_epoch.get()
-        image, x0, y0 = region
-        h, w = frame.shape[:2]
-        bounds = (-0.5, w - 0.5, -0.5, h - 0.5)
-        center_limited_to_roi = False
-        width_limit_unit = settings.fit_width_limit_unit
-        minimum, maximum = settings.fit_width_limits_px
-        if width_limit_unit == "µm":
-            pixel_size = settings.pixel_size_um
-            minimum, maximum = (
-                (
-                    value / pixel_size if value is not None else None
-                    for value in settings.fit_width_limits_um
-                )
-                if pixel_size
-                else (None, None)
-            )
-        # both diameters turn with the beam, so the longer image side limits each of them
-        limit = max(w, h, minimum or 0) if maximum is None else maximum
-        max_x = max_y = limit
-        roi_width_axes = (False, False)
-        if settings.use_roi and settings.roi_rect is not None:
-            roi = _roi_bounds(frame, settings.roi_rect)
-            if roi is None:
-                return
-            rx, ry, right, bottom = roi
-            rw, rh = right - rx, bottom - ry
-            center_limited_to_roi = not settings.fit_center_outside_roi
-            cx1, cy1, cx2, cy2 = roi if center_limited_to_roi else (0, 0, w, h)
-            bounds = (cx1 - x0 - 0.5, cx2 - x0 - 0.5, cy1 - y0 - 0.5, cy2 - y0 - 0.5)
-            if not settings.fit_width_larger_than_roi:
-                max_x, max_y = min(rw, limit), min(rh, limit)
-                roi_width_axes = (max_x == rw, max_y == rh)
-        self.shared.fit_job.set(
-            FitJob(
-                epoch=epoch,
-                image=image.copy(),
-                x0=x0,
-                y0=y0,
-                center_bounds=bounds,
-                symmetric=settings.symmetric_fit,
-                intensity_bounds=self._fit_intensity_bounds_counts(
-                    float(np.ptp(image))
-                ),
-                diameter_bounds_px=((minimum, max_x), (minimum, max_y)),
-                center_limited_to_roi=center_limited_to_roi,
-                width_limit_unit=width_limit_unit,
-                roi_width_axes=roi_width_axes,
-                user_max_width_axes=(max_x == maximum, max_y == maximum),
-            )
+        job = _make_fit_job(
+            frame.shape,
+            region,
+            settings,
+            self.shared.power_scale.get(),
+            self.shared.background_subtracted.get(),
+            epoch,
         )
+        if job is not None:
+            self.shared.fit_job.set(job)
+            self._last_fit_key = self._fit_key()
+
+    def _fit_key(self) -> tuple[object, ...]:
+        """Changes with the frame and with every setting the fit depends on."""
+        settings = self.settings
+        chosen = (
+            getattr(settings, f.name)
+            for f in fields(settings)
+            if f.name.startswith("fit_")
+        )
+        return (
+            self._sequence,
+            self.shared.fit_epoch.get(),
+            settings.symmetric_fit,
+            settings.pixel_size_um,
+            *chosen,
+        )
+
+    def _keep_offline_fit(self) -> bool:
+        """Keep the fit of an unchanged file image; False if it must be fitted."""
+        if self._fit_key() != self._last_fit_key:
+            return False
+        with self.shared.fit_lock:
+            if self.shared.fit_result.get() is not None:
+                self.shared.fit_result_time.set(
+                    time.time()
+                )  # still describes the image
+        return True
 
     def _crosshair_peak(
         self,
@@ -2183,6 +2182,7 @@ class FitLoop:
         self.shared = shared
         self._executor: ProcessPoolExecutor | None = None
         self._executor_broken = False
+        self._executor_lock = threading.Lock()  # two threads may need the first one
         self._fit_count = 0
         self._fit_clock = time.perf_counter()
 
@@ -2202,7 +2202,7 @@ class FitLoop:
             time.sleep(0.005)
             return
         try:
-            result = self._fit(job)
+            result = self.fit(job)
         except Exception:
             log.exception("Error during the fit")
             time.sleep(0.1)
@@ -2228,7 +2228,8 @@ class FitLoop:
             self._executor.shutdown(wait=False, cancel_futures=True)
         self._executor = None
 
-    def _fit(self, job: FitJob) -> FitResult | None:
+    def fit(self, job: FitJob) -> FitResult | None:
+        """Fit ``job`` in the worker process and wait for it (from any thread)."""
         image = job.image
         h, w = image.shape[:2]
         scale = max(1.0, max(h, w) / config.FIT_MAX_DIMENSION_PX)
@@ -2301,13 +2302,14 @@ class FitLoop:
         return call_by_name(*_FIT_FUNCTION, *args)
 
     def _get_executor(self):
-        if self._executor is None and not self._executor_broken:
-            self._executor = ProcessPoolExecutor(
-                max_workers=1,
-                mp_context=multiprocessing.get_context("spawn"),
-                initializer=prepare_worker_process,
-            )
-        return self._executor
+        with self._executor_lock:
+            if self._executor is None and not self._executor_broken:
+                self._executor = ProcessPoolExecutor(
+                    max_workers=1,
+                    mp_context=multiprocessing.get_context("spawn"),
+                    initializer=prepare_worker_process,
+                )
+            return self._executor
 
     def _count_fit(self) -> None:
         self._fit_count += 1
@@ -2342,6 +2344,10 @@ class MetricsLoop:
         self._enable_time = float("-inf")
         self._last_sample_time: float | None = None
         self._file_sequence: float | None = None
+        self._file_key: tuple[object, ...] | None = None  # of the last file sample
+        self._sizes_scope: tuple[object, ...] | None = None
+        self._sizes_due = {"d4s": 0.0, "d80": 0.0}  # time.perf_counter()
+        self._measured_sizes: dict[str, float] = {}  # those of the last sample itself
         self._last_history_time: float | None = None
         self._history_gap = False
         self._pause_requested = LockedValue(False)
@@ -2369,10 +2375,11 @@ class MetricsLoop:
         time.sleep(config.METRICS_COLLECT_PERIOD_S)
         settings = self.settings
         collect_history = settings.metrics_history_active
-        log_or_stability = settings.logging_enabled or self.stability.running
+        recording = self.stability.running
         if not collect_history:
             self._history_gap = True
-        if not (collect_history or log_or_stability or settings.visible_size_readouts):
+        publish = collect_history or recording or settings.alignment_shown
+        if not (publish or settings.visible_size_readouts):
             self.shared.beam_sizes.set(None)
             return
         captured = self.shared.metrics_frame.get()
@@ -2383,31 +2390,38 @@ class MetricsLoop:
             return
         captured_at, frame, metadata = captured
         self._last_sample_time = captured_at
-        sample = self._sample(frame)
+        offline = "file_frame" in metadata
+        if offline:
+            key = self._sample_key(frame, metadata["sequence"])
+            if key == self._file_key and self.shared.beam_sizes.get() is not None:
+                return
+            self._file_key = key
+        sample = self._sample(frame, every_size=offline)
         if sample is None:
             return
-        if "file_frame" in metadata and (collect_history or log_or_stability):
+        sample.update(metadata)
+        sample["measured_at"] = time.time()
+        if publish:
+            self.shared.latest_metrics.set(dict(sample))
+        if offline and (collect_history or recording):
             if self._file_sequence == metadata["sequence"]:
                 return
             self._file_sequence = metadata["sequence"]
-        sample.update(metadata)
-        sample["measured_at"] = time.time()
         if collect_history:
             if self._t0 is None:
                 self._t0 = captured_at
             sample["t"] = captured_at - self._t0
             previous = self._last_history_time
             # the history keeps a fixed number of points: long histories store fewer
-            # samples per second (logging and stability still get every sample)
+            # samples per second (a long-term run still gets every sample)
             period = history_period_s(settings.metrics_history_s)
             if (
                 previous is not None
                 and not self._history_gap
                 and captured_at - previous < period * 0.999
             ):
-                self.shared.latest_metrics.set(dict(sample))
-                if log_or_stability:
-                    self.stability.add(time.time(), sample)
+                if recording:
+                    self.stability.add(time.time(), self._as_measured(sample))
                 return
             paused = self._pause_requested.swap(False)
             if previous is not None and (
@@ -2420,12 +2434,52 @@ class MetricsLoop:
             self._last_history_time = captured_at
             self._history.append(sample)
             self.shared.metrics_series.set(self._history.series())
-        if collect_history or log_or_stability:
-            self.shared.latest_metrics.set(dict(sample))
-            self.stability.add(time.time(), sample)
+        if recording:
+            self.stability.add(time.time(), self._as_measured(sample))
 
-    def _sample(self, frame: np.ndarray) -> MetricSample | None:
-        """Sample ROI signal, brightest pixel, centroid and any fresh fit."""
+    def _as_measured(self, sample: MetricSample) -> MetricSample:
+        """``sample`` without the beam sizes repeated from an earlier one."""
+        return {
+            key: value
+            for key, value in sample.items()
+            if not key.startswith(("d4s_", "d80_")) or key in self._measured_sizes
+        }
+
+    def _sample_key(self, frame: np.ndarray, sequence: object) -> tuple[object, ...]:
+        """Changes with everything the sample of a file image depends on."""
+        settings = self.settings
+        return (
+            sequence,
+            frame.shape,
+            settings.roi_rect if settings.use_roi else None,
+            settings.pixel_size_um,
+            settings.peak_blur_px,
+            settings.two_photon_correction,
+            self.shared.background_subtracted.get(),
+            self.shared.power_scale.get(),
+            self.shared.fit_result.get(),
+            self._requested_sizes(),
+            settings.metrics_history_active,
+            settings.alignment_shown,
+            self.stability.running,
+        )
+
+    def _requested_sizes(self) -> frozenset[str]:
+        settings = self.settings
+        requested = settings.visible_size_readouts
+        if settings.metrics_history_active:
+            requested |= settings.size_plots
+        if self.stability.running:
+            requested |= settings.stability_quantities
+        return requested
+
+    def _sample(
+        self, frame: np.ndarray, *, every_size: bool = False
+    ) -> MetricSample | None:
+        """Sample ROI signal, brightest pixel, centroid and any fresh fit.
+
+        ``every_size``: measure the beam sizes regardless of their maximum rates.
+        """
         settings = self.settings
         bounds = _roi_bounds(frame, settings.roi_rect if settings.use_roi else None)
         if bounds is None:
@@ -2497,58 +2551,48 @@ class MetricsLoop:
                 sample["fit_ellipticity"] = summary.ellipticity
                 sample["fit_angle_deg"] = summary.angle_deg
                 sample["fit_error_percent"] = summary.error_percent
-        sizes = self._beam_sizes(roi, um, (x1, y1))
+        sizes = self._update_sizes(roi, um, (x1, y1), every_size)
         self.shared.beam_sizes.set(sizes)
         sample.update(sizes)
         return sample
 
-    def _beam_sizes(
+    def _update_sizes(
         self,
         roi: np.ndarray,
         pixel_size_um: float | None,
-        origin: tuple[int, int] = (0, 0),
+        origin: tuple[int, int],
+        all_due: bool,
     ) -> dict[str, float]:
-        """Requested model-free sizes; "*_cx"/"*_cy": centers in frame pixels."""
+        """The requested beam sizes: new ones if due, else the last ones."""
         settings = self.settings
-        requested = settings.visible_size_readouts
-        if settings.metrics_history_active:
-            requested |= settings.size_plots
-        if settings.logging_enabled:
-            requested |= settings.logged_sizes
-        if self.stability.running:
-            requested |= settings.stability_quantities
-        sizes = {}
-        if "d80" in requested:
-            circle = encircled_power_d80_circle(roi)
-            if circle is not None:
-                sizes["d80_cx"] = circle[0] + origin[0]
-                sizes["d80_cy"] = circle[1] + origin[1]
-                sizes["d80_px"] = circle[2]
-                cx, cy, diameter = circle
-                if diameter / 2 >= min(
-                    cx + 0.5, cy + 0.5, roi.shape[1] - cx - 0.5, roi.shape[0] - cy - 0.5
-                ):
-                    sizes["d80_truncated"] = 1.0
-        if requested.intersection(
-            ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle")
+        now = time.perf_counter()
+        requested = self._requested_sizes()
+        scope = (origin, roi.shape, pixel_size_um, requested)
+        held = self.shared.beam_sizes.get()
+        if held is None or scope != self._sizes_scope:
+            held, all_due = dict[str, float](), True
+        self._sizes_scope = scope
+        sizes: dict[str, float] = {}
+        self._measured_sizes = {}
+        for group, rate in (
+            ("d4s", settings.d4s_rate_hz),
+            ("d80", settings.d80_rate_hz),
         ):
-            moments = second_moment_widths(roi) if np.isfinite(roi).all() else None
-            if moments is not None:
-                if aperture_notes(moments, roi.shape):
-                    sizes["d4s_truncated"] = 1.0
-                sizes.update(
-                    d4s_minor_px=moments.d_minor,
-                    d4s_major_px=moments.d_major,
-                    d4s_average_px=(moments.d_minor + moments.d_major) / 2,
-                    d4s_angle_deg=float(np.degrees(moments.angle_rad) % 180),
-                    d4s_cx=moments.center_x + origin[0],
-                    d4s_cy=moments.center_y + origin[1],
-                )
-        if pixel_size_um is not None:
-            for key, value in tuple(sizes.items()):
-                if key.endswith("_px"):
-                    sizes[key.removesuffix("_px") + "_um"] = value * pixel_size_um
-        return sizes
+            wanted = {key for key in requested if key.startswith(group)}
+            if not wanted:
+                continue
+            if not all_due and rate > 0 and now < self._sizes_due[group]:
+                sizes |= {k: v for k, v in held.items() if k.startswith(group)}
+                continue
+            # from the planned time, so sample times that don't fit the rate average out
+            period = 1 / rate if rate > 0 else 0.0
+            self._sizes_due[group] = max(
+                self._sizes_due[group] + period, now + period / 2
+            )
+            self._measured_sizes |= _measure_beam_sizes(
+                roi, wanted, pixel_size_um, origin
+            )
+        return sizes | self._measured_sizes
 
 
 METRIC_KEYS = (
@@ -2597,6 +2641,8 @@ class StabilityRun:
             ("t", *(sample_key(key) for key, _label, _unit in QUANTITIES))
         )
         self._last_t: float | None = None  # of the last kept sample
+        # beam sizes are measured less often: kept until the next kept sample
+        self._late_sizes: MetricSample = {}
         self._lock = threading.Lock()
 
     def start(self, duration_s: float, every_s: float = 0.0) -> None:
@@ -2612,6 +2658,7 @@ class StabilityRun:
         with self._lock:
             self._samples.clear()
             self._last_t = None
+            self._late_sizes = {}
             self.duration_s = float(duration_s)
             self.every_s = float(every_s)
             self.start_time = time.time()
@@ -2630,13 +2677,17 @@ class StabilityRun:
             if not self.running:
                 return
             t = now - self.start_time
+            for key in SIZE_KEYS:
+                if key in sample:
+                    self._late_sizes[key] = sample[key]
             # the first sample at or after each multiple of every_s
             if (
                 self._last_t is None
                 or self.every_s <= 0
                 or t // self.every_s > self._last_t // self.every_s
             ):
-                self._samples.append({**sample, "t": t})
+                self._samples.append({**self._late_sizes, **sample, "t": t})
+                self._late_sizes = {}
                 self._last_t = t
             if 0 < self.duration_s <= t:
                 self.running = False
@@ -2842,6 +2893,207 @@ def _wrap_text(
         else:
             lines.append(word)
     return lines
+
+
+def _fit_region_bounds(
+    frame: np.ndarray, settings: Settings
+) -> tuple[int, int, int, int] | None:
+    """(x0, y0, x1, y1) of the fitted crop: the ROI plus 20 % on each side."""
+    h, w = frame.shape[:2]
+    if not settings.use_roi or settings.roi_rect is None:
+        return 0, 0, w, h
+    roi = _roi_bounds(frame, settings.roi_rect)
+    if roi is None:
+        return None
+    rx, ry, right, bottom = roi
+    rw, rh = right - rx, bottom - ry
+    pad_x, pad_y = int(rw * 0.2), int(rh * 0.2)  # fit a bit around the ROI
+    x0, y0 = max(0, rx - pad_x), max(0, ry - pad_y)
+    x1, y1 = min(w, rx + rw + pad_x), min(h, ry + rh + pad_y)
+    if x1 - x0 < 8 or y1 - y0 < 8:
+        return None
+    return x0, y0, x1, y1
+
+
+def _make_fit_job(
+    frame_shape: tuple[int, ...],
+    region: tuple[np.ndarray, int, int],
+    settings: Settings,
+    scale: PowerScale,
+    subtracted: bool,
+    epoch: int = 0,
+) -> FitJob | None:
+    """Fit of ``region`` (a crop with its x0, y0) with the limits from ``settings``."""
+    image, x0, y0 = region
+    h, w = frame_shape[:2]
+    bounds = (-0.5, w - 0.5, -0.5, h - 0.5)
+    center_limited_to_roi = False
+    width_limit_unit = settings.fit_width_limit_unit
+    minimum, maximum = settings.fit_width_limits_px
+    if width_limit_unit == "µm":
+        pixel_size = settings.pixel_size_um
+        minimum, maximum = (
+            (
+                value / pixel_size if value is not None else None
+                for value in settings.fit_width_limits_um
+            )
+            if pixel_size
+            else (None, None)
+        )
+    # both diameters turn with the beam, so the longer image side limits each of them
+    limit = max(w, h, minimum or 0) if maximum is None else maximum
+    max_x = max_y = limit
+    roi_width_axes = (False, False)
+    if settings.use_roi and settings.roi_rect is not None:
+        roi = _roi_bounds_from_shape(frame_shape, settings.roi_rect)
+        if roi is None:
+            return None
+        rx, ry, right, bottom = roi
+        rw, rh = right - rx, bottom - ry
+        center_limited_to_roi = not settings.fit_center_outside_roi
+        cx1, cy1, cx2, cy2 = roi if center_limited_to_roi else (0, 0, w, h)
+        bounds = (cx1 - x0 - 0.5, cx2 - x0 - 0.5, cy1 - y0 - 0.5, cy2 - y0 - 0.5)
+        if not settings.fit_width_larger_than_roi:
+            max_x, max_y = min(rw, limit), min(rh, limit)
+            roi_width_axes = (max_x == rw, max_y == rh)
+    return FitJob(
+        epoch=epoch,
+        image=image.copy(),
+        x0=x0,
+        y0=y0,
+        center_bounds=bounds,
+        symmetric=settings.symmetric_fit,
+        intensity_bounds=_fit_intensity_bounds_counts(
+            settings, scale, subtracted, float(np.ptp(image))
+        ),
+        diameter_bounds_px=((minimum, max_x), (minimum, max_y)),
+        center_limited_to_roi=center_limited_to_roi,
+        width_limit_unit=width_limit_unit,
+        roi_width_axes=roi_width_axes,
+        user_max_width_axes=(max_x == maximum, max_y == maximum),
+    )
+
+
+def _fit_intensity_bounds_counts(
+    settings: Settings, scale: PowerScale, subtracted: bool, image_range: float
+) -> FitIntensityBounds:
+    """The fit's intensity limits in camera counts (they may be set in %).
+
+    Without a maximum the amplitude is limited to 100 % of the camera range, or to
+    ``image_range`` (counts) if the fitted image spans more than that.
+    """
+    (a_min, a_max), *others = settings.fit_intensity_bounds
+    if a_max is None:
+        a_max = max(scale.span, image_range)
+        if settings.fit_intensity_unit == "%":
+            a_max = a_max / scale.span * 100.0
+        a_max = max(a_max, a_min or 0.0)
+    offset, peak = others
+    if settings.fit_intensity_unit != "%":
+        return (a_min, a_max), offset, peak
+
+    def counts(value: float | None, *, amplitude: bool) -> float | None:
+        if value is None:
+            return None
+        if amplitude:  # a height above the offset: only the span counts
+            return float(value) / 100.0 * scale.span
+        return float(scale.to_raw(value, subtracted))
+
+    (o_min, o_max), (p_min, p_max) = offset, peak
+    return (
+        (counts(a_min, amplitude=True), counts(a_max, amplitude=True)),
+        (counts(o_min, amplitude=False), counts(o_max, amplitude=False)),
+        (counts(p_min, amplitude=False), counts(p_max, amplitude=False)),
+    )
+
+
+def _fit_info(fit: FitResult, pixel_size_um: float | None) -> dict[str, object]:
+    """The fit as stored in saved files."""
+    summary = FitSummary.from_fit(fit, pixel_size_um)
+    info: dict[str, object] = {
+        "d_short_um": summary.d_short_um,
+        "d_long_um": summary.d_long_um,
+        "ellipticity": summary.ellipticity,
+        "angle_deg": summary.angle_deg,
+        "center_x_px": summary.center_x_px,
+        "center_y_px": summary.center_y_px,
+        "error_percent": summary.error_percent,
+    }
+    if pixel_size_um is None:
+        info.update(d_short_px=summary.d_short_px, d_long_px=summary.d_long_px)
+    return info
+
+
+def _fit_problems(
+    fit: FitResult,
+    near_limits: Collection[str],
+    roi: _RoiBounds | None,
+    settings: Settings,
+) -> list[str]:
+    """Quality flags of a finite fit."""
+    problems = []
+    if fit[7] * 100 >= settings.fit_warning_percent:
+        problems.append(f"Fit error {fit[7] * 100:.2f}% — review fit")
+    if near_limits:
+        problems.append("Check fit limits: " + ", ".join(near_limits))
+    if roi is not None:
+        left, top, right, bottom = roi
+        _, x, y, dx, dy, angle, *_ = fit
+        c, s = math.cos(angle), math.sin(angle)
+        if math.hypot(dx * c, dy * s) / 2 >= min(
+            x - left + 0.5, right - x - 0.5
+        ) or math.hypot(dx * s, dy * c) / 2 >= min(y - top + 0.5, bottom - y - 0.5):
+            problems.append("Ellipse reaches the ROI edge — enlarge ROI")
+    return problems
+
+
+def _size_flags(sizes: Mapping[str, float]) -> dict[str, list[str]]:
+    """Quality flags of measured D4σ and D80 sizes."""
+    flags = {}
+    if sizes.get("d4s_truncated"):
+        flags["D4σ"] = ["Three-diameter window crosses ROI edge — enlarge ROI"]
+    if sizes.get("d80_truncated"):
+        flags["D80"] = ["D80 circle reaches ROI edge — enlarge ROI"]
+    return flags
+
+
+def _measure_beam_sizes(
+    roi: np.ndarray,
+    requested: Collection[str],
+    pixel_size_um: float | None,
+    origin: tuple[int, int],
+) -> dict[str, float]:
+    """Requested model-free sizes; "*_cx"/"*_cy": centers in frame pixels."""
+    sizes = {}
+    if "d80" in requested:
+        circle = encircled_power_d80_circle(roi)
+        if circle is not None:
+            sizes["d80_cx"] = circle[0] + origin[0]
+            sizes["d80_cy"] = circle[1] + origin[1]
+            sizes["d80_px"] = circle[2]
+            cx, cy, diameter = circle
+            if diameter / 2 >= min(
+                cx + 0.5, cy + 0.5, roi.shape[1] - cx - 0.5, roi.shape[0] - cy - 0.5
+            ):
+                sizes["d80_truncated"] = 1.0
+    if {"d4s_minor", "d4s_major", "d4s_average", "d4s_angle"}.intersection(requested):
+        moments = second_moment_widths(roi) if np.isfinite(roi).all() else None
+        if moments is not None:
+            if aperture_notes(moments, roi.shape):
+                sizes["d4s_truncated"] = 1.0
+            sizes.update(
+                d4s_minor_px=moments.d_minor,
+                d4s_major_px=moments.d_major,
+                d4s_average_px=(moments.d_minor + moments.d_major) / 2,
+                d4s_angle_deg=float(np.degrees(moments.angle_rad) % 180),
+                d4s_cx=moments.center_x + origin[0],
+                d4s_cy=moments.center_y + origin[1],
+            )
+    if pixel_size_um is not None:
+        for key, value in tuple(sizes.items()):
+            if key.endswith("_px"):
+                sizes[key.removesuffix("_px") + "_um"] = value * pixel_size_um
+    return sizes
 
 
 def _near_fit_limits(job: FitJob, result: FitResult) -> tuple[str, ...]:

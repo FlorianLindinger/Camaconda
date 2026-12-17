@@ -84,17 +84,18 @@ from src.core.saving import (
     SnapshotFormat,
     camera_data_path,
     recording_memory_error,
-    resolve_save_path,
     save_camera_limits,
-    strip_ending,
     unique_path,
 )
+from src.core.session import active_session, captures_folder
 from src.core.state import AppSignals, Settings, SharedData, Status
+from src.gui.alignment_panel import AlignmentPanel, Position
 from src.gui.bottom_bar import (
     BAR_BUTTON_SETTINGS,
     BOTTOM_READOUTS,
     FIT_BOTTOM_VALUES,
     MODEL_FREE_SIZES,
+    QUALITY_TITLE,
     READOUT_SEPARATOR,
     BarPlacement,
     BottomReadoutLabel,
@@ -108,14 +109,15 @@ from src.gui.dead_pixel_preview import DeadPixelPreview
 from src.gui.diff_panel import DiffPanel
 from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
-from src.gui.file_naming import output_target
+from src.gui.file_naming import output_target, placeholder_values
 from src.gui.image_view import (
     THEME_REFRESH_EVENT_TYPES,
     ImageView,
+    XMarkerItem,
     distance_text,
 )
+from src.gui.label_field import LabelField
 from src.gui.panels import (
-    LONG_TERM_FOLDER,
     HeightMapPanel,
     M2Panel,
     StabilityPanel,
@@ -142,6 +144,7 @@ from src.gui.qt_widgets import (
     edit_item_order,
     message_color,
 )
+from src.gui.readiness import Check, ReadinessDialog, readiness_checks
 from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.roi_view import RoiView
 from src.gui.screenshot import annotate, screenshot_lines
@@ -149,7 +152,6 @@ from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import REPORT_TEXT, SIMULATED_LABEL, AdvancedControls
 from src.gui.sidebar.bottom_bar import BarControls
 from src.gui.sidebar.camera import CameraControls
-from src.gui.sidebar.data_log import DataLogControls
 from src.gui.sidebar.dead_pixels import DeadPixelControls
 from src.gui.sidebar.display import (
     POWER_BAR_FILLS,
@@ -160,7 +162,7 @@ from src.gui.sidebar.display import (
 )
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
-from src.gui.sidebar.saving import SNAPSHOT_ENDINGS, SaveControls
+from src.gui.sidebar.saving import SaveControls, SavePathSelector
 
 log = logging.getLogger(__name__)
 
@@ -192,6 +194,7 @@ FULL_IMAGE_TITLE = "Full Image"
 ZOOMED_IMAGE_TITLE = "Zoomed Image"  # the image tab's title while zoomed in
 BIT_DEPTH_STATE = "camera/bit_depth"  # used for every camera that offers a choice
 IMAGE_VIEW_PREFERENCE = "image_view"  # per camera: ROI, markers and zoom
+ALIGNMENT_PREFERENCE = "alignment"  # per camera: target for each image orientation
 METRICS_LINES_PREFERENCE = "metrics_lines"  # per camera: max, min and pin lines
 START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
 TAB_TOOLTIPS = {
@@ -205,13 +208,14 @@ TAB_TOOLTIPS = {
     "spread and drift (settings: sidebar → Long-term)",
     "height_map": "The analyzed region as a 3D surface",
     "m2": "Beam quality M² from widths captured at several positions along the beam",
+    "alignment": "Distance of the beam from a target position, for aligning optics. "
+    "Full Screen makes it readable from afar.",
     "diff": "Difference between the live image and a saved reference image",
 }
 SHORTCUT_HELP = (
     """<b>Keyboard</b><br>
 Ctrl+S: save snapshot<br>
 Ctrl+R: start/stop recording<br>
-Ctrl+L: start/stop long-term log<br>
 Ctrl+B: take background<br>
 Ctrl+P: reset the power bar's peak line<br>
 Arrow keys: move the selected ROI, X, or circle (Shift: faster)<br>
@@ -245,8 +249,10 @@ class MainWindow(ImageWindow):
         )
         self.shared = SharedData()
         self.signals = AppSignals()
-        self.acquisition = AcquisitionLoop(self.settings, self.shared, self.signals)
         self.fit_loop = FitLoop(self.settings, self.shared)
+        self.acquisition = AcquisitionLoop(
+            self.settings, self.shared, self.signals, self.fit_loop.fit
+        )
         self.metrics_loop = MetricsLoop(self.settings, self.shared)
         self.package_installer = PackageInstaller()
         self.package_installer.finished.connect(self._on_packages_installed)
@@ -254,6 +260,7 @@ class MainWindow(ImageWindow):
         self._always_awake = False  # the user's choice, also without an operation
         self._awake_requested = False
         self._camera: Camera | None = None
+        self._readiness_dialog: ReadinessDialog | None = None  # made when first opened
         self._camera_sources: dict[str, Source] = {}
         self._disconnected_source: str | None = None
         self._last_status = Status()
@@ -460,7 +467,16 @@ class MainWindow(ImageWindow):
             self._show_dead_pixel_preview,
         )
         self.save_controls = SaveControls(self)
-        self.data_log_controls = DataLogControls(self)
+        self._recent_labels = self.gui_state.string_list("capture/recent_labels", [])
+        self.save_controls.label_field.set_recent(self._recent_labels)
+        self.path_selectors: tuple[SavePathSelector, ...] = (
+            self.save_controls.snapshot_path_selector,
+            self.save_controls.screenshot_path_selector,
+            self.save_controls.record_path_selector,
+            self.metrics_controls.run_path_selector,
+        )
+        for selector in self.path_selectors:
+            selector.values = self._placeholder_values
         self.advanced_controls = AdvancedControls(self)
         camera = self.camera_controls
         sections = [
@@ -478,15 +494,7 @@ class MainWindow(ImageWindow):
             self.display_controls.display_section(),
             self.fit_controls.section(),
             self.metrics_controls.metrics_section(),
-            CollapsibleSection(
-                LONG_TERM_TITLE,
-                self.metrics_controls.run_section(),
-                self.data_log_controls.section(),
-                expanded=False,
-                tooltip="Measurements over minutes to days. Run: plots and statistics "
-                "in the Long-term tab, saved at the end. Log: rows written to a CSV "
-                "file as they come, for any length.",
-            ),
+            self.metrics_controls.run_section(),
             self.save_controls.section(),
             self.bar_controls.section(),
             self.advanced_controls.section(),
@@ -602,6 +610,15 @@ class MainWindow(ImageWindow):
                 ("PyOpenGL",), "the 3D tab. Restart Camaconda afterwards."
             )
         )
+        self.alignment_panel = AlignmentPanel(
+            self.settings,
+            self.shared,
+            load_target=self._load_alignment_target,
+            save_target=self._save_alignment_target,
+            target_scope=lambda: (self._camera, self._orientation_key()),
+            marker_position=lambda: self._marker_position(self.image_view.x_marker),
+            on_source_change=self._sync_fit_demand,
+        )
         self.plot_menus = PlotMenus(self)
         self.plot_menus.install()
 
@@ -626,6 +643,7 @@ class MainWindow(ImageWindow):
             ("height_map", "3D", self.height_map_panel),
             ("m2", "M²", self.m2_panel),
             ("diff", "Diff", self.diff_panel),
+            ("alignment", "Alignment", self.alignment_panel),
         ):
             dock = self.workspace.add_panel(f"view_{key}", title, widget)
             dock.setTitleBarWidget(self._make_dock_title(dock))
@@ -678,6 +696,8 @@ class MainWindow(ImageWindow):
             self._visible_docks.discard(key)
         if key == "diff":
             self.diff_panel.set_active(visible)
+        if key == "alignment":
+            self.settings.alignment_shown = visible
         if key == "metrics":
             self._last_metrics_plot_draw_t = 0.0
             self._metrics_fps = None
@@ -700,7 +720,6 @@ class MainWindow(ImageWindow):
         for text, shortcut, slot in (
             ("Save Snapshot", "Ctrl+S", self._on_snapshot_click),
             ("Start/Stop Recording", "Ctrl+R", self._on_record_click),
-            ("Start/Stop Long-term Log", "Ctrl+L", self.data_log_controls.toggle),
             ("Take Background", "Ctrl+B", self._on_take_background_click),
             ("Reset Power Peak Line", "Ctrl+P", self._reset_peak_hold),
             ("Measure Distance", "M", self._toggle_measure),
@@ -732,6 +751,7 @@ class MainWindow(ImageWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.status_readouts.hide()
+        self.status_readouts.quality_clicked.connect(self._check_conditions)
         # (short text, details); None without a camera
         self._quality: tuple[str, str] | None = None
         self.health_timer = QTimer(self)
@@ -747,6 +767,10 @@ class MainWindow(ImageWindow):
             "BG",
             tooltip="Take background (Ctrl+B)",
         )
+        self.status_label_field = LabelField(
+            self._on_label_change, self._on_snapshot_click
+        )
+        self.status_label_field.set_recent(self._recent_labels)
         self.status_snapshot_button = Button(
             self._on_snapshot_click, "", tooltip="Save snapshot (Ctrl+S)"
         )
@@ -782,6 +806,11 @@ class MainWindow(ImageWindow):
         self.status_exposure_selector.add_step_buttons()
         self.status_exposure_selector.trigger_function = (
             self.camera_controls.exposure_selector.set_and_trigger
+        )
+        self.status_conditions_button = Button(
+            self._check_conditions,
+            "Check",
+            tooltip="Check conditions: list what could spoil a measurement now",
         )
         self.status_measure_button = Button(
             self._toggle_measure, "Measure", tooltip="Measure a distance: click two "
@@ -849,12 +878,14 @@ class MainWindow(ImageWindow):
             "auto_exposure": self.status_auto_exposure_checkbox,
             "background": self.status_bg_button,
             "subtract": self.status_bg_checkbox,
+            "label": self.status_label_field,
             "snapshot": self.status_snapshot_button,
             "screenshot": self.status_screenshot_button,
-            "exposure": self.status_exposure_selector,
-            "visual_gain": self.status_digital_gain_selector,
             "record": self.status_record_button,
             "captures": self.status_captures_button,
+            "exposure": self.status_exposure_selector,
+            "visual_gain": self.status_digital_gain_selector,
+            "conditions": self.status_conditions_button,
             "measure": self.status_measure_button,
             "zoom": self.status_zoom_controls,
         }
@@ -887,6 +918,7 @@ class MainWindow(ImageWindow):
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
         )
         self.top_readouts.hide()
+        self.top_readouts.quality_clicked.connect(self._check_conditions)
         self.top_bar.addWidget(self.top_readouts, 1)
         self.top_bar.hide()
         # full width: above the sidebar and the main area (with its banners)
@@ -950,11 +982,14 @@ class MainWindow(ImageWindow):
 
         self.status_exposure_selector.setFixedWidth(round(260 * scale("exposure")))
         self.status_digital_gain_selector.setFixedWidth(
-            round(180 * scale("visual_gain"))
+            round(206 * scale("visual_gain"))
         )
         for button in self._zoom_buttons:
             button.widget.setFixedWidth(round(27 * scale("zoom")))
         self.status_average_selector.setFixedWidth(round(90 * scale("averaging")))
+        # shrinks in a narrow window
+        self.status_label_field.setMinimumWidth(round(100 * scale("label")))
+        self.status_label_field.setMaximumWidth(round(190 * scale("label")))
         for key, button in (
             ("snapshot", self.status_snapshot_button),
             ("record", self.status_record_button),
@@ -1179,7 +1214,7 @@ class MainWindow(ImageWindow):
             or profile_overlay
             or fit_plot
             or fit_readout
-            or self.data_log_controls.needs_fit
+            or ("alignment" in visible and self.alignment_panel.uses_fit)
             or "stability" in self._active_operations
         )
         if settings.fit_enabled != demand:
@@ -1322,11 +1357,18 @@ class MainWindow(ImageWindow):
         self._update_activity()
 
     def _on_stability_quantities(self) -> None:
-        if self._ui_built and self.stability_panel.run.running:
-            return  # a running measurement keeps its quantities
+        controls = self.metrics_controls
+        for key, checkbox in controls.run_plot_checkboxes.items():
+            checkbox.setEnabled(controls.record_checkboxes[key].get())
+        if self._ui_built:
+            self.stability_panel.set_plotted(
+                [k for k, box in controls.run_plot_checkboxes.items() if box.get()]
+            )
+            if self.stability_panel.run.running:
+                return  # a running measurement keeps recording its quantities
         chosen = frozenset(
             key
-            for key, checkbox in self.metrics_controls.stability_checkboxes.items()
+            for key, checkbox in controls.record_checkboxes.items()
             if checkbox.get()
         )
         self.settings.stability_quantities = chosen
@@ -1447,13 +1489,47 @@ class MainWindow(ImageWindow):
         ):
             log.log(PROBLEM, "PyApp could not open the feedback form.")
 
+    def _readiness(self) -> list[Check]:
+        return readiness_checks(
+            self.acquisition.quality_flags(),
+            self.acquisition.camera.camera,
+            self.settings,
+            self.shared.beam_sizes.get() or {},
+        )
+
+    def _check_conditions(self) -> None:
+        """Open the list of what could spoil a measurement."""
+        if self._readiness_dialog is None:
+            self._readiness_dialog = ReadinessDialog(
+                self,
+                self._readiness,
+                {
+                    "background": ("Take Background", self._retake_background),
+                    "pixel_size": (
+                        "Show Setting",
+                        partial(self._find_setting, "pixel size"),
+                    ),
+                },
+            )
+        self._readiness_dialog.show()
+        self._readiness_dialog.raise_()
+
+    def _retake_background(self) -> None:
+        """Take a background and subtract it once it is saved."""
+        if self._start_background_capture():
+            self._enable_after_background = True
+
+    def _find_setting(self, text: str) -> None:
+        self.sidebar.set_expanded_state(True)
+        self.sidebar.search.setText(text)
+
     def _refresh_health(self) -> None:
         self._update_activity()
         self._sync_image_title()
         self._check_start_zoom()
         issues = self.acquisition.quality_flags()
         reasons = [reason for found in issues.values() for reason in found]
-        details = "Measurement quality\n" + "\n".join(
+        details = f"{QUALITY_TITLE} (click for all checks)\n" + "\n".join(
             f"{method} · {reason}"
             for method, found in issues.items()
             for reason in found
@@ -1476,8 +1552,6 @@ class MainWindow(ImageWindow):
         parts = []
         if self.acquisition.recorder.is_recording:
             parts.append("● " + self.acquisition.recorder.health())
-        if self.data_log_controls.logger.running:
-            parts.append("● LOG")
         if self.stability_panel.run.running:
             parts.append("● RUN")
         self.status_activity.setText("  ".join(parts))
@@ -1490,10 +1564,6 @@ class MainWindow(ImageWindow):
             (
                 self.acquisition.recorder.is_recording,
                 self.acquisition.recorder.progress,
-            ),
-            (
-                self.data_log_controls.logger.running,
-                self.data_log_controls.logger.progress,
             ),
             (run.running, run.progress if run.duration_s > 0 else None),
         )
@@ -1788,7 +1858,7 @@ class MainWindow(ImageWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _open_captures_folder(self) -> None:
-        folder = config.CAPTURES_DIR
+        folder = captures_folder()
         folder.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
@@ -1806,6 +1876,58 @@ class MainWindow(ImageWindow):
         log.info(f"Distance: {distance_text(dx, dy, self.settings.pixel_size_um)}")
 
     # --- file names ---
+
+    def _placeholder_values(self) -> dict[str, str]:
+        """What the placeholders in file names stand for now."""
+        camera, exposure = self._camera, self.settings.exposure
+        shown = ""
+        if camera is not None and exposure is not None:
+            unit, divisor = _exposure_display_units(camera.exposure_unit)
+            shown = f"{exposure / divisor:.4g}{unit or ''}"
+        return placeholder_values(
+            self.settings.label, camera.type_name if camera else "", shown
+        )
+
+    def _on_label_change(self, label: str) -> None:
+        self.settings.label = label
+        for field in (self.save_controls.label_field, self.status_label_field):
+            if field.get() != label:
+                field.set(label)
+        self._show_save_paths()
+
+    def _remember_label(self) -> None:
+        """Offer the label in use in the list of recent ones."""
+        label = self.settings.label
+        if not label or self._recent_labels[:1] == [label]:
+            return
+        recent = dict.fromkeys((label, *self._recent_labels))
+        self._recent_labels = list(recent)[: config.RECENT_LABELS]
+        for field in (self.save_controls.label_field, self.status_label_field):
+            field.set_recent(self._recent_labels)
+        if not self.gui_state.do_not_save_on_next_close:
+            self.gui_state.setValue("capture/recent_labels", self._recent_labels)
+
+    def _show_save_paths(self) -> None:
+        for selector in self.path_selectors:
+            if selector.isVisible():  # else shown once it appears
+                selector.show_target()
+
+    def _on_session_changed(self) -> None:
+        self._update_window_title()
+        self._show_save_paths()
+        folder = active_session()
+        self.status_captures_button.widget.setToolTip(
+            f"Open the session folder {folder.name}"
+            if folder
+            else "Open the captures folder"
+        )
+        outside = [
+            selector.get()
+            for selector in self.path_selectors
+            if Path(selector.get()).is_absolute()
+        ]
+        if folder and outside:
+            log.warning(f"Not saved in the session folder: {', '.join(outside)}")
 
     def _output_target(
         self,
@@ -1825,14 +1947,11 @@ class MainWindow(ImageWindow):
         return output_target(self, naming, base, ending, title, also=also)
 
     def _run_target(self) -> tuple[Path, bool] | None:
-        """Where a long-term run saves its CSV files (sidebar: Long-term → Run)."""
+        """Where a long-term run saves its CSV files (sidebar: Long-term)."""
         controls = self.metrics_controls
-        base = strip_ending(
-            resolve_save_path(controls.run_path_selector.get(), LONG_TERM_FOLDER),
-            SNAPSHOT_ENDINGS,
-        )
+        self._remember_label()
         return self._output_target(
-            base,
+            controls.run_path_selector.target(),
             ".csv",
             "Long-term run file",
             controls.run_naming_dropdown.get(),
@@ -1946,16 +2065,12 @@ class MainWindow(ImageWindow):
                             "camera/recent_successes", self._recent_cameras
                         )
                         self.gui_state.sync()
+            self.save_controls.session.save_details()
         simulated = camera is not None and camera.is_simulated
         self.power_bar.set_override_color(
             config.SIMULATED_BAR_COLOR if simulated else None
         )
-        title = config.APP_NAME  # the camera is shown in the sidebar, not here
-        if simulated:
-            title += "   [NOT A REAL CAMERA]"
-        if isinstance(camera, FileCamera):
-            title += f"   [OFFLINE — {camera.path.name}]"
-        self.setWindowTitle(title)
+        self._update_window_title()
         self.docks["roi"].setWindowTitle(
             f"ROI View ({config.SIMULATED_TEXT})" if simulated else "ROI View",
         )
@@ -2201,10 +2316,7 @@ class MainWindow(ImageWindow):
                 self.bar_controls.readout_places[key].get() != BarPlacement.OFF
                 and marker.isVisible()
             ):
-                center = marker.center_in_image()
-                # scene y runs down from the top edge; shown y up from the bottom row
-                height = self.image_view.img_item.sceneBoundingRect().height()
-                markers[key] = (center.x(), height - 0.5 - center.y())
+                markers[key] = self._marker_position(marker)
         values = readout_values(
             status,
             fit_enabled=self.settings.fit_enabled,
@@ -2216,6 +2328,39 @@ class MainWindow(ImageWindow):
         buttons = self._update_bottom_controls()
         for place in self._bars:
             self._set_bar_readouts(place, values, buttons)
+
+    def _marker_position(self, marker: XMarkerItem) -> Position:
+        """Its center like measured positions: whole numbers at pixel centers.
+
+        y counts up from the image's bottom row.
+        """
+        center = marker.center_in_image()
+        # the scene starts at the image's top left corner, half a pixel before the
+        # center of the first pixel, and its y runs down
+        height = self.image_view.img_item.sceneBoundingRect().height()
+        return center.x() - 0.5, height - 0.5 - center.y()
+
+    def _orientation_key(self) -> str:
+        return f"{self.settings.rotation_deg}_{self.settings.mirror}"
+
+    def _load_alignment_target(self) -> Position | None:
+        camera = self._camera
+        if camera is None or not _remembers_view(camera):
+            return None
+        saved = self.camera_preferences.get_state(camera, ALIGNMENT_PREFERENCE)
+        try:
+            x, y = map(float, str(saved[self._orientation_key()]).split())
+        except (KeyError, ValueError):
+            return None
+        return x, y
+
+    def _save_alignment_target(self, target: Position) -> None:
+        camera = self._camera
+        if camera is None or not _remembers_view(camera):
+            return
+        saved = self.camera_preferences.get_state(camera, ALIGNMENT_PREFERENCE)
+        saved[self._orientation_key()] = f"{target[0]} {target[1]}"
+        self.camera_preferences.set_state(camera, ALIGNMENT_PREFERENCE, saved)
 
     def _set_bar_readouts(
         self, place: BarPlacement, values: dict[str, Readout], buttons: set[str]
@@ -2362,11 +2507,12 @@ class MainWindow(ImageWindow):
     def closeEvent(self, event: QCloseEvent) -> None:
         try:
             self.diff_panel.stop()
-            self.data_log_controls.stop()
+            self.alignment_panel.close_full_screen()
             try:
                 self.stability_panel.stop()
             except OSError as error:
                 log.error(f"Could not save the stability run: {error}")
+            self.save_controls.session.end()
             self._save_camera_view()
             super().closeEvent(event)  # saves the GUI state and stops the loop threads
             self.acquisition.shutdown()
@@ -2542,18 +2688,14 @@ class MainWindow(ImageWindow):
         controls = self.save_controls
         try:
             target = self._output_target(
-                strip_ending(
-                    resolve_save_path(
-                        controls.screenshot_path_selector.get(), "screenshots"
-                    ),
-                    SNAPSHOT_ENDINGS,
-                ),
+                controls.screenshot_path_selector.target(),
                 ".png",
                 "Screenshot file",
                 controls.screenshot_naming_dropdown.get(),
             )
             if target is None:
                 return False
+            self._remember_label()
             path = unique_path(target[0], ".png", target[1])
             path.parent.mkdir(parents=True, exist_ok=True)
             if not image.save(str(path)):
@@ -2685,6 +2827,18 @@ class MainWindow(ImageWindow):
             self._load_camera_limits(camera)
             log.error(f"Could not save camera limits: {error}")
 
+    def _update_window_title(self) -> None:
+        camera = self._camera
+        title = config.APP_NAME  # the camera is shown in the sidebar, not here
+        folder = active_session()
+        if folder is not None:
+            title += f"   [SESSION — {folder.name}]"
+        if camera is not None and camera.is_simulated:
+            title += "   [NOT A REAL CAMERA]"
+        if isinstance(camera, FileCamera):
+            title += f"   [OFFLINE — {camera.path.name}]"
+        self.setWindowTitle(title)
+
     def _load_camera_settings(self, camera: Camera | None) -> None:
         """Pixel size, exposure and gain are remembered per camera unit."""
         self.camera_controls.pixel_size_selector.setEnabled(camera is not None)
@@ -2693,8 +2847,8 @@ class MainWindow(ImageWindow):
             pixel = camera.pixel_size_um
         elif camera is not None:
             if camera.serial_number is None and not camera.is_simulated:
-                log.warning(
-                    "No camera serial number. Preferences depend on the device path or source and may change after reconnecting."
+                log.info(
+                    "[Info] No camera serial number. Preferences depend on the device path or source and may change after reconnecting."
                 )
             pixel = self.camera_preferences.get(
                 camera, "pixel_size_um", camera.pixel_size_um
@@ -3102,12 +3256,6 @@ class MainWindow(ImageWindow):
         self._grid_lines = max(0, value)
         self.image_view.set_grid_line_count(self._grid_lines)
 
-    def _snapshot_base_path(self, group: str = "snapshots") -> Path:
-        return strip_ending(
-            resolve_save_path(self.save_controls.snapshot_path_selector.get(), group),
-            SNAPSHOT_ENDINGS,
-        )
-
     def _on_snapshot_click(self):
         self._start_snapshot(
             also_screenshot=self.save_controls.screenshot_checkbox.get()
@@ -3125,7 +3273,7 @@ class MainWindow(ImageWindow):
             if f.label == self.save_controls.snapshot_format_dropdown.get()
         )
         target = self._output_target(
-            self._snapshot_base_path(),
+            self.save_controls.snapshot_path_selector.target(),
             fmt.ending,
             "Snapshot file",
             also=fmt.endings[1:],
@@ -3133,6 +3281,7 @@ class MainWindow(ImageWindow):
         if target is None:
             return
         base, overwrite = target
+        self._remember_label()
         self._set_operation_active("snapshot", True)
         started = False
         try:
@@ -3223,15 +3372,9 @@ class MainWindow(ImageWindow):
             for f in RecordingFormat
             if f.label == self.save_controls.record_format_dropdown.get()
         )
-        base = strip_ending(
-            resolve_save_path(
-                self.save_controls.record_path_selector.get(), "recordings"
-            ),
-            SNAPSHOT_ENDINGS,
-        )
         controls = self.save_controls
         target = self._output_target(
-            base,
+            controls.record_path_selector.target(),
             fmt.ending,
             "Recording file",
             controls.record_naming_dropdown.get(),
@@ -3240,6 +3383,7 @@ class MainWindow(ImageWindow):
         if target is None:
             return False
         base, overwrite = target
+        self._remember_label()
         fps = self.acquisition.fps or 30.0
         average_frames = max(1, round(controls.record_average_selector.get() * fps))
         frame = self.shared.diff_frame.get()
@@ -3277,6 +3421,7 @@ class MainWindow(ImageWindow):
         if action == "snapshot":
             self.save_controls.snapshot_button.stop_running_appearance()
             self.status_snapshot_button.stop_running_appearance()
+            self._show_save_paths()  # the next number
         elif action == "recording":
             self.save_controls.record_button.widget.setText("Start Recording (Ctrl+R)")
             self._update_activity()

@@ -22,6 +22,7 @@ import numpy as np
 import tifffile
 from src import config
 from src.analysis.processing import PowerScale, RollingAverage
+from src.core.session import captures_folder
 
 log = logging.getLogger(__name__)
 
@@ -79,9 +80,9 @@ class RecordingFormat(Enum):
 
 
 def resolve_save_path(text: str | Path, group: str = "") -> Path:
-    """Resolve relative names under the given capture subgroup."""
+    """Resolve relative names under the given subgroup of the session or captures."""
     path = Path(str(text).strip() or "capture").expanduser()
-    return path if path.is_absolute() else config.CAPTURES_DIR / group / path
+    return path if path.is_absolute() else captures_folder() / group / path
 
 
 def unique_path(
@@ -121,11 +122,28 @@ def save_snapshot(
     raw_minus_background: np.ndarray | None,
     info: dict[str, object],
     overwrite: bool = False,
+    analyzed: np.ndarray | None = None,
 ) -> Path:
-    """Save one snapshot. ``info`` (fit, signal, settings, ...) is stored as JSON.
+    """Save one snapshot and return its main file.
 
-    Returns the main file; "TIFF + PNG" writes the PNG beside it under the same name.
-    Formats without room for the JSON (PNG, NumPy, CSV) get a ``.json`` file beside.
+    Parameters
+    ----------
+    path_without_ending
+        Where to save; the format adds the ending.
+    fmt
+        What to write; "TIFF + PNG" writes the PNG beside the TIFF.
+    rgb
+        The color image.
+    raw, raw_minus_background
+        Camera values, and those after background subtraction if there was one.
+    info
+        Fit, signal, settings, ...: stored as JSON, in a ``.json`` file beside formats
+        without room for it (PNG, NumPy, CSV).
+    overwrite
+        Replace an existing file; by default the name gets a free number.
+    analyzed
+        Values the analysis used, for CSV; by default those without corrections
+        beyond the background.
     """
     path = unique_path(path_without_ending, fmt.ending, overwrite, fmt.endings[1:])
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -159,8 +177,9 @@ def save_snapshot(
         with path.open("wb") as file:
             np.savez_compressed(file, **arrays)
     elif fmt is SnapshotFormat.CSV:
-        data = raw if raw_minus_background is None else raw_minus_background
-        np.savetxt(path, data, delimiter=",", fmt="%.6g")
+        if analyzed is None:
+            analyzed = raw if raw_minus_background is None else raw_minus_background
+        np.savetxt(path, analyzed, delimiter=",", fmt="%.6g")
     if fmt in (SnapshotFormat.PNG, SnapshotFormat.NUMPY, SnapshotFormat.CSV):
         path.with_name(path.name + ".json").write_text(description, encoding="utf-8")
     return path

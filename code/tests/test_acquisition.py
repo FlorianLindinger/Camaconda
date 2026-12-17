@@ -422,25 +422,22 @@ def test_loop_reports_power_peak(
     loop.shutdown()
 
 
-def test_fit_intensity_limits_in_percent_become_counts(
-    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
-):
-    loop, settings, shared = make_loop(monkeypatch, [])
-    shared.power_scale.set(PowerScale(100.0, 1100.0))  # span 1000 counts
-    settings.fit_intensity_bounds = ((10.0, None), (None, 5.0), (50.0, 60.0))
+def test_fit_intensity_limits_in_percent_become_counts():
+    counts = acquisition._fit_intensity_bounds_counts
+    scale = PowerScale(100.0, 1100.0)  # span 1000 counts
+    settings = Settings(fit_intensity_bounds=((10.0, None), (None, 5.0), (50.0, 60.0)))
     # a blank maximum amplitude is 100 % of the camera range
-    assert loop._fit_intensity_bounds_counts() == (
+    assert counts(settings, scale, False, 0.0) == (
         (10.0, 1000.0),
         (None, 5.0),
         (50.0, 60.0),
     )
     settings.fit_intensity_unit = "%"
-    amplitude, offset, peak = loop._fit_intensity_bounds_counts()
+    amplitude, offset, peak = counts(settings, scale, False, 0.0)
     assert amplitude == (100.0, 1000.0)  # a height: only the span
     assert offset == (None, 150.0) and peak == (600.0, 700.0)  # levels: + zero level
-    shared.background_subtracted.set(True)  # the zero is already removed
-    assert loop._fit_intensity_bounds_counts()[2] == (500.0, 600.0)
-    loop.shutdown()
+    # with the background subtracted, the zero is already removed
+    assert counts(settings, scale, True, 0.0)[2] == (500.0, 600.0)
 
 
 def test_power_episodes_merge_short_dips_and_keep_their_limit(
@@ -550,6 +547,109 @@ def test_snapshot_is_saved_with_info(
         assert np.all(tif.pages[0].asarray() == expected_preview)
         np.testing.assert_array_equal(tif.pages[1].asarray(), np.full((4, 4), 10.625))
     loop.shutdown()
+
+
+def test_snapshot_measurements_belong_to_the_saved_average(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    import json
+
+    from src.core.saving import SnapshotFormat
+
+    y, x = np.mgrid[:60, :90]
+
+    def beam(center: float, width: float) -> np.ndarray:
+        r2 = (x - center) ** 2 + (y - 30) ** 2
+        return (10 + 8 * np.exp(-8 * r2 / width**2)).astype(np.float32)
+
+    loop, settings, shared = make_loop(
+        monkeypatch, [beam(20, 12), beam(44, 16), beam(46, 16)]
+    )
+    settings.fit_enabled = settings.show_d80_circle = True
+    settings.roi_rect = (5, 2, 80, 56)
+    fitter = FitLoop(settings, shared)
+    monkeypatch.setattr(fitter, "_run", _fit_in_process)
+    loop._fit_saved_image = fitter.fit
+    texts: list[str] = []
+    detail_lines = acquisition.detail_lines
+
+    def record_lines(*args: Any) -> list[str]:
+        lines = detail_lines(*args)
+        texts.extend(lines)
+        return lines
+
+    monkeypatch.setattr(acquisition, "detail_lines", record_lines)
+    loop.step()
+    # live results of an earlier beam, as after it moved
+    old = (8.0, 20.0, 30.0, 12.0, 12.0, 0.0, 10.0, 0.5)
+    shared.fit_result.set(old)
+    shared.fit_result_time.set(time.time())
+    shared.beam_sizes.set({"d80_px": 1234.0, "d80_truncated": 1.0})
+    loop.request_snapshot(tmp_path / "snap", SnapshotFormat.PNG, 2, overwrite=False)
+    loop.step()
+    loop.step()
+    settings.fit_enabled = False  # later changes do not affect the snapshot
+    loop.shutdown()
+    info = json.loads((tmp_path / "snap.png.json").read_text(encoding="utf-8"))
+    info = info["camaconda_snapshot"]
+    assert info["averaged_frames"] == 2
+    assert info["fit"]["center_x_px"] == pytest.approx(45, abs=0.1)
+    assert info["fit"]["d_short_px"] == pytest.approx(16, abs=0.5)
+    assert info["fit"]["error_percent"] < 5
+    assert "D80" not in info["quality_flags"]
+    assert "Gaussian" not in info["quality_flags"]
+    text = "\n".join(texts).replace("\u00a0", " ")
+    assert "Center x 45.0" in text and "D80" in text and "1234" not in text
+    assert shared.fit_result.get() is old  # the live result is left alone
+
+
+def test_snapshot_is_saved_even_if_its_fit_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    import json
+
+    from src.core.saving import SnapshotFormat
+
+    loop, settings, _shared = make_loop(
+        monkeypatch, [np.full((20, 20), 15, np.uint16)] * 2
+    )
+    settings.fit_enabled = True
+
+    def broken(_job: FitJob) -> FitResult | None:
+        raise RuntimeError("no fit")
+
+    loop._fit_saved_image = broken
+    loop.step()
+    loop.request_snapshot(tmp_path / "snap", SnapshotFormat.PNG, 1, overwrite=False)
+    loop.step()
+    loop.shutdown()
+    info = json.loads((tmp_path / "snap.png.json").read_text(encoding="utf-8"))
+    info = info["camaconda_snapshot"]
+    assert "fit" not in info and "No fit" in str(info["quality_flags"]["Gaussian"])
+
+
+@pytest.mark.parametrize("two_photon, expected", [(False, 12.5), (True, 15.0)])
+def test_csv_snapshot_holds_the_analyzed_values(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: QApplication,
+    two_photon: bool,
+    expected: float,
+):
+    from src.core.saving import SnapshotFormat
+
+    # 25 % of the camera's 10 to 20: the square root gives 50 %
+    loop, settings, shared = make_loop(
+        monkeypatch, [np.full((4, 4), 12.5, np.float32)] * 2
+    )
+    settings.two_photon_correction = two_photon
+    loop.step()
+    loop.request_snapshot(tmp_path / "snap", SnapshotFormat.CSV, 1, overwrite=False)
+    loop.step()
+    loop.shutdown()
+    saved = np.loadtxt(tmp_path / "snap.csv", delimiter=",")
+    np.testing.assert_allclose(saved, expected)
+    np.testing.assert_allclose(saved, present(shared.analysis_frame.get()))
 
 
 def test_saved_color_image_gets_a_color_bar_and_details(
@@ -733,6 +833,33 @@ class ExposureCamera(FakeCamera):
             raise OSError("camera busy")
 
 
+def test_exposure_read_back_from_the_camera_is_stored(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    class RoundingCamera(ExposureCamera):
+        def actual_exposure(self) -> float:
+            return round(self.exposures[-1] / 10) * 10
+
+    frames = [np.full((4, 5), 15, np.uint16) for _ in range(6)]
+    camera = RoundingCamera(frames)
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", exposure=52.0)
+    loop = AcquisitionLoop(settings, SharedData(), AppSignals())
+    for _ in range(4):
+        loop.step()
+    assert camera.exposures == [52.0]  # the rounding is no reason to send it again
+    info = loop.snapshot_info()
+    assert (info["exposure"], info["requested_exposure"]) == (50, 52.0)
+    settings.subtract_background = True
+    for stored, accepted in ((50.0, True), (52.0, True), (60.0, False)):
+        loop._background = np.zeros((4, 5), np.float32)
+        loop._background_conditions = {"exposure": stored, "exposure_unit": "us"}
+        loop._background_rejected = False
+        valid = loop._valid_background(np.zeros((4, 5), np.uint16))
+        assert (valid is not None) == accepted
+    loop.shutdown()
+
+
 def test_status_counts_clipped_pixels_in_the_raw_frame(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -887,7 +1014,7 @@ def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(
     image = 3 + 80 * np.exp(-8 * ((x - 93) ** 2 + (y - 48) ** 2) / 52**2)
     loop = FitLoop(Settings(), SharedData())
     monkeypatch.setattr(loop, "_run", _fit_in_process)
-    result = loop._fit(FitJob(0, image, symmetric=True))
+    result = loop.fit(FitJob(0, image, symmetric=True))
     assert result is not None
     assert result[1:3] == pytest.approx((93, 48), abs=0.2)
     assert result[3] == result[4] == pytest.approx(52, rel=0.02)
@@ -973,7 +1100,7 @@ def test_fit_limits_follow_the_job_that_produced_the_result(
         ((1, 17, 24, 12, 14, 0, 0, 0.1), ()),
     ):
         shared.fit_job.set(job)
-        monkeypatch.setattr(loop, "_fit", partial(_fixed_result, result))
+        monkeypatch.setattr(loop, "fit", partial(_fixed_result, result))
         loop.step()
         assert shared.fit_result.get() is result
         assert shared.fit_limit_result.get() == (result, reasons)
@@ -1002,7 +1129,7 @@ def test_fit_width_job_distinguishes_roi_and_micrometer_caps(
     def fit_in_bounds(_job: FitJob) -> tuple[float, ...]:
         return (1, 33, 35, 39.8, 54.9, 0, 0, 0)
 
-    monkeypatch.setattr(loop, "_fit", fit_in_bounds)
+    monkeypatch.setattr(loop, "fit", fit_in_bounds)
     loop.step()
     assert present(shared.fit_limit_result.get())[1] == ("ROI width", "max width [µm]")
     settings.pixel_size_um = None
@@ -1028,7 +1155,7 @@ def test_roi_and_custom_constraints_reach_the_fitter(
     def fit():
         acquisition._last_fit_submit = float("-inf")
         acquisition._submit_fit_job(frame)
-        return fitter._fit(present(shared.fit_job.swap(None)))
+        return fitter.fit(present(shared.fit_job.swap(None)))
 
     assert present(fit())[1:5] == pytest.approx((136, 74, 74, 48), abs=0.02)
     settings.fit_center_outside_roi = False
@@ -1059,6 +1186,8 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(
         size_plots=frozenset(("d4s_average", "d80")),
         pixel_size_um=2,
         metrics_history_s=0,  # store every sample (they come within milliseconds)
+        d4s_rate_hz=0,
+        d80_rate_hz=0,
     )
     rows, columns = np.ogrid[-42:43, -42:43]
     frame = np.exp(-(rows**2 + columns**2) / 128) + 12
@@ -1087,6 +1216,64 @@ def test_model_free_sizes_are_sampled_from_roi_without_fit(
     )
 
 
+def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
+    now = 100.0
+    monkeypatch.setattr(acquisition.time, "perf_counter", lambda: now)
+    monkeypatch.setattr(acquisition.time, "sleep", _no_sleep)
+    settings = Settings(
+        d4s_rate_hz=10,
+        d80_rate_hz=5,
+        stability_quantities=frozenset(("max", "d4s_average", "d80")),
+    )
+    shared = SharedData()
+    loop = MetricsLoop(settings, shared)
+    loop.stability.start(0)
+    measured = {"d4s": 0, "d80": 0}
+    measure = acquisition._measure_beam_sizes
+
+    def count(
+        roi: np.ndarray, wanted: set[str], um: float | None, origin: tuple[int, int]
+    ) -> dict[str, float]:
+        for key in wanted:
+            measured[key.split("_")[0]] += 1
+        return measure(roi, wanted, um, origin)
+
+    monkeypatch.setattr(acquisition, "_measure_beam_sizes", count)
+    rows, columns = np.ogrid[-20:21, -20:21]
+    frame = np.exp(-(rows**2 + columns**2) / 32)
+    for _ in range(20):  # one second with 20 samples
+        shared.metrics_frame.set((now, frame, {}))
+        loop.step()
+        assert "d80_px" in present(shared.beam_sizes.get())  # held for the readouts
+        now += 0.05
+    assert 9 <= measured["d4s"] <= 11 and 5 <= measured["d80"] <= 6
+    recorded = loop.stability.series(("max", "d4s_average_px", "d80_px"))
+    counts = [np.isfinite(recorded[key]).sum() for key in ("max", "d80_px")]
+    assert counts == [20, measured["d80"]]  # a run repeats no values
+    settings.d4s_rate_hz = settings.d80_rate_hz = 0
+    before = dict(measured)
+    for _ in range(3):
+        shared.metrics_frame.set((now, frame, {}))
+        loop.step()
+        now += 0.05
+    assert measured["d80"] == before["d80"] + 3
+
+
+def test_run_keeps_beam_sizes_measured_between_its_samples():
+    run = StabilityRun()
+    run.start(0, every_s=1.0)
+    for t, sample in (
+        (0.0, {"max": 1.0}),
+        (0.5, {"max": 2.0, "d80_px": 7.0}),
+        (1.0, {"max": 3.0}),
+        (2.0, {"max": 4.0}),
+    ):
+        run.add(run.start_time + t, sample)
+    series = run.series(("max", "d80_px"))
+    np.testing.assert_array_equal(series["max"], [1, 3, 4])
+    np.testing.assert_array_equal(series["d80_px"], [np.nan, 7, np.nan])
+
+
 def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -1104,14 +1291,14 @@ def test_metrics_history_keeps_samples_and_breaks_line_after_minimized_pause(
     assert shared.metrics_series.get() is before
 
     settings.window_minimized = True
-    settings.logging_enabled = True
+    loop.stability.start(0)
     shared.metrics_frame.set((10.2, frame * 0.5, {}))
     loop.step()
     assert present(shared.latest_metrics.get())["max"] == 50
     assert shared.metrics_series.get() is before
 
     settings.window_minimized = False
-    settings.logging_enabled = False
+    loop.stability.stop()
     shared.metrics_frame.set((10.4, frame * 0.75, {}))
     loop.step()
     after = shared.metrics_series.get()
@@ -1560,7 +1747,7 @@ def test_control_changes_isolate_frames_and_cancel_averages(
         camera_average_frames=4,
         analysis_average_frames=3,
         metrics_average_frames=3,
-        logging_enabled=True,
+        stability_enabled=True,
     )
     shared = SharedData()
     loop = AcquisitionLoop(settings, shared, AppSignals())
@@ -1938,7 +2125,7 @@ def test_roi_change_discards_queued_completed_and_inflight_fits(
         loop.step()
         return result
 
-    monkeypatch.setattr(worker, "_fit", change_during_fit)
+    monkeypatch.setattr(worker, "fit", change_during_fit)
     worker.step()
     assert shared.fit_result.get() is None and shared.fit_job.get() is None
     loop.shutdown()

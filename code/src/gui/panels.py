@@ -2,7 +2,7 @@
 
 import logging
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -70,6 +70,7 @@ from src.core.acquisition import (
 )
 from src.core.log import PROBLEM
 from src.core.saving import notify_saved, unique_path
+from src.core.session import captures_folder
 from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
 from src.gui.qt_widgets import (
@@ -91,7 +92,8 @@ _Point3 = tuple[ArrayLike, ArrayLike, ArrayLike]
 _Label = tuple[_Point3, str]
 START_RUN_TEXT = "Start Long-term Run"
 STOP_RUN_TEXT = "Stop Long-term Run"
-LONG_TERM_FOLDER = "long-term"  # in config.CAPTURES_DIR
+LONG_TERM_FOLDER = "long-term"  # in the captures or session folder
+BACKUP_PERIOD_S = 5.0  # a crash loses at most this much of a long-term run
 
 
 class StabilityPanel(QWidget):
@@ -101,9 +103,9 @@ class StabilityPanel(QWidget):
 
     #: plot colors, one per quantity in stability.QUANTITIES order
     COLORS = (
-        "#1f77b4", "#2ca02c", "#8c564b", "#d627cf", "#17becf", "#ff7f0e", "#bcbd22",
-        "#7f7f7f", "#9467bd", "#e377c2", "#1a9e77", "#d62728", "#3b6fd6", "#a05195",
-        "#665191",
+        "#1f77b4", "#4c9be8", "#2ca02c", "#8c564b", "#d627cf", "#17becf", "#ff7f0e",
+        "#bcbd22", "#7f7f7f", "#9467bd", "#c77f3a", "#d45087", "#e377c2", "#1a9e77",
+        "#d62728", "#3b6fd6", "#a05195", "#7a8b2f", "#b5651d", "#665191", "#5f9ea0",
     )  # fmt: skip
 
     def __init__(self, metrics_loop: MetricsLoop) -> None:
@@ -111,7 +113,11 @@ class StabilityPanel(QWidget):
         self.run = metrics_loop.stability
         self._settings = metrics_loop.settings
         self._pixel_size_um: float | None = None  # at the start of the run
-        self.quantities: tuple[str, ...] = stability.DEFAULT_QUANTITIES
+        self.quantities: tuple[str, ...] = stability.DEFAULT_QUANTITIES  # recorded
+        self._plotted: frozenset[str] = frozenset(stability.DEFAULT_QUANTITIES)
+        self._statistics = stability.RunningStatistics()
+        self._statistics_samples = 0  # of the run's samples, those included in it
+        self._statistics_run: float | None = None  # start time of that run
         self._was_running = False
         self._next_update = 0.0  # time.perf_counter() of the next plots and statistics
         #: seconds between kept samples (0: all); set by the main window
@@ -122,6 +128,9 @@ class StabilityPanel(QWidget):
         # writing hours of samples takes seconds; one thread: runs never share a name
         self._save_executor = ThreadPoolExecutor(1, thread_name_prefix="save-run")
         self._save_job: Future[None] | None = None
+        self._backup: _RunBackup | None = None
+        self._backup_job: Future[None] | None = None
+        self._next_backup = 0.0  # time.perf_counter()
         self._refresh_timer = QTimer(self, interval=500)
         self._refresh_timer.timeout.connect(self.refresh)
         self.duration_selector = FloatSelector(
@@ -132,11 +141,13 @@ class StabilityPanel(QWidget):
         self.duration_selector.setToolTip(
             "How long to record (fractions of a minute work too). Empty: until stopped."
         )
-        self.start_button = Button(self._on_start_stop, START_RUN_TEXT)
+        self.start_button = Button(self.toggle, START_RUN_TEXT)
         self.start_button.setToolTip(
-            "Records the quantities chosen in the sidebar (Long-term → Run) every "
-            f"{config.METRICS_COLLECT_PERIOD_S:.2g} s or at the chosen interval. At "
-            "the end the samples (with date and time) and statistics are saved as CSV."
+            "Records the quantities chosen in the sidebar (Long-term → Record) at the "
+            "chosen interval. At the end the samples (with date and time) and "
+            "statistics are saved as CSV. "
+            "Until then they are in a file ending in _unfinished.csv, which stays if "
+            "the app or the computer stops working."
         )
         self.progress_label = QLabel("")
         self.stats_label = QLabel("Start a run to see statistics.")
@@ -180,12 +191,16 @@ class StabilityPanel(QWidget):
         self.set_quantities(self.quantities)
 
     def set_quantities(self, keys: Collection[str]) -> None:
-        """Record, plot and summarize these quantities (keys of stability.QUANTITIES)."""
-        known = [key for key, _label, _unit in stability.QUANTITIES]
-        self.quantities = tuple(key for key in known if key in keys)
-        for key, plot in self.plots.items():
-            plot.setVisible(key in self.quantities)
-        self._update_titles()
+        """Record these quantities (keys of stability.QUANTITIES)."""
+        self.quantities = tuple(key for key in stability.LABELS if key in keys)
+        self._statistics_run = None
+        self._show_plots()
+
+    def set_plotted(self, keys: Collection[str]) -> None:
+        """Show plots and statistics of these quantities, if they are recorded."""
+        self._plotted = frozenset(keys)
+        self._show_plots()
+        self._next_update = 0.0
 
     def refresh(self) -> None:
         """Refresh progress and finish the run even when no camera frames arrive."""
@@ -201,30 +216,23 @@ class StabilityPanel(QWidget):
                 text = f"{elapsed:.0f} s, until stopped"
             self.progress_label.setText(text)
         started = time.perf_counter()
+        if running and started >= self._next_backup:
+            self._back_up()
         if running and started < self._next_update:
             return
-        series, units = stability.convert(
-            self.run.series(stability.sample_key(k) for k in self.quantities),
-            self.quantities,
-            self._pixel_size_um,
-        )
-        if len(series["t"]):
-            for key in self.quantities:
-                values = series[key]
-                if key in stability.RELATIVE and np.isfinite(values).any():
-                    values = values - np.nanmean(values)
-                self.plots[key].update_plot(series["t"], values)
-            self.stats_label.setText(
-                stability.statistics_text(stability.statistics(series, units))
-            )
-        # the statistics use every sample: update less often once that takes long
+        samples = self.run.series(stability.sample_key(k) for k in self.quantities)
+        if len(samples["t"]):
+            self._show(samples)
+        # the plots use every sample: update less often once that takes long
         finished = time.perf_counter()
         self._next_update = finished + 10 * (finished - started)
         if self._was_running and not running:
             self._was_running = False
             self._refresh_timer.stop()
             try:
-                self._finish(series, units)
+                self._finish(
+                    *stability.convert(samples, self.quantities, self._pixel_size_um)
+                )
             finally:
                 self.activity_changed.emit(False)
 
@@ -238,9 +246,13 @@ class StabilityPanel(QWidget):
         if self._save_job is not None:
             self._save_job.result()
 
-    def _on_start_stop(self):
+    def toggle(self) -> None:
+        """Start a run, or stop and save the running one."""
         if self._was_running:
             self.stop()
+            return
+        if not self.quantities:
+            log.log(PROBLEM, "Tick at least one quantity under Long-term → Record")
             return
         self._target = self.output_target()
         if self._target is None:
@@ -248,6 +260,11 @@ class StabilityPanel(QWidget):
         self._pixel_size_um = self._settings.pixel_size_um
         self._update_titles()
         self.run.start(self.duration_selector.get() * 60, self.sample_every())
+        self._backup = _RunBackup(
+            self._target[0], self.quantities, self._pixel_size_um, self.run.start_time
+        )
+        self._backup_job = None
+        self._next_backup = time.perf_counter() + BACKUP_PERIOD_S
         self._was_running = True
         self._next_update = 0.0
         self.activity_changed.emit(True)
@@ -255,6 +272,48 @@ class StabilityPanel(QWidget):
         self.start_button.widget.setText(STOP_RUN_TEXT)
         for plot in self.plots.values():
             plot.reset_history()
+
+    def _show_plots(self) -> None:
+        for key, plot in self.plots.items():
+            plot.setVisible(key in self._plotted and key in self.quantities)
+        self._update_titles()
+
+    def _show(self, samples: Mapping[str, np.ndarray]) -> None:
+        """Plots and statistics of all ``samples`` of the run so far."""
+        count = len(samples["t"])
+        if (
+            self._statistics_run != self.run.start_time
+            or count < self._statistics_samples
+        ):
+            self._statistics = stability.RunningStatistics()
+            self._statistics_run = self.run.start_time
+            self._statistics_samples = 0
+        new = {
+            key: values[self._statistics_samples :] for key, values in samples.items()
+        }
+        self._statistics.add(
+            stability.convert(new, self.quantities, self._pixel_size_um)[0]
+        )
+        self._statistics_samples = count
+        shown = [key for key in self.quantities if key in self._plotted]
+        series, units = stability.convert(samples, shown, self._pixel_size_um)
+        for key in shown:
+            values = series[key]
+            if key in stability.RELATIVE:
+                values = values - self._statistics.mean(key)
+            self.plots[key].update_plot(series["t"], values)
+        self.stats_label.setText(
+            stability.statistics_text(self._statistics.rows(units, shown))
+        )
+
+    def _back_up(self) -> None:
+        if self._backup is None or (
+            self._backup_job is not None and not self._backup_job.done()
+        ):
+            return  # a slow disk: the next one writes all samples since the last
+        self._next_backup = time.perf_counter() + BACKUP_PERIOD_S
+        samples = self.run.series(stability.sample_key(k) for k in self.quantities)
+        self._backup_job = self._save_executor.submit(self._backup.write, samples)
 
     def _finish(self, series: dict[str, np.ndarray], units: dict[str, str]) -> None:
         self.start_button.widget.setText(START_RUN_TEXT)
@@ -267,6 +326,7 @@ class StabilityPanel(QWidget):
             series,
             units,
             self.run.start_time,
+            self._backup,
             notify=self.run.completed,  # stopped by hand: the user is there already
         )
         missing = [
@@ -1052,7 +1112,7 @@ class M2Panel(QWidget):
             return
         if self._session_dir is None:
             name = f"m2_{datetime.now():%Y-%m-%d_%H-%M-%S}"
-            self._session_dir = config.CAPTURES_DIR / "m2" / name
+            self._session_dir = captures_folder() / "m2" / name
         path = (
             self._session_dir / f"z_{z:+.3f}mm"
             if self.save_image_checkbox.get()
@@ -1113,7 +1173,7 @@ class M2Panel(QWidget):
                 "Open M² measurement", "Replace the points shown?"
             ):
                 return
-            start = config.CAPTURES_DIR / "m2"
+            start = captures_folder() / "m2"
             path, _ = QFileDialog.getOpenFileName(
                 self, "Open M² measurement", str(start), "M² points (m2*.csv)"
             )
@@ -1412,7 +1472,67 @@ class M2Panel(QWidget):
 
 def _default_target() -> tuple[Path, bool]:
     stamp = f"{datetime.now():%Y-%m-%d_%H-%M-%S}"
-    return config.CAPTURES_DIR / LONG_TERM_FOLDER / f"run_{stamp}", False
+    return captures_folder() / LONG_TERM_FOLDER / f"long_term_{stamp}", False
+
+
+class _RunBackup:
+    """Samples of a running long-term run on disk, in case the app never finishes it.
+
+    Used only from the thread that saves runs.
+    """
+
+    def __init__(
+        self,
+        base: Path,
+        quantities: tuple[str, ...],
+        pixel_size_um: float | None,
+        start_time: float,
+    ) -> None:
+        self._base = base.with_name(base.name + "_unfinished")
+        self._quantities = quantities
+        self._pixel_size_um = pixel_size_um
+        self._start_time = start_time
+        self._path: Path | None = None
+        self._written = 0  # samples
+        self._warned = False
+
+    def write(self, samples: Mapping[str, np.ndarray]) -> None:
+        """Append those of all ``samples`` so far that are not in the file yet."""
+        new = {key: values[self._written :] for key, values in samples.items()}
+        self._append(*stability.convert(new, self._quantities, self._pixel_size_um))
+
+    def write_converted(
+        self, series: Mapping[str, np.ndarray], units: Mapping[str, str]
+    ) -> None:
+        """Like `write` with the results of ``stability.convert``."""
+        self._append(
+            {key: values[self._written :] for key, values in series.items()}, units
+        )
+
+    def _append(
+        self, series: Mapping[str, np.ndarray], units: Mapping[str, str]
+    ) -> None:
+        if not len(series["t"]):
+            return
+        try:
+            if self._path is None:  # never replaces the file of an earlier crash
+                self._path = unique_path(self._base, ".csv", False, ())
+            stability.append_csv(self._path, series, units, self._start_time)
+        except OSError as error:  # tried again with the next samples
+            if not self._warned:
+                log.warning(f"Could not write the unfinished long-term run: {error}")
+            self._warned = True
+            return
+        self._written += len(series["t"])
+
+    def remove(self) -> None:
+        """Delete the file, once the run is saved."""
+        if self._path is None:
+            return
+        try:
+            self._path.unlink(missing_ok=True)
+        except OSError as error:
+            log.warning(f"Could not delete {self._path}: {error}")
 
 
 def _save_run(
@@ -1420,10 +1540,14 @@ def _save_run(
     series: dict[str, np.ndarray],
     units: dict[str, str],
     start_time: float,
+    backup: _RunBackup | None,
     *,
     notify: bool,
 ) -> None:
-    """Write a finished run to ``target`` (path without ending, overwrite)."""
+    """Write a finished run to ``target`` (path without ending, overwrite).
+
+    ``backup`` is deleted, or gets the remaining samples if writing fails.
+    """
     base, overwrite = target
     try:
         path = stability.save_csv(
@@ -1435,10 +1559,14 @@ def _save_run(
         )
     except OSError as error:
         log.error(f"Could not save the long-term run: {error}")
+        if backup is not None:
+            backup.write_converted(series, units)
         return
     except Exception:
         log.exception("Could not save the long-term run")
         return
+    if backup is not None:
+        backup.remove()
     log.info(f"Saved long-term run {path} (+ _stats.csv)")
     if notify:
         samples = len(series["t"])

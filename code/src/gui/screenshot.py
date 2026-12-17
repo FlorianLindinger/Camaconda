@@ -12,7 +12,7 @@ def screenshot_lines(status: Status, settings: Settings, camera: str) -> list[st
     pixel = settings.pixel_size_um
     pixel_text = "unset" if pixel is None else f"{pixel:g} µm"
     lines = [
-        f"{config.APP_NAME}   {timestamp()}   {camera}",
+        f"{config.APP_NAME}   {timestamp()}   {camera}   {settings.label}".rstrip(),
         strip_html(status.fit_texts[0]) or "Fit: off",
         (
             f"Max shown: {status.image_range_percent[1]:.1f} %"

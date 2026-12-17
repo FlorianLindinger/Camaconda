@@ -2,14 +2,28 @@
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtWidgets import QFileDialog, QLabel
+from PySide6.QtGui import QShowEvent
+from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMenu, QToolButton
 from src import config
 from src.core.annotation import ANNOTATIONS
-from src.core.saving import RecordingFormat, SnapshotFormat, resolve_save_path
-from src.gui.file_naming import FILE_NAMING
+from src.core.saving import (
+    RecordingFormat,
+    SnapshotFormat,
+    resolve_save_path,
+    strip_ending,
+)
+from src.core.session import captures_folder
+from src.gui.file_naming import (
+    FILE_NAMING,
+    PLACEHOLDERS,
+    expand_save_path,
+    placeholder_values,
+)
+from src.gui.label_field import LabelField
 from src.gui.qt_widgets import (
     Button,
     Checkbox,
@@ -19,6 +33,7 @@ from src.gui.qt_widgets import (
     FloatSelector,
     IntSelector,
 )
+from src.gui.sidebar.session import SessionControls
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -46,12 +61,26 @@ class SaveControls:
         self.open_folder_button.setToolTip(
             "Where relative paths are saved, with a folder for each kind of file"
         )
+        self.label_field = LabelField(
+            window._on_label_change, window._on_snapshot_click
+        )
+        self.label_field.setObjectName("capture_label")
+        self.session = SessionControls(window)
+        self.conditions_button = Button(
+            window._check_conditions,
+            "Check Conditions…",
+            tooltip="List what could spoil a measurement now: exposure, background, "
+            "saturation, pixel size, ROI and averages",
+        )
 
     def section(self) -> CollapsibleSection:
         """The "Capture" sidebar section."""
         return CollapsibleSection(
             "Capture",
             self.open_folder_button,
+            self.label_field,
+            self.conditions_button,
+            self.session.section(),
             CollapsibleSection(
                 "Snapshot",
                 self.snapshot_button,
@@ -225,30 +254,63 @@ class SavePathSelector(FilePathSelector):
     group
         Folder in captures/ for names without a folder.
     start_value
-        The file name at first, without an ending.
+        The file name at first, without an ending. A label replaces it.
     placeholder
         Text shown while the field is empty.
+
+    Notes
+    -----
+    The name may hold the `PLACEHOLDERS`; a hint below shows what they become.
     """
 
     def __init__(self, group: str, start_value: str, placeholder: str) -> None:
         self._group = group
+        self._default_name = start_value
+        #: text for the placeholders now; the main window sets it
+        self.values: Callable[[], Mapping[str, str]] = _no_values
         super().__init__(label="…", box_pos="left", placeholder_text=placeholder)
         self.widget.setFixedWidth(28)
         self.widget.setToolTip("Select folder: choose where these files are saved")
         self.widget.setAccessibleName("Select folder")
+        self.placeholder_button = QToolButton()
+        self.placeholder_button.setText("{ }")
+        self.placeholder_button.setToolTip(
+            "Insert the date, time, label, camera, exposure or a running number"
+        )
+        self.placeholder_button.setAccessibleName("Insert placeholder")
+        self.placeholder_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self._placeholder_menu = QMenu(self.placeholder_button)
+        for key, title in PLACEHOLDERS.items():
+            self._placeholder_menu.addAction(
+                f"{title}  {{{key}}}", lambda key=key: self._insert(f"{{{key}}}")
+            )
+        self.placeholder_button.setMenu(self._placeholder_menu)
         self.folder_label = QLabel()
         self.folder_label.setWordWrap(True)
         self.folder_label.setEnabled(False)  # gray: a hint, not a control
         layout = self.layout()
         assert layout is not None  # made by FilePathSelector
+        first = layout.itemAt(0)
+        row = first.layout() if first is not None else None
+        if isinstance(row, QHBoxLayout):  # beside the folder button
+            row.addWidget(self.placeholder_button)
         layout.addWidget(self.folder_label)
-        self.path_box.textChanged.connect(self._show_folder)
+        self.path_box.textChanged.connect(self.show_target)
         self.set(start_value)
+
+    def target(self) -> Path:
+        """Where the next file goes, without its ending."""
+        typed = strip_ending(Path(self.get().strip() or "capture"), SNAPSHOT_ENDINGS)
+        return expand_save_path(
+            str(typed), self._group, self.values(), self._default_name
+        )
 
     def choose_folder(self, folder: Path) -> None:
         """Save into ``folder``, keeping the file name."""
         name = resolve_save_path(self.get(), self._group).name
-        own = config.CAPTURES_DIR / self._group
+        own = captures_folder() / self._group
         inside = folder.is_relative_to(own)
         path = folder.relative_to(own) / name if inside else folder / name
         self.set_and_trigger(str(path))
@@ -263,14 +325,27 @@ class SavePathSelector(FilePathSelector):
         if folder:  # empty if the dialog was cancelled
             self.choose_folder(Path(folder))
 
-    def _show_folder(self, _text: str) -> None:
-        folder = resolve_save_path(self.get(), self._group).parent
+    def showEvent(self, event: QShowEvent) -> None:
+        self.show_target()  # the time and the files changed meanwhile
+        super().showEvent(event)
+
+    def show_target(self, *_signal_args: object) -> None:
+        """Update the hint below: the folder, and the name if it is not the typed one."""
+        target = self.target()
+        folder = target.parent
         self.folder_label.setToolTip(str(folder))
         if folder.is_relative_to(config.CAPTURES_DIR.parent):
             folder = folder.relative_to(config.CAPTURES_DIR.parent)
         # a zero-width space after each separator lets long paths wrap there
         text = str(folder).replace("\\", "\\\u200b").replace("/", "/\u200b")
-        self.folder_label.setText(f"Folder: {text}")
+        text = f"Folder: {text}"
+        if target.name != strip_ending(Path(self.get()), SNAPSHOT_ENDINGS).name:
+            text += f"\nName: {target.name}"
+        self.folder_label.setText(text)
+
+    def _insert(self, placeholder: str) -> None:
+        self.path_box.insert(placeholder)  # at the cursor
+        self.path_box.setFocus()
 
 
 def file_naming_dropdown(name: str) -> Dropdown:
@@ -297,6 +372,10 @@ def average_seconds_selector(name: str, seconds: float) -> FloatSelector:
 
 
 # --- Private helpers ---
+
+
+def _no_values() -> Mapping[str, str]:
+    return placeholder_values("", "", "")
 
 
 def _show_annotation(window: MainWindow, key: str, shown: bool) -> None:

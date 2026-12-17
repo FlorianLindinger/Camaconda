@@ -1,7 +1,8 @@
 """Camaconda TIFF file source, timeline, and live-analysis integration."""
 
+import time
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import numpy as np
 import pytest
@@ -94,12 +95,13 @@ def test_snapshot_planes_are_used_once(tmp_path: Path, qapp: QApplication):
         mirror=True,
         camera_average_frames=5,
         subtract_background=True,
-        logging_enabled=True,
+        stability_enabled=True,
         highlight_saturated=True,
     )
     shared = SharedData()
     loop = AcquisitionLoop(settings, shared, AppSignals())
     metrics = MetricsLoop(settings, shared)
+    metrics.stability.start(0)
     try:
         loop.step()
         camera = loop.camera.camera
@@ -117,6 +119,23 @@ def test_snapshot_planes_are_used_once(tmp_path: Path, qapp: QApplication):
         loop.step()
         metrics.step()
         assert shared.latest_metrics.get() is first
+        settings.fit_enabled = True
+        loop._last_fit_submit = float("-inf")
+        loop.step()
+        assert shared.fit_job.swap(None) is not None
+        shared.fit_result.set((1.0, 5.0, 5.0, 4.0, 4.0, 0.0, 0.0, 0.1))
+        loop._last_fit_submit = float("-inf")
+        loop.step()  # the same image and settings: nothing to fit again
+        assert shared.fit_job.get() is None
+        assert time.time() - shared.fit_result_time.get() < 5  # kept up to date
+        with patch.object(metrics, "_sample", wraps=metrics._sample) as measure:
+            metrics.step()  # a new fit belongs to the sample
+            loop.step()
+            metrics.step()
+            assert measure.call_count == 1
+        settings.fit_rate_hz = 0
+        loop.step()
+        assert shared.fit_job.swap(None) is not None  # a setting of the fit changed
         camera.use_corrected = False
         loop.step()
         assert not shared.background_subtracted.get()
