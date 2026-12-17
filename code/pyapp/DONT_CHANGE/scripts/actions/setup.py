@@ -155,13 +155,16 @@ def main() -> None:
         for name in removed_workflows:
             print(f"  {styled('-', ANSI_DIM)} {styled('removed ' + name, ANSI_DIM)}")
 
+    hook_checks = list(s.git_hooks)
     try:
-        hooks = sync_git_hooks(s.git_hooks)
+        if any(getattr(s, "test_runs", {}).get(key) for key in ("commit", "commit_main", "push", "push_main")):
+            hook_checks.append("test_runs")
+        hooks = sync_git_hooks(hook_checks)
     except Exception:
         hooks = ""
         note_ignored("sync_git_hooks")  # the app runs without its Git hooks
     if hooks == "on":
-        print_info(f"Git hooks on ({', '.join(s.git_hooks) or 'code/git_hooks'}): core.hooksPath = {HOOKS_PATH}")
+        print_info(f"Git hooks on ({', '.join(hook_checks) or 'code/git_hooks'}): core.hooksPath = {HOOKS_PATH}")
     elif hooks == "off":
         print_info("Git hooks off: removed core.hooksPath, as git_hooks is empty.")
     elif hooks.startswith("other:"):

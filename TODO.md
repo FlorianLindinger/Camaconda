@@ -2,12 +2,17 @@
 ================= CAMACONDA ================
 ============================================
 
-small button for chose output folder
+
+
 
 
 
 
 -----------------------------
+
+is it uptodate with template
+
+chec right click options
 
 6.3 for finding problems and improving performance
 
@@ -33,6 +38,12 @@ what is long term run adn log?
         defualt long term name is "long_term"
 
 -----------------------------
+
+"""find bugs, problems and performance improvements. Suggest feature ideas and ways to improve the app
+
+"""
+
+ask AI again for improvemetns....
 
 test adding a camera manually
 

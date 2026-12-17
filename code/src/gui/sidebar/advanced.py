@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+SIMULATED_LABEL = "Debug: Simulated beam"
 REPORT_TEXT = "Report a Problem or Request a Feature…"
 
 
@@ -106,7 +107,7 @@ class AdvancedControls:
             "Show the high power warning banner for testing"
         )
         self.simulated_beam_checkbox = Checkbox(
-            window._toggle_simulated_beam, "Debug: Simulated Beam Instead of Camera"
+            window._toggle_simulated_beam, SIMULATED_LABEL
         )
         self.simulated_beam_checkbox.restore_closed_state = False
         self.simulated_beam_checkbox.setToolTip(
@@ -148,20 +149,16 @@ class AdvancedControls:
             self.report_button,
             window.camera_controls.calibration_section(),
             window.dead_pixel_controls.section(),
-            self.diagnostics,
             CollapsibleSection(
                 "Warnings",
                 self.max_power_selector,
                 self.disable_power_warning_checkbox,
                 self.disable_power_messages_checkbox,
-                self.simulate_warning_checkbox,
             ),
             CollapsibleSection(
                 "Camera list",
                 self.hide_integrated_camera,
                 self.offer_package_installs,
-                self.simulated_beam_checkbox,
-                self.open_camera_types_button,
             ),
             CollapsibleSection(
                 "Interface",
@@ -172,6 +169,14 @@ class AdvancedControls:
                 Button(self.save_gui_profile, "Save GUI Settings…"),
                 Button(self.load_gui_profile, "Load GUI Settings…"),
                 self.reset_gui_button,
+            ),
+            CollapsibleSection(
+                "Debug",
+                self.simulated_beam_checkbox,
+                self.simulate_warning_checkbox,
+                self.diagnostics,
+                self.open_camera_types_button,
+                expanded=False,
             ),
             expanded=False,
         )

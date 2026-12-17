@@ -3,7 +3,8 @@
 Each camera type Camaconda supports lives in its own folder here. Importing the package
 (`import cameras`) registers all of them; the GUI then only talks to the `Camera` interface.
 Which cameras need what from the user (drivers, vendor software) is in the main
-[README](../../README.md#cameras), section *Cameras* and *SDKs and drivers*.
+README under [Supported cameras](../../README.md#supported-cameras) and
+[Vendor SDKs and drivers](../../README.md#vendor-sdks-and-drivers).
 
 ## What is where
 
@@ -32,6 +33,7 @@ Which cameras need what from the user (drivers, vendor software) is in the main
 | `genicam_gentl/` | GenICam | A vendor's GenTL producer (`.cti`) | `harvesters` |
 | `pylablib_scientific/` | Thorlabs DCx / IDS uEye (and DCAM, PCO, Andor) | pylablib + the vendor driver | `pylablib` |
 | `generic/` | generic camera | OpenCV, for every video device no other type claims (`is_fallback`) | none |
+| `file_source/` | Offline | Saved Camaconda TIFFs, played back without a camera | none |
 | `simulated/` | simulated beam | A generated test image (`is_simulated`: the GUI marks it as not real) | none |
 
 Types with `tested_on_hardware = False` (every `SdkCamera` type unless it says otherwise, the

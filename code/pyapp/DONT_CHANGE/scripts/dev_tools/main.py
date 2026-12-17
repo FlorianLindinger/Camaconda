@@ -200,6 +200,7 @@ SUBMENU_GROUPS = {
 }
 # Arguments a command gets when it is chosen in the menu (on the command line it gets none).
 MENU_ARGUMENTS = {
+    "run-tests": ["--choose"],
     "compile-app": ["--choose"],
     "check-ruff": ["--choose"],
     "check-pyrefly": ["--choose"],

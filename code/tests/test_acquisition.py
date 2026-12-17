@@ -281,6 +281,7 @@ def make_loop(
     return loop, settings, shared
 
 
+@pytest.mark.smoke
 def test_loop_produces_display_and_analysis_frames(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -1666,6 +1667,7 @@ def test_capture_average_preserves_dtype_and_signed_background():
 
 
 @pytest.mark.parametrize("change", ["mirror", "disconnect", "scale", "rotation"])
+@pytest.mark.smoke
 def test_recording_stops_at_camera_boundary(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path, change: str
 ):

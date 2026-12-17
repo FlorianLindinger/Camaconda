@@ -155,6 +155,8 @@ class LivePlot(pg.PlotWidget):
         super().__init__(viewBox=_ManualRangeViewBox())
         self._metrics_controls = False
         item = self.plot_item
+        # Keep axis ranges and export, omit pyqtgraph's extra data transforms.
+        item.setMenuEnabled(False, enableViewBoxMenu=True)
         item.showGrid(x=True, y=True, alpha=0.3)
         if title:
             item.setTitle(title, size="9pt")

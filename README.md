@@ -12,6 +12,11 @@ saturation, and saves snapshots, recordings and CSV logs.
 **3** Dashed 1/e² ellipse from the Gaussian fit. **4** Measurement quality status.
 **5** Measured contours over a noisy pedestal. White marks 50% of peak power and orange marks 13.5%.
 
+![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](code/src/docs/camaconda_3d_profile.png)
+
+*Simulated beam with a weaker second spot: the 3D tab beside Profile Mean, whose dashed lines are
+the Gaussian fit.*
+
 ## Contents
 
 - [Features](#features)
@@ -45,15 +50,11 @@ exposure limit.
 ### Launcher (recommended, no installation required)
 
 1. Run `Setup - run first and after moving folder.cmd` once.
-2. Start Camaconda with the **Camaconda** shortcut. **Camaconda (Debug)** keeps a terminal
-   open for troubleshooting.
+2. Start Camaconda with the **Camaconda** shortcut. **Camaconda (with
+   Terminal)** keeps a terminal open for troubleshooting.
 
 The first start installs uv, Python 3.12 and the required packages for the current Windows
 user without administrator rights. Run Setup again after moving the folder.
-
-The launcher is [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template)
-(`code/pyapp`). The Python version and packages are defined in
-`code/pyapp/developer_settings.py` and locked in `code/pyapp/generated/uv.lock`.
 
 ### Existing Python environment
 
@@ -69,7 +70,7 @@ Start with `python code/main.py`.
 ### First steps
 
 1. Select a camera in the source list at the top of the sidebar. To try the application
-   without hardware, enable **Advanced → Debug: Simulated Beam Instead of Camera**.
+   without hardware, enable **Advanced → Debug → Debug: Simulated beam**.
 2. Adjust exposure and gain until the peak stays below 100 %.
 3. Block the beam, take a background (**Ctrl+B**) and enable **Subtract Background**.
 4. Set the pixel size under **Camera** to obtain widths and positions in µm.
@@ -169,7 +170,9 @@ Every setting has a tooltip, and the search field above the sidebar finds settin
 
 Tabs can be rearranged, split and hidden. The readouts and buttons of the top and bottom bars
 are chosen under **Top & bottom bars**. Settings and layout are remembered; **Advanced**
-exports and imports them as profiles.
+exports and imports them as profiles. Right-click the image for overlays, measurement
+and snapshots. Right-click a plot for its axes and local controls. The sidebar holds
+shared settings such as the background, fit limits and image colors.
 
 ### Analyzed region
 
@@ -204,9 +207,9 @@ measurements or raw data.
 | D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
-The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems** in
-the top bar reports conditions that make a measurement unreliable, such as clipping, a missing
-background or a large fit error.
+The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems**
+appears at the bottom right by default when clipping, a missing background or a large fit
+error could make a measurement unreliable. Hover over the warning for details.
 
 ### Tabs
 
@@ -244,7 +247,7 @@ Files are saved under `captures/` unless another folder is selected.
 
 ### Troubleshooting
 
-- **Advanced → Camera diagnostics** reports the received format, value range, timing and
+- **Advanced → Debug → Camera diagnostics** reports the received format, value range, timing and
   whether the camera or the processing limits the frame rate.
 - **Advanced → Report a Problem or Request a Feature** opens a prefilled GitHub issue. Review
   it for private information before submitting.
@@ -331,34 +334,8 @@ region, given in k% (1000 percentage points; *%·px/1000* in CSV headings).
 
 ## Development
 
-### Code layout
-
-```
-code/
-  main.py              application entry point
-  cameras/             one folder per camera type (camera.py, settings.py);
-                       simulated/ provides the test beam
-  src/
-    config.py          developer settings (paths, colors, update rates)
-    core/              state, acquisition threads, saving, data log, utilities
-    analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
-    gui/               main window, panels, plots, image and ROI views, docks, bars,
-                       sidebar/ (one module per sidebar section), reusable Qt widgets
-    local_data/        per-computer GUI state and camera calibration (not in Git)
-  tests/               pytest suite and run_all_tests.cmd
-  pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates
-  pyapp_api.py         launcher API for installation, notifications and feedback
-```
-
-### Tests
-
-Run `code/tests/run_all_tests.cmd`, or `python -m pytest` from the repository root with
-the development environment active. The tests use the simulated beam and need no camera.
-
-### Checks
-
-Setup enables Git hooks: a commit runs a scan for secrets and personal data, Ruff and Pyrefly;
-a push runs the test suite. GitHub workflows run the same checks on pushes and pull requests.
+To work on Camaconda itself, see [code/README.md](code/README.md): code layout, tests, checks
+and packages. To add a camera, follow [Adding a camera type](#adding-a-camera-type).
 
 ## License
 

@@ -180,8 +180,51 @@ If the app lacks pytest, uv supplies it temporarily for `run-tests` and for Pyre
 tools, Git hooks and GitHub Actions. The app's environment stays unchanged. Without a project
 pytest configuration, Pyrefly uses the app's Python directly.
 
-The tests also run with `"checks-main"` or `"checks-all"` in `github_actions` and with `"tests"` in
-`git_hooks`, before each push.
+### Test selection
+
+Leave `test_runs = {}` for the original behavior. The optional `"tests"` entry in `git_hooks`
+runs the project tests before every push. The checks workflow runs them in GitHub Actions.
+With this default, automatic runs use the project's own discovery rules. Opt in before
+adding manual tests that should stay out of automatic runs.
+
+For shorter development pushes, set this in `code/pyapp/developer_settings.py` and run Setup.
+
+```python
+git_hooks = ["leaks", "ruff", "pyrefly"]
+github_actions = ["leaks-all", "checks-all"]
+test_runs = {
+    "commit": None,
+    "push": "smoke",
+    "push_main": "all",
+    "github_actions": "standard",
+    "scheduled": "slow",  # optional, Mondays at 03:17 UTC
+}
+```
+
+- `commit_main` optionally overrides `commit` on main. `push_main` overrides `push` for
+  main and tags. Different suites in a single push run `all` once. The hook tests the
+  working files. Deletions and pushes containing only Markdown or reStructuredText
+  skip configured tests. An uncertain diff still runs tests.
+- `github_actions` selects tests in the checks workflow enabled by `checks-main` or
+  `checks-all`. The separate `scheduled` workflow also supports manual dispatch.
+  Use `None` to turn off tests for an event. Explicit push rules take precedence over
+  the legacy `"tests"` entry. With a nonempty `test_runs`, plain `run-tests` defaults to `all`.
+- For a project with only unittest tests, no pytest installation or `pyproject.toml` is
+  required. Start the method name with the prefix in the table below.
+- Open **Developer Tools → run-tests** or use
+  `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests --suite smoke`. Append runner options
+  such as `-v` or `-k name`. A named suite that selects zero tests fails.
+
+| Suite | pytest | unittest method | Also included in |
+| --- | --- | --- | --- |
+| `smoke` | `@pytest.mark.smoke` | `test_smoke_…` | standard, all |
+| `standard` | Unmarked | Other `test_…` | all |
+| `slow` | `@pytest.mark.slow` | `test_slow_…` | all |
+| `manual` | `@pytest.mark.manual` | `test_manual_…` | Explicit manual runs only |
+
+The pytest runner also recognizes the method prefixes. Manual takes priority over slow,
+then smoke. Only PyApp applies this selection. Direct pytest or unittest discovery follows
+the project's own rules, so guard hardware access inside tests and avoid it at import time.
 
 ## icons/
 

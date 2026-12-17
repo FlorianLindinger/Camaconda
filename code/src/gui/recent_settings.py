@@ -82,9 +82,12 @@ class RecentSettings(QObject):
             for widget in content.findChildren(QWidget)
             if isinstance(widget, _COPYABLE) and widget.objectName()
         }
-        for widget in content.findChildren(QWidget):
-            if not self.section.isAncestorOf(widget):
-                widget.installEventFilter(self)
+        # Only editable settings can enter the list. Skip layout and paint events
+        # from unrelated widgets, especially when expanding or filtering sections.
+        for setting in self._settings.values():
+            setting.installEventFilter(self)
+            for child in setting.findChildren(QWidget):
+                child.installEventFilter(self)
         self._rebuild()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:

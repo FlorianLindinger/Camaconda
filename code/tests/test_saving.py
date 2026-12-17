@@ -21,6 +21,7 @@ RGB = np.zeros((4, 5, 3), np.uint8)
 
 
 @pytest.mark.parametrize("fmt", list(SnapshotFormat))
+@pytest.mark.smoke
 def test_snapshot_formats(tmp_path: Path, fmt: SnapshotFormat):
     path = save_snapshot(tmp_path / "snap", fmt, RGB, RAW, MINUS, {"fit": {"d": 1}})
     assert path.name == "snap" + fmt.ending and path.exists()

@@ -7,6 +7,12 @@ README.md ("Versions"); `LAUNCHER_VERSION` in `pyapp_settings.py` names the curr
 
 The first versioned release; it contains every change below.
 
+### 2026-12-16
+
+- Apps can choose test suites for commits, pushes, main, CI and a weekly schedule with
+  `test_runs`. Developer Tools offers the same suites and explicit manual tests. Named
+  suites fail on empty selection. Configured push tests skip documentation-only updates.
+
 ### 2026-12-14
 
 - The root `AGENTS.md` starts with an empty "This app" section for the app's own rules; the

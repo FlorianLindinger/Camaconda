@@ -2082,8 +2082,14 @@ class Sidebar(QScrollArea):
         self.search.setToolTip(
             "Shows only the settings whose name or tooltip contains all typed words"
         )
-        self.search.textChanged.connect(self._filter_settings)
-        self._search_hidden: list[QWidget] = []
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(150)
+        self._search_timer.timeout.connect(
+            lambda: self._filter_settings(self.search.text())
+        )
+        self.search.textChanged.connect(self._schedule_search)
+        self._search_hidden: set[QWidget] = set()
         self._search_expanded: dict[CollapsibleSection, bool] = {}
         self._unsearched: QWidget | None = None
 
@@ -2202,38 +2208,59 @@ class Sidebar(QScrollArea):
         """Leave out ``section`` while searching, e.g. copies of other settings."""
         self._unsearched = section
 
+    def _schedule_search(self, text: str) -> None:
+        if text.strip():
+            self._search_timer.start()
+        else:
+            # Closing the window clears the search just before saving the layout.
+            self._search_timer.stop()
+            self._filter_settings("")
+
     def _filter_settings(self, text: str) -> None:
-        # Important and Recently used can replace rows while a search is active.
-        for widget in self._search_hidden:
-            if isValid(widget):
-                widget.show()
-        self._search_hidden = []
-        for section, expanded in self._search_expanded.items():
-            if isValid(section):
-                section.set(expanded)
-        self._search_expanded = {}
         words = text.casefold().split()
-        if not words:
-            return
-        for index in range(self._layout.count()):
-            item = self._layout.itemAt(index)
-            section = item.widget() if item is not None else None
-            if (
-                isinstance(section, CollapsibleSection)
-                and not section.isHidden()
-                and (
-                    section is self._unsearched
-                    or not self._filter_section(section, words, False)
-                )
-            ):
-                section.hide()
-                self._search_hidden.append(section)
-        self.verticalScrollBar().setValue(0)
+        hidden: set[QWidget] = set()
+        expanded: set[CollapsibleSection] = set()
+        if words:
+            for index in range(self._layout.count()):
+                item = self._layout.itemAt(index)
+                section = item.widget() if item is not None else None
+                if not isinstance(section, CollapsibleSection):
+                    continue
+                if section.isHidden() and section not in self._search_hidden:
+                    continue
+                if section is self._unsearched or not self._filter_section(
+                    section, words, False, hidden, expanded
+                ):
+                    hidden.add(section)
+
+        # Revealing the entire sidebar between queries lays out hundreds of widgets.
+        # Collapse groups before restoring their rows, and open only matching groups.
+        for widget in hidden - self._search_hidden:
+            widget.hide()
+        for section in self._search_expanded.keys() - expanded:
+            original = self._search_expanded.pop(section)
+            if isValid(section):
+                section.set(original)
+        for widget in self._search_hidden - hidden:
+            if isValid(widget):  # copies of settings may have been replaced
+                widget.show()
+        self._search_hidden = hidden
+        for section in expanded:
+            self._search_expanded.setdefault(section, section.get())
+            if not section.get():
+                section.set(True)
+        if words:
+            self.verticalScrollBar().setValue(0)
 
     def _filter_section(
-        self, section: CollapsibleSection, words: list[str], title_matched: bool
+        self,
+        section: CollapsibleSection,
+        words: list[str],
+        title_matched: bool,
+        hidden: set[QWidget],
+        expanded: set[CollapsibleSection],
     ) -> bool:
-        """Hide the non-matching settings of ``section``; True if any matched."""
+        """Collect the rows to hide and groups to expand. Return whether any matched."""
         title_matched = title_matched or _matches_words(section.title, words)
         found = False
         header: ChoiceHeader | None = None  # the column titles of the rows below it
@@ -2241,28 +2268,23 @@ class Sidebar(QScrollArea):
         for index in range(layout.count()):
             item = layout.itemAt(index)
             child = item.widget() if item is not None else None
-            if child is None or child.isHidden():
+            if child is None or (child.isHidden() and child not in self._search_hidden):
                 continue  # hidden by the app (e.g. the other unit): leave it
             if isinstance(child, ChoiceHeader):
                 header = child
             if isinstance(child, CollapsibleSection):
-                matched = self._filter_section(child, words, title_matched)
+                matched = self._filter_section(
+                    child, words, title_matched, hidden, expanded
+                )
             else:
                 matched = title_matched or _matches_words(_search_text(child), words)
             if not matched:
-                child.hide()
-                self._search_hidden.append(child)
-            elif (
-                isinstance(child, ChoiceRow)
-                and header is not None
-                and header in self._search_hidden
-            ):
-                header.show()  # a matching row keeps its column titles
-                self._search_hidden.remove(header)
+                hidden.add(child)
+            elif isinstance(child, ChoiceRow) and header is not None:
+                hidden.discard(header)  # a matching row keeps its column titles
             found = found or matched
         if found:
-            self._search_expanded[section] = section.get()
-            section.set(True)
+            expanded.add(section)
         return found
 
 

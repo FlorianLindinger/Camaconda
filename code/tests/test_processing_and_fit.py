@@ -39,6 +39,7 @@ def fit_frame(frame: np.ndarray, *, initial_guess: Sequence[float] | None = None
     return x, y, sorted([d_x, d_y]), rel_error
 
 
+@pytest.mark.smoke
 def test_fit_recovers_known_beam():
     frame = FrameRenderer(seed=3).render(1.0, 0)
     beam = scenario_beams(1.0)[0]

@@ -35,7 +35,7 @@ from PySide6.QtGui import (
     QValidator,
     QWheelEvent,
 )
-from PySide6.QtTest import QTest
+from PySide6.QtTest import QSignalSpy, QTest
 from PySide6.QtWidgets import (
     QApplication,
     QDockWidget,
@@ -98,8 +98,23 @@ def window(qapp: QApplication, tmp_path: Path):
     win.show()
     assert win.display_controls.roi_mode_radio.get() == RoiMode.ZOOMED  # default
     win.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ROI)  # most tests
-    yield win
-    win.close()
+    try:
+        yield win
+    finally:
+        win.close()
+        # Flush queued callbacks while the window still exists. Each closed window
+        # otherwise keeps thousands of Qt widgets until the test process exits.
+        qapp.processEvents()
+        for plot in win.findChildren(pg.PlotWidget):
+            # pyqtgraph owns both menus outside the window's widget tree.
+            item = plot.getPlotItem()
+            if item is None:
+                continue
+            for menu in (plot.getViewBox().menu, item.ctrlMenu):
+                if menu is not None:
+                    menu.deleteLater()
+        win.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
 
 def test_window_leaves_the_icon_to_pyapp(
@@ -881,6 +896,10 @@ def test_tabs_messages_and_status_bar(
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["metrics"].raise_()
     run_events_for(1.5)
+    peak_curve = window.roi_metrics_plot_widget.position_plots["peak_x"].curve
+    deadline = time.monotonic() + 15  # CI runners need longer for the first points
+    while peak_curve.getData()[1] is None and time.monotonic() < deadline:
+        run_events_for(0.1)
     assert window.settings.metrics_enabled
     assert window.acquisition.camera.connected
     labels = [label.text() for label in window.statusBar().findChildren(QLabel)]
@@ -1305,7 +1324,7 @@ def test_picking_a_camera_ends_the_simulation(window: "MainWindow"):
     )
     assert (
         window.camera_controls.source_dropdown.widget.currentText()
-        == "Debug: Simulated Beam"
+        == "Debug: Simulated beam"
     )
     assert SIMULATED_KEY in dict(window._source_entries())
     assert window.camera_controls.source_dropdown.isEnabled()
@@ -1978,9 +1997,12 @@ def test_sidebar_search_skips_recently_used_and_ends_with_blank_text(
     run_events_for(0.02)
     shown = {w: w.isHidden() for w in sidebar.findChildren(CollapsibleSection)}
     sidebar.search.setText("color map")
+    assert QSignalSpy(sidebar._search_timer.timeout).wait(2000)
     assert recent.section.isHidden()
     assert not window.display_controls.colormap_dropdown.isHidden()
+    sidebar.search.setText("gain")
     sidebar.search.setText("   ")
+    assert not sidebar._search_timer.isActive()
     assert {w: w.isHidden() for w in shown} == shown
 
 
@@ -2019,6 +2041,7 @@ def test_sidebar_search_survives_replacing_hidden_recent_settings(window: "MainW
     old_color = present(recent.copies[0].parentWidget())
 
     sidebar.search.setText("grid lines")
+    assert QSignalSpy(sidebar._search_timer.timeout).wait(2000)
     assert recent.section in sidebar._search_hidden
     recent.set_count(1)
     QCoreApplication.sendPostedEvents(old_color, QEvent.Type.DeferredDelete)
@@ -2038,13 +2061,22 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     camera, colors = sections["Camera"], sections["Image"]
     assert camera.get() and not colors.get()  # few sections open by default
     window.display_controls.cmap_use_current_button.hide()  # hidden by the app: must stay hidden
-    sidebar.search.setText("colormap")
+    QTest.keyClicks(sidebar.search, "colormap")
+    assert (
+        not colors.get()
+    )  # rapid typing leaves the layout alone until the timer fires
+    assert QSignalSpy(sidebar._search_timer.timeout).wait(2000)
     assert colors.get() and not colors.isHidden()
     assert not window.display_controls.colormap_dropdown.isHidden()
     assert window.display_controls.digital_gain_selector.isHidden()
     assert window.display_controls.cmap_use_current_button.isHidden()
     assert camera.isHidden()
+    toggles = QSignalSpy(colors.toggle.toggled)
+    sidebar.search.setText("colorma")
+    assert QSignalSpy(sidebar._search_timer.timeout).wait(2000)
+    assert toggles.count() == 0  # matching groups stay open between queries
     sidebar.search.setText("auto exposure")  # nested section title
+    assert QSignalSpy(sidebar._search_timer.timeout).wait(2000)
     assert (
         not camera.isHidden()
         and not window.camera_controls.auto_exposure_checkbox.isHidden()
@@ -2053,6 +2085,7 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     bars = window._sidebar_sections["Top & bottom bars"]
     assert bars.toggle.text() == "Top && bottom bars"  # Qt shows a literal "&"
     sidebar.search.setText("messages")  # a matching choice row keeps its column titles
+    assert QSignalSpy(sidebar._search_timer.timeout).wait(2000)
     messages = window.bar_controls.messages
     header = present(messages.parentWidget()).findChildren(ChoiceHeader)[0]
     assert not messages.isHidden() and not header.isHidden()
@@ -2094,6 +2127,23 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     advanced = window.advanced_controls
     layout = sections["Advanced"].content_layout
     assert present(layout.itemAt(0)).widget() is advanced.report_button  # on top
+    debug = next(
+        group
+        for group in sections["Advanced"].findChildren(CollapsibleSection)
+        if group.title == "Debug"
+    )
+    assert not debug.get()
+    assert (
+        present(advanced.simulated_beam_checkbox.label).text()
+        == "Debug: Simulated beam"
+    )
+    for control in (
+        advanced.simulated_beam_checkbox,
+        advanced.simulate_warning_checkbox,
+        advanced.diagnostics,
+        advanced.open_camera_types_button,
+    ):
+        assert debug.isAncestorOf(control)
     assert not advanced.diagnostics.fixed  # a nested group with one long entry
     orientation = next(
         section
@@ -2109,6 +2159,7 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     assert sidebar.verticalScrollBar().singleStep() == 16  # 20 % slower than Qt's 20
 
 
+@pytest.mark.smoke
 def test_image_right_click_menu_offers_display_options(window: "MainWindow"):
     from PySide6.QtGui import QContextMenuEvent
 
@@ -2123,7 +2174,15 @@ def test_image_right_click_menu_offers_display_options(window: "MainWindow"):
     right_click()
     menu = present(window.plot_menus.image_menu)
     texts = {action.text() for action in menu.actions()}
-    assert {"Show X", "Show Circle", "Measure distance (M)"} <= texts
+    assert {"Show X", "Show Circle", "Measure distance (M)", "Analyzed region"} <= texts
+    assert texts.isdisjoint({"Coordinates on edges", "Subtract background"})
+    region = next(
+        action.menu() for action in menu.actions() if action.text() == "Analyzed region"
+    )
+    assert isinstance(region, QMenu)
+    full = next(action for action in region.actions() if action.text() == "Full")
+    full.trigger()
+    assert not window.settings.use_roi
     menu.close()
     view.set_measure_mode(True)
     QTest.mousePress(view.viewport(), Qt.MouseButton.RightButton, pos=point)
@@ -3197,7 +3256,7 @@ def test_plot_popup_uses_live_sidebar_controls(
         expected = "Show fit in profile"
     elif key == "metrics":
         plot = window.roi_metrics_plot_widget.max_plot
-        expected = "Record while not shown"
+        expected = "Show plots"
     else:
         plot = window.stability_panel.plots["max"]
         expected = "Duration [min]…"
@@ -3217,35 +3276,19 @@ def test_plot_popup_uses_live_sidebar_controls(
             if action.text() == "Plot settings"
         )
         settings.popup(native.pos())
-        assert expected in [action.text() for action in settings.actions()]
-        region = next(
-            action.menu()
-            for action in settings.actions()
-            if action.text() == "Analyzed region"
-        )
-        full = next(action for action in region.actions() if action.text() == "Full")
-        assert full.isChecked() == (not window.settings.use_roi)
-        full.trigger()
-        assert not window.settings.use_roi
-        window.display_controls.roi_mode_radio.set_and_trigger(0)
-        averaging = next(
-            action
-            for action in settings.actions()
-            if action.text() == "Fit average frames…"
-        )
+        actions = {action.text(): action for action in settings.actions()}
+        assert expected in actions
+        assert {"Fit", "Analyzed region", "Record while not shown"}.isdisjoint(actions)
+        assert "Plot Options" not in [action.text() for action in native.actions()]
         if key == "metrics":
-            window.metrics_controls.metrics_avg_selector.set_and_trigger(7)
-        averaging.trigger()
-        assert window.settings.analysis_average_frames == 23
-        if key == "metrics":
-            assert window.settings.metrics_average_frames == 7
-            metrics_average = next(
-                action
-                for action in settings.actions()
-                if action.text() == "Metrics average frames…"
-            )
-            metrics_average.trigger()
+            original = window.settings.analysis_average_frames
+            actions["Metrics average frames…"].trigger()
             assert window.settings.metrics_average_frames == 23
+            assert window.settings.analysis_average_frames == original
+        elif key in window.profile_panels:
+            assert "Max redraw FPS (0 = unlimited)…" in actions
+            actions["Average profile frames…"].trigger()
+            assert window.profile_panels[key].average_frames.get() == 23
         settings.close()
         native.close()
 
@@ -3269,14 +3312,16 @@ def test_3d_plot_popup_opens_on_click_and_leaves_right_drag_available(
     QTest.mouseClick(canvas, Qt.MouseButton.RightButton, no_keys, pos)
     run_events_for(0.05)
     assert menu.isVisible()
+    texts = {action.text() for action in menu.actions()}
+    assert texts.isdisjoint({"Colors", "Color range"})
     assert {
-        "Colors",
         "View",
         "Height limits",
+        "Detail (points per side)…",
         "Gaussian fit",
         "Match Full Image colors",
         "Distinguish below surface",
-    } <= {action.text() for action in menu.actions()}
+    } <= texts
     menu.close()
     QTest.mouseDClick(canvas, Qt.MouseButton.LeftButton, no_keys, pos)
     assert menu.isVisible()
@@ -4463,6 +4508,11 @@ def test_select_folder_keeps_the_file_name(
         "src.gui.sidebar.saving.QFileDialog.getExistingDirectory",
         returns(str(tmp_path)),
     )
+    selector.resize(260, selector.sizeHint().height())
+    selector.show()
+    run_events_for(0.05)
+    assert selector.widget.width() < 40 < selector.path_box.width()
+    assert selector.widget.x() > selector.path_box.geometry().right()  # beside it
     selector.widget.click()
     assert Path(selector.get()) == tmp_path / "beam"
     assert selector.folder_label.toolTip() == str(tmp_path)
@@ -4482,17 +4532,23 @@ def test_messages_and_quality_in_the_bars(
     assert window.status_message.styleSheet() == ""
     window._refresh_health()
     window._refresh_bottom_bar()
-    assert "Quality" not in window.top_readouts.text()  # no camera, no quality
+    assert "Quality" not in window.status_readouts.text()  # no camera, no quality
     window.acquisition.camera.camera = Camera()
     flags = {"General": ["ROI outside image"]}
     monkeypatch.setattr(window.acquisition, "quality_flags", lambda: flags)
     window._refresh_health()
     window._refresh_bottom_bar()
-    assert "Quality problems: ROI outside image" in window.top_readouts.text()
+    warning = "Quality problems: ROI outside image"
+    assert window.status_readouts.general_segments[-1][0] == warning
+    assert warning not in window.top_readouts.text()
+    window.bar_controls.readout_places["quality"].set_and_trigger(BarPlacement.TOP)
+    assert warning in window.top_readouts.text()
+    assert warning not in window.status_readouts.text()
+    window.bar_controls.readout_places["quality"].set_and_trigger(BarPlacement.BOTTOM)
     flags.clear()
     window._refresh_health()
     window._refresh_bottom_bar()
-    assert "Quality" not in window.top_readouts.text()  # nothing to report
+    assert "Quality" not in window.status_readouts.text()  # nothing to report
 
 
 def test_sidebar_section_order_moves_actual_widgets(
@@ -4640,6 +4696,12 @@ def test_bottom_bar_hides_help_and_rates_before_message(
     monkeypatch.setattr(window, "width", lambda: width_for_message - 10)
     window._refresh_bottom_bar()
     assert window.status_message.isHidden()
+    # A second refresh at the same width must not flash hidden widgets.
+    shown: list[bool] = []
+    for widget in (window.status_help_button, window.status_message):
+        monkeypatch.setattr(widget, "setVisible", shown.append)
+    window._refresh_bottom_bar()
+    assert not any(shown)
 
 
 def test_pixel_size_click_selects_the_existing_value(window: "MainWindow"):
@@ -4932,8 +4994,10 @@ def test_m2_tab_captures_points_at_entered_positions(
     for _ in range(3):
         panel.capture()
         assert panel.capturing
+        deadline = time.monotonic() + 20.0  # for each capture: CI runners are slow
         while panel.capturing and time.monotonic() < deadline:
             run_events_for(0.05)
+        assert not panel.capturing
     assert [p.z_mm for p in panel.points] == [2.0, 3.5, 5.0]
     assert panel.position_selector.get() == pytest.approx(0.5)
     # the TIFF is written before the capture ends, so the stage may move right away
@@ -5488,6 +5552,9 @@ def test_camera_diagnostics(window: "MainWindow"):
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     panel = window.advanced_controls.diagnostics
     window._sidebar_sections["Advanced"].set(True)
+    debug = window.findChild(CollapsibleSection, "section_Debug")
+    assert debug is not None
+    debug.set(True)
     assert not panel.get()
     panel.set(True)
     deadline = time.monotonic() + 10

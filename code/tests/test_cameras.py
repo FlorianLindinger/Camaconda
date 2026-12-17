@@ -68,6 +68,7 @@ def test_camera_type_detected_from_device_name(
     assert camera_type_for_device(name) is expected
 
 
+@pytest.mark.smoke
 def test_create_camera_from_keys(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         "cameras.base.list_video_devices", lambda: ["Webcam", "FLIR Video"]

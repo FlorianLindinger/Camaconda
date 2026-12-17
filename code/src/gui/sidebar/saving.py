@@ -232,7 +232,10 @@ class SavePathSelector(FilePathSelector):
 
     def __init__(self, group: str, start_value: str, placeholder: str) -> None:
         self._group = group
-        super().__init__(label="Select Folder…", placeholder_text=placeholder)
+        super().__init__(label="…", box_pos="left", placeholder_text=placeholder)
+        self.widget.setFixedWidth(28)
+        self.widget.setToolTip("Select folder: choose where these files are saved")
+        self.widget.setAccessibleName("Select folder")
         self.folder_label = QLabel()
         self.folder_label.setWordWrap(True)
         self.folder_label.setEnabled(False)  # gray: a hint, not a control
