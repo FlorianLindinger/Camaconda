@@ -1058,6 +1058,78 @@ def test_always_awake_outlasts_a_capture_and_ends_with_the_window(
     assert calls == [True, False]
 
 
+def test_plots_are_made_when_their_tab_is_first_shown(
+    qapp: QApplication, tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+    from src.gui.plots import LazyPlotPanel
+
+    def made(win: "MainWindow") -> set[str]:
+        panels = {key: dock.widget() for key, dock in win.docks.items()}
+        return {
+            key
+            for key, panel in panels.items()
+            if isinstance(panel, LazyPlotPanel) and panel._plots_built
+        }
+
+    def start() -> "MainWindow":
+        win = MainWindow(state_file_path=tmp_path / "state.ini")
+        win.show()
+        run_events_for(0.3)
+        return win
+
+    window = start()
+    try:
+        assert not made(window)
+        window.docks["metrics"].raise_()
+        run_events_for(0.3)
+        assert made(window) == {"metrics"}
+        metrics = window.roi_metrics_plot_widget
+        metrics.set_line(metrics.max_plot, "max")
+        assert metrics.set_custom_x_range(-30, 0)
+        window.metrics_controls.metric_checkboxes["d80"].set_and_trigger(True)
+        window.docks["full"].raise_()
+        run_events_for(0.1)
+        saved = metrics.get_saved_state()
+    finally:
+        window.close()
+
+    window = start()  # never opened in this session: its settings must survive
+    try:
+        assert not made(window)
+        assert window.roi_metrics_plot_widget.get_saved_state() == saved
+    finally:
+        window.close()
+
+    window = start()
+    try:
+        window.docks["metrics"].raise_()
+        run_events_for(0.3)
+        metrics = window.roi_metrics_plot_widget
+        assert metrics.max_plot.tracks_extreme("max")
+        assert not metrics.mean_plot.tracks_extreme("max")
+        assert metrics.max_plot.viewRange()[0] == pytest.approx([-30, 0])
+        assert not metrics.plot_docks[metrics.size_plots["d80"]].isHidden()
+    finally:
+        window.close()
+
+
+def test_long_term_tab_opened_during_a_run_shows_its_samples(window: "MainWindow"):
+    panel = window.stability_panel
+    assert not panel._plots_built
+    panel.run.start(60)
+    for i in range(3):
+        panel.run.add(panel.run.start_time + i, {"max": 50.0 + i})
+    panel.refresh()
+    assert "Peak power" in panel.stats_label.text()  # needs no plots
+    assert not panel._plots_built
+    window.docks["stability"].raise_()
+    run_events_for(0.1)
+    assert panel._plots_built
+    assert panel.plots["max"].get_current_value() == 52
+    panel.run.stop()
+
+
 def test_long_term_quantities_to_record_and_to_plot(window: "MainWindow"):
     from src.analysis import stability
 
@@ -2865,6 +2937,7 @@ def test_micrometer_width_fields_depend_on_camera_pixel_size(window: "MainWindow
 def test_metrics_keep_navigation_inside_configured_history(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.metrics_controls.metrics_seconds_selector.set_and_trigger(20)
+    metrics.build_plots()  # with the history chosen before
     leader = metrics._time_leader
     assert leader is not None
     leader.getViewBox().setXRange(-30, -24, padding=0)
@@ -2906,6 +2979,7 @@ def test_metrics_history_allows_one_hour(window: "MainWindow"):
     assert history.get() == 3600
     metrics = window.roi_metrics_plot_widget
     assert metrics.set_custom_x_range(-3500, -15)
+    metrics.build_plots()
     assert present(metrics._time_leader).viewRange()[0] == pytest.approx((-3500, -15))
 
 
@@ -3483,7 +3557,7 @@ def test_metrics_wheel_does_not_zoom_plot_or_axes(window: "MainWindow"):
 def test_no_setting_or_line_plot_changes_on_wheel(window: "MainWindow"):
     """The wheel scrolls: it never changes a setting or zooms a line plot."""
     from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QSlider
-    from src.gui.plots import LivePlot
+    from src.gui.plots import LazyPlotPanel, LivePlot
 
     for section in window.findChildren(CollapsibleSection):
         section.set(True)
@@ -3524,6 +3598,8 @@ def test_no_setting_or_line_plot_changes_on_wheel(window: "MainWindow"):
                 assert widget.value() == value
             else:
                 assert widget.text() == before, widget.objectName()
+    for panel in window.findChildren(LazyPlotPanel):
+        panel.build_plots()
     plots = window.findChildren(LivePlot)
     assert len(plots) > 20  # Metrics, profiles, Long-term and M²
     for plot in plots:

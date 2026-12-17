@@ -53,7 +53,12 @@
   same serial number. Cameras that a program provides are marked as virtual.
 - Basler, Allied Vision, IDS, GenICam, uEye, Hamamatsu and Andor cameras are asked for their
   pixel size. A size set in the app still wins. Not tested on these cameras.
-- The app starts faster: the 3D view and matplotlib are loaded when they are first needed.
+- An error while looking for one type of camera no longer empties the whole camera list: it is
+  logged, and the other cameras are still listed.
+- The template for new cameras works when it is registered as its README says, and marks a new
+  camera as untested.
+- The app starts faster: the 3D view and matplotlib are loaded when they are first needed, and
+  the plots of Metrics, Long-term and the profiles when their tab is first shown.
 - The fit values in the bars form one group, such as
   Fit: Err: 5 % · Diam: 550 · H-pos: 612 · V-pos: 488 [px]. Diam was called Avg before.
   Without a fit they show -- instead of disappearing.

@@ -126,6 +126,7 @@ from src.gui.plot_menus import PlotMenus
 from src.gui.plots import (
     PLOT_HELP,
     SIZE_PLOT_LABELS,
+    LazyPlotPanel,
     LivePlot,
     MaxOnExposure,
     MetricsTimePlots,
@@ -714,6 +715,11 @@ class MainWindow(ImageWindow):
             # every dock is visible for a moment while the window is built: load
             # OpenGL (about 1 s) only if the 3D tab is still in front afterwards
             QTimer.singleShot(0, self, self._load_3d_view_if_shown)
+        if visible and isinstance(self.docks[key].widget(), LazyPlotPanel):
+            if self._ui_built and self.isVisible():
+                self._build_plots_if_shown(key)
+            else:  # as above: only for the tabs still in front afterwards
+                QTimer.singleShot(0, self, partial(self._build_plots_if_shown, key))
         if key in _SCENE_DOCKS and visible:
             QTimer.singleShot(0, self._repaint_image)  # skipped while hidden
         QTimer.singleShot(0, self._sync_fit_demand)
@@ -721,6 +727,11 @@ class MainWindow(ImageWindow):
     def _load_3d_view_if_shown(self) -> None:
         if "height_map" in self._visible_docks:
             self.height_map_panel.load_3d_view()
+
+    def _build_plots_if_shown(self, key: str) -> None:
+        panel = self.docks[key].widget()
+        if key in self._visible_docks and isinstance(panel, LazyPlotPanel):
+            panel.build_plots()
 
     def _sync_profile_averages(self, *_):
         self.settings.profile_averages = {
@@ -1697,7 +1708,7 @@ class MainWindow(ImageWindow):
             self.metrics_loop.request_reset()
             self.roi_metrics_plot_widget.reset_history()
             for panel in self.profile_panels.values():
-                panel.plot.reset_history()
+                panel.reset_history()
         self._sync_display_modes()
 
     def _on_log_colors_change(self, enabled: bool) -> None:
@@ -2127,7 +2138,7 @@ class MainWindow(ImageWindow):
         self._update_power_palette()
         self._update_warning_banner(immediate=True)
         for panel in self.profile_panels.values():
-            panel.plot.reset_history()
+            panel.reset_history()
         self.roi_metrics_plot_widget.reset_history()
         self.metrics_loop.request_reset()
         self.shared.metrics_series.set(None)

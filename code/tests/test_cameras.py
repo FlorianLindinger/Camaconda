@@ -1,5 +1,8 @@
 import ctypes
+import logging
+import shutil
 import struct
+import subprocess
 import sys
 import time
 import types
@@ -43,6 +46,83 @@ def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
     assert YourCompanyYourSeriesCamera not in registered.values()
     for name, folder in expected.items():
         assert camera_data_path(registered[name]()).parent.name == folder
+
+
+def test_a_copy_of_the_template_works_once_registered(tmp_path: Path):
+    """The steps in the template's README, on a copy of the cameras package."""
+    code = Path(__file__).resolve().parents[1]
+    cameras = tmp_path / "cameras"
+    ignored = shutil.ignore_patterns("not_synced_sdk", "__pycache__")
+    shutil.copytree(code / "cameras", cameras, ignore=ignored)
+    folder = cameras / "acme_one"
+    shutil.copytree(cameras / "template_company_series", folder)
+
+    def replace(path: Path, old: str, new: str) -> None:
+        text = path.read_text(encoding="utf-8")
+        assert old in text
+        path.write_text(text.replace(old, new, 1), encoding="utf-8")
+
+    replace(folder / "camera.py", "import Camera ", "import Camera, register_camera ")
+    replace(folder / "camera.py", "class Your", "@register_camera\nclass Your")
+    replace(
+        folder / "settings.py", "tuple[str, ...] = ()", 'tuple[str, ...] = ("acme",)'
+    )
+    (folder / "__init__.py").write_text(
+        "from .camera import YourCompanyYourSeriesCamera\n", encoding="utf-8"
+    )
+    # first in the list, so nothing of the package is loaded before it
+    replace(
+        cameras / "__init__.py",
+        "    allied_vision,",
+        "    acme_one,\n    allied_vision,",
+    )
+    script = """
+import sys
+sys.path[:0] = sys.argv[1:]
+from cameras import base, create_camera, list_sources
+base.list_video_device_paths = lambda: [("Acme Cam", "")]
+base.list_video_devices = lambda: ["Acme Cam"]
+print(list_sources()[0].description)
+print(type(create_camera("video:0")).__name__)
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script, str(tmp_path), str(code)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "0: Acme Cam (Your Company Your Series, untested)",
+        "YourCompanyYourSeriesCamera",
+    ]
+
+
+@pytest.mark.parametrize(
+    "method", ["list_sources", "has_camera", "missing_software", "missing_packages"]
+)
+def test_an_error_in_one_camera_type_keeps_the_other_cameras(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, method: str
+):
+    from cameras import base
+
+    def fail() -> None:
+        raise RuntimeError(f"SDK bug in {method}")
+
+    devices = [("Boson", ""), ("USB Webcam", "")]
+    monkeypatch.setattr(base, "list_video_device_paths", returns(devices))
+    monkeypatch.setattr(BosonCamera, "list_sources", returns([]))
+    monkeypatch.setattr(BosonCamera, method, fail)
+    monkeypatch.setattr(base, "_logged_errors", set())
+    with caplog.at_level(logging.ERROR, logger="cameras.base"):
+        for _ in range(2):  # the dropdown lists them again whenever it opens
+            keys = {source.key for source in list_sources()}
+            assert {"video:0", "video:1"} <= keys
+    assert [r.getMessage() for r in caplog.records] == [
+        "Could not look for FLIR Boson cameras"
+    ]
 
 
 def test_to_grayscale_handles_common_layouts():

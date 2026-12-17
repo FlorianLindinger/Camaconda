@@ -1,13 +1,11 @@
 # App TODO
 
-mkae plots load when shown and not on launc to safe launch time.
-
-is camera add procedure good?
 
 
 
 
-should i sacle max line with exposrue change? maybe setting with defuatl off
+
+
 
 think about if the zoomed in warning is good how ot is ontop as banner
 

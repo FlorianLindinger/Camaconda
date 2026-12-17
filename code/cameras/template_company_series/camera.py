@@ -1,6 +1,6 @@
 """Starting point for an OpenCV video camera or a vendor SDK backend."""
 
-from cameras import Camera
+from cameras.base import Camera  # not from cameras: it imports this module first
 from cameras.generic import GenericCamera
 
 from . import settings
@@ -11,6 +11,7 @@ class YourCompanyYourSeriesCamera(GenericCamera):
 
     type_name = settings.DISPLAY_NAME
     is_fallback = False
+    tested_on_hardware = False  # True once a real camera passed the README's checks
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT

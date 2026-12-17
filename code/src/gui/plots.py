@@ -156,6 +156,15 @@ _HIDDEN_COLUMNS = 100  # on either side of the shown time range
 _TIME_LIMIT_TOLERANCE = 0.005  # of the time axis: a pixel or two
 _TIME_GAP = 0.03  # of the shown history: room between the newest value and the edge
 _DETAIL_MARGIN = 0.1  # of the shown time range, drawn in full detail on either side
+_POWER_KEYS = ("width", "max", "mean", "sum")
+_POSITION_KEYS = ("fit_x", "fit_y", "peak_x", "peak_y")
+_METRIC_KEYS = (
+    *_POWER_KEYS,
+    *_POSITION_KEYS,
+    *SIZE_PLOT_LABELS,
+    *ANGLE_PLOT_LABELS,
+    "fit_error",
+)
 
 pg.setConfigOptions(antialias=False)
 
@@ -676,7 +685,33 @@ class FitErrorPlot(MetricTimePlot):
         self.samples.setData(x, y, symbolBrush=[self._brushes[band] for band in bands])
 
 
-class MetricsTimePlots(QWidget):
+class LazyPlotPanel(QWidget):
+    """Panel that makes its plots once they are needed, so the app starts faster.
+
+    A plot takes about 10 ms to make. Subclasses make theirs in ``_make_plots``, with the
+    settings chosen until then; anything that returns a plot calls ``build_plots`` first.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._plots_built = False
+        #: called once the plots exist, e.g. to add entries to their menus
+        self.on_plots_built: Callable[[], object] | None = None
+
+    def build_plots(self) -> None:
+        """Make the plots, unless they exist already."""
+        if self._plots_built:
+            return
+        self._plots_built = True  # first: `_make_plots` uses what calls this method
+        self._make_plots()
+        if self.on_plots_built is not None:
+            self.on_plots_built()
+
+    def _make_plots(self) -> None:
+        raise NotImplementedError
+
+
+class MetricsTimePlots(LazyPlotPanel):
     """ROI signal, width, and positions over time with a shared time axis."""
 
     def __init__(
@@ -690,42 +725,20 @@ class MetricsTimePlots(QWidget):
         self._resize_timer.timeout.connect(self._on_resized)
         self._settle_timer = QTimer(self, singleShot=True, interval=1000)
         self._settle_timer.timeout.connect(self._forget_saved_layout)
-        colors = METRIC_LINE_COLORS
-        self.avg_plot, self.max_plot, self.mean_plot, self.int_plot = (
-            MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
-            for key in ("width", "max", "mean", "sum")
-        )
-        self.position_plots = {
-            key: MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
-            for key in ("fit_x", "fit_y", "peak_x", "peak_y")
-        }
-        self._metric_plots = dict(zip(("width", "max", "mean", "sum"), self.plots))
-        self._metric_plots.update(self.position_plots)
-        self.size_plots = {
-            key: MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
-            for key in SIZE_PLOT_LABELS
-        }
-        self._metric_plots.update(self.size_plots)
-        self.angle_plots = {
-            key: MetricTimePlot("", colors[key], show_xlabel=True, preserve_gaps=True)
-            for key in ANGLE_PLOT_LABELS
-        }
-        self._metric_plots.update(self.angle_plots)
+        # both empty until the plots are made: loops over them then do nothing
+        self._metric_plots: dict[str, MetricTimePlot] = {}
+        self._plot_docks: dict[MetricTimePlot, QDockWidget] = {}
+        self._average_window = config.METRICS_AVERAGE_LINE_S
+        self._fit_error_thresholds: Sequence[float] = config.FIT_ERROR_THRESHOLDS
+        self._lines_state: dict[str, object] | None = None  # restored before that
         self._fit_angle_dimmed = False
-        self.fit_error_plot = FitErrorPlot()
-        self._metric_plots["fit_error"] = self.fit_error_plot
-        for plot in self._metric_plots.values():
-            plot.use_metrics_controls()
-            plot.average_window = config.METRICS_AVERAGE_LINE_S
-        for plot in self.angle_plots.values():
-            plot.average_period = 180.0
         self._size_plot_unit: str | None = None
         self._d80_normalized = False
         self._history_window: float | None = None
         self._custom_x_range: tuple[float, float] | None = None
         self._data_x_min: float | None = None
         self._time_leader: MetricTimePlot | None = None
-        self._plot_order = list(self._metric_plots)
+        self._plot_order = list(_METRIC_KEYS)
         self._pinned: set[MetricTimePlot] = set()  # plots with a pin line
         self._arranged = False  # a new layout is arranged when it is first shown
         # restored layout, until the panel has been shown at its size: a tab in the
@@ -744,8 +757,8 @@ class MetricsTimePlots(QWidget):
         #: at a new ROI size
         self.max_on_exposure = MaxOnExposure.SCALE
         self._background_subtracted = False
-        self._signal_plots = {self.max_plot, self.mean_plot, self.int_plot}
-        self._region_plots = {self.mean_plot, self.int_plot}
+        self._signal_plots: set[MetricTimePlot] = set()
+        self._region_plots: set[MetricTimePlot] = set()
         # count of exposure changes and ROI pixels of the newest sample shown
         self._conditions: tuple[float, float] | None = None
         one_plot = " in every plot (right-click a plot for only that one)"
@@ -821,7 +834,37 @@ class MetricsTimePlots(QWidget):
         layout.addWidget(header)
         # no tabs: a plot dropped onto another as a tab couldn't be dragged out again
         self.plot_area = DockArea(tabs=False)
-        self.plot_docks: dict[MetricTimePlot, QDockWidget] = {}
+        self._shown_keys = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
+        self._empty_label = QLabel("Choose metrics in the sidebar.")
+        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._empty_label.hide()
+        self.plot_scroll = QScrollArea()
+        self.plot_scroll.setWidgetResizable(True)
+        self.plot_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.plot_scroll.setWidget(self.plot_area)
+        layout.addWidget(self.plot_scroll, 1)
+        layout.addWidget(self._empty_label, 1)
+        self._axis_width_timer = QTimer(self, singleShot=True)
+        self._axis_width_timer.timeout.connect(self._align_axes)
+
+    def _make_plots(self) -> None:
+        """Make the plots in their docks, with the settings and layout chosen so far."""
+        for key in _METRIC_KEYS:
+            self._metric_plots[key] = (
+                FitErrorPlot()
+                if key == "fit_error"
+                else MetricTimePlot(
+                    "", METRIC_LINE_COLORS[key], show_xlabel=True, preserve_gaps=True
+                )
+            )
+        for plot in self._metric_plots.values():
+            plot.use_metrics_controls()
+            plot.average_window = self._average_window
+        for plot in self.angle_plots.values():
+            plot.average_period = 180.0
+        self.fit_error_plot.set_thresholds(self._fit_error_thresholds)
+        self._signal_plots = {self.max_plot, self.mean_plot, self.int_plot}
+        self._region_plots = {self.mean_plot, self.int_plot}
         for key, title, plot in (
             ("width", "Avg width [µm]", self.avg_plot),
             ("max", "Peak power [%]", self.max_plot),
@@ -854,31 +897,17 @@ class MetricsTimePlots(QWidget):
                 if plot in self.position_plots.values()
                 else Qt.DockWidgetArea.LeftDockWidgetArea
             )
-            self.plot_docks[plot] = self.plot_area.add_panel(
+            self._plot_docks[plot] = self.plot_area.add_panel(
                 f"metric_{key}", title, plot, area
             )
             self._titles[plot] = title
-            dock = self.plot_docks[plot]
+            dock = self._plot_docks[plot]
             dock.setTitleBarWidget(_ClippedTitle(dock))
             self._add_line_actions(plot)
-        self._shown_plots = {
-            self._metric_plots[key]
-            for column in DEFAULT_METRIC_COLUMNS
-            for key in column
-        }
-        for plot, dock in self.plot_docks.items():
-            if plot not in self._shown_plots:
+        shown = self._shown_plots
+        for plot, dock in self._plot_docks.items():
+            if plot not in shown:
                 dock.hide()
-        self._empty_label = QLabel("Choose metrics in the sidebar.")
-        self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.plot_scroll = QScrollArea()
-        self.plot_scroll.setWidgetResizable(True)
-        self.plot_scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.plot_scroll.setWidget(self.plot_area)
-        layout.addWidget(self.plot_scroll, 1)
-        layout.addWidget(self._empty_label, 1)
-        self._axis_width_timer = QTimer(self, singleShot=True)
-        self._axis_width_timer.timeout.connect(self._align_axes)
         self._sync_visible_plots()
         for plot in self._metric_plots.values():
             left = plot.getAxis("left")
@@ -891,11 +920,23 @@ class MetricsTimePlots(QWidget):
             axis.setStyle(tickTextOffset=1)
             axis.label.document().setDocumentMargin(0)
             plot.installEventFilter(self)
-        self.set_x_axis_visible(False)
+        self.set_x_axis_visible(self.show_x_axis.get())
         for plot in self._metric_plots.values():
             plot.show_values_right()
         self._axis_width_timer.start()
         self.set_processing(False, "")
+        if self._d80_normalized:
+            self._update_d80_title("px")
+        if self._history_window is not None:
+            for plot in self._metric_plots.values():
+                plot.setLimits(**_time_limits(self._history_window))
+        if self._history_window is not None or self._custom_x_range is not None:
+            self._apply_x_range()
+        if self._lines_state is not None:
+            self.restore_lines_state(self._lines_state)
+        if self._saved_layout is not None:
+            self._restore_layout(self._saved_layout)
+        self._resize_timer.start()  # lays out the plots
 
     def set_processing(
         self, background_subtracted: bool, notes: str, *, part_of_image: bool = False
@@ -911,6 +952,7 @@ class MetricsTimePlots(QWidget):
         part_of_image
             Whether only the ROI or the visible part of the image is measured.
         """
+        self.build_plots()
         self._background_subtracted = background_subtracted
         shown = (("ROI", part_of_image), ("sub BG", background_subtracted))
         title_notes = ", ".join(note for note, applies in shown if applies)
@@ -926,7 +968,7 @@ class MetricsTimePlots(QWidget):
         for key, plot in self._metric_plots.items():
             tip = "\n".join(filter(None, (METRIC_HELP[key], background, notes)))
             # on the title only: over the plot it would cover the curve
-            title_bar = self.plot_docks[plot].titleBarWidget()
+            title_bar = self._plot_docks[plot].titleBarWidget()
             if title_bar.toolTip() != tip:
                 title_bar.setToolTip(tip)
 
@@ -937,7 +979,7 @@ class MetricsTimePlots(QWidget):
     def _set_title(self, plot: MetricTimePlot, title: str) -> None:
         self._titles[plot] = title
         suffix = f" ({self._title_notes})" if self._title_notes else ""
-        self.plot_docks[plot].setWindowTitle(title + suffix)
+        self._plot_docks[plot].setWindowTitle(title + suffix)
 
     def show_redraw_rate(self, fps: float | None) -> None:
         """Show the plots' redraw rate; None: not measured yet."""
@@ -970,8 +1012,8 @@ class MetricsTimePlots(QWidget):
     def _on_resized(self) -> None:
         for plot in self._metric_plots.values():
             plot.viewport().setUpdatesEnabled(True)
-        if self.visibleRegion().isEmpty():  # another tab is in front
-            return
+        if not self._plots_built or self.visibleRegion().isEmpty():
+            return  # another tab is in front
         if not self._arranged:
             self.arrange_plots()
         elif self._saved_layout is not None:
@@ -995,6 +1037,8 @@ class MetricsTimePlots(QWidget):
 
     def get_lines_state(self) -> dict[str, object]:
         """Which plots have a max, min or pin line, and the levels of the lines."""
+        if not self._plots_built and self._lines_state is not None:
+            return dict(self._lines_state)
         unit, levels = self._saved_unit, self._saved_levels
         if not levels:  # else: no values arrived since they were restored
             unit = self._size_plot_unit
@@ -1021,6 +1065,13 @@ class MetricsTimePlots(QWidget):
 
     def restore_lines_state(self, state: dict[str, object]) -> None:
         """Set the lines from ``get_lines_state``; levels follow with the first values."""
+        if not self._plots_built:
+            names = {*_LINE_LEVEL_KEYS, *_LINE_LEVEL_KEYS.values(), "pin_unit"}
+            self._lines_state = {k: v for k, v in state.items() if k in names}
+            for line, button in self._line_buttons.items():
+                with QSignalBlocker(button):
+                    button.setChecked(bool(state.get(line)))
+            return
         # states of older versions lack some entries
         for line in _LINE_LEVEL_KEYS:
             keys = state.get(line, ())
@@ -1040,18 +1091,21 @@ class MetricsTimePlots(QWidget):
     def restore_saved_state(self, state: object) -> None:
         if not isinstance(state, dict):
             raise TypeError("Expected Metrics layout settings.")
-        self._plot_order = complete_order(state["order"], self._metric_plots)
+        self._plot_order = complete_order(state["order"], _METRIC_KEYS)
         if (limits := state["x_range"]) is not None:
             self.set_custom_x_range(*limits)
         self.restore_lines_state(state)
         self._arranged = bool(state.get("arranged", True))
-        self._restore_layout(state["layout"])
-        self._saved_layout = state["layout"]  # again once the panel has its size
+        layout = state["layout"]
+        if self._plots_built:  # else: once they are made
+            self._restore_layout(layout)
+        self._saved_layout = layout  # again once the panel has its size
         self._resize_timer.start()
 
     def _restore_layout(self, layout: QByteArray) -> None:
         self.plot_area.restoreState(layout)
-        for plot, dock in self.plot_docks.items():
+        shown = self._shown_plots
+        for plot, dock in self._plot_docks.items():
             if (
                 self.plot_area.dockWidgetArea(dock)
                 == Qt.DockWidgetArea.NoDockWidgetArea
@@ -1059,28 +1113,28 @@ class MetricsTimePlots(QWidget):
                 self.plot_area.addDockWidget(
                     Qt.DockWidgetArea.RightDockWidgetArea, dock
                 )
-            visible = plot in self._shown_plots
+            visible = plot in shown
             if visible == dock.isHidden():
                 dock.setVisible(visible)
         self._sync_visible_plots()
 
     def set_metric_visible(self, key: str, visible: bool) -> None:
-        plot = self._metric_plots[key]
-        self.plot_docks[plot].setVisible(visible)
         if visible:
-            self._shown_plots.add(plot)
+            self._shown_keys.add(key)
         else:
-            self._shown_plots.discard(plot)
-        self._sync_visible_plots()
+            self._shown_keys.discard(key)
+        if self._plots_built:
+            self._plot_docks[self._metric_plots[key]].setVisible(visible)
+            self._sync_visible_plots()
 
     def _sync_visible_plots(self) -> None:
         visible = [
             self._metric_plots[key]
             for key in self._plot_order
-            if self._metric_plots[key] in self._shown_plots
+            if key in self._shown_keys
         ]
         self._time_leader = next(iter(visible), None)
-        for plot in self.plot_docks:
+        for plot in self._plot_docks:
             plot.setXLink(self._time_leader if plot in visible[1:] else None)
         self._empty_label.setVisible(not visible)
         self.plot_scroll.setVisible(bool(visible))
@@ -1105,11 +1159,65 @@ class MetricsTimePlots(QWidget):
 
     @property
     def plots(self) -> tuple[MetricTimePlot, ...]:
-        return (self.avg_plot, self.max_plot, self.mean_plot, self.int_plot)
+        return tuple(self._plots_of(_POWER_KEYS).values())
+
+    @property
+    def avg_plot(self) -> MetricTimePlot:
+        return self._plot("width")
+
+    @property
+    def max_plot(self) -> MetricTimePlot:
+        return self._plot("max")
+
+    @property
+    def mean_plot(self) -> MetricTimePlot:
+        return self._plot("mean")
+
+    @property
+    def int_plot(self) -> MetricTimePlot:
+        return self._plot("sum")
+
+    @property
+    def fit_error_plot(self) -> FitErrorPlot:
+        plot = self._plot("fit_error")
+        assert isinstance(plot, FitErrorPlot)  # made by _make_plots
+        return plot
+
+    @property
+    def position_plots(self) -> dict[str, MetricTimePlot]:
+        return self._plots_of(_POSITION_KEYS)
+
+    @property
+    def size_plots(self) -> dict[str, MetricTimePlot]:
+        return self._plots_of(SIZE_PLOT_LABELS)
+
+    @property
+    def angle_plots(self) -> dict[str, MetricTimePlot]:
+        return self._plots_of(ANGLE_PLOT_LABELS)
+
+    @property
+    def plot_docks(self) -> dict[MetricTimePlot, QDockWidget]:
+        self.build_plots()
+        return self._plot_docks
 
     @property
     def tracked_plots(self) -> Iterable[MetricTimePlot]:
+        self.build_plots()
         return self._metric_plots.values()
+
+    @property
+    def _shown_plots(self) -> set[MetricTimePlot]:
+        return {
+            plot for key, plot in self._metric_plots.items() if key in self._shown_keys
+        }
+
+    def _plot(self, key: str) -> MetricTimePlot:
+        self.build_plots()
+        return self._metric_plots[key]
+
+    def _plots_of(self, keys: Iterable[str]) -> dict[str, MetricTimePlot]:
+        self.build_plots()
+        return {key: self._metric_plots[key] for key in keys}
 
     def set_history_window(self, seconds_back: float) -> None:
         seconds_back = max(1.0, float(seconds_back))
@@ -1123,8 +1231,15 @@ class MetricsTimePlots(QWidget):
 
     def set_average_window(self, seconds: float) -> None:
         """Window of the average lines; 0 hides them."""
+        self._average_window = seconds
         for plot in self._metric_plots.values():
             plot.set_average_window(seconds)
+
+    def set_fit_error_thresholds(self, thresholds: Sequence[float]) -> None:
+        """Fit errors [%] from which the points change their color."""
+        self._fit_error_thresholds = thresholds
+        if self._plots_built:
+            self.fit_error_plot.set_thresholds(thresholds)
 
     def auto_y(self) -> None:
         for plot in self._metric_plots.values():
@@ -1211,14 +1326,11 @@ class MetricsTimePlots(QWidget):
         self._arranged = True
         self._saved_layout = None
         self._plot_order = [key for group in METRIC_GROUPS for key in group]
-        shown = [
-            key
-            for key in self._plot_order
-            if self._metric_plots[key] in self._shown_plots
-        ]
+        shown = [key for key in self._plot_order if key in self._shown_keys]
         if not shown:
             return
-        docks = [self.plot_docks[self._metric_plots[key]] for key in shown]
+        self.build_plots()
+        docks = [self._plot_docks[self._metric_plots[key]] for key in shown]
         default_plots = shown == [
             key for column in DEFAULT_METRIC_COLUMNS for key in column
         ]
@@ -1289,8 +1401,9 @@ class MetricsTimePlots(QWidget):
     def set_d80_normalized(self, enabled: bool) -> None:
         if enabled != self._d80_normalized:
             self._d80_normalized = enabled
-            plot = self.size_plots["d80"]
-            plot.reset_history()
+            if not self._plots_built:
+                return
+            self.size_plots["d80"].reset_history()
             self._update_d80_title(self._size_plot_unit or "px")
 
     def _update_d80_title(self, unit: str) -> None:
@@ -1307,6 +1420,7 @@ class MetricsTimePlots(QWidget):
         t = series["t"]
         if len(t) == 0:
             return
+        self.build_plots()
         t_past = t - t[-1]  # negative values in the past, 0 = now
         keep = np.ones(t.size, dtype=bool)
         if seconds_back is not None:
@@ -1382,15 +1496,15 @@ class MetricsTimePlots(QWidget):
         for key, plot in self.position_plots.items():
             show(plot, series[f"{key}_px"] * (pixel_size_um or 1.0))
         for key, plot in self.size_plots.items():
-            if plot in self._shown_plots:
+            if key in self._shown_keys:
                 scale = pixel_size_um or 1.0
                 if key == "d80" and self._d80_normalized:
                     scale *= D80_TO_GAUSSIAN_DIAMETER
                 show(plot, series[f"{key}_px"] * scale)
         for key, plot in self.angle_plots.items():
-            if plot in self._shown_plots and f"{key}_deg" in series:
+            if key in self._shown_keys and f"{key}_deg" in series:
                 show(plot, series[f"{key}_deg"])
-        if self.fit_error_plot in self._shown_plots and "fit_error_percent" in series:
+        if "fit_error" in self._shown_keys and "fit_error_percent" in series:
             show(self.fit_error_plot, series["fit_error_percent"])
         if times.size:
             self._limit_time_to_data(float(times[0]) if times.size > 1 else -1.0)

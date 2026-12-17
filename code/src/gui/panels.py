@@ -72,7 +72,7 @@ from src.core.log import PROBLEM
 from src.core.saving import notify_saved, unique_path
 from src.core.session import captures_folder
 from src.core.state import FitResult, Settings
-from src.gui.plots import LivePlot, MetricTimePlot
+from src.gui.plots import LazyPlotPanel, LivePlot, MetricTimePlot
 from src.gui.qt_widgets import (
     Button,
     ButtonsOrMenu,
@@ -97,7 +97,7 @@ LONG_TERM_FOLDER = "long-term"  # in the captures or session folder
 BACKUP_PERIOD_S = 5.0  # a crash loses at most this much of a long-term run
 
 
-class StabilityPanel(QWidget):
+class StabilityPanel(LazyPlotPanel):
     """Long-term run: records pointing, signal and width and shows statistics."""
 
     activity_changed = Signal(bool)
@@ -161,22 +161,16 @@ class StabilityPanel(QWidget):
             "drift = slope of a straight line fit. Pointing = RMS distance of the fit "
             "center from its mean."
         )
-        self.plots = {
-            key: MetricTimePlot(label, color=color, show_xlabel=True)
-            for (key, label, _unit), color in zip(stability.QUANTITIES, self.COLORS)
-        }
-        for plot in self.plots.values():
-            plot.show_values_right()
+        # empty until the plots are made: loops over it then do nothing
+        self._plots: dict[str, MetricTimePlot] = {}
         controls = ScrollingRow()
         controls.addWidget(self.duration_selector, optional=True)
         controls.addWidget(self.start_button)
         controls.addWidget(self.progress_label)
         # the plots scroll instead of setting a large minimum height for all tabs
         plot_area = QWidget()
-        plot_layout = QVBoxLayout(plot_area)
-        plot_layout.setContentsMargins(0, 0, 0, 0)
-        for plot in self.plots.values():
-            plot_layout.addWidget(plot, 1)
+        self._plot_layout = QVBoxLayout(plot_area)
+        self._plot_layout.setContentsMargins(0, 0, 0, 0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -187,6 +181,24 @@ class StabilityPanel(QWidget):
         layout.addWidget(self.stats_label)
         layout.addWidget(scroll, 1)
         self.set_quantities(self.quantities)
+
+    @property
+    def plots(self) -> dict[str, MetricTimePlot]:
+        """The plot of each quantity in stability.QUANTITIES, also of hidden ones."""
+        self.build_plots()
+        return self._plots
+
+    def _make_plots(self) -> None:
+        for (key, label, _unit), color in zip(stability.QUANTITIES, self.COLORS):
+            plot = MetricTimePlot(label, color=color, show_xlabel=True)
+            plot.show_values_right()
+            self._plot_layout.addWidget(plot, 1)
+            self._plots[key] = plot
+        self._show_plots()
+        # a run that was started or finished before the plots were needed
+        samples = self.run.series(stability.sample_key(k) for k in self.quantities)
+        if len(samples["t"]):
+            self._show(samples)
 
     def set_quantities(self, keys: Collection[str]) -> None:
         """Record these quantities (keys of stability.QUANTITIES)."""
@@ -268,11 +280,11 @@ class StabilityPanel(QWidget):
         self.activity_changed.emit(True)
         self._refresh_timer.start()
         self.start_button.widget.setText(STOP_RUN_TEXT)
-        for plot in self.plots.values():
+        for plot in self._plots.values():
             plot.reset_history()
 
     def _show_plots(self) -> None:
-        for key, plot in self.plots.items():
+        for key, plot in self._plots.items():
             plot.setVisible(key in self._plotted and key in self.quantities)
         self._update_titles()
 
@@ -299,7 +311,8 @@ class StabilityPanel(QWidget):
             values = series[key]
             if key in stability.RELATIVE:
                 values = values - self._statistics.mean(key)
-            self.plots[key].update_plot(series["t"], values)
+            if self._plots_built:
+                self._plots[key].update_plot(series["t"], values)
         self.stats_label.setText(
             stability.statistics_text(self._statistics.rows(units, shown))
         )
@@ -339,6 +352,8 @@ class StabilityPanel(QWidget):
             )
 
     def _update_titles(self):
+        if not self._plots_built:
+            return
         pixel = self._settings.pixel_size_um
         if self._was_running:
             pixel = self._pixel_size_um  # the run keeps the size it started with
@@ -347,7 +362,7 @@ class StabilityPanel(QWidget):
                 unit = "µm" if pixel else "px"
             change = " − mean" if key in stability.RELATIVE else ""
             title = f"{label}{change}" + (f" [{unit}]" if unit else "")
-            self.plots[key].plot_item.setTitle(title, size="9pt")
+            self._plots[key].plot_item.setTitle(title, size="9pt")
 
 
 class HeightMapPanel(QWidget):

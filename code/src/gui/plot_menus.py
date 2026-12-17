@@ -2,12 +2,13 @@
 
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
+from collections.abc import Iterable
 from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
-from src.gui.plots import METRIC_LABELS
+from src.gui.plots import METRIC_LABELS, LivePlot
 from src.gui.qt_widgets import (
     RadioButtons,
     add_control_to_menu,
@@ -28,18 +29,16 @@ class PlotMenus:
     def install(self) -> None:
         """Attach settings menus to plots with panel-specific shortcuts."""
         window = self._window
-        groups = {
-            "metrics": window.roi_metrics_plot_widget.tracked_plots,
-            "stability": window.stability_panel.plots.values(),
-            **{key: (panel.plot,) for key, panel in window.profile_panels.items()},
-        }
-        for panel, plots in groups.items():
-            for plot in plots:
-                menu = QMenu("Plot settings", plot)
-                menu.aboutToShow.connect(
-                    lambda menu=menu, panel=panel: self._populate(menu, panel)
-                )
-                plot.add_settings_menu(menu)
+        metrics, stability = window.roi_metrics_plot_widget, window.stability_panel
+        # these panels make their plots later
+        metrics.on_plots_built = lambda: self._attach("metrics", metrics.tracked_plots)
+        stability.on_plots_built = lambda: self._attach(
+            "stability", stability.plots.values()
+        )
+        for key, panel in window.profile_panels.items():
+            panel.on_plots_built = lambda key=key, panel=panel: self._attach(
+                key, (panel.plot,)
+            )
         menu = QMenu(window.height_map_panel)  # its canvas is replaced on first show
         menu.aboutToShow.connect(lambda: self._populate(menu, "height_map"))
         window.height_map_panel.set_plot_popup(menu)
@@ -66,6 +65,12 @@ class PlotMenus:
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.image_menu = menu
         menu.popup(position)
+
+    def _attach(self, panel: str, plots: Iterable[LivePlot]) -> None:
+        for plot in plots:
+            menu = QMenu("Plot settings", plot)
+            menu.aboutToShow.connect(lambda menu=menu: self._populate(menu, panel))
+            plot.add_settings_menu(menu)
 
     def _add_region_menu(self, menu: QMenu) -> None:
         radio = self._window.display_controls.roi_mode_radio
