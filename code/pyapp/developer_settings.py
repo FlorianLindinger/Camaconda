@@ -409,7 +409,7 @@ wrap_terminal_output = True
 
 # Text added at the end of each printed line and after each input prompt (same format), e.g. " (%H:%M:%S)" or
 # " (%y-%m-%d %H:%M:%S)". "" for none.
-print_postfix = " (%H:%M %d.%m)"
+print_postfix = " (%d.%m. %H:%M:%S)"
 input_postfix = ""
 
 # --- Browser terminal ---

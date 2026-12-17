@@ -14,8 +14,9 @@ peak power and orange marks 13.5 %. **5** Live plots of power, beam width and po
 
 ![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](code/src/docs/camaconda_3d_profile.png)
 
-*Simulated beam with a weaker second spot: the 3D tab beside Profile Mean, whose dashed lines are
-the Gaussian fit.*
+*Simulated beam with a weaker second spot: the 3D tab beside Profile Mean. The grid in the 3D view is
+the Gaussian fit, white above and black below the measured surface. The dashed lines are the same
+fit.*
 
 ## Contents
 

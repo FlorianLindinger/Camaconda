@@ -46,6 +46,7 @@ The template is disabled until those registration steps are done.
 | `serial_number` / `calibration_key` | type name | Several cameras of one type need their own background, dead pixels and limits. |
 | `wait_after_open_s` | 0.1 | The camera needs longer after `open()` before it works. |
 | `warn_after_no_frames_s`, `reconnect_after_no_frames_s` | 1, 5 | The camera pauses its stream (for example during a flat-field correction) or is slow. |
+| `has_camera()` | `True` | The driver registers a video device with Windows that is listed even without a camera: return whether the SDK finds one; otherwise the dropdown leaves it out. |
 | `is_connected()` | `True` | The SDK can tell when the cable was pulled. |
 | `read_ahead` | on | Turn off if the SDK must be called from the thread that opened the camera (frames are read on a helper thread). |
 | `description` | type name | Messages should show model or serial number. |

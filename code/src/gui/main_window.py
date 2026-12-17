@@ -85,6 +85,7 @@ from src.core.saving import (
     camera_data_path,
     recording_memory_error,
     save_camera_limits,
+    saved_path_html,
     unique_path,
 )
 from src.core.session import active_session, captures_folder
@@ -756,6 +757,9 @@ class MainWindow(ImageWindow):
         self.health_timer = QTimer(self)
         self.health_timer.timeout.connect(self._refresh_health)
         self.health_timer.start(250)
+        self._quality_timer = QTimer(self)
+        self._quality_timer.timeout.connect(self._refresh_quality)
+        self._quality_timer.start(round(1000 * config.QUALITY_UPDATE_PERIOD_S))
         self.status_activity = QLabel("")
         self.status_activity.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
@@ -776,7 +780,7 @@ class MainWindow(ImageWindow):
         self.status_screenshot_button = Button(
             self._on_screenshot_click,
             "Screen",
-            tooltip="Save annotated screenshot and camera snapshot",
+            tooltip="Save annotated screenshot",
         )
         self.status_screenshot_button.widget.setAccessibleName(
             "Save annotated screenshot"
@@ -784,9 +788,10 @@ class MainWindow(ImageWindow):
         self.status_bg_checkbox = Checkbox(
             self._on_subtract_background_change, restore_closed_state=False
         )
-        self.status_snapshot_button.widget.setIcon(
-            _snapshot_icon(self.palette().buttonText().color())
-        )
+        # the symbol goes to the right of the text
+        self.status_bg_button.widget.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
+        self.status_bg_button.widget.setAccessibleName("Take background")
+        self._set_snapshot_icons()
         self.status_snapshot_button.widget.setAccessibleName("Snapshot")
         self.status_bg_checkbox.widget.setText("Sub. BG")
         self.status_bg_checkbox.setToolTip(
@@ -968,10 +973,17 @@ class MainWindow(ImageWindow):
                 button = control.widget
                 scale = self._bar_scale[self._control_bar[key]]
                 content = button.fontMetrics().horizontalAdvance(button.text())
+                if button.text() and not button.icon().isNull():
+                    content += button.iconSize().width() + round(4 * scale)
                 width = max(round(27 * scale), content + round(14 * scale))
                 if button.width() != width or button.minimumWidth() != width:
                     button.setFixedWidth(width)
         return selected
+
+    def _set_snapshot_icons(self) -> None:
+        icon = _snapshot_icon(self.palette().buttonText().color())
+        self.status_snapshot_button.widget.setIcon(icon)
+        self.status_bg_button.widget.setIcon(icon)
 
     def _scale_bottom_controls(self) -> None:
         """Size the fixed-width bar controls for the font size of their bar."""
@@ -990,6 +1002,7 @@ class MainWindow(ImageWindow):
         self.status_label_field.setMinimumWidth(round(100 * scale("label")))
         self.status_label_field.setMaximumWidth(round(190 * scale("label")))
         for key, button in (
+            ("background", self.status_bg_button),
             ("snapshot", self.status_snapshot_button),
             ("record", self.status_record_button),
             ("captures", self.status_captures_button),
@@ -1526,6 +1539,8 @@ class MainWindow(ImageWindow):
         self._update_activity()
         self._sync_image_title()
         self._check_start_zoom()
+
+    def _refresh_quality(self) -> None:
         issues = self.acquisition.quality_flags()
         reasons = [reason for found in issues.values() for reason in found]
         details = f"{QUALITY_TITLE} (click for all checks)\n" + "\n".join(
@@ -2486,9 +2501,7 @@ class MainWindow(ImageWindow):
             self._show_metrics_fps()
         if event.type() in THEME_REFRESH_EVENT_TYPES:
             if self._ui_built:
-                self.status_snapshot_button.widget.setIcon(
-                    _snapshot_icon(self.palette().buttonText().color())
-                )
+                self._set_snapshot_icons()
             for plot in self.findChildren(LivePlot):
                 plot.apply_theme()
             if self._ui_built:
@@ -2628,13 +2641,17 @@ class MainWindow(ImageWindow):
                     seconds_back=self.metrics_controls.metrics_seconds_selector.get(),
                     pixel_size_um=self.settings.pixel_size_um,
                 )
+        period = _redraw_period(self.height_map_panel.rate_selector.get())
         if (
             "height_map" in visible
             and self.height_map_panel.ready_for_frame
-            and now - self._last_height_map_t
-            >= _redraw_period(self.height_map_panel.rate_selector.get())
+            and now - self._last_height_map_t >= period
         ):
-            self._last_height_map_t = now
+            # Counted from when it was due, not from now: images come at their own
+            # times, and waiting a full period after each would miss the set rate.
+            self._last_height_map_t = max(
+                self._last_height_map_t + period, now - period
+            )
             self._update_height_map()
 
     def _update_height_map(self):
@@ -2668,15 +2685,7 @@ class MainWindow(ImageWindow):
 
     # --- Helpers ---
 
-    def _on_screenshot_click(self):
-        if (
-            self._save_annotated_screenshot()
-            and self.save_controls.screenshot_snapshot_checkbox.get()
-            and self.acquisition.camera.connected
-        ):
-            self._start_snapshot(also_screenshot=False)
-
-    def _save_annotated_screenshot(self) -> bool:
+    def _on_screenshot_click(self) -> None:
         """PNG of the visible panels with the title text and settings written below."""
         shot = self.main_widget.grab().toImage()
         self.height_map_panel.paint_3d_into(shot, self.main_widget)
@@ -2695,7 +2704,7 @@ class MainWindow(ImageWindow):
                 controls.screenshot_naming_dropdown.get(),
             )
             if target is None:
-                return False
+                return
             self._remember_label()
             path = unique_path(target[0], ".png", target[1])
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -2703,9 +2712,8 @@ class MainWindow(ImageWindow):
                 raise OSError(f"Could not write {path}")
         except OSError as error:
             log.error(f"Could not save screenshot: {error}")
-            return False
-        log.info(f"Saved screenshot {path.name}")
-        return True
+            return
+        self.signals.print_html.emit(saved_path_html(path))
 
     def _update_roi_view(self, rgb: np.ndarray) -> None:
         self.roi_view_image.update_view(
@@ -3257,12 +3265,7 @@ class MainWindow(ImageWindow):
         self._grid_lines = max(0, value)
         self.image_view.set_grid_line_count(self._grid_lines)
 
-    def _on_snapshot_click(self):
-        self._start_snapshot(
-            also_screenshot=self.save_controls.screenshot_checkbox.get()
-        )
-
-    def _start_snapshot(self, *, also_screenshot: bool) -> None:
+    def _on_snapshot_click(self) -> None:
         if not self.acquisition.camera.connected:
             log.log(PROBLEM, "Connect a camera first")
             return
@@ -3286,8 +3289,8 @@ class MainWindow(ImageWindow):
         self._set_operation_active("snapshot", True)
         started = False
         try:
-            if also_screenshot:
-                self._save_annotated_screenshot()
+            if self.save_controls.screenshot_checkbox.get():
+                self._on_screenshot_click()
             self.acquisition.request_snapshot(
                 base,
                 fmt,
@@ -3323,7 +3326,7 @@ class MainWindow(ImageWindow):
         self.camera_controls.take_bg_button.start_running_appearance(
             "Saving Background..."
         )
-        self.status_bg_button.start_running_appearance("BG…")
+        self.status_bg_button.start_running_appearance("BG")
         return True
 
     @Slot(object, bool)

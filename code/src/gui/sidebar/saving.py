@@ -101,7 +101,6 @@ class SaveControls:
                 self.screenshot_button,
                 self.screenshot_path_selector,
                 self.screenshot_naming_dropdown,
-                self.screenshot_snapshot_checkbox,
             ),
             CollapsibleSection(
                 "Recording",
@@ -128,7 +127,7 @@ class SaveControls:
         )
         self.snapshot_seconds_selector.setToolTip(
             "Average the frames of this many seconds (at least one frame). Also for "
-            "the snapshot saved with a screenshot and the Diff tab's live reference."
+            "the Diff tab's live reference."
         )
         self.snapshot_format_dropdown = Dropdown(
             [fmt.label for fmt in SnapshotFormat], on_select_function=lambda _v: None
@@ -197,13 +196,6 @@ class SaveControls:
             "Relative paths are saved in captures/screenshots"
         )
         self.screenshot_naming_dropdown = file_naming_dropdown("screenshot_file_naming")
-        self.screenshot_snapshot_checkbox = Checkbox(
-            label="Also Save Snapshot", start_value=True
-        )
-        self.screenshot_snapshot_checkbox.setObjectName("screenshot_with_snapshot")
-        self.screenshot_snapshot_checkbox.setToolTip(
-            "Also save the camera image with the Snapshot settings"
-        )
 
     def _build_recording(self, window: MainWindow) -> None:
         self.record_button = Button(window._on_record_click, "Start Recording (Ctrl+R)")

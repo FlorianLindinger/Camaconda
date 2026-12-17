@@ -278,15 +278,15 @@ class AlignmentPanel(QWidget):
             "Full Screen",
             tooltip="Show it on the whole screen; Esc or a double click ends it",
         )
-        controls = ScrollingRow()  # scrolls: the tab can get narrow
+        controls = ScrollingRow()
+        controls.addWidget(self.source_dropdown)
+        controls.addWidget(self.beam_button)
         for control in (
-            self.source_dropdown,
-            self.beam_button,
             self.marker_button,
             self.tolerance_selector,
             self.full_screen_button,
         ):
-            controls.addWidget(control)
+            controls.addWidget(control, optional=True)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(controls)

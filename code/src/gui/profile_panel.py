@@ -40,7 +40,7 @@ class ProfilePanel(QWidget):
         self.plot = ProfilePlot()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
-        header = ScrollingRow()  # scrolls: the tab can get narrow
+        header = ScrollingRow()
         self.show_fit = Checkbox(on_fit_toggled, label="Show Fit", start_value=True)
         name = "profile_show_fit" if key == "profile" else "profile_max_show_fit"
         self.show_fit.setObjectName(name)
@@ -101,7 +101,7 @@ class ProfilePanel(QWidget):
                 ),
             ),
         )
-        # most used on the left: a narrow tab scrolls and shows those first
+        # most used on the left: a narrow tab shows those and has the others in a menu
         controls = (
             pin,
             track,
@@ -112,7 +112,8 @@ class ProfilePanel(QWidget):
             self.average_frames,
         )
         for control in controls:
-            header.addWidget(control)
+            needed = control in (pin, track, self.axis_buttons)
+            header.addWidget(control, optional=not needed)
         header.row.addStretch()
         layout.addWidget(header)
         layout.addWidget(self.plot, 1)

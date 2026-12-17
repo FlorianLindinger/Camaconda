@@ -3033,7 +3033,7 @@ def _fit_problems(
     """Quality flags of a finite fit."""
     problems = []
     if fit[7] * 100 >= settings.fit_warning_percent:
-        problems.append(f"Fit error {fit[7] * 100:.2f}% — review fit")
+        problems.append(f"Fit error {fit[7] * 100:.0f}% — review fit")
     if near_limits:
         problems.append("Check fit limits: " + ", ".join(near_limits))
     if roi is not None:

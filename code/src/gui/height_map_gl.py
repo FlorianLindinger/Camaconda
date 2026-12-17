@@ -136,8 +136,10 @@ class GLItems:
     """The OpenGL items of the height map."""
 
     def __init__(self, view: "HeightMapView") -> None:
+        # Colored per point without lighting, so normals would be wasted. "smooth" only
+        # shares each point between its triangles: a sixth of the data to send.
         self.surface = gl.GLSurfacePlotItem(
-            smooth=False, shader=None, glOptions="opaque"
+            smooth=True, computeNormals=False, shader=None, glOptions="opaque"
         )
         self.surface.setVisible(False)  # an empty surface can't be drawn
         self.grid_lines = gl.GLLinePlotItem(mode="lines", glOptions="translucent")

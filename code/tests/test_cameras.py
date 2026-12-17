@@ -103,6 +103,36 @@ def test_list_sources_filters_serial_ports_and_reports_usb_metadata(
     assert SIMULATED_KEY not in sources
 
 
+def test_list_sources_leaves_out_a_driver_without_a_camera(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras.flir_pointgrey import camera as pointgrey
+
+    phone = r"\\?\root#devgen#{bc157e86}"
+    monkeypatch.setattr(
+        "cameras.base.list_video_device_paths",
+        lambda: [("Point Grey Camera", ""), ("Iriun Webcam", phone)],
+    )
+    names: list[str] = []
+
+    class Backend:
+        camera_names = staticmethod(lambda: names)
+
+    def videos() -> list[str]:
+        return [s.description for s in list_sources() if s.key.startswith("video:")]
+
+    monkeypatch.setattr(pointgrey, "backend_class", lambda: Backend)
+    assert videos() == ["1: Iriun Webcam (virtual)"]  # its index stays
+    names.append("Blackfly SN 1")
+    assert videos()[0] == "0: Point Grey Camera (FLIR / Point Grey)"
+
+    def no_sdk() -> None:
+        raise ImportError
+
+    monkeypatch.setattr(pointgrey, "backend_class", no_sdk)
+    assert "needs" in videos()[0]  # can't tell: says what to install
+
+
 @pytest.mark.parametrize(
     ("dtype", "bit_depth", "expected"),
     [(np.uint8, None, 255.0), (np.uint16, None, 65535.0), (np.uint16, 12, 4095.0)],
