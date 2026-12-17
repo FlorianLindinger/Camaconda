@@ -74,6 +74,7 @@ class DiffPanel(QWidget):
         self._mode = Dropdown(
             ["Signed", "Absolute"],
             lambda _v: self._redraw(),
+            label="Show",
             restore_closed_state=False,
         )
         self.mode = self._mode.widget
@@ -110,17 +111,17 @@ class DiffPanel(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(2)
-        tools = ScrollingRow()  # one row; scrolls when the tab gets narrow
+        tools = ScrollingRow()
+        tools.addWidget(self.use_live_button)
+        tools.addWidget(self.load_button)
         for widget in (
-            self.use_live_button,
-            self.load_button,
             self.reload_button,
             self.clear_button,
             self._mode,
             self._span,
             self.compare_button,
         ):
-            tools.addWidget(widget)
+            tools.addWidget(widget, optional=True)
         tools.row.addStretch()
         layout.addWidget(tools)
         layout.addWidget(self.source_label)

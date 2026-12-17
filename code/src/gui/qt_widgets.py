@@ -50,6 +50,7 @@ from PySide6.QtCore import (
     Signal,
 )
 from PySide6.QtGui import (
+    QAction,
     QCloseEvent,
     QColor,
     QContextMenuEvent,
@@ -88,6 +89,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLayout,
     QLayoutItem,
@@ -2025,9 +2027,13 @@ class ScrollingRow(QScrollArea):
         Push the controls to the right edge while they fit.
     spacing
         Gap between the controls [px].
+    more_menu
+        Offer hidden optional controls in a "More" menu at the end of the row.
     """
 
-    def __init__(self, align_right: bool = False, spacing: int = 6) -> None:
+    def __init__(
+        self, align_right: bool = False, spacing: int = 6, more_menu: bool = True
+    ) -> None:
         super().__init__()
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -2042,9 +2048,29 @@ class ScrollingRow(QScrollArea):
             self.row.addStretch()
         self.setWidget(content)
         content.installEventFilter(self)  # controls shown/hidden: fit the height again
+        self._optional: list[QWidget] = []
+        self._more_menu = more_menu
+        self.more_button: QPushButton | None = None  # made for the first optional one
 
-    def addWidget(self, widget: QWidget) -> None:
+    def addWidget(self, widget: QWidget, *, optional: bool = False) -> None:
+        """Add a control; an ``optional`` one hides while the row is too narrow.
+
+        The last optional control hides first.
+        """
         self.row.addWidget(widget)
+        if optional:
+            self._optional.append(widget)
+            if self._more_menu and self.more_button is None:
+                button = self.more_button = QPushButton("More")
+                button.setToolTip("Controls without room in this row")
+                menu = QMenu(button)
+                menu.setToolTipsVisible(True)
+                menu.aboutToShow.connect(lambda: self._fill_more_menu(menu))
+                button.setMenu(menu)
+                button.hide()
+        if self.more_button is not None:  # stays behind the last control
+            self.row.removeWidget(self.more_button)
+            self.row.addWidget(self.more_button)
 
     def minimumSizeHint(self) -> QSize:
         return QSize(40, self._height())
@@ -2054,7 +2080,7 @@ class ScrollingRow(QScrollArea):
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if watched is self._content and event.type() == QEvent.Type.LayoutRequest:
-            QTimer.singleShot(0, self._fit_height)
+            QTimer.singleShot(0, self._content, self._fit_height)  # if it still exists
         return super().eventFilter(watched, event)
 
     def resizeEvent(self, event: QResizeEvent) -> None:
@@ -2078,20 +2104,66 @@ class ScrollingRow(QScrollArea):
             self.setFixedHeight(height)
 
     def _choose_button_forms(self) -> None:
-        """Separate buttons when the whole row fits with them, else menus."""
+        """Separate buttons when the whole row fits with them, else menus.
+
+        If the menus are not enough, optional controls hide.
+        """
         groups = [
             group
             for group in self._content.findChildren(ButtonsOrMenu)
             if not group.isHidden()
         ]
-        if not groups:
+        if not groups and not self._optional:
             return
-        # the row's width with every group expanded, whatever their current form
+        spacing = self.row.spacing()
+        optional = [
+            (widget, widget.sizeHint().width() + spacing) for widget in self._optional
+        ]
+        more = self.more_button
+        more_width = 0 if more is None else more.sizeHint().width() + spacing
+        # the row's width with every group expanded and every optional control,
+        # whatever their current form
         needed = self.row.sizeHint().width() + sum(
             group.expanded_width() - group.sizeHint().width() for group in groups
         )
+        needed += sum(width for widget, width in optional if widget.isHidden())
+        if more is not None and not more.isHidden():
+            needed -= more_width
+        expanded = needed <= self.width()
+        if not expanded:
+            needed -= sum(
+                group.expanded_width() - group.menu_button.sizeHint().width()
+                for group in groups
+            )
         for group in groups:
-            group.set_expanded(needed <= self.width())
+            group.set_expanded(expanded)
+        if needed > self.width():
+            needed += more_width
+        for widget, width in reversed(optional):
+            fits = needed <= self.width()
+            widget.setVisible(fits)
+            if not fits:
+                needed -= width
+        if more is not None:
+            more.setVisible(any(widget.isHidden() for widget in self._optional))
+
+    def _fill_more_menu(self, menu: QMenu) -> None:
+        menu.clear()
+        for widget in self._optional:
+            if not widget.isHidden():
+                continue
+            if isinstance(widget, (Button, QPushButton)):
+                button = widget.widget if isinstance(widget, Button) else widget
+                action = menu.addAction(button.text(), button.click)
+                action.setEnabled(button.isEnabled())
+            elif isinstance(widget, (Checkbox, Dropdown, FloatSelector, IntSelector)):
+                label = widget.label.text() if widget.label is not None else ""
+                action = add_control_to_menu(menu, label or widget.toolTip(), widget)
+                if isinstance(widget, (FloatSelector, IntSelector)):
+                    action.setText(f"{label}: {widget.widget.text()}…")
+            else:
+                continue
+            action.setToolTip(widget.toolTip())
 
 
 class Sidebar(QScrollArea):
@@ -2835,12 +2907,41 @@ class ImageWindow(SidebarWindow):
         if self._theme_refresh_pending:
             return
         self._theme_refresh_pending = True
-        QTimer.singleShot(0, self._apply_theme_refresh)
+        QTimer.singleShot(0, self, self._apply_theme_refresh)
 
     def _apply_theme_refresh(self) -> None:
         self._theme_refresh_pending = False
         for widget in (self, *self.findChildren(QWidget)):
             refresh_widget_style(widget)
+
+
+def add_control_to_menu(
+    menu: QMenu,
+    label: str,
+    control: "Checkbox | Dropdown | IntSelector | FloatSelector",
+) -> QAction:
+    """Offer ``control`` in ``menu``: a check mark, a submenu or a dialog for numbers."""
+    if isinstance(control, Checkbox):
+        action = menu.addAction(label)
+        action.setCheckable(True)
+        action.setChecked(control.get())
+        action.triggered.connect(control.set_and_trigger)
+    elif isinstance(control, Dropdown):
+        choices = menu.addMenu(label)
+        action = choices.menuAction()
+        box = control.widget
+        for index in range(box.count()):
+            choice = choices.addAction(box.itemText(index))
+            choice.setCheckable(True)
+            choice.setChecked(index == box.currentIndex())
+            choice.triggered.connect(functools.partial(box.setCurrentIndex, index))
+    else:
+        action = menu.addAction(f"{label}…")
+        action.triggered.connect(
+            lambda: _edit_numeric_control(menu.parentWidget(), label, control)
+        )
+    action.setEnabled(control.isEnabled())
+    return action
 
 
 def literal_ampersands(text: str) -> str:
@@ -2849,6 +2950,24 @@ def literal_ampersands(text: str) -> str:
 
 
 # --- Private helpers ---
+
+
+def _edit_numeric_control(
+    parent: QWidget | None, label: str, control: IntSelector | FloatSelector
+) -> None:
+    current, low, high = control.get(), control.get_minimum(), control.get_maximum()
+    if isinstance(control, IntSelector) or control.widget.decimals() == 0:
+        number, ok = QInputDialog.getInt(
+            parent, label, label, int(current), int(low), int(high)
+        )
+        if ok:
+            control.set_and_trigger(number)
+        return
+    value, ok = QInputDialog.getDouble(
+        parent, label, label, current, low, high, control.widget.decimals()
+    )
+    if ok:
+        control.set_and_trigger(value)
 
 
 @runtime_checkable
@@ -3034,7 +3153,9 @@ class _FloatSpinBox(QDoubleSpinBox):
 
     def _to_end(self) -> None:
         editor = self.lineEdit()
-        QTimer.singleShot(0, lambda: editor.setCursorPosition(len(editor.text())))
+        QTimer.singleShot(
+            0, editor, lambda: editor.setCursorPosition(len(editor.text()))
+        )
 
     def focusOutEvent(self, event: QFocusEvent) -> None:
         super().focusOutEvent(event)
@@ -3085,7 +3206,9 @@ class _IntSpinBox(QSpinBox):
 
     def _to_end(self) -> None:
         editor = self.lineEdit()
-        QTimer.singleShot(0, lambda: editor.setCursorPosition(len(editor.text())))
+        QTimer.singleShot(
+            0, editor, lambda: editor.setCursorPosition(len(editor.text()))
+        )
 
     def focusOutEvent(self, event: QFocusEvent) -> None:
         super().focusOutEvent(event)

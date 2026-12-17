@@ -89,6 +89,12 @@ class PointGreyCamera(Camera):
         return None
 
     @classmethod
+    def has_camera(cls) -> bool:
+        if cls.missing_software() is not None:
+            return True  # nothing to ask: the entry says what to install
+        return try_call(lambda: bool(backend_class().camera_names()), True)
+
+    @classmethod
     def from_key(cls, key: str) -> Camera | None:
         if key.startswith("pointgrey:sn:"):
             camera = cls()

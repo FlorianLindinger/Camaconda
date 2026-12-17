@@ -154,8 +154,9 @@ METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
 
 # screen updates
 PROFILE_PLOT_REFRESH_S = 1 / 30  # default redraw limit of the profile tabs
-HEIGHT_MAP_REFRESH_S = 1 / 15  # default 3D redraw interval (its plot menu changes it)
+HEIGHT_MAP_REFRESH_S = 1 / 15  # default 3D redraw interval (the 3D tab changes it)
 STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
+QUALITY_UPDATE_PERIOD_S = 2.0  # measurement quality problems in the bars
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
 INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
 # main image while the 3D view is dragged (other panels wait until it is let go)

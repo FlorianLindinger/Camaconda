@@ -140,7 +140,7 @@ BAR_BUTTON_SETTINGS = {
     "auto_exposure": "auto_lower_exposure",
 }
 BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
-#: combined into one readout ("ROI max/mean/sum: ...") when more than one is shown
+#: combined into one readout ("ROI: max: ... · mean: ...") when more than one is shown
 ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
 QUALITY_ISSUE_COLOR = "#e5484d"
@@ -152,7 +152,8 @@ DIMMED_COLOR = "#808080"  # readouts without meaning, e.g. the angle of a round 
 
 #: (short label, value or ready text, unit)
 Readout = tuple[str, float | str | None, str]
-#: (text, color or None, drawn on a dark badge, hover text)
+#: (text, color or None, drawn on a dark badge, hover text); a text that starts with a
+#: space belongs to the one before it: no separator between them
 Segment = tuple[str, str | None, bool, str]
 
 
@@ -206,14 +207,27 @@ def readout_values(
         unit = "µm" if fit.pixel_size_um is not None else "px"
         short, long = fit.d_short_px * scale, fit.d_long_px * scale
         fit_values = {
-            "fit_error": ("Fit err", fit.error_percent, "%"),
+            "fit_error": ("Err", fit.error_percent, "%"),
             "fit_minor": ("Minor", short, unit),
             "fit_major": ("Major", long, unit),
-            "fit_average": ("Avg", (short + long) / 2, unit),
-            "fit_ellipticity": ("Fit ellipticity", fit.ellipticity, ""),
-            "fit_angle": ("Fit angle", fit.angle_deg, "°"),
-            "fit_x": ("Fit H", fit.center_x_px * scale, unit),
-            "fit_y": ("Fit V", _scaled(flip_y(fit.center_y_px, height), scale), unit),
+            "fit_average": ("Diam", (short + long) / 2, unit),
+            "fit_ellipticity": ("Ellip", fit.ellipticity, ""),
+            "fit_angle": ("Angle", fit.angle_deg, "°"),
+            "fit_x": ("H-pos", fit.center_x_px * scale, unit),
+            "fit_y": ("V-pos", _scaled(flip_y(fit.center_y_px, height), scale), unit),
+        }
+    elif fit_enabled and status.max_percent is not None:
+        # no fit of this image: "--" keeps their places, so the bar doesn't jump
+        unit = "µm" if pixel_size_um is not None else "px"
+        fit_values = {
+            "fit_error": ("Err", None, "%"),
+            "fit_minor": ("Minor", None, unit),
+            "fit_major": ("Major", None, unit),
+            "fit_average": ("Diam", None, unit),
+            "fit_ellipticity": ("Ellip", None, ""),
+            "fit_angle": ("Angle", None, "°"),
+            "fit_x": ("H-pos", None, unit),
+            "fit_y": ("V-pos", None, unit),
         }
     scale = pixel_size_um or 1.0
     unit = "µm" if pixel_size_um is not None else "px"
@@ -294,7 +308,8 @@ def readout_segments(
 
     Notes
     -----
-    Two or more of the ROI signal readouts merge into one, e.g. "ROI max/mean: ...".
+    Two or more of the ROI signal readouts merge into one, e.g. "ROI: max: ... · mean: ...".
+    Fit values in a row form one group, e.g. "Fit: Err: 5 % · Diam: 61 · H-pos: 7 [px]".
     """
     dimmed = dimmed or {}
     thresholds = tuple(fit_error_thresholds)
@@ -306,21 +321,27 @@ def readout_segments(
         if key in enabled and key in values and _displayed(key, values[key][1])
     ]
     merge_roi = len(roi_shown) > 1
-    for key in order:
-        if key not in values:
-            continue
-        if key not in enabled and not (key == "fit_error" and force_fit_error):
-            continue
+    shown = [
+        key
+        for key in order
+        if key in values
+        and (key in enabled or (key == "fit_error" and force_fit_error))
+        and (
+            _displayed(key, values[key][1])
+            or key in BOTTOM_RATE_READOUTS
+            or key in fit_keys
+        )
+    ]
+    for before, key, after in zip(["", *shown], shown, [*shown[1:], ""]):
         if merge_roi and key in ROI_SIGNAL_READOUTS:
             if key == roi_shown[0]:
-                segment = _roi_signal_segment(values, roi_shown)
-                result.details.append(segment[3])
-                _add_segment(result, segment, is_fit=False, is_rate=False)
+                heading, *signals = _roi_signal_segments(values, roi_shown)
+                result.details.extend(tooltip for *_, tooltip in signals)
+                for segment in (heading, *signals):
+                    _add_segment(result, segment, is_fit=False, is_rate=False)
             continue
         short, value, unit = values[key]
         displayed = _displayed(key, value, unit)
-        if not (displayed or key in BOTTOM_RATE_READOUTS):
-            continue
         reading = " ".join(filter(None, (displayed or "--", unit)))
         note = f" ({dimmed[key]})" if key in dimmed else ""
         tooltip = f"{BOTTOM_READOUTS[key]}: {reading}{note}"
@@ -342,10 +363,19 @@ def readout_segments(
         # the summary hover text is about the beam: no frame rates
         if key not in BOTTOM_RATE_READOUTS:
             result.details.append(tooltip)
+        is_fit = key in fit_keys
+        text = f"{short}: {reading}"
+        if is_fit:
+            if before not in fit_keys:
+                heading = ("Fit:", None, False, "Gaussian fit")
+                _add_segment(result, heading, is_fit=True, is_rate=False)
+            shared = after in fit_keys and values[after][2] == unit
+            text = _fit_text(short, displayed or "--", "" if shared else unit)
+            text = (" · " if before in fit_keys else " ") + text
         _add_segment(
             result,
-            (f"{short}: {reading}", color, badge, tooltip),
-            is_fit=key in fit_keys,
+            (text, color, badge, tooltip),
+            is_fit=is_fit,
             is_rate=key in BOTTOM_RATE_READOUTS,
         )
     return result
@@ -384,7 +414,7 @@ class BottomReadoutLabel(QLabel):
         self._waiting = None
         self.fit_segments, self.general_segments = fit, general
         self._update_slots()
-        self.setText(READOUT_SEPARATOR.join(text for text, *_ in fit + general))
+        self.setText(_joined(fit + general))
         self.update()
 
     def selected_text(self) -> str:
@@ -484,9 +514,9 @@ class BottomReadoutLabel(QLabel):
 
     def segment_width(self, segments: list[Segment]) -> int:
         advance = self.fontMetrics().horizontalAdvance
-        return sum(advance(text) + 4 * badge for text, _, badge, _ in segments) + (
-            max(0, len(segments) - 1) * advance(READOUT_SEPARATOR)
-        )
+        return sum(
+            advance(text) + 4 * badge for text, _, badge, _ in segments
+        ) + _separators(segments) * advance(READOUT_SEPARATOR)
 
     def shorten_quality(self, segments: list[Segment], excess: int) -> list[Segment]:
         """``segments`` with the quality readout about ``excess`` px shorter.
@@ -527,7 +557,8 @@ class BottomReadoutLabel(QLabel):
             general_rect = QRectF(
                 rect.right() + 1 - width, rect.top(), width, rect.height()
             ).toRect()
-            start = sum(len(s[0]) + len(READOUT_SEPARATOR) for s in self.fit_segments)
+            start = len(_joined(self.fit_segments))
+            start += len(READOUT_SEPARATOR) if start else 0
             self._paint_segments(painter, self.general_segments, general_rect, start)
 
     def _paint_segments(
@@ -540,7 +571,8 @@ class BottomReadoutLabel(QLabel):
         divider.setAlphaF(0.45)  # the bars group the readouts without competing
         x = rect.left()
         for index, (text, color, badge, tooltip) in enumerate(segments):
-            if index:
+            if index and not text.startswith(" "):
+                start += len(READOUT_SEPARATOR)
                 painter.setPen(divider)
                 painter.drawText(
                     x,
@@ -576,7 +608,7 @@ class BottomReadoutLabel(QLabel):
             text_left = x + (2 if badge else 0)
             self._text_areas.append((text_left, text, start))
             self._paint_selection(painter, text, text_left, rect, start)
-            start += full_length + len(READOUT_SEPARATOR)
+            start += full_length
             full_width = width + (4 if badge else 0)
             self._hover_areas.append(
                 (QRect(x, rect.top(), full_width, rect.height()), tooltip)
@@ -646,7 +678,7 @@ class BottomReadoutLabel(QLabel):
             for s in segments
             for slot in [self._slots.get(_segment_name(s[0]))]
         ]
-        return sum(widths) + max(0, len(segments) - 1) * separator
+        return sum(widths) + _separators(segments) * separator
 
 
 def clipped_text(status: Status) -> str | None:
@@ -707,6 +739,18 @@ class _Slot:
             self.width, self.widest, self.since = self.widest, width, now
 
 
+def _joined(segments: list[Segment]) -> str:
+    text = ""
+    for part, *_ in segments:
+        text += part if not text or part.startswith(" ") else READOUT_SEPARATOR + part
+    return text
+
+
+def _separators(segments: list[Segment]) -> int:
+    """How many `READOUT_SEPARATOR` stand between ``segments``."""
+    return sum(not text.startswith(" ") for text, *_ in segments[1:])
+
+
 def _segment_name(text: str) -> str:
     return text.partition(":")[0]
 
@@ -731,24 +775,31 @@ def _displayed(key: str, value: float | str | None, unit: str = "") -> str:
     return displayed
 
 
-def _roi_signal_segment(values: dict[str, Readout], keys: list[str]) -> Segment:
-    """One readout for several ROI signals, e.g. "ROI max/mean: 80.1/20.3 %"."""
-    names = "/".join(values[key][0].removeprefix("ROI ") for key in keys)
-    groups: list[tuple[str, list[str]]] = []  # neighbors with the same unit share it
-    for key in keys:
-        unit = values[key][2]
-        if groups and groups[-1][0] == unit:
-            groups[-1][1].append(_displayed(key, values[key][1]))
-        else:
-            groups.append((unit, [_displayed(key, values[key][1])]))
-    reading = " · ".join(f"{'/'.join(shown)} {unit}" for unit, shown in groups)
-    tooltip = "\n".join(
-        f"{BOTTOM_READOUTS[key]}: {_displayed(key, values[key][1])} {values[key][2]}"
-        for key in keys
-    )
-    if "roi_sum" in keys:
-        tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
-    return (f"ROI {names}: {reading}", None, False, tooltip)
+def _roi_signal_segments(values: dict[str, Readout], keys: list[str]) -> list[Segment]:
+    """Several ROI signals: "ROI: max: 80.1 · mean: 20.3 [%] · sum: 3 k%"."""
+    result: list[Segment] = [("ROI:", None, False, "Signal in the ROI")]
+    for key, after in zip(keys, [*keys[1:], ""]):
+        short, value, unit = values[key]
+        displayed = _displayed(key, value)
+        text = f"{short.removeprefix('ROI ')}: {displayed}"
+        tooltip = f"{BOTTOM_READOUTS[key]}: {displayed} {unit}"
+        if key == "roi_sum":
+            text += f" {unit}"
+            tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
+        elif not after or values[after][2] != unit:
+            text += f" [{unit}]"
+        lead = " " if key == keys[0] else " · "
+        result.append((lead + text, None, False, tooltip))
+    return result
+
+
+def _fit_text(name: str, value: str, unit: str) -> str:
+    """A fit value with its unit; ``unit`` "" for one that the next value shows."""
+    if unit in ("px", "µm"):
+        unit = f" [{unit}]"
+    elif unit == "%":
+        unit = " %"
+    return f"{name}: {value}{unit}"
 
 
 def _add_segment(

@@ -30,6 +30,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QFont,
+    QHideEvent,
     QImage,
     QMouseEvent,
     QOpenGLContext,
@@ -167,8 +168,8 @@ class StabilityPanel(QWidget):
         }
         for plot in self.plots.values():
             plot.show_values_right()
-        controls = ScrollingRow()  # scrolls: the tab can get narrow
-        controls.addWidget(self.duration_selector)
+        controls = ScrollingRow()
+        controls.addWidget(self.duration_selector, optional=True)
         controls.addWidget(self.start_button)
         controls.addWidget(self.progress_label)
         # the plots scroll instead of setting a large minimum height for all tabs
@@ -361,7 +362,7 @@ class HeightMapPanel(QWidget):
 
     install_requested = Signal()
 
-    DEFAULT_GRID = 200  # points per side; about 12 ms of GUI time per redraw
+    DEFAULT_GRID = 500  # points per side; about 30 ms of GUI time per redraw
     BOX_HEIGHT = 0.75  # z axis length relative to the longer image side
     DEFAULT_VIEW = (30.0, -60.0)  # elevation, azimuth [°]
     CANVAS_TIP = (
@@ -384,7 +385,7 @@ class HeightMapPanel(QWidget):
         self._auto_height_limits = (0.0, 1.0)
         self.height_limits = (0.0, 1.0)
         self._palette_name = ""
-        self._lut = np.zeros((256, 3))
+        self._lut = np.zeros((256, 4), dtype=np.float32)  # RGBA
         self._fit_segments = np.empty((0, 2, 3))  # image pixels, percent
         self._fit_above = np.empty(0, dtype=bool)
         self._axes_key: tuple[int, int, float, float, str] | None = None
@@ -413,9 +414,16 @@ class HeightMapPanel(QWidget):
             label="Max FPS",
         )
         self.rate_selector.widget.setSpecialValueText("Unlimited")
+        self.redraw_fps_label = LiveLabel("FPS: —")
+        self.redraw_fps_label.setToolTip("New surfaces drawn per second")
+        self._redraws = 0  # since the shown rate was measured
+        self._redraws_since = time.monotonic()
+        self._redraw_rate_timer = QTimer(self, interval=1000)
+        self._redraw_rate_timer.timeout.connect(self._show_redraw_rate)
         self.rate_selector.setObjectName("height_map_redraw_fps")
         self.rate_selector.setToolTip(
-            "Redraw limit for the live surface. Lower it if the window feels slow."
+            "Redraw limit for the live surface (0 = unlimited). Lower it if the window "
+            "feels slow."
         )
         self.detail_selector = IntSelector(
             self._on_detail_change, self.DEFAULT_GRID, 30, 500, 10, "Detail"
@@ -424,9 +432,6 @@ class HeightMapPanel(QWidget):
         self.detail_selector.setToolTip(
             "Most surface points per side. A smaller region is drawn pixel by pixel."
         )
-        for selector in (self.rate_selector, self.detail_selector):
-            selector.setParent(self)
-            selector.hide()
 
         # separate view buttons when the row has room, else one "View" menu
         view_selector = ButtonsOrMenu(
@@ -443,13 +448,13 @@ class HeightMapPanel(QWidget):
             ),
         )
         self.view_buttons = view_selector.buttons
-        views = ScrollingRow()
+        views = ScrollingRow(more_menu=False)  # Options has the optional ones
         views.addWidget(view_selector)
         self.match_full_colors = Checkbox(
             label="Match Full Image colors", start_value=True
         )
         self.match_full_colors.setObjectName("height_map_match_full_colors")
-        self.show_fit = Checkbox(on_fit_change, "Gaussian fit")
+        self.show_fit = Checkbox(on_fit_change, "Gaussian fit", start_value=True)
         self.show_fit.setObjectName("height_map_show_gaussian")
         self.depth_colors = Checkbox(
             lambda _value: self._draw_fit_wire(),
@@ -478,7 +483,13 @@ class HeightMapPanel(QWidget):
             + self.CANVAS_TIP
         )
         views.addWidget(self.options_button)
-        views.row.addStretch()
+        views.row.addStretch()  # a wider rate moves nothing else
+        views.addWidget(self.redraw_fps_label)
+        for selector in (self.rate_selector, self.detail_selector):
+            selector.setSizePolicy(
+                QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred
+            )
+            views.addWidget(selector, optional=True)
         self.height_locks = []
         self.height_fields = []
         for index, name in enumerate(("min", "max")):
@@ -552,6 +563,13 @@ class HeightMapPanel(QWidget):
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.load_3d_view()
+        self._redraws, self._redraws_since = 0, time.monotonic()
+        self._redraw_rate_timer.start()
+
+    def hideEvent(self, event: QHideEvent) -> None:
+        super().hideEvent(event)
+        self._redraw_rate_timer.stop()
+        self.redraw_fps_label.setText("FPS: —")
 
     def set_plot_popup(self, menu: QMenu) -> None:
         self._plot_popup = menu
@@ -626,7 +644,8 @@ class HeightMapPanel(QWidget):
         z = np.asarray(frame[np.ix_(self._rows, self._columns)], dtype=np.float64)
         self._heights = np.asarray(to_percent(z), dtype=np.float64)
         if colormap != self._palette_name:
-            self._lut = colormap_lut(colormap)[:, 0] / 255.0
+            self._lut = np.ones((256, 4), dtype=np.float32)
+            self._lut[:, :3] = colormap_lut(colormap)[:, 0] / 255.0
             self._palette_name = colormap
         low, high = limits
         normalized = np.clip((z - low) / max(high - low, 1e-12), 0, 1)
@@ -634,8 +653,7 @@ class HeightMapPanel(QWidget):
         levels = normalized * (len(self._lut) - 1)
         if colormap not in (config.MODE_OBSERVER_COLORMAP, "Default"):
             levels = np.round(levels)
-        rgb = self._lut[colormap_indices(levels, colormap)]
-        self._colors = np.concatenate((rgb, np.ones((*rgb.shape[:2], 1))), axis=-1)
+        self._colors = self._lut.take(colormap_indices(levels, colormap), axis=0)
 
         width, height = int(self._columns[-1]), int(self._rows[-1])
         self._fit_segments, self._fit_above = _gaussian_fit_wire(
@@ -652,6 +670,7 @@ class HeightMapPanel(QWidget):
             low_height, high_height = low_height - 1, high_height + 1
         self._auto_height_limits = (low_height, high_height)
         self._apply_height_limits()
+        self._redraws += 1
 
     @property
     def dragging(self) -> bool:
@@ -711,6 +730,12 @@ class HeightMapPanel(QWidget):
         self._axes_key = None
         self._draw_axes()
 
+    def _show_redraw_rate(self) -> None:
+        now = time.monotonic()
+        rate = self._redraws / max(now - self._redraws_since, 1e-3)
+        self._redraws, self._redraws_since = 0, now
+        self.redraw_fps_label.setText(f"FPS: {rate:.0f}")
+
     # --- height limits ---
 
     def _on_detail_change(self, _points: int) -> None:
@@ -766,8 +791,12 @@ class HeightMapPanel(QWidget):
     def _draw_surface(self):
         if self._items is None or self._heights is None or self._colors is None:
             return
-        x, y, z = self._to_world(
-            self._columns, self._rows, np.nan_to_num(self._heights)
+        # single precision from here on, like the graphics card: half the time
+        x, y, z = (
+            values.astype(np.float32)
+            for values in self._to_world(
+                self._columns, self._rows, np.nan_to_num(self._heights)
+            )
         )
         colors = self._colors
         if self.shading.get():
@@ -1053,15 +1082,15 @@ class M2Panel(QWidget):
         self.plots.setStretchFactor(0, 3)
         self.plots.setStretchFactor(1, 1)
 
-        # one row that scrolls sideways when the tab gets narrow (saves height)
-        controls = ScrollingRow()
+        controls = ScrollingRow()  # one row saves height
         for widget in (
             self.position_selector, self.step_selector, self.capture_button,
             self.wavelength_selector, self.frames_selector, self.save_image_checkbox,
             self.beam_axes_checkbox, self.remove_button, self.clear_button,
             self.open_button,
         ):  # fmt: skip
-            controls.addWidget(widget)
+            needed = widget in (self.position_selector, self.capture_button)
+            controls.addWidget(widget, optional=not needed)
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setObjectName("m2_splitter")
         splitter.addWidget(self.table)
@@ -1686,10 +1715,11 @@ def _hillshade(
     if len(x) < 2 or len(y) < 2:
         return np.ones_like(z)
     dz_dy, dz_dx = np.gradient(z, y, x)
-    normals = np.stack((-dz_dx, -dz_dy, np.ones_like(z)), axis=-1)
-    normals /= np.linalg.norm(normals, axis=-1, keepdims=True)
-    diffuse = np.clip(normals @ light, 0.0, 1.0)
-    return _AMBIENT + (1.0 - _AMBIENT) * diffuse
+    # the unit normal (-dz_dx, -dz_dy, 1) / length times the direction of the light
+    light_x, light_y, light_z = map(float, light)
+    length = np.sqrt(dz_dx * dz_dx + dz_dy * dz_dy + 1.0)
+    diffuse = (light_z - light_x * dz_dx - light_y * dz_dy) / length
+    return _AMBIENT + (1.0 - _AMBIENT) * np.clip(diffuse, 0.0, 1.0)
 
 
 def _roi_crop(

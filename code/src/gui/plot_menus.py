@@ -6,9 +6,12 @@ from functools import partial
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtWidgets import QInputDialog, QMenu, QWidget
+from PySide6.QtWidgets import QMenu
 from src.gui.plots import METRIC_LABELS
-from src.gui.qt_widgets import Checkbox, FloatSelector, IntSelector, RadioButtons
+from src.gui.qt_widgets import (
+    RadioButtons,
+    add_control_to_menu,
+)
 from src.gui.sidebar.display import ROI_MODE_LABELS
 
 if TYPE_CHECKING:
@@ -53,7 +56,7 @@ class PlotMenus:
             ("Show Circle", display.show_circle_checkbox),
             ("Show Ruler", display.ruler_checkbox),
         ):
-            _add_plot_setting(menu, text, control)
+            add_control_to_menu(menu, text, control)
         menu.addSeparator()
         menu.addAction("Measure distance (M)", window._toggle_measure)
         if window.image_view.zoom_enabled:
@@ -80,13 +83,13 @@ class PlotMenus:
             self._add_height_map_settings(menu)
         elif panel in window.profile_panels:
             profile = window.profile_panels[panel]
-            _add_plot_setting(menu, "Show fit in profile", profile.show_fit)
-            _add_plot_setting(menu, "Average profile frames", profile.average_frames)
-            _add_plot_setting(
+            add_control_to_menu(menu, "Show fit in profile", profile.show_fit)
+            add_control_to_menu(menu, "Average profile frames", profile.average_frames)
+            add_control_to_menu(
                 menu, "Max redraw FPS (0 = unlimited)", profile.redraw_rate
             )
         elif panel == "stability":
-            _add_plot_setting(
+            add_control_to_menu(
                 menu, "Duration [min]", window.stability_panel.duration_selector
             )
             button = window.stability_panel.start_button.widget
@@ -94,25 +97,27 @@ class PlotMenus:
         elif panel == "metrics":
             metrics = window.roi_metrics_plot_widget
             metrics_controls = window.metrics_controls
-            _add_plot_setting(
+            add_control_to_menu(
                 menu, "History [s]", metrics_controls.metrics_seconds_selector
             )
-            _add_plot_setting(
+            add_control_to_menu(
                 menu, "Metrics average frames", metrics_controls.metrics_avg_selector
             )
-            _add_plot_setting(menu, "Show X axis", metrics.show_x_axis)
+            add_control_to_menu(menu, "Show X axis", metrics.show_x_axis)
             plots = menu.addMenu("Show plots")
             for key, control in metrics_controls.metric_checkboxes.items():
                 if not control.isHidden():
-                    _add_plot_setting(plots, METRIC_LABELS[key], control)
+                    add_control_to_menu(plots, METRIC_LABELS[key], control)
 
     def _add_height_map_settings(self, menu: QMenu) -> None:
         # Also used by the Options button. These controls have no sidebar rows.
         height_map = self._window.height_map_panel
-        _add_plot_setting(
+        add_control_to_menu(
             menu, "Max redraw FPS (0 = unlimited)", height_map.rate_selector
         )
-        _add_plot_setting(menu, "Detail (points per side)", height_map.detail_selector)
+        add_control_to_menu(
+            menu, "Detail (points per side)", height_map.detail_selector
+        )
         for control in (
             height_map.match_full_colors,
             height_map.show_fit,
@@ -120,7 +125,7 @@ class PlotMenus:
             height_map.shading,
         ):
             label = control.label
-            _add_plot_setting(
+            add_control_to_menu(
                 menu, label.text() if label else control.objectName(), control
             )
         views = menu.addMenu("View")
@@ -134,7 +139,7 @@ class PlotMenus:
             action.setCheckable(True)
             action.setChecked(lock.isChecked())
             action.triggered.connect(lock.setChecked)
-            _add_plot_setting(heights, f"{label} height [%]", field)
+            add_control_to_menu(heights, f"{label} height [%]", field)
 
 
 # --- Private helpers ---
@@ -143,38 +148,3 @@ class PlotMenus:
 def _choose_option(options: RadioButtons, index: int, _checked: bool = False) -> None:
     """Select option ``index`` as if clicked (from a menu action)."""
     options.set_and_trigger(index)
-
-
-def _add_plot_setting(
-    menu: QMenu, label: str, control: Checkbox | IntSelector | FloatSelector
-) -> None:
-    if isinstance(control, Checkbox):
-        action = menu.addAction(label)
-        action.setCheckable(True)
-        action.setChecked(control.get())
-        action.triggered.connect(control.set_and_trigger)
-    else:
-        action = menu.addAction(f"{label}…")
-
-        action.triggered.connect(
-            lambda: _edit_numeric_control(menu.parentWidget(), label, control)
-        )
-    action.setEnabled(control.isEnabled())
-
-
-def _edit_numeric_control(
-    parent: QWidget | None, label: str, control: IntSelector | FloatSelector
-) -> None:
-    current, low, high = control.get(), control.get_minimum(), control.get_maximum()
-    if isinstance(control, IntSelector) or control.widget.decimals() == 0:
-        number, ok = QInputDialog.getInt(
-            parent, label, label, int(current), int(low), int(high)
-        )
-        if ok:
-            control.set_and_trigger(number)
-        return
-    value, ok = QInputDialog.getDouble(
-        parent, label, label, current, low, high, control.widget.decimals()
-    )
-    if ok:
-        control.set_and_trigger(value)

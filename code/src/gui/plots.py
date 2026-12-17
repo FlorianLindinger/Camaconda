@@ -626,7 +626,7 @@ class MetricsTimePlots(QWidget):
             "Keep collecting plot history while the Metrics tab is not shown or "
             "Camaconda is minimized."
         )
-        # most used on the left: a narrow tab scrolls and shows those first
+        # most used on the left: a narrow tab shows those and has the others in a menu
         header = ScrollingRow()
         header.addWidget(self.fps_label)
         for button in (self.pin_button, self.track_max_button, self.track_min_button):
@@ -656,9 +656,9 @@ class MetricsTimePlots(QWidget):
         )
         header.addWidget(tools)
         if history_control is not None:
-            header.addWidget(history_control)
-        header.addWidget(self.show_x_axis)
-        header.addWidget(self.background_history)
+            header.addWidget(history_control, optional=True)
+        header.addWidget(self.show_x_axis, optional=True)
+        header.addWidget(self.background_history, optional=True)
         header.row.addStretch()
         layout.addWidget(header)
         # no tabs: a plot dropped onto another as a tab couldn't be dragged out again
@@ -1066,7 +1066,9 @@ class MetricsTimePlots(QWidget):
             dock.show()
         self._sync_visible_plots()
         # sizes in pixels, once the new layout has its geometry
-        QTimer.singleShot(0, lambda: self._size_arranged_plots(groups, default_plots))
+        QTimer.singleShot(
+            0, area, lambda: self._size_arranged_plots(groups, default_plots)
+        )
 
     def _size_arranged_plots(
         self, groups: list[list[QDockWidget]], default_plots: bool

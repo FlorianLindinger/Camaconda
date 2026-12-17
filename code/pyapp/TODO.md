@@ -1,16 +1,32 @@
 # App TODO
 
+ask AI for GUI improvemnt ideas 
+
+check all tabs and settings.
+
+look at anntoated photo
+
 is 50 a good numebr for 50% and 13% areas? maybe even differnt numbers
 
-## Next
+make it use bar space fully on half laptop screen. maybe larer?
 
-- [ ] is it uptodate with template
-- [ ] check right click options
-- [ ] 6.3 for finding problems and improving performance
-- [ ] check if snapshot annotation number are good in settings
-- [ ] think about what buttons i want in metrics if not enoug space. it doesnt progessively move out buttons if enpough space. ask AI to improve
-- [ ] make everywhere add date and time as default for if name taken
-  - hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
+do i want fit fps? other fps?
+
+update it uptodate with template
+
+check right click options
+
+6.3 for finding problems and improving performance
+release
+
+check if snapshot annotation number are good in settings
+
+think about what buttons i want in metrics if not enoug . and generally. space. it doesnt progessively move out buttons if enpough space. ask AI to improve
+
+what is currently: make everywhere add date and time as default for if name taken. prompt to replace? auto add i guess which is good eungth. hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
+
+## Next
+  
 - [ ] i forgot if i want check for updates in jumplist in camaconda and also generally since it check if opt in
 - [ ] find bugs, problems and performance improvements. Suggest feature ideas and ways to improve the app
 - [ ] ask AI again for improvemetns....

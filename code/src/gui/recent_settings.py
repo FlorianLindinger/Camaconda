@@ -56,7 +56,7 @@ class RecentSettings(QObject):
         self._settings: dict[str, _Copyable] = {}
         # settings being clicked or typed into -> their value before that
         self._touched: dict[str, object] = {}
-        self._sync_timer = QTimer(self)
+        self._sync_timer = QTimer(self.section)  # stops when the section is deleted
         self._sync_timer.setInterval(300)
         self._sync_timer.timeout.connect(self._note_changes)
         self._sync_timer.timeout.connect(self._sync)
@@ -200,7 +200,7 @@ class ImportantSettings(QObject):
         self._rows: list[QWidget] = []
         self._settings: dict[str, _Important] = {}
         self._hidden: frozenset[str] = frozenset()
-        self._sync_timer = QTimer(self)
+        self._sync_timer = QTimer(self.section)  # stops when the section is deleted
         self._sync_timer.setInterval(300)
         self._sync_timer.timeout.connect(self._sync)
         self._sync_timer.start()

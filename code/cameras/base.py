@@ -176,6 +176,15 @@ class Camera:
         return None
 
     @classmethod
+    def has_camera(cls) -> bool:
+        """Whether a camera may be behind a video device without a device path.
+
+        Such devices are drivers, which Windows also lists while no camera is
+        connected. Override it if the SDK can tell.
+        """
+        return True
+
+    @classmethod
     def from_key(cls, key: str) -> "Camera | None":
         """The camera for one of this type's own source keys, else ``None``."""
         return None
@@ -288,6 +297,8 @@ def list_sources(all_installs: bool = False) -> list[Source]:
         cls = camera_type_for_device(name)
         type_text = ""
         if cls is not None:
+            if not path and not cls.has_camera():
+                continue
             missing = cls.missing_software()
             notes = [cls.type_name]
             if not cls.tested_on_hardware:
@@ -295,6 +306,8 @@ def list_sources(all_installs: bool = False) -> list[Source]:
             if missing:
                 notes.append(f"needs {missing}")
             type_text = f" ({', '.join(notes)})"
+        elif path.casefold().startswith(_SOFTWARE_DEVICE_PATH):
+            type_text = " (virtual)"
         integrated = any(
             hint in name.casefold()
             for hint in (
@@ -412,6 +425,8 @@ def try_call(function: Callable[[], T], default: D | None = None) -> T | D | Non
 # --- Private helpers ---
 
 _camera_types: list[type[Camera]] = []
+#: device paths of cameras that a program provides, e.g. for a phone's camera
+_SOFTWARE_DEVICE_PATH = "\\\\?\\root#"
 
 
 def _install_sources(all_installs: bool) -> list[Source]:

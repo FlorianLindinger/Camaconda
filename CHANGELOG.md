@@ -34,7 +34,23 @@
 - Exposure and visual gain are to the right of the saving buttons in the top bar, and the gain
   slider there is 50 % longer.
 - The message about a missing camera serial number is an [Info] instead of a warning.
-- The button for reporting a problem is a flag.
+- The screenshot button saves only the screenshot, no snapshot. Its message links to the file
+  and folder.
+- The 3D tab shows the Gaussian fit by default, and its redraw rate, Max FPS and Detail above
+  the view. In a narrow tab these two are only in Options. It draws up to 500 × 500
+  points by default, in about the time that 200 × 200 took before, and reaches the set Max FPS.
+- In a narrow tab, controls that don't fit move into a **More** menu at the end of the row, the
+  least used first.
+- Messages in the terminal end with the date and the time with seconds: (17.12. 14:46:12).
+- The button for reporting a problem is a flag, and the BG button has a camera symbol.
+- The camera list leaves out the Point Grey driver's video device while no Point Grey camera is
+  connected, and marks cameras that a program provides as virtual.
+- The fit values in the bars form one group, such as
+  Fit: Err: 5 % · Diam: 550 · H-pos: 612 · V-pos: 488 [px]. Diam was called Avg before.
+  Without a fit they show -- instead of disappearing.
+  The ROI values look the same: ROI: max: 60 · mean: 12 [%] · sum: 3690 k%.
+- The quality note in the bars changes at most every 2 s and gives the fit error in whole
+  percent.
 - At most 20 outlines are drawn at the 50 % level and 40 at the 13.5 % level (before: 50 each).
 - Numbers in the top and bottom bars, beside the power bar, and in the Long-term, M², Diff and
   Metrics tabs can be selected and copied. They stand still for up to 10 s while selected.
