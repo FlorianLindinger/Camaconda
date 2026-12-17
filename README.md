@@ -169,7 +169,8 @@ Every setting has a tooltip, and the search field above the sidebar finds settin
 | Ctrl+Alt+click on the image | Mark or unmark a dead pixel |
 
 Tabs can be rearranged, split and hidden. The readouts and buttons of the top and bottom bars
-are chosen under **Top & bottom bars**. Settings and layout are remembered; **Advanced**
+are chosen under **Top & bottom bars**. To copy readouts, drag over them or double-click a
+number and press Ctrl+C; they stand still for up to 10 s while selected. Settings and layout are remembered; **Advanced**
 exports and imports them as profiles. Right-click the image for overlays, measurement
 and snapshots. Right-click a plot for its axes and local controls. The sidebar holds
 shared settings such as the background, fit limits and image colors.

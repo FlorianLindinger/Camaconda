@@ -540,7 +540,7 @@ def beam_contours(
     -------
     tuple
         Per fraction, OpenCV contours (N x 1 x 2 int32 arrays of x, y pixel centers);
-        largest first, at most ``config.MAX_CONTOURS_PER_LEVEL``. Islands smaller than
+        largest first, at most ``config.MAX_CONTOURS``. Islands smaller than
         1 % of the largest outline are left out (noise). Empty when the peak is
         within 8 noise σ (of the border) of the baseline: no beam.
     """
@@ -559,6 +559,7 @@ def beam_contours(
     if peak - baseline <= max(8 * noise, 1e-5 * max(1.0, abs(peak))):
         return tuple(() for _ in fractions)
     result = []
+    most = max(config.MAX_CONTOURS.values())  # for levels not listed there
     for fraction in fractions:
         height = fraction * (peak - baseline)
         # a view of the booleans as 0/1 bytes: no copy of a large image
@@ -575,7 +576,7 @@ def beam_contours(
         result.append(
             tuple(
                 found[i] * step
-                for i in order[: config.MAX_CONTOURS_PER_LEVEL]
+                for i in order[: config.MAX_CONTOURS.get(fraction, most)]
                 if areas[i] >= 0.01 * areas[order[0]]
             )
         )

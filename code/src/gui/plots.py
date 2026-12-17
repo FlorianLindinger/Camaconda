@@ -43,6 +43,7 @@ from src.gui.qt_widgets import (
     Checkbox,
     DockArea,
     FloatSelector,
+    LiveLabel,
     ScrollingRow,
     complete_order,
 )
@@ -604,7 +605,11 @@ class MetricsTimePlots(QWidget):
         }
         for line, button in self._line_buttons.items():
             button.toggled.connect(partial(self._set_lines, line))
-        self.fps_label = QLabel("— FPS")
+        self.fps_label = LiveLabel("— FPS")
+        # room for three digits: the controls beside it stay in place
+        self.fps_label.setMinimumWidth(
+            self.fps_label.fontMetrics().horizontalAdvance("000 FPS")
+        )
         self.fps_label.setObjectName("metrics_fps_label")
         self.fps_label.setToolTip(
             "How often the plots are redrawn. The limit is Metrics → Max redraw FPS "

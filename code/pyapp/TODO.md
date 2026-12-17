@@ -1,5 +1,7 @@
 # App TODO
 
+is 50 a good numebr for 50% and 13% areas? maybe even differnt numbers
+
 ## Next
 
 - [ ] is it uptodate with template

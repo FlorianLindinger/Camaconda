@@ -96,7 +96,6 @@ from src.gui.bottom_bar import (
     FIT_BOTTOM_VALUES,
     MODEL_FREE_SIZES,
     QUALITY_TITLE,
-    READOUT_SEPARATOR,
     BarPlacement,
     BottomReadoutLabel,
     Readout,
@@ -833,7 +832,7 @@ class MainWindow(ImageWindow):
             _folder_icon(self.palette().buttonText().color())
         )
         self.status_report_button = Button(
-            self._report_problem, "!", tooltip=REPORT_TEXT.removesuffix("…")
+            self._report_problem, "⚑", tooltip=REPORT_TEXT.removesuffix("…")
         )
         self.status_report_button.widget.setAccessibleName("Report a problem")
         self.status_average_selector = IntSelector(
@@ -2424,6 +2423,11 @@ class MainWindow(ImageWindow):
             area = bar.parentWidget()
             width = area.width() if area is not None else self.width()
         available = width - controls - activity - 40
+        excess = (
+            label.segment_width(fit_segments + general_segments) + message - available
+        )
+        if excess > 0:
+            general_segments = label.shorten_quality(general_segments, excess)
         if label.segment_width(fit_segments + general_segments) + message > available:
             if "help" in shown:
                 shown.remove("help")
@@ -2444,12 +2448,9 @@ class MainWindow(ImageWindow):
                 control.setVisible(key in shown)
         if self._message_bar == place:
             self.status_message.setVisible(show_message)
-        label.fit_segments = fit_segments
-        label.general_segments = general_segments
+        label.set_segments(fit_segments, general_segments)
         segments = fit_segments + general_segments
-        label.setText(READOUT_SEPARATOR.join(text for text, *_ in segments))
         label.setVisible(bool(segments))
-        label.update()
         if place == BarPlacement.TOP:
             bar.setVisible(
                 bool(segments)

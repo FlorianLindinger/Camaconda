@@ -85,7 +85,8 @@ DOUBLE_LINES_FROM_PX = 360
 DOUBLE_OUTLINES_FROM_PX = 1440  # beam contours and the fit outline
 # images with at least this many pixels are outlined at half resolution (much faster)
 CONTOUR_HALF_RESOLUTION_PIXELS = 1_000_000
-MAX_CONTOURS_PER_LEVEL = 50  # only the largest; noise can give thousands of islands
+# per level of BEAM_CONTOURS, only the largest; noise can give thousands of islands
+MAX_CONTOURS = {0.5: 20, 0.135: 40}
 # marks of the signal statistics on the power bar and on saved color images
 STATISTIC_COLORS = {
     "min": "#4f8fff",

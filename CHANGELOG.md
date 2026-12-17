@@ -34,6 +34,14 @@
 - Exposure and visual gain are to the right of the saving buttons in the top bar, and the gain
   slider there is 50 % longer.
 - The message about a missing camera serial number is an [Info] instead of a warning.
+- The button for reporting a problem is a flag.
+- At most 20 outlines are drawn at the 50 % level and 40 at the 13.5 % level (before: 50 each).
+- Numbers in the top and bottom bars, beside the power bar, and in the Long-term, M², Diff and
+  Metrics tabs can be selected and copied. They stand still for up to 10 s while selected.
+  Right-click copies the Alignment values.
+- Changing digits no longer move the neighboring readouts in the bars. Camera FPS is to the
+  right of Fit FPS, and the quality note is left of the ROI values and gets shorter if
+  there is no room.
 - The folder of saved files is chosen with a small **…** button beside the file name.
 - README.md is for users and for adding cameras. Code layout, tests and checks moved to
   code/README.md.

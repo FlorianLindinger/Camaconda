@@ -4664,7 +4664,7 @@ def test_messages_and_quality_in_the_bars(
     window._refresh_health()
     window._refresh_bottom_bar()
     warning = "Quality problems: ROI outside image"
-    assert window.status_readouts.general_segments[-1][0] == warning
+    assert window.status_readouts.general_segments[0][0] == warning
     assert warning not in window.top_readouts.text()
     label = window.status_readouts
     label.grab()  # painting finds out where each readout is
@@ -4797,6 +4797,79 @@ def test_3d_fit_wire_has_segments_above_and_below_measured_surface(
     assert panel._fit_segments.shape[1:] == (2, 3)
     panel.update_map(surface, (0, 100), "Default", lambda image: image)
     assert not panel._fit_segments.size
+
+
+def test_bar_readouts_stay_in_place_and_can_be_copied(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    from src.gui import bottom_bar
+
+    label = bottom_bar.BottomReadoutLabel()
+    label.resize(900, 24)
+
+    def show(fit: str, power: str) -> list[int]:
+        label.set_segments(
+            [(f"Avg: {fit} µm", None, False, ""), ("Fit H: 5 µm", None, False, "")],
+            [(f"Max: {power} %", None, False, ""), ("FPS: 30", None, False, "")],
+        )
+        label.grab()  # painting finds out where each readout is
+        return [left for left, *_ in label._text_areas]
+
+    now = time.monotonic()
+    monkeypatch.setattr(bottom_bar.time, "monotonic", lambda: now)
+    places = show("1000", "-10.5")
+    assert show("9.5", "7") == places
+    for _ in range(2):  # the room shrinks once it was not needed for a while
+        now += bottom_bar.KEEP_WIDTH_S
+        shrunk = show("9.5", "7")
+    assert shrunk[1] < places[1] and shrunk[2] > places[2]
+    assert shrunk[3] == places[3]
+
+    advance = label.fontMetrics().horizontalAdvance
+    left = Qt.MouseButton.LeftButton
+    number = QPoint(shrunk[0] + advance("Avg: 9"), 12)
+    QTest.mouseDClick(label, left, pos=number)
+    assert label.selected_text() == "9.5"
+    show("12", "8")  # waits
+    QTest.keyClick(label, Qt.Key.Key_C, Qt.KeyboardModifier.ControlModifier)
+    assert qapp.clipboard().text() == "9.5" and "Avg: 9.5" in label.text()
+    QTest.mouseClick(label, left, pos=number)
+    assert not label.selected_text() and "Avg: 12 µm" in label.text()
+
+    places = show("12", "8")
+    QTest.mousePress(label, left, pos=QPoint(places[1], 12))
+    QTest.mouseMove(label, QPoint(places[2] + advance("Max: 8"), 12))
+    show("13", "9")
+    QTest.mouseRelease(label, left, pos=QPoint(places[2] + advance("Max: 8"), 12))
+    assert label.selected_text() == "Fit H: 5 µm  |  Max: 8"
+    QTest.keyClick(label, Qt.Key.Key_Escape)
+    assert "Max: 9 %" in label.text()
+
+
+def test_long_quality_note_leaves_room_for_the_frame_rates(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    window._last_status = Status(fps=30, mean_percent=12)
+    label = window.status_readouts
+    window._refresh_bottom_bar()
+    places = [s[0] for s in label.general_segments]
+    assert places[-1] == "FPS: 30"
+    window._quality = ("Ellipse reaches the ROI edge " * 20, "details")
+    window._refresh_bottom_bar()
+    shown = [s[0] for s in label.general_segments]
+    assert shown[1:] == places
+    assert shown[0].startswith("Quality problems: ") and shown[0].endswith("…")
+
+
+def test_live_label_waits_while_its_text_is_selected(qapp: QApplication):
+    from src.gui.qt_widgets import LiveLabel
+
+    label = LiveLabel("12.5 %")
+    label.setSelection(0, 4)
+    label.setText("13 %")
+    assert label.selectedText() == "12.5" and label.text() == "12.5 %"
+    label._release_timer.timeout.emit()
+    assert label.text() == "13 %" and not label.hasSelectedText()
 
 
 def test_bottom_bar_hides_help_and_rates_before_message(

@@ -79,6 +79,7 @@ from src.gui.qt_widgets import (
     Checkbox,
     FloatSelector,
     IntSelector,
+    LiveLabel,
     ScrollingRow,
 )
 
@@ -149,14 +150,11 @@ class StabilityPanel(QWidget):
             "Until then they are in a file ending in _unfinished.csv, which stays if "
             "the app or the computer stops working."
         )
-        self.progress_label = QLabel("")
-        self.stats_label = QLabel("Start a run to see statistics.")
+        self.progress_label = LiveLabel()
+        self.stats_label = LiveLabel("Start a run to see statistics.")
         self.stats_label.setFont(QFont("Consolas", 8))
         self.stats_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
-        )
-        self.stats_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
         )
         self.stats_label.setToolTip(
             "std% = standard deviation relative to the mean; p-p = peak to peak; "
@@ -997,12 +995,9 @@ class M2Panel(QWidget):
         self.open_button = Button(self.open_session, "Open…")
         self.open_button.setToolTip("Continue a saved measurement (its m2.csv)")
 
-        self.results_label = QLabel()
+        self.results_label = LiveLabel()
         self.results_label.setWordWrap(True)
         self.results_label.setFont(QFont("Consolas", 8))
-        self.results_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.TextSelectableByMouse
-        )
         self.results_label.setToolTip(
             "ISO 11146 hyperbola fit of the D4σ diameters: d0 = waist diameter, "
             "z0 = waist position, zR = Rayleigh length, Θ = full divergence angle, "

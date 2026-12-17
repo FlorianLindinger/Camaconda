@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
+    QContextMenuEvent,
     QFont,
     QFontMetricsF,
     QHideEvent,
@@ -20,7 +21,7 @@ from PySide6.QtGui import (
     QPolygonF,
     QShowEvent,
 )
-from PySide6.QtWidgets import QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from src.core.state import MetricSample, Settings, SharedData
 from src.gui.qt_widgets import Button, Dropdown, FloatSelector, ScrollingRow
 
@@ -115,6 +116,12 @@ class AlignmentView(QWidget):
             self._on_close()
             return
         super().keyPressEvent(event)
+
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
+        text = "\n".join(self.lines())  # as they were at the click
+        menu = QMenu(self)
+        menu.addAction("Copy values", lambda: QApplication.clipboard().setText(text))
+        menu.exec(event.globalPos())
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         if self._on_close is not None:

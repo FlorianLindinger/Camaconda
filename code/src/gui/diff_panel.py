@@ -26,7 +26,7 @@ from src.core.diff_reference import (
 )
 from src.gui.comparison_dialog import ComparisonDialog
 from src.gui.image_view import ImageView
-from src.gui.qt_widgets import Dropdown, FloatSelector, ScrollingRow
+from src.gui.qt_widgets import Dropdown, FloatSelector, LiveLabel, ScrollingRow
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
 
@@ -100,7 +100,7 @@ class DiffPanel(QWidget):
         self.notice = QLabel()
         self.notice.setTextFormat(Qt.TextFormat.PlainText)
         self.notice.setWordWrap(True)
-        self.summary = QLabel()
+        self.summary = LiveLabel()
         self.summary.setWordWrap(True)
         self.image = ImageView(QPixmap())
         self.image.set_roi_visible(False)
