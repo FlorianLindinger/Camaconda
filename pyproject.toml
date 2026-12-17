@@ -1,28 +1,8 @@
-[project]
-name = "camaconda"
-version = "0.2.0"
-description = "Live beam profiler for FLIR Boson, PointGrey and other cameras"
-readme = "README.md"
-license = "MIT"
-requires-python = ">=3.10"
-dependencies = [
-    "PySide6-Essentials",  # no Qt add-on module is used (WebEngine, Charts, ...)
-    "pyqtgraph",
-    "PyOpenGL",  # 3D height map
-    "numpy",
-    "scipy",
-    "numba",
-    "opencv-python",
-    "matplotlib",
-    "tifffile",
-    "pyserial",
-    "comtypes; sys_platform == 'win32'",
-]
-
-[project.optional-dependencies]
-test = ["pytest"]
+# Settings of the development tools only: Ruff, pytest and Pyrefly.
+# The app's name, version, Python version and packages are in code/pyapp/developer_settings.py.
 
 [tool.ruff]
+target-version = "py310"  # the launcher uses 3.12, but the app also runs in your own Python 3.10+
 # PyApp-Template's launcher files: checked by its own tools (code/pyapp/DONT_CHANGE)
 extend-exclude = ["code/pyapp", "code/pyapp_api.py", "code/cameras/*/not_synced_sdk"]
 force-exclude = true  # also when a hook or an editor passes those files by name

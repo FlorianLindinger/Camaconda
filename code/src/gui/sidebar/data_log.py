@@ -18,7 +18,7 @@ from src.core.saving import (
     unique_path,
 )
 from src.gui.bottom_bar import MODEL_FREE_SIZES
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     CollapsibleSection,
     FloatSelector,

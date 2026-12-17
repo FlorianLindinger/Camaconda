@@ -38,7 +38,7 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     ButtonsOrMenu,
     Checkbox,
     DockArea,

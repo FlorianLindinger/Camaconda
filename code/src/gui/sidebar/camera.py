@@ -4,7 +4,7 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     Checkbox,
     CollapsibleSection,

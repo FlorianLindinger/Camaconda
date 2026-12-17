@@ -129,7 +129,7 @@ from src.gui.plots import (
 )
 from src.gui.power_column import PowerColumn
 from src.gui.profile_panel import ProfilePanel
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     Checkbox,
     CollapsibleSection,

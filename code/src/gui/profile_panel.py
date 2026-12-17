@@ -7,7 +7,7 @@ from numpy.typing import ArrayLike
 from PySide6.QtWidgets import QPushButton, QVBoxLayout, QWidget
 from src import config
 from src.gui.plots import ProfilePlot
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     ButtonsOrMenu,
     Checkbox,
     FloatSelector,

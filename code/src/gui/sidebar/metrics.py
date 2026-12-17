@@ -10,7 +10,7 @@ from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
 from src.gui.panels import LONG_TERM_FOLDER
 from src.gui.plots import DEFAULT_METRIC_COLUMNS, METRIC_LABELS
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Checkbox,
     CollapsibleSection,
     FloatSelector,

@@ -20,6 +20,7 @@ code/
     local_data/        per-computer GUI state and camera calibration (not in Git)
   tests/               pytest suite and run_all_tests.cmd
   pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates
+                       TODO.md lists open tasks
   pyapp_api.py         launcher API for installation, notifications and feedback
 ```
 

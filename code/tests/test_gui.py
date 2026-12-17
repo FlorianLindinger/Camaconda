@@ -55,7 +55,7 @@ from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.image_view import ImageView
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     ButtonsOrMenu,
     Checkbox,
     ChoiceHeader,

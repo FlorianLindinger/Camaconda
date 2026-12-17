@@ -7,7 +7,7 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
   moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable widgets
-  in `qt_helpers.py`).
+  in `qt_widgets.py`).
 - **Cameras:** one folder per type in `code/cameras`; read
   [code/cameras/README.md](code/cameras/README.md) first. A new type starts as a copy of
   `code/cameras/template_company_series/`. A type's extra packages are declared in its
@@ -108,7 +108,7 @@ input as "cancel", so pass the arguments it needs.
   `ask_yes_no`), `keep_awake`, `minimize_to_tray` / `close_to_tray`, `confirm_close` / `on_close`,
   `reset_window_placement`, `instance_count` / `on_new_start`, `report_error`, `report_issue`,
   `open_log`, `restart`, `check_for_update`, `add_packages` / `remove_packages` and more. Every
-  function is safe without the launcher. See [the README's list](README.md#the-pyapp_api-helpers).
+  function is safe without the launcher. See [the README's list](code/pyapp/DONT_CHANGE/data/project_files/README.md#the-pyapp_api-helpers).
   `notify` and the package functions take a while; call them from a background thread in a GUI.
 - **Values from the launcher:** read them with a fallback, e.g.
   `os.environ.get("PROGRAM_NAME", "My App")` or `os.environ.get("ICON_PATH")`, so the app also
