@@ -76,10 +76,11 @@
   circle's diameter.
 - The y axis of the profile plots keeps still for small changes, like in Metrics.
 - An exposure change restarts the red maximum line of the power bar and the max lines in
-  Metrics. A new ROI size restarts the max lines of mean power and ROI sum. This can be switched
-  off under Color map and under Metrics, where the max lines of the signal can also be scaled
-  with the exposure. They are marked ≈ MAX until a measured value is higher. Vertical dashed lines in the Metrics plots mark the
-  changes: orange for the exposure, gray for the ROI size.
+  Metrics. With background subtraction, the max lines of peak power, mean power and ROI sum are
+  scaled with the exposure time instead and marked ≈ MAX until a measured value is higher. A new
+  ROI size restarts the max line of mean power, and that of ROI sum only without background
+  subtraction. This can be changed under Color map and under Metrics. Vertical dashed lines in
+  the Metrics plots mark the changes: orange for the exposure, gray for the ROI size.
 - Annotated color images show the overlays of the live image: fit, contours, D4σ, D80,
   crosshairs and saturated pixels, measured on the saved image. Capture → Snapshot →
   Annotations can leave them out. The raw data is unchanged.
@@ -88,6 +89,11 @@
 - The Metrics plots have an average line by default: the mean over 0.5 s around each time,
   without delay. It does not mix the values before and after an exposure change. Metrics →
   Average line switches it off or sets the window.
+- The Important section starts with the camera and its pixel size and has Show fit ellipse.
+  Rotation, mirroring and the peak crosshair are no longer in it by default. A list chosen
+  before is kept.
+- The bit depth is remembered per camera. Each camera starts in 8 bit until another depth is
+  chosen for it; the former choice for all cameras no longer applies.
 - Rotation, mirroring and color range are remembered per camera. A camera without its own
   starts with 0°, not mirrored and 100 %; the first one connected takes over the settings
   used so far.
