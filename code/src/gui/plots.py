@@ -6,6 +6,7 @@ limits via the plot menu, and reset with the small "A" button in their corner.
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from enum import IntEnum
 from functools import partial
 from itertools import combinations, pairwise
 
@@ -159,6 +160,14 @@ _DETAIL_MARGIN = 0.1  # of the shown time range, drawn in full detail on either 
 pg.setConfigOptions(antialias=False)
 
 
+class MaxOnExposure(IntEnum):
+    """What the max lines do when the camera exposure changes."""
+
+    RESET = 0
+    SCALE = 1  # with the exposure, for signal levels; the others start again
+    KEEP = 2
+
+
 class LivePlot(pg.PlotWidget):
     """PlotWidget with theme colors and a menu accessible across the plot."""
 
@@ -309,6 +318,13 @@ class MetricTimePlot(LivePlot):
             self.plot_item.getAxis("bottom").setStyle(showValues=False)
         self.setMinimumHeight(90 if show_xlabel else 70)
         self.curve = self._add_metric_curve(color)
+        #: window of the average line [s]; 0: no line
+        self.average_window = 0.0
+        #: values repeat after this much, e.g. 180 for the angle of an axis; 0: never
+        self.average_period = 0.0
+        self._average_breaks = np.empty(0, dtype=np.intp)
+        self.average_curve = self.plot([], [], connect="finite")
+        self.average_curve.setZValue(5)  # over the samples, below the max/min lines
         # invisible points at the pin/max/min values: the y range always shows them
         self._marker_bounds = self.plot([], [], pen=pg.mkPen(0, 0, 0, 0))
         self._pin_value: float | None = None  # while the pin line is shown
@@ -335,6 +351,7 @@ class MetricTimePlot(LivePlot):
         self._t = np.empty(0)
         self._y = np.empty(0)
         self._max_from = 0  # index of the first sample the max line may take
+        self._exposure = np.nan  # of the newest sample
         self._drawn_view: tuple[float, float, int] | None = None  # None: every sample
         # a later event: pyqtgraph changes the range while it paints
         self._detail_timer = QTimer(self, singleShot=True, interval=0)
@@ -351,6 +368,9 @@ class MetricTimePlot(LivePlot):
             style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
             line.setPen(pg.mkPen(color, width=2, style=style))
             line.label.setColor(color)
+        if self._extremes:  # not while the base class is set up
+            text = QApplication.palette().color(QPalette.ColorRole.WindowText)
+            self.average_curve.setPen(pg.mkPen(text, width=1.5))
 
     def update_plot(
         self,
@@ -359,9 +379,30 @@ class MetricTimePlot(LivePlot):
         xlim: tuple[float, float] | None = None,
         *,
         max_from: int = 0,
+        breaks: np.ndarray | None = None,
+        exposure: float = np.nan,
     ) -> None:
-        """Show ``y``; the max line takes no samples before index ``max_from``."""
+        """Show ``y``.
+
+        Parameters
+        ----------
+        t
+            Times in increasing order [s].
+        y
+            Values; NaN where one is missing.
+        xlim
+            Shown time range; None keeps it.
+        max_from
+            The max line takes no samples before this index.
+        breaks
+            Indices of samples that start new conditions: the average line does not mix
+            the values before and after. None: no breaks.
+        exposure
+            Exposure time of the newest sample, for `scale_max`; NaN: not to be scaled.
+        """
+        self._exposure = exposure
         self._max_from = max_from
+        self._average_breaks = np.empty(0, dtype=np.intp) if breaks is None else breaks
         t = np.asarray(t, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
         self._t, self._y = t, y
@@ -429,8 +470,13 @@ class MetricTimePlot(LivePlot):
         """Level of the "max" or "min" line, None while it has none."""
         return self._extremes[kind].value
 
-    def include_in_extreme(self, kind: str, value: float) -> None:
-        """Move the tracked line to ``value`` if that is higher ("max") or lower."""
+    def include_in_extreme(
+        self, kind: str, value: float, exposure: float = np.nan
+    ) -> None:
+        """Move the tracked line to ``value`` if that is higher ("max") or lower.
+
+        ``exposure``: the exposure time it was measured with, for `scale_max`.
+        """
         extreme = self._extremes[kind]
         old = extreme.value
         if not extreme.enabled or not (
@@ -438,6 +484,8 @@ class MetricTimePlot(LivePlot):
         ):
             return
         extreme.value = value
+        extreme.exposure = exposure
+        extreme.set_estimated(False)
         extreme.line.setValue(value)
         if extreme.line.scene() is None:
             self.addItem(extreme.line)
@@ -447,12 +495,19 @@ class MetricTimePlot(LivePlot):
         extreme = self._extremes[kind]
         extreme.enabled = bool(enabled)
         extreme.value = None
+        extreme.set_estimated(False)
         if extreme.line.scene() is not None:
             self.removeItem(extreme.line)
         self._update_extremes()
 
+    def set_average_window(self, seconds: float) -> None:
+        """Average line over ``seconds`` around each time; 0 hides it."""
+        self.average_window = seconds
+        self._draw_samples()
+
     def reset_history(self):
         self.curve.setData([], [])
+        self.average_curve.setData([], [])
         self._t = self._y = np.empty(0)
         self._drawn_view = None
         self.clear_pin()
@@ -482,6 +537,31 @@ class MetricTimePlot(LivePlot):
             )
             t, y = t[shown], y[shown]
         self.curve.setData(t, y, connect="finite" if self._preserve_gaps else "auto")
+        self._draw_average()
+
+    def _draw_average(self) -> None:
+        """Draw the average line, for long histories one point per pixel column."""
+        if not self.average_window or not self._t.size:
+            self.average_curve.setData([], [])
+            return
+        at = np.arange(self._t.size)
+        if self._drawn_view is not None:
+            low, high, columns = self._drawn_view
+            margin = _DETAIL_MARGIN * (high - low)
+            columns = round((1 + 2 * _DETAIL_MARGIN) * columns)
+            times = np.linspace(low - margin, high + margin, columns)
+            at = np.unique(np.searchsorted(self._t, times).clip(0, at[-1]))
+        self.average_curve.setData(
+            self._t[at],
+            _moving_average(
+                self._t,
+                self._y,
+                at,
+                self.average_window,
+                self._average_breaks,
+                self.average_period,
+            ),
+        )
 
     def _schedule_detail(self, *_: object) -> None:
         if self._drawn_view is not None:
@@ -533,12 +613,28 @@ class MetricTimePlot(LivePlot):
             return
         self.include_in_extreme("min", value)
         if np.isfinite(self._y[self._max_from :]).any():
-            self.include_in_extreme("max", value)
+            self.include_in_extreme("max", value, self._exposure)
 
     def restart_max(self) -> None:
         """Let the max line start again with the next samples."""
         self._max_from = self._y.size
         self.set_extreme_tracking_enabled("max", self.tracks_extreme("max"))
+
+    def scale_max(self, exposure: float) -> bool:
+        """Move the max line to where its value would be with this exposure time.
+
+        Returns False, with no effect, if the exposure time of its value is unknown.
+        """
+        extreme = self._extremes["max"]
+        factor = exposure / extreme.exposure if extreme.exposure else np.nan
+        if extreme.value is None or not (np.isfinite(factor) and factor > 0):
+            return False
+        self._max_from = self._y.size
+        extreme.value *= factor
+        extreme.exposure = exposure
+        extreme.set_estimated(True)
+        extreme.line.setValue(extreme.value)
+        return True
 
 
 class FitErrorPlot(MetricTimePlot):
@@ -620,6 +716,9 @@ class MetricsTimePlots(QWidget):
         self._metric_plots["fit_error"] = self.fit_error_plot
         for plot in self._metric_plots.values():
             plot.use_metrics_controls()
+            plot.average_window = config.METRICS_AVERAGE_LINE_S
+        for plot in self.angle_plots.values():
+            plot.average_period = 180.0
         self._size_plot_unit: str | None = None
         self._d80_normalized = False
         self._history_window: float | None = None
@@ -641,9 +740,10 @@ class MetricsTimePlots(QWidget):
         # per plot: history time [s] up to which its data was reset
         self._reset_after: dict[MetricTimePlot, float] = {}
         self._latest_t: float | None = None
-        #: start the max lines again at a new exposure, and those of the mean and sum
-        #: also at a new ROI size
-        self.reset_max_on_change = True
+        #: for the max lines; unless kept, those of the mean and sum also start again
+        #: at a new ROI size
+        self.max_on_exposure = MaxOnExposure.RESET
+        self._signal_plots = {self.max_plot, self.mean_plot, self.int_plot}
         self._region_plots = {self.mean_plot, self.int_plot}
         # count of exposure changes and ROI pixels of the newest sample shown
         self._conditions: tuple[float, float] | None = None
@@ -1019,6 +1119,11 @@ class MetricsTimePlots(QWidget):
             plot.setLimits(**_time_limits(seconds_back))
         self._apply_x_range()
 
+    def set_average_window(self, seconds: float) -> None:
+        """Window of the average lines; 0 hides them."""
+        for plot in self._metric_plots.values():
+            plot.set_average_window(seconds)
+
     def auto_y(self) -> None:
         for plot in self._metric_plots.values():
             plot.enableAutoRange(axis="y")
@@ -1214,10 +1319,17 @@ class MetricsTimePlots(QWidget):
         exposures = series.get("exposure_changes", np.zeros(t.size))
         exposure_times = _change_times(t, exposures) - t[-1]
         region_times = _change_times(t, pixels) - t[-1]
-        self._restart_max_lines(float(t[-1]), float(exposures[-1]), float(pixels[-1]))
+        unknown = np.full(t.size, np.nan)
+        exposure_time = float(series.get("exposure_time", unknown)[-1])
+        clipped = series.get("clipped", unknown)[-1] > 0
+        self._renew_max_lines(
+            float(t[-1]), float(exposures[-1]), float(pixels[-1]), exposure_time
+        )
         other_exposure = exposures != exposures[-1]
         other_region = other_exposure | (pixels != pixels[-1])
-        if not self.reset_max_on_change:
+        new_exposure = np.diff(exposures, prepend=exposures[0]) != 0
+        new_region = new_exposure | (np.diff(pixels, prepend=pixels[0]) != 0)
+        if self.max_on_exposure == MaxOnExposure.KEEP:
             other_exposure = other_region = np.zeros(t.size, dtype=bool)
 
         def show(plot: MetricTimePlot, data: np.ndarray) -> None:
@@ -1232,6 +1344,11 @@ class MetricsTimePlots(QWidget):
                 t_past[shown],
                 data[shown],
                 max_from=int(older[-1]) + 1 if older.size else 0,
+                breaks=np.flatnonzero(
+                    (new_region if by_region else new_exposure)[shown]
+                ),
+                # a clipped value was higher in truth: no base for another exposure
+                exposure=np.nan if clipped else exposure_time,
             )
             start = t_past[shown][0] if shown.any() else 0.0
             plot.mark_changes(
@@ -1280,15 +1397,27 @@ class MetricsTimePlots(QWidget):
             if not plot.has_pin():
                 plot.set_pin_value(plot.get_current_value())
 
-    def _restart_max_lines(self, now: float, exposure: float, pixels: float) -> None:
-        """Restart the max lines whose values are no longer comparable."""
+    def _renew_max_lines(
+        self, now: float, exposure: float, pixels: float, exposure_time: float
+    ) -> None:
+        """Restart or scale the max lines whose values are no longer comparable.
+
+        ``exposure`` is the count of exposure changes, ``exposure_time`` the new value.
+        """
         before, self._conditions = self._conditions, (exposure, pixels)
-        if before is None or now < _CONDITIONS_SETTLE_S or not self.reset_max_on_change:
+        if (
+            before is None
+            or now < _CONDITIONS_SETTLE_S
+            or self.max_on_exposure == MaxOnExposure.KEEP
+        ):
             return
+        scale = self.max_on_exposure == MaxOnExposure.SCALE
         for plot in self._metric_plots.values():
-            if before[0] != exposure or (
-                before[1] != pixels and plot in self._region_plots
-            ):
+            new_region = before[1] != pixels and plot in self._region_plots
+            if before[0] == exposure and not new_region:
+                continue
+            scalable = scale and not new_region and plot in self._signal_plots
+            if not (scalable and plot.scale_max(exposure_time)):
                 plot.restart_max()
 
     def _apply_saved_levels(self, unit: str) -> None:
@@ -1653,6 +1782,15 @@ class _Extreme:
     line: pg.InfiniteLine
     enabled: bool = False
     value: float | None = None
+    exposure: float = np.nan  # exposure time of the value; NaN: not to be scaled
+    _estimated: bool = False
+
+    def set_estimated(self, estimated: bool) -> None:
+        """Mark a value that was scaled to another exposure instead of measured."""
+        if estimated != self._estimated:
+            self._estimated = estimated
+            name = self.line.label.format.removeprefix("≈ ")
+            self.line.label.setFormat(f"≈ {name}" if estimated else name)
 
 
 class _ManualRangeViewBox(pg.ViewBox):
@@ -1771,6 +1909,58 @@ def _steady_range(
     if old_low <= low and high <= old_high and old_high - old_low <= 2 * span:
         return old_low, old_high
     return low - 0.1 * span, high + 0.1 * span
+
+
+def _moving_average(
+    t: np.ndarray,
+    y: np.ndarray,
+    at: np.ndarray,
+    window: float,
+    breaks: np.ndarray,
+    period: float = 0.0,
+) -> np.ndarray:
+    """Mean of ``y`` within half a ``window`` before and after the samples ``at``.
+
+    Near the ends and next to a break there are fewer values on one side; the mean of
+    the newest sample only has earlier ones.
+
+    Parameters
+    ----------
+    t
+        Times in increasing order.
+    y
+        Values; NaN where one is missing. A window of only NaN gives NaN.
+    at
+        Indices of the samples to average around.
+    window
+        Full length of the window, in the unit of ``t``.
+    breaks
+        Increasing indices of samples that start a new part, averaged on its own.
+    period
+        Values this far apart are the same (angles); 0: no such period.
+    """
+    edges = np.concatenate(([0], breaks, [t.size]))
+    part = np.searchsorted(breaks, at, side="right")
+    start = np.searchsorted(t, t[at] - window / 2, side="left")
+    stop = np.searchsorted(t, t[at] + window / 2, side="right")
+    start, stop = np.maximum(start, edges[part]), np.minimum(stop, edges[part + 1])
+
+    valid = np.isfinite(y)
+    count = np.concatenate(([0], np.cumsum(valid)))
+    count = count[stop] - count[start]
+
+    def mean(values: np.ndarray) -> np.ndarray:
+        # sums of small differences: no rounding errors from a large common offset
+        offset = values[valid].mean() if valid.any() else 0.0
+        total = np.concatenate(([0.0], np.cumsum(np.where(valid, values - offset, 0))))
+        result = np.full(at.size, np.nan)
+        np.divide(total[stop] - total[start], count, out=result, where=count > 0)
+        return result + offset
+
+    if not period:
+        return mean(y)
+    turn = 2 * np.pi / period
+    return np.arctan2(mean(np.sin(turn * y)), mean(np.cos(turn * y))) / turn
 
 
 def _screen_samples(

@@ -88,8 +88,9 @@ DOUBLE_OUTLINES_FROM_PX = 1440  # beam contours and the fit outline
 CONTOUR_HALF_RESOLUTION_PIXELS = 1_000_000
 # only the largest of a level; noise can give thousands of islands
 MAX_CONTOURS = 50
-# per level of BEAM_CONTOURS: smaller islands are left out [camera px]
-MIN_CONTOUR_PIXELS = {0.5: 2, 0.135: 4}
+# per level of BEAM_CONTOURS: smaller islands are left out [camera px]. After the blur
+# even a beam of one pixel has at least this size; a Gaussian's 13.5 % area is 2.9 x as large
+MIN_CONTOUR_PIXELS = {0.5: 4, 0.135: 12}
 # marks of the signal statistics on the power bar and on saved color images
 STATISTIC_COLORS = {
     "min": "#4f8fff",
@@ -109,7 +110,7 @@ CROSSHAIR_STYLES = {
     "fit": ((255, 255, 255), 3),
 }
 # fit error text color: (from this error in %, color)
-FIT_ERROR_THRESHOLDS = (10.0, 20.0, 35.0)  # yellow, orange, red [%]
+FIT_ERROR_THRESHOLDS = (5.0, 10.0, 15.0)  # yellow, orange, red [%]
 FIT_ERROR_COLORS = ("white", "#ffdf38", "#ff9b42", "#ff4b4b")
 
 # ROI rectangle
@@ -147,6 +148,7 @@ D80_MAX_RATE_HZ = 5.0
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 1 / 30
 METRICS_DEFAULT_HISTORY_S = 60
+METRICS_AVERAGE_LINE_S = 0.5  # default window of the average line in the plots
 METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
 # points kept per metric (~0.3 MB each); longer histories are sampled less often
 # (20 min: every 1/30 s, 24 h: every 2.4 s)

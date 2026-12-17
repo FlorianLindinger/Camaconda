@@ -51,7 +51,7 @@ class Settings:
     rotation_deg: int = 0
     mirror: bool = False
     colormap: str = config.DEFAULT_COLORMAP  # name in src.analysis.processing.COLORMAPS
-    colormap_mode: ColormapMode = ColormapMode.RELATIVE
+    colormap_mode: ColormapMode = ColormapMode.ABSOLUTE
     colormap_custom_percent: tuple[float, float] = (0.0, 100.0)
     profile_averages: dict[str, int] = field(default_factory=dict)
     fit_intensity_bounds: FitIntensityBounds = (

@@ -9,13 +9,14 @@ from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
 from src.gui.panels import LONG_TERM_FOLDER
-from src.gui.plots import DEFAULT_METRIC_COLUMNS, METRIC_LABELS
+from src.gui.plots import DEFAULT_METRIC_COLUMNS, METRIC_LABELS, MaxOnExposure
 from src.gui.qt_widgets import (
     Checkbox,
     CollapsibleSection,
     FloatSelector,
     IntSelector,
     LiveLabel,
+    RadioButtons,
 )
 from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
 
@@ -70,17 +71,47 @@ class MetricsControls:
         self.redraw_fps_label.setToolTip(
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )
-        self.reset_max_checkbox = Checkbox(
-            window._on_reset_metrics_max,
-            "Reset max on exposure or ROI change",
-            start_value=True,
+        self.max_on_exposure = RadioButtons(
+            window._on_metrics_max_choice,
+            ["Reset", "Scale", "Keep"],  # in the order of MaxOnExposure
+            columns=3,
+            start_value=MaxOnExposure.RESET,
+            label="Max lines on exposure change",
+            label_pos="top",
         )
-        self.reset_max_checkbox.setObjectName("metrics_reset_max_on_exposure")
-        self.reset_max_checkbox.setToolTip(
-            "The max lines of the plots start again at a new exposure, those of mean "
-            "power and ROI sum also at a new ROI size.\nVertical dashed lines mark the "
-            "changes in either case: orange for the exposure, gray for the ROI size."
+        self.max_on_exposure.setObjectName("metrics_max_on_exposure")
+        self.max_on_exposure.setToolTip(
+            "Reset: the max lines start again at a new exposure, those of mean power and "
+            "ROI sum also at a new ROI size.\n"
+            "Scale: like Reset, but the max of peak power, mean power and ROI sum is "
+            "multiplied by new / old exposure time and marked ≈ MAX until a measured "
+            "value is higher. Needs background subtraction, an exposure in units of time "
+            "and a max without clipped pixels, otherwise it is reset.\n"
+            "Keep: the lines stay.\n"
+            "Vertical dashed lines mark the changes in any case: orange for the "
+            "exposure, gray for the ROI size."
         )
+        self.average_line_checkbox = Checkbox(
+            window._on_metrics_average_line, "Average line", start_value=True
+        )
+        self.average_line_checkbox.setObjectName("metrics_average_line")
+        self.average_line_selector = FloatSelector(
+            window._on_metrics_average_line,
+            start_value=config.METRICS_AVERAGE_LINE_S,
+            min_float=0.1,
+            max_float=3600,
+            decimals=1,
+            label="Average line window [s]",
+        )
+        self.average_line_selector.setObjectName("metrics_average_line_s")
+        for control in (self.average_line_checkbox, self.average_line_selector):
+            control.setToolTip(
+                "A line through the mean of the values around each time, half of the "
+                "window before and half after it: it has no delay.\nAt the newest value "
+                "only the earlier half exists, so the line's end still changes. Values "
+                "before and after an exposure change are not mixed, nor for mean power "
+                "and ROI sum those of different ROI sizes."
+            )
         default_plots = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
@@ -135,9 +166,11 @@ class MetricsControls:
             "Metrics",
             rate_row,
             self.metrics_avg_selector,
+            self.average_line_checkbox,
+            self.average_line_selector,
             self.d4s_rate_selector,
             self.d80_rate_selector,
-            self.reset_max_checkbox,
+            self.max_on_exposure,
             CollapsibleSection(
                 "Plots", *self.metric_checkboxes.values(), self.normalize_d80
             ),

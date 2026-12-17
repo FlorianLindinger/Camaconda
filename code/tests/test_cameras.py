@@ -941,6 +941,45 @@ def test_boson_pairing_tracks_path_and_never_uses_port_order(
     commands.assert_called_once()
 
 
+def test_one_boson_has_one_entry(monkeypatch: pytest.MonkeyPatch):
+    from cameras.flir_boson import camera as boson
+
+    videos = [("FLIR Video", "usb-a")]
+    ports = [("COM5", "A", True)]
+    monkeypatch.setattr("cameras.base.list_video_device_paths", lambda: videos)
+    monkeypatch.setattr(boson, "list_video_device_paths", lambda: videos)
+    monkeypatch.setattr(boson, "list_com_ports", lambda: ports)
+
+    def keys() -> list[str]:
+        return [s.key for s in list_sources() if "Boson" in s.description]
+
+    (key,) = keys()
+    camera = create_camera(key)
+    assert isinstance(camera, BosonCamera) and camera.device_idx == 0
+    videos.append(("FLIR Video", "usb-b"))
+    ports.append(("COM7", "B", True))
+    assert sum(key.startswith("boson:") for key in keys()) == 4  # to pair them
+    videos.clear()
+    assert keys() == ["COM5", "COM7"]
+
+
+def test_genicam_leaves_out_cameras_of_other_types(
+    fake_pylon: _FakeBaslerCamera, monkeypatch: pytest.MonkeyPatch
+):
+    from cameras.genicam_gentl.camera import GenICamCamera
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(GenICamCamera, "sdk_installed", returns(True))
+    monkeypatch.setattr(
+        GenICamCamera,
+        "_find_cameras",
+        returns([("40012345", "Basler acA1300"), ("777", "Other")]),
+    )
+    keys = [source.key for source in list_sources()]
+    assert "basler:40012345" in keys and "genicam:777" in keys
+    assert "genicam:40012345" not in keys
+
+
 def test_video_source_follows_device_path(monkeypatch: pytest.MonkeyPatch):
     videos = [("FLIR Video", "usb-a"), ("FLIR Video", "usb-b")]
     monkeypatch.setattr("cameras.base.list_video_device_paths", lambda: videos)
