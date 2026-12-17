@@ -26,7 +26,7 @@ FIT_RESULT_FIELDS = (
     "d_y",
     "angle_rad",
     "offset",
-    "relative_rms_error",
+    "relative_error",
 )
 
 
@@ -74,9 +74,90 @@ def fit_2d_gaussian(
     Returns
     -------
     tuple or None
-        ``FIT_RESULT_FIELDS`` with RMS residual divided by the image range.
+        ``FIT_RESULT_FIELDS``. The relative error is 0 for a perfect Gaussian and 1
+        if it explains nothing of the beam; noise and background hardly count.
+
+    Notes
+    -----
+    Least squares prefers a broad background with more total signal to a narrow peak.
+    After an imperfect fit, the surroundings of the highest peak are therefore fitted alone,
+    and the fit with the lower relative error is returned.
     """
     image = np.asarray(image, dtype=np.float64, order="C")
+    limits = (
+        symmetric,
+        y_diameter_ratio,
+        diameter_bounds,
+        amplitude_bounds,
+        offset_bounds,
+        peak_bounds,
+    )
+    fit = _fit_from_guess(
+        image, maxfev, initial_guess, center_x_bounds, center_y_bounds, *limits
+    )
+    if fit is not None and fit[-1] < _POOR_FIT_ERROR:
+        return fit
+    window = _peak_window(image, center_x_bounds, center_y_bounds)
+    if window is None:
+        return fit
+    x0, y0, x1, y1 = window
+    near = _fit_from_guess(
+        np.ascontiguousarray(image[y0:y1, x0:x1]),
+        maxfev,
+        None,
+        _shifted(center_x_bounds, x0),
+        _shifted(center_y_bounds, y0),
+        *limits,
+    )
+    if near is None:
+        return fit
+    amplitude, x, y, d_x, d_y, angle, offset, _ = near
+    parameters = (amplitude, x + x0, y + y0, d_x, d_y, angle, offset)
+    model, *_ = _model_and_jacobian(*_grids(*image.shape), *parameters)
+    error = _relative_error(
+        image - offset,
+        model.reshape(image.shape) - image,
+        _smoothed(image) - offset,
+    )
+    # only if better by a margin: equal fits should not alternate from frame to frame
+    if fit is not None and error > 0.95 * fit[-1]:
+        return fit
+    return (*parameters, error)
+
+
+def estimate_gaussian_diameter(image: ArrayLike) -> float:
+    """Mean 1/e² diameter from the second moments of the background-subtracted image."""
+    d_x, d_y = _estimate_axis_diameters(image)
+    return (d_x + d_y) / 2
+
+
+def ellipticity(d_x: float, d_y: float) -> float:
+    """Short diameter / long diameter (1 = round), as in ISO 11146."""
+    long_d = max(d_x, d_y)
+    return float(min(d_x, d_y) / long_d) if long_d > 0 else float("nan")
+
+
+# --- Private helpers ---
+
+
+#: from this relative error on, the surroundings of the peak are also fitted alone
+_POOR_FIT_ERROR = 0.05
+
+
+def _fit_from_guess(
+    image: _FloatArray,
+    maxfev: int,
+    initial_guess: _FitGuess | None,
+    center_x_bounds: tuple[float, float] | None,
+    center_y_bounds: tuple[float, float] | None,
+    symmetric: bool,
+    y_diameter_ratio: float,
+    diameter_bounds: tuple[_OpenBounds, _OpenBounds] | None,
+    amplitude_bounds: _OpenBounds,
+    offset_bounds: _OpenBounds,
+    peak_bounds: _OpenBounds,
+) -> tuple[float, ...] | None:
+    """One least-squares fit of the whole ``image``, see ``fit_2d_gaussian``."""
     h, w = image.shape
     vmin = float(image.min())
     vmax = float(image.max())
@@ -85,11 +166,10 @@ def fit_2d_gaussian(
         return None
 
     # scipy takes about 0.5 s to import: not before the first fit, after start-up
-    from scipy.ndimage import uniform_filter
     from scipy.optimize import least_squares
 
     # Smooth before taking the maximum so single hot pixels don't win.
-    smoothed = uniform_filter(image, size=3, mode="nearest")
+    smoothed = _smoothed(image)
     if initial_guess is not None and not _guess_is_on_peak(initial_guess, smoothed):
         initial_guess = None  # the beam moved away from the last fit: start fresh
 
@@ -257,24 +337,52 @@ def fit_2d_gaussian(
     if not res.success:
         return None
 
-    rms = np.sqrt(np.mean(res.fun * res.fun))
-    relative_rms = rms / max(vrange, np.finfo(np.float64).eps)
-    return (*(float(v) for v in parameters(res.x)), float(relative_rms))
+    fitted = tuple(float(v) for v in parameters(res.x))
+    offset = fitted[-1]
+    error = _relative_error(image - offset, res.fun.reshape(h, w), smoothed - offset)
+    return (*fitted, error)
 
 
-def estimate_gaussian_diameter(image: ArrayLike) -> float:
-    """Mean 1/e² diameter from the second moments of the background-subtracted image."""
-    d_x, d_y = _estimate_axis_diameters(image)
-    return (d_x + d_y) / 2
+def _peak_window(
+    image: _FloatArray,
+    center_x_bounds: tuple[float, float] | None,
+    center_y_bounds: tuple[float, float] | None,
+) -> tuple[int, int, int, int] | None:
+    """(x0, y0, x1, y1) around the highest peak; None: nothing narrower than the image.
+
+    About 2.5 times as wide as the peak's 1/e² diameter, estimated at half its height.
+    """
+    from scipy.ndimage import label
+
+    smoothed = _smoothed(image)
+    y, x = (int(i) for i in np.unravel_index(np.argmax(smoothed), smoothed.shape))
+    for position, bounds in ((x, center_x_bounds), (y, center_y_bounds)):
+        if bounds is not None and not bounds[0] <= position <= bounds[1]:
+            return None
+    base = float(np.median(smoothed))
+    islands, _count = label(smoothed >= base + 0.5 * (float(smoothed[y, x]) - base))
+    rows, columns = np.nonzero(islands == islands[y, x])
+    ends = []
+    for indices, length in ((columns, image.shape[1]), (rows, image.shape[0])):
+        first, last = int(indices.min()), int(indices.max())
+        margin = max(5, round(1.6 * (last - first + 1)))
+        ends.append((max(0, first - margin), min(length, last + margin + 1)))
+    (x0, x1), (y0, y1) = ends
+    if (x1 - x0) * (y1 - y0) > 0.7 * image.size:
+        return None
+    return x0, y0, x1, y1
 
 
-def ellipticity(d_x: float, d_y: float) -> float:
-    """Short diameter / long diameter (1 = round), as in ISO 11146."""
-    long_d = max(d_x, d_y)
-    return float(min(d_x, d_y) / long_d) if long_d > 0 else float("nan")
+def _shifted(
+    bounds: tuple[float, float] | None, origin: int
+) -> tuple[float, float] | None:
+    return None if bounds is None else (bounds[0] - origin, bounds[1] - origin)
 
 
-# --- Private helpers ---
+def _smoothed(image: _FloatArray) -> _FloatArray:
+    from scipy.ndimage import uniform_filter  # slow import: not while starting
+
+    return uniform_filter(image, size=3, mode="nearest")
 
 
 def _peak_offset(
@@ -362,6 +470,31 @@ def _model_and_jacobian(
         (ag * de_dphi).ravel(),
         np.ones_like(g).ravel(),
     )
+
+
+def _relative_error(
+    beam: _FloatArray, residual: _FloatArray, smoothed: _FloatArray
+) -> float:
+    """RMS of ``residual`` relative to ``beam``, weighted by the brightness.
+
+    ``beam`` is the image and ``smoothed`` the smoothed image, both minus the fitted
+    offset. Products of neighboring pixels replace the squares: noise and hot pixels
+    differ from pixel to pixel and cancel, but the shape of the beam does not. Pixels
+    below 10 % of the peak have no weight: a sloping background would add up there.
+    """
+    # bright in the image or in the fit: a beam without a fit counts, and vice versa
+    level = np.maximum(beam + residual, smoothed)
+    weight = np.maximum(level - 0.1 * float(smoothed.max()), 0.0)
+
+    def power(values: _FloatArray) -> float:
+        rows = (weight[1:] + weight[:-1]) * values[1:] * values[:-1]
+        columns = (weight[:, 1:] + weight[:, :-1]) * values[:, 1:] * values[:, :-1]
+        return float(rows.sum() + columns.sum())
+
+    total = power(beam)
+    if total <= 0:
+        return 1.0
+    return float(np.sqrt(np.clip(power(residual) / total, 0.0, 1.0)))
 
 
 _grid_cache: dict[tuple[int, int], tuple[_FloatArray, _FloatArray]] = {}

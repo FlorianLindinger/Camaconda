@@ -5,6 +5,7 @@ import cv2
 import numpy as np
 import pytest
 from cameras.simulated import FrameRenderer, scenario_beams
+from src.analysis import processing
 from src.analysis.fitting import ellipticity, fit_2d_gaussian
 from src.analysis.processing import (
     ColormapMode,
@@ -159,6 +160,47 @@ def test_symmetric_fit_constrains_an_oval_and_reports_its_residual():
     assert circle[-1] > ellipse[-1] + 0.01
 
 
+@pytest.mark.parametrize("noise", [0, 10, 50])
+def test_fit_error_shows_a_wrong_shape_but_not_noise_or_background(noise: float):
+    y, x = np.mgrid[:120, :160]
+
+    def beam(center_x: float) -> np.ndarray:
+        return 1000 * np.exp(-8 * ((x - center_x) ** 2 + (y - 60) ** 2) / 30**2)
+
+    background = np.random.default_rng(2).normal(100, noise, x.shape) + x / 3
+    one = fit_2d_gaussian(background + beam(80))
+    two = fit_2d_gaussian(background + beam(55) + beam(105))
+    assert one is not None and two is not None
+    assert one[-1] < 0.08
+    assert two[-1] > 0.35
+
+
+@pytest.mark.parametrize("symmetric", [False, True])
+def test_fit_prefers_the_peak_to_a_broad_background(symmetric: bool):
+    y, x = np.mgrid[:200, :240]
+
+    def spot(center: tuple[float, float], diameter: float) -> np.ndarray:
+        x0, y0 = center
+        return np.exp(-8 * ((x - x0) ** 2 + (y - y0) ** 2) / diameter**2)
+
+    noise = np.random.default_rng(5).normal(0, 0.5, x.shape)
+    image = 2 + 12 * spot((120, 100), 260) + 68 * spot((135, 90), 18) + noise
+    bounds = (20.0, 220.0), (20.0, 180.0)
+    fit = None
+    for _frame in range(3):  # also when the last result is the next start
+        fit = fit_2d_gaussian(
+            image,
+            initial_guess=None if fit is None else fit[:7],
+            center_x_bounds=bounds[0],
+            center_y_bounds=bounds[1],
+            symmetric=symmetric,
+        )
+        assert fit is not None
+        assert fit[1:3] == pytest.approx((135, 90), abs=0.2)
+        assert fit[3:5] == pytest.approx((18, 18), rel=0.05)
+        assert fit[-1] < 0.1
+
+
 def test_ellipticity():
     assert ellipticity(50, 100) == 0.5 and ellipticity(100, 50) == 0.5
 
@@ -245,10 +287,26 @@ def test_beam_contours_keep_only_the_largest_of_many():
     image[np.ix_(blocks, blocks)] = 1000.0  # 225 islands of 8 x 8 px
     image[100:140, 100:140] = 1000.0  # and a large one
     levels = beam_contours(image, (0.5, 0.135))
-    assert [len(contours) for contours in levels] == [20, 40]
+    assert [len(contours) for contours in levels] == [50, 50]
     for contours in levels:
         areas = [cv2.contourArea(contour) for contour in contours]
         assert areas[0] == max(areas) > 1000
+
+
+def test_beam_contours_leave_out_islands_of_a_few_pixels(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    def unchanged(image: np.ndarray) -> tuple[np.ndarray, int]:
+        return np.asarray(image, np.float32), 1
+
+    # smoothing would change the size of small islands
+    monkeypatch.setattr(processing, "_smoothed", unchanged)
+    image = np.zeros((60, 60))
+    image[30:40, 30:40] = 1000.0
+    for column, pixels in ((5, 1), (10, 2), (15, 3), (20, 4)):
+        image[10, column : column + pixels] = 1000.0
+    levels = beam_contours(image, (0.5, 0.135))
+    assert [len(contours) for contours in levels] == [4, 2]
 
 
 def test_beam_contours_of_large_images_stay_in_place(monkeypatch: pytest.MonkeyPatch):

@@ -59,7 +59,7 @@ class Settings:
         (None, None),
         (None, None),
     )
-    fit_intensity_unit: str = "counts"  # of fit_intensity_bounds: "counts" or "%"
+    fit_intensity_unit: str = "%"  # of fit_intensity_bounds: "%" or "counts"
     fit_rate_hz: float = config.FIT_MAX_RATE_HZ  # fit starts per second at most, 0: any
     digital_gain: float = 1.0  # display multiplier above the colormap's lower bound
     fit_enabled: bool = False
@@ -76,6 +76,7 @@ class Settings:
     show_d4s_ellipse: bool = False  # with the D4σ centroid
     show_d80_circle: bool = False
     power_histogram: bool = False  # pixel counts per level beside the power bar
+    reset_peak_on_exposure: bool = True  # the power bar's highest reading
     highlight_saturated: bool = True  # pixels at or above saturation_percent in color
     saturation_percent: float = 99.0  # highlight threshold, % of the power scale
     #: fractions of config.BEAM_CONTOURS to outline (measured, not fitted)

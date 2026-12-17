@@ -426,6 +426,8 @@ def test_fit_intensity_limits_in_percent_become_counts():
     counts = acquisition._fit_intensity_bounds_counts
     scale = PowerScale(100.0, 1100.0)  # span 1000 counts
     settings = Settings(fit_intensity_bounds=((10.0, None), (None, 5.0), (50.0, 60.0)))
+    assert settings.fit_intensity_unit == "%"
+    settings.fit_intensity_unit = "counts"
     # a blank maximum amplitude is 100 % of the camera range
     assert counts(settings, scale, False, 0.0) == (
         (10.0, 1000.0),
@@ -549,6 +551,38 @@ def test_snapshot_is_saved_with_info(
     loop.shutdown()
 
 
+@pytest.mark.parametrize("size", [60, 700])
+def test_saved_color_image_shows_the_overlays_of_the_live_image(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, size: int
+):
+    y, x = np.mgrid[:size, :size]
+    beam = 1000 * np.exp(-8 * ((x - size / 2) ** 2 + (y - size / 2) ** 2) / 30**2)
+    beam = beam.astype(np.float32)
+    loop, settings, _shared = make_loop(monkeypatch, [])
+    settings.colormap = "Gray"
+    settings.shown_contours = frozenset()
+    settings.highlight_saturated = False
+
+    def colored_pixels() -> int:  # beside the color bar and above the text
+        info: dict[str, object] = {"quality_flags": {}}
+        scale = PowerScale(0.0, 2000.0)
+        draw = loop._saved_image_function(settings, scale, info)
+        side = size * (11 if size == 60 else 1)
+        image = draw(beam, False, beam)[:side, :side].astype(int)
+        return int(np.count_nonzero(np.ptp(image, axis=2) > 30))
+
+    assert colored_pixels() == 0
+    settings.shown_contours = frozenset({0.135})
+    contour = colored_pixels()
+    assert contour > 50
+    settings.crosshair_peak = settings.show_d4s_ellipse = True
+    settings.visible_shape = (10, 10)  # the live zoom does not matter
+    assert colored_pixels() > contour + size
+    settings.hidden_annotations = frozenset({"overlays"})
+    assert colored_pixels() == 0
+    loop.shutdown()
+
+
 def test_snapshot_measurements_belong_to_the_saved_average(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
 ):
@@ -661,6 +695,7 @@ def test_saved_color_image_gets_a_color_bar_and_details(
     ramp = np.linspace(10, 20, 700 * 800, dtype=np.float32).reshape(700, 800)
     loop, settings, _shared = make_loop(monkeypatch, [ramp] * 3)
     settings.pixel_size_um = 5.0
+    settings.highlight_saturated = False
     loop.step()
     loop.request_snapshot(
         tmp_path / "snap", SnapshotFormat.TIFF, frames=1, overwrite=False
@@ -964,6 +999,18 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
     loop.step()  # retried
     loop.step()  # applied: not sent again
     assert camera.exposures == [100.0, 100.0]
+    for reset in (True, False):
+        settings.reset_peak_on_exposure = reset
+        with loop._peak_lock:
+            loop._peak_hold = 99.0
+        changes = loop._exposure_changes
+        settings.exposure = float(present(settings.exposure)) + 1
+        loop._apply_camera_controls(present(loop.camera.camera))
+        assert loop._peak_hold == (None if reset else 99)
+        assert loop._exposure_changes == changes + 1
+    settings.exposure = 100.0
+    loop._apply_camera_controls(present(loop.camera.camera))
+    camera.exposures = [100.0, 100.0]
     loop.camera.disconnect()  # e.g. an automatic reconnect after lost frames
     loop.step()  # reconnects and sends it again
     loop.step()
@@ -1068,6 +1115,7 @@ def test_fit_is_limited_to_the_image_size_and_the_camera_range(
     assert "image size" in reasons
 
     settings.fit_width_limits_px = (None, 500)  # a typed maximum replaces the default
+    settings.fit_intensity_unit = "counts"
     settings.fit_intensity_bounds = ((None, 9000), (None, None), (None, None))
     acquisition._last_fit_submit = float("-inf")
     acquisition._submit_fit_job(frame)
@@ -1817,11 +1865,11 @@ def test_fit_overlay_contains_drawing_errors(
 
     with monkeypatch.context() as patch:
         patch.setattr(cv2, "polylines", fail)
-        loop._draw_fit_overlay(image)
-        loop._draw_fit_overlay(image)
+        loop._draw_fit_overlay(image, fit, settings)
+        loop._draw_fit_overlay(image, fit, settings)
     assert caplog.text.count("Couldn't draw the fit overlay") == 1
     assert shared.fit_result.get() == fit
-    loop._draw_fit_overlay(image)
+    loop._draw_fit_overlay(image, fit, settings)
     assert image.any()
     # Without a clear beam the fit is implausible: no overlay and no warning.
     caplog.clear()
@@ -1831,8 +1879,7 @@ def test_fit_overlay_contains_drawing_errors(
         (1, float("nan"), 32, 20, 30, 0, 0, 0),
         (1, 32, 32, 0.1, 30, 0, 0, 0),
     ):
-        shared.fit_result.set(implausible)
-        loop._draw_fit_overlay(blank)
+        loop._draw_fit_overlay(blank, implausible, settings)
     assert not blank.any()
     assert "fit overlay" not in caplog.text
     loop.shutdown()

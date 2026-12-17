@@ -167,6 +167,13 @@ class RoiView(QLabel):
             Qt.AspectRatioMode.KeepAspectRatio,
             Qt.TransformationMode.FastTransformation,
         )
+        # bottom to top as in the full image: the fit stays visible over the contours
+        if (annotations.contours or crosshairs) and not pixmap.isNull():
+            pixmap = self._draw_annotations(
+                pixmap, annotations.contours, crosshairs, x, y, rw, rh
+            )
+        if sizes_shown and not pixmap.isNull():
+            pixmap = self._draw_sizes(pixmap, x, y, rw, rh)
         fit = self.shared.fit_result.get() if settings.fit_enabled else None
         if (
             fit is not None
@@ -179,12 +186,6 @@ class RoiView(QLabel):
             )
         ):
             pixmap = self._draw_fit(pixmap, fit, x, y, rw, rh)
-        if sizes_shown and not pixmap.isNull():
-            pixmap = self._draw_sizes(pixmap, x, y, rw, rh)
-        if (annotations.contours or crosshairs) and not pixmap.isNull():
-            pixmap = self._draw_annotations(
-                pixmap, annotations.contours, crosshairs, x, y, rw, rh
-            )
         if grid_lines > 0 and not pixmap.isNull():
             # Nearest-neighbor scaling can skip or duplicate a one-pixel line.
             painter = QPainter(pixmap)

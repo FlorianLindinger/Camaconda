@@ -80,6 +80,7 @@ class GenICamCamera(SdkCamera):
         self._gain_limits = try_call(
             lambda: (float(nodes.Gain.min), float(nodes.Gain.max))
         )
+        self._read_pixel_size(lambda name: getattr(nodes, name).value)
         acquirer.start()
 
     def read(self) -> np.ndarray | None:

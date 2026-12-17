@@ -65,6 +65,7 @@ class BaslerCamera(SdkCamera):
         gain = try_call(lambda: camera.Gain)
         if gain is not None:
             self._gain_limits = try_call(lambda: (float(gain.Min), float(gain.Max)))
+        self._read_pixel_size(lambda name: getattr(camera, name).Value)
         camera.StartGrabbing(pylon.GrabStrategy_LatestImageOnly)
 
     def read(self) -> np.ndarray | None:

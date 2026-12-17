@@ -46,6 +46,8 @@ class PylablibCamera(SdkCamera):
         self._exposure_limits = try_call(
             lambda: float_pair(camera.get_exposure_range(), 1e3)  # s -> ms
         )
+        if self._ask_pixel_size:
+            self._set_pixel_size(try_call(self._reported_pixel_size_um, 0.0))
         camera.start_acquisition()
         camera.wait_for_frame(timeout=settings.FRAME_TIMEOUT_S * 5)
         frame = camera.read_newest_image()
@@ -86,6 +88,10 @@ class PylablibCamera(SdkCamera):
 
     def _open_camera(self):
         raise NotImplementedError
+
+    def _reported_pixel_size_um(self) -> float:
+        """Pixel size from the opened camera [µm]; 0 if the family can't tell it."""
+        return 0.0
 
 
 @register_camera
@@ -129,6 +135,11 @@ class Uc480Camera(PylablibCamera):
                 self.raw_calibration_suffix = f"mono{bits}"
         return camera
 
+    def _reported_pixel_size_um(self) -> float:
+        camera = self._camera
+        # the driver counts in 0.01 µm
+        return camera.lib.is_GetSensorInfo(camera.hcam).wPixelSize / 100
+
 
 @register_camera
 class HamamatsuCamera(PylablibCamera):
@@ -151,6 +162,9 @@ class HamamatsuCamera(PylablibCamera):
         from pylablib.devices import DCAM
 
         return DCAM.DCAMCamera(idx=int(self.serial))
+
+    def _reported_pixel_size_um(self) -> float:
+        return float(self._camera.get_attribute_value("IMAGE DETECTOR PIXEL WIDTH"))
 
 
 @register_camera
@@ -193,3 +207,6 @@ class AndorCamera(PylablibCamera):
         from pylablib.devices import Andor
 
         return Andor.AndorSDK3Camera(idx=int(self.serial))
+
+    def _reported_pixel_size_um(self) -> float:
+        return float(self._camera.get_attribute_value("PixelWidth"))

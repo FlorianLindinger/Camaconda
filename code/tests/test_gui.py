@@ -28,6 +28,7 @@ from PySide6.QtGui import (
     QColor,
     QImage,
     QMouseEvent,
+    QPainter,
     QPalette,
     QPen,
     QPixmap,
@@ -325,7 +326,9 @@ def test_power_saturation_requests_windows_attention_and_tray_message(
     monkeypatch.setattr(QApplication, "alert", records(alerts))
     monkeypatch.setattr(window, "_show_tray_message", records(notices))
     window.signals.power_saturated.emit(100)
-    assert alerts == [(window, 6000)]
+    assert alerts == [(window, 6000)] and not notices  # off by default
+    window.advanced_controls.power_notification_checkbox.set_and_trigger(True)
+    window.signals.power_saturated.emit(100)
     assert "100.0 %" in str(notices[0][1])
 
 
@@ -635,7 +638,7 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
         and second.status_message.isHidden()
     )
     assert second.bar_controls.readout_places["fit_error"].get() == BarPlacement.OFF
-    assert second.fit_controls.error_thresholds == (3, 10, 15)
+    assert second.fit_controls.error_thresholds == (3, 20, 35)
     assert second.height_map_panel.get_saved_state() == [-5.0, None]
     assert second.height_map_panel.height_locks[0].isChecked()
     assert (
@@ -886,7 +889,7 @@ def test_tabs_messages_and_status_bar(
         tab_bar.mapTo(window, QPoint()).x() > window.sidebar.mapTo(window, QPoint()).x()
     )
     assert not window.menuBar().isVisible()
-    window.resize(2400, window.height())  # room for every readout
+    window.resize(3600, window.height())  # room for every readout, also a quality note
     # the simulated beam may exceed the power limit: no message in between
     from cameras import Camera
 
@@ -1616,6 +1619,32 @@ def test_screenshot_without_camera_saves_a_standalone_png(
     # links to the file and its folder
     links = [(tmp_path / "beam_screen.png").as_uri(), tmp_path.as_uri()]
     assert len(messages) == 1 and all(f'href="{link}"' in messages[0] for link in links)
+
+
+def test_screenshot_text_has_the_shown_markers(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    texts: list[list[str]] = []
+
+    def record(shot: QImage, lines: list[str], _font: object) -> QImage:
+        texts.append(lines)
+        return shot
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    monkeypatch.setattr("src.gui.main_window.annotate", record)
+    window.status_screenshot_button.widget.click()
+    controls, view = window.display_controls, window.image_view
+    controls.show_x_checkbox.set_and_trigger(True)
+    controls.show_circle_checkbox.set_and_trigger(True)
+    view.circle_marker.set_diameter(40)
+    window.settings.pixel_size_um = 5.0
+    window.status_screenshot_button.widget.click()
+    hidden, shown = ("\n".join(lines) for lines in texts)
+    assert "marker" not in hidden and "Circle" not in hidden
+    x, y = window._marker_position(view.circle_marker)
+    assert f"Circle: H {5 * x:.1f}, V {5 * y:.1f}, diameter 200.0 µm" in shown
+    x, y = window._marker_position(view.x_marker)
+    assert f"X marker: H {5 * x:.1f}, V {5 * y:.1f} µm" in shown
 
 
 def test_screenshot_with_camera_saves_no_snapshot(
@@ -2847,7 +2876,8 @@ def test_profile_navigation_stays_inside_data_and_y_padding(window: "MainWindow"
     profile.getViewBox().setXRange(-100, 100, padding=0)
     profile.getViewBox().setYRange(-100, 100, padding=0)
     assert profile.viewRange()[0] == pytest.approx((-2, 1))
-    assert profile.viewRange()[1] == pytest.approx((1.75, 7.25))
+    low, high = profile.viewRange()[1]  # the data range, up to a 10 % margin
+    assert 1.2 - 1e-9 <= low <= 1.75 and 7.25 <= high <= 7.8 + 1e-9
 
 
 def test_metrics_history_allows_one_hour(window: "MainWindow"):
@@ -2946,6 +2976,31 @@ def test_metrics_default_layout_matches_the_six_plot_view(window: "MainWindow"):
         assert left_dock.y() == pytest.approx(right_dock.y(), abs=3)
 
 
+def test_metrics_layout_survives_restarts_with_another_tab_in_front(
+    qapp: QApplication, tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+
+    heights = []
+    for _start in range(3):
+        window = MainWindow(state_file_path=tmp_path / "state.ini")
+        window.resize(960, 770)
+        window.show()
+        run_events_for(0.3)  # the Metrics tab is in the background
+        window.docks["metrics"].raise_()
+        metrics = window.roi_metrics_plot_widget
+        _wait_for_metrics_layout(metrics)
+        run_events_for(0.3)
+        plots = (metrics.max_plot, metrics.mean_plot, metrics.int_plot)
+        heights.append([metrics.plot_docks[plot].height() for plot in plots])
+        window.docks["full"].raise_()
+        run_events_for(0.1)
+        window.close()
+    for top, *rest in heights:  # the tall top row of the default layout
+        assert top == pytest.approx(heights[0][0], rel=0.05)
+        assert top > 1.8 * max(rest)
+
+
 def test_metrics_arrange_groups_related_plots_in_equal_sizes(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.metrics_controls.metric_checkboxes["peak_x"].set_and_trigger(True)
@@ -2975,6 +3030,86 @@ def test_metrics_arrange_groups_related_plots_in_equal_sizes(window: "MainWindow
     assert isinstance(order, list)
     metrics.restore_saved_state({**metrics.get_saved_state(), "order": ["x", *order]})
     assert metrics.get_saved_state()["order"] == order
+
+
+def test_profile_y_range_keeps_still_for_small_changes(qapp: QApplication):
+    from src.gui.plots import ProfilePlot
+
+    plot = ProfilePlot()
+    plot.resize(400, 300)
+    plot.show()
+
+    def y_range(peak: float) -> list[float]:
+        profile = peak * np.exp(-(np.linspace(-3, 3, 101) ** 2))
+        plot.update_plot(profile, profile)
+        plot.grab()
+        return plot.getViewBox().viewRange()[1]
+
+    first = y_range(70.0)
+    assert first[0] <= 0 and 70 <= first[1] < 100
+    assert all(y_range(peak) == first for peak in (68.0, 72.0, 66.0, 71.0))
+    assert y_range(120.0)[1] >= 120
+    assert 20 <= y_range(20.0)[1] < 40
+
+
+def test_exposure_change_restarts_the_metrics_max_lines(window: "MainWindow"):
+    metrics = window.roi_metrics_plot_widget
+    metrics.track_max_button.setChecked(True)
+    metrics.track_min_button.setChecked(True)
+    checkbox = window.metrics_controls.reset_max_checkbox
+    assert checkbox.get() and window.settings.reset_peak_on_exposure
+
+    def update(peaks: list[float], widths: list[float], changes: list[float]) -> None:
+        count = len(peaks)
+        keys = ("mean", "pixels", *(f"{key}_px" for key in metrics.position_plots))
+        series = {key: np.ones(count) for key in keys}
+        series |= {"t": np.arange(float(count)), "max": np.array(peaks)}
+        series |= {f"fit_d_{side}_px": np.array(widths) for side in ("short", "long")}
+        metrics.update_plot(series | {"exposure_changes": np.array(changes)})
+
+    def maxima() -> tuple[float | None, float | None]:
+        return (
+            metrics.max_plot.extreme_value("max"),
+            metrics.avg_plot.extreme_value("max"),
+        )
+
+    update([80], [50], [3])
+    update([80, 60], [50, 40], [3, 3])
+    assert maxima() == (80, 50)
+    # no fit at the new exposure yet: the old width does not count
+    update([80, 60, 20], [50, 40, np.nan], [3, 3, 4])
+    assert maxima() == (20, None)
+    assert metrics.max_plot.extreme_value("min") == 20
+    update([80, 60, 20, 30], [50, 40, np.nan, 45], [3, 3, 4, 4])
+    assert maxima() == (30, 45)
+    marks = metrics.max_plot.exposure_marks
+    assert list(marks.xvals) == [-1.5]  # between the samples; the newest is at 0
+    checkbox.set_and_trigger(False)
+    update([80, 60, 20, 30, 10], [50, 40, np.nan, 45, 41], [3, 3, 4, 4, 5])
+    assert maxima() == (30, 45)
+    assert list(marks.xvals) == [-2.5, -0.5]
+    metrics.reset_history()
+    assert len(marks.xvals) == 0
+
+
+def test_new_roi_size_restarts_only_the_mean_and_sum_max_lines(window: "MainWindow"):
+    metrics = window.roi_metrics_plot_widget
+    metrics.track_max_button.setChecked(True)
+    t = np.array([0.0, 0.1, 5.0, 10.0, 10.1, 10.2, 15.0])
+    # the remembered ROI of a new camera, and one drag in two steps
+    pixels = np.array([500.0, 1000.0, 1000.0, 1000.0, 2000.0, 4000.0, 4000.0])
+    values = np.array([90.0, 80.0, 70.0, 60.0, 50.0, 40.0, 30.0])
+    keys = ("mean", "max", "fit_d_short_px", "fit_d_long_px")
+    keys += tuple(f"{key}_px" for key in metrics.position_plots)
+    for count in range(1, len(t) + 1):
+        series = {key: values[:count] for key in keys}
+        metrics.update_plot(series | {"t": t[:count], "pixels": pixels[:count]})
+    assert metrics.mean_plot.extreme_value("max") == 40
+    assert metrics.int_plot.extreme_value("max") == pytest.approx(160)
+    assert metrics.max_plot.extreme_value("max") == 90
+    assert list(metrics.mean_plot.region_marks.xvals) == pytest.approx([-4.85])
+    assert len(metrics.max_plot.region_marks.xvals) == 0
+    assert len(metrics.mean_plot.exposure_marks.xvals) == 0
 
 
 def test_metrics_lines_are_remembered(window: "MainWindow"):
@@ -3834,7 +3969,7 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
 
     metrics = window.roi_metrics_plot_widget
     series = {key: np.arange(4.0) for key in (*METRIC_KEYS, *POSITION_KEYS, *SIZE_KEYS)}
-    series["fit_error_percent"] = np.array([1.0, 5.0, 10.0, 15.0])
+    series["fit_error_percent"] = np.array([1.0, 10.0, 20.0, 35.0])
     fit_error = window.metrics_controls.metric_checkboxes["fit_error"]
     fit_error.set_and_trigger(False)  # fit plots alone don't show it
     assert window.metrics_controls.metric_checkboxes["width"].get()
@@ -3842,13 +3977,13 @@ def test_fit_error_has_its_own_metric_plot(window: "MainWindow"):
     fit_error.set_and_trigger(True)
     assert not metrics.plot_docks[metrics.fit_error_plot].isHidden()
     metrics.update_plot(series)
-    assert metrics.fit_error_plot.get_current_value() == 15.0
+    assert metrics.fit_error_plot.get_current_value() == 35.0
     brushes = metrics.fit_error_plot.samples.scatter.data["brush"]
     assert [brush.color().name() for brush in brushes] == [
         "#ffffff",
         *config.FIT_ERROR_COLORS[1:],
     ]
-    window.fit_controls.fit_error_fields[0].set_and_trigger(8)
+    window.fit_controls.fit_error_fields[0].set_and_trigger(12)
     assert (
         metrics.fit_error_plot.samples.scatter.data["brush"][1].color().name()
         == "#ffffff"
@@ -3868,12 +4003,12 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
     window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.TOP)
     window._last_status = Status(
         fps=20,
-        fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.12), None),
+        fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.22), None),
         fit_limits=("min width [px]", "ROI edge", "ROI width", "max width [µm]"),
     )
     window._refresh_bottom_bar()
     fit = window.status_readouts
-    assert "Fit: Err: 12 %" in fit.text()
+    assert "Fit: Err: 22 %" in fit.text()
     assert "fit limit" not in fit.text()  # the quality readout reports it
     window.acquisition.camera.camera = Camera()
     window._refresh_quality()
@@ -3977,7 +4112,9 @@ def test_marker_drag_uses_circle_interior_and_prefers_x_on_overlap(
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=press)
 
 
-def test_circle_is_resized_by_its_edge(window: "MainWindow"):
+def test_circle_is_resized_by_its_edge(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
     view = window.image_view
     window.display_controls.show_circle_checkbox.set_and_trigger(True)
     run_events_for(0.1)
@@ -3991,6 +4128,42 @@ def test_circle_is_resized_by_its_edge(window: "MainWindow"):
         QTest.mouseMove(viewport, target)
         QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=target)
 
+    def center_pixels() -> np.ndarray:
+        picture = (
+            view.viewport()
+            .grab()
+            .toImage()
+            .convertToFormat(QImage.Format.Format_RGB888)
+        )
+        middle = view.mapFromScene(center)
+        return np.array(
+            [
+                picture.pixelColor(middle.x() + dx, middle.y()).red()
+                for dx in range(-5, 6)
+            ]
+        )
+
+    idle = center_pixels()
+    press = view.mapFromScene(center)
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=press)
+    assert (center_pixels() != idle).sum() >= 8  # a cross while it is held
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=press)
+    np.testing.assert_array_equal(center_pixels(), idle)
+    shown: list[float] = []
+    draw = view._draw_circle_diameter
+
+    def record(painter: QPainter) -> None:
+        shown.append(2 * circle.half_size_in_image())
+        draw(painter)
+
+    monkeypatch.setattr(view, "_draw_circle_diameter", record)
+    edge = view.mapFromScene(center + QPointF(radius, 0))
+    QTest.mousePress(view.viewport(), Qt.MouseButton.LeftButton, pos=edge)
+    view.viewport().grab()
+    assert shown == [2 * radius]  # the diameter while the edge is held
+    QTest.mouseRelease(view.viewport(), Qt.MouseButton.LeftButton, pos=edge)
+    view.viewport().grab()
+    assert len(shown) == 1
     drag(center + QPointF(radius, 0), center + QPointF(0, 60))  # any direction
     assert circle.center_in_image() == center
     assert circle.half_size_in_image() == pytest.approx(60, abs=3)
@@ -4640,6 +4813,33 @@ def test_resizing_a_zoomed_image_keeps_its_center(qapp: QApplication):
     view.close()
 
 
+@pytest.mark.parametrize(
+    ("color", "field"),
+    [("#000080", "#ffff7f"), ("#808080", "#000000"), ("#707070", "#ffffff")],
+)
+def test_zoom_badge_contrasts_with_the_image(
+    qapp: QApplication, color: str, field: str
+):
+    pixmap = QPixmap(1000, 1000)
+    pixmap.fill(QColor(color))
+    view = ImageView(pixmap)
+    view.resize(600, 600)
+    view.show()
+    run_events_for(0.2)
+
+    def corner() -> str:  # inside the badge, left of its text
+        shown = view.viewport().grab().toImage()
+        ratio = shown.devicePixelRatio()
+        x, y = view.viewport().width() - 12, 20
+        return shown.pixelColor(round(x * ratio), round(y * ratio)).name()
+
+    assert corner() == color
+    view.set_zoom_enabled(True, QRectF(400, 400, 200, 200))
+    run_events_for(0.1)
+    assert corner() == field
+    view.close()
+
+
 def test_select_folder_keeps_the_file_name(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -4746,6 +4946,39 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
         action.trigger()
     assert clicks == ["A", "B"]
     row.close()
+
+
+def test_opening_a_section_at_the_bottom_scrolls_to_its_content(
+    window: "MainWindow",
+):
+    sidebar = window.sidebar
+    bar = sidebar.verticalScrollBar()
+    viewport = sidebar.viewport()
+    sections = window._sidebar_sections.values()
+    for section in sections:
+        section.set(False)
+    last = [section for section in sections if section.isVisible()][-1]
+    camera = window._sidebar_sections["Camera"]
+    camera.set(True)  # enough to scroll
+    run_events_for(0.1)
+    bar.setValue(bar.maximum())
+    before = bar.value()
+    last.toggle.click()
+    run_events_for(0.1)
+    header = last.toggle.mapTo(viewport, QPoint(0, 0)).y()
+    content = last.content.mapTo(viewport, QPoint(0, 0)).y()
+    assert bar.value() > before and header >= 0
+    wanted = min(last.content.height(), round(0.4 * viewport.height()))
+    assert viewport.height() - content >= wanted
+
+    last.toggle.click()  # closing it and opening one in sight scroll nothing
+    run_events_for(0.1)
+    camera.set(False)
+    run_events_for(0.1)
+    bar.setValue(0)
+    camera.toggle.click()
+    run_events_for(0.1)
+    assert bar.value() == 0
 
 
 def test_narrow_row_offers_its_hidden_controls_in_a_menu(
@@ -5539,6 +5772,28 @@ def test_setup_dialog_buttons_open_the_download_page_and_the_sdk_folder(
     assert f"Python {sys.version_info.major}.{sys.version_info.minor}" in texts[0]
 
 
+def test_starting_skips_slow_imports_until_they_are_needed(
+    window: "MainWindow", qapp: QApplication
+):
+    empty_canvas = window.height_map_panel.canvas
+    qapp.processEvents()  # with another tab in front
+    assert window.height_map_panel.canvas is empty_canvas
+    window.docks["height_map"].raise_()
+    qapp.processEvents()
+    assert window.height_map_panel.canvas is not empty_canvas
+
+
+def test_color_names_match_matplotlib():
+    from matplotlib.colors import CSS4_COLORS, to_rgb
+    from src.analysis.processing import parse_color_to_rgb
+    from src.gui.image_view import qcolor
+
+    for name in (*CSS4_COLORS, "g", "tab:blue", "0.25", "#12ab9f"):
+        expected = tuple(round(value * 255) for value in to_rgb(name))
+        assert parse_color_to_rgb(name) == expected
+        assert qcolor(name).getRgb() == (*expected, 255)
+
+
 def test_3d_view_without_opengl_offers_the_install(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ):
@@ -5566,7 +5821,7 @@ def test_3d_view_without_an_opengl_display_says_so_instead_of_crashing(
     monkeypatch.setattr(panels, "_gl_module", object)  # PyOpenGL installed ...
     monkeypatch.setattr(panels, "_opengl_works", lambda: False)  # ... but no driver
     panel = panels.HeightMapPanel()
-    panel.show()  # builds the 3D view
+    panel.load_3d_view()
     assert panel.canvas.objectName() == "missing_opengl"
     assert panel.canvas.findChild(QPushButton) is None
     message = panel.canvas.findChild(QLabel)

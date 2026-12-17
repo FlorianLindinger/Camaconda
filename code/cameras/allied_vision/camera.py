@@ -78,6 +78,7 @@ class AlliedVisionCamera(SdkCamera):
             lambda: float_pair(camera.ExposureTime.get_range())
         )
         self._gain_limits = try_call(lambda: float_pair(camera.Gain.get_range()))
+        self._read_pixel_size(lambda name: getattr(camera, name).get())
 
     def read(self) -> np.ndarray | None:
         camera = self._camera

@@ -32,7 +32,10 @@
 - M² fits give the same results and uncertainties wherever z is zero. Far from zero, such as
   at 5000 mm, they could fail or report a wrong uncertainty.
 - Exposure and visual gain are to the right of the saving buttons in the top bar, and the gain
-  slider there is 50 % longer.
+  slider there is 50 % longer. The gain field has no ×; its hover text says what it does.
+  The gain goes up to 5 instead of 10.
+- Fixed: Metrics lost its plot layout, such as the taller top row, and showed plots of equal
+  height if another tab was in front when the app started.
 - The message about a missing camera serial number is an [Info] instead of a warning.
 - The screenshot button saves only the screenshot, no snapshot. Its message links to the file
   and folder.
@@ -41,17 +44,46 @@
   points by default, in about the time that 200 × 200 took before, and reaches the set Max FPS.
 - In a narrow tab, controls that don't fit move into a **More** menu at the end of the row, the
   least used first.
+- Opening a sidebar section at the lower edge scrolls down a little to show its settings.
 - Messages in the terminal end with the date and the time with seconds: (17.12. 14:46:12).
 - The button for reporting a problem is a flag, and the BG button has a camera symbol.
-- The camera list leaves out the Point Grey driver's video device while no Point Grey camera is
-  connected, and marks cameras that a program provides as virtual.
+- The camera list shows a connected Point Grey camera once, with its serial number, and no
+  longer also the driver's video device. Cameras that a program provides are marked as virtual.
+- Basler, Allied Vision, IDS, GenICam, uEye, Hamamatsu and Andor cameras are asked for their
+  pixel size. A size set in the app still wins. Not tested on these cameras.
+- The app starts faster: the 3D view and matplotlib are loaded when they are first needed.
 - The fit values in the bars form one group, such as
   Fit: Err: 5 % · Diam: 550 · H-pos: 612 · V-pos: 488 [px]. Diam was called Avg before.
   Without a fit they show -- instead of disappearing.
   The ROI values look the same: ROI: max: 60 · mean: 12 [%] · sum: 3690 k%.
+  Each of the two groups stands in its own box.
 - The quality note in the bars changes at most every 2 s and gives the fit error in whole
   percent.
-- At most 20 outlines are drawn at the 50 % level and 40 at the 13.5 % level (before: 50 each).
+- The 50 % outlines leave out islands below 2 pixels and the 13.5 % outlines those below
+  4 pixels, instead of all below 1 % of the largest. At most 50 are drawn per level, as before.
+- The fit error compares the shape of the beam with the Gaussian: noise and background hardly
+  count, and two beams fitted as one give 40 % or more instead of a few percent. Values are not
+  comparable with earlier ones. The colors start at 10, 20 and 35 %; thresholds set before
+  return to these.
+- The Gaussian fit follows a narrow peak instead of the broad background around it. From
+  a fit error of 5 % on, the surroundings of the highest peak are also fitted alone, and the
+  better of the two results is kept. Better fits are unchanged.
+- The Windows notification at 100 % power is off by default. Advanced → Warnings switches it on.
+- The fit's limits for amplitude, offset and peak are in % of the camera range by default;
+  Limit units switches to counts. Limits set before are not taken over.
+- The text below a screenshot has the positions of the shown X and circle markers and the
+  circle's diameter.
+- The y axis of the profile plots keeps still for small changes, like in Metrics.
+- An exposure change restarts the red maximum line of the power bar and the max lines in
+  Metrics. A new ROI size restarts the max lines of mean power and ROI sum. This can be switched
+  off under Color map and under Metrics. Vertical dashed lines in the Metrics plots mark the
+  changes: orange for the exposure, gray for the ROI size.
+- Annotated color images show the overlays of the live image: fit, contours, D4σ, D80,
+  crosshairs and saturated pixels, measured on the saved image. Capture → Snapshot →
+  Annotations can leave them out. The raw data is unchanged.
+- The ROI View draws the Gaussian fit over the contours, like the full image.
+- The circle marker shows its center while it is dragged, and its diameter while it is resized.
+- A zoomed image says "Zoomed" in its top right corner, in the inverted color of the image.
 - Numbers in the top and bottom bars, beside the power bar, and in the Long-term, M², Diff and
   Metrics tabs can be selected and copied. They stand still for up to 10 s while selected.
   Right-click copies the Alignment values.

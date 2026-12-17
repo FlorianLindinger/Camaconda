@@ -78,12 +78,12 @@ class FitControls:
         self.fit_width_message.setWordWrap(True)
         self.fit_width_message.hide()
         self.fit_intensity_unit = Dropdown(
-            ("counts", "%"), self._on_intensity_unit_change, "Limit units"
+            ("%", "counts"), self._on_intensity_unit_change, "Limit units"
         )
-        self.fit_intensity_unit.setObjectName("fit_intensity_unit")
+        self.fit_intensity_unit.setObjectName("fit_intensity_limit_unit")
         self.fit_intensity_unit.setToolTip(
-            "counts: raw camera values. %: the power scale of the bar (0 % at the "
-            "camera's zero level, or at the background when it is subtracted)."
+            "%: the power scale of the bar (0 % at the camera's zero level, or at the "
+            "background when it is subtracted). counts: raw camera values."
         )
         self.fit_rate_selector = FloatSelector(
             lambda v: setattr(s, "fit_rate_hz", float(v)),
@@ -108,10 +108,10 @@ class FitControls:
                     max_float=1e12,
                     step=1,
                     decimals=2,
-                    label=f"{edge} {name} [counts]",
+                    label=f"{edge} {name} [%]",
                     empty_at_minimum=True,
                 )
-                field.setObjectName(f"fit_{edge.lower()}_{name}")
+                field.setObjectName(f"fit_{edge.lower()}_{name}_limit")
                 blank = (
                     "Blank limits it to 100 % of the camera range, "
                     "or to the range of the image if that is larger."
@@ -134,12 +134,14 @@ class FitControls:
         ):
             field = FloatSelector(
                 None, start_value=default, min_float=0, max_float=100,
-                decimals=2, step=0.5, label=f"{color} at [%]",
+                decimals=1, step=1, label=f"{color} at [%]",
             )  # fmt: skip
-            field.setObjectName(f"fit_error_{color.lower()}_percent")
+            field.setObjectName(f"fit_error_{color.lower()}_from_percent")
             field.trigger_function = self._on_error_threshold_change
             field.setToolTip(
-                "Fit error reaches this color at or above this relative RMS error."
+                "The fit error has this color from this value on; from yellow on,\n"
+                "the quality note warns as well. 0 % is a perfect Gaussian. Two separate\n"
+                "beams give 40 % or more, a flat-top beam about 25 %."
             )
             self.fit_error_fields.append(field)
         self.fit_error_threshold_message = QLabel("Use ascending thresholds.")

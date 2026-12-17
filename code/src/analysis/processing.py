@@ -9,7 +9,6 @@ from html import escape
 from math import isfinite
 
 import cv2
-import matplotlib.colors
 import numpy as np
 from numpy.typing import ArrayLike
 from src import config
@@ -414,7 +413,9 @@ def colormap_lut(name: str) -> np.ndarray:
         palette = COLORMAPS.get(name, cv2.COLORMAP_JET)
         if isinstance(palette, tuple):
             anchors = np.linspace(0, 255, len(palette))
-            stops = np.array([matplotlib.colors.to_rgb(color) for color in palette])
+            from matplotlib.colors import to_rgb  # slow import: not while starting
+
+            stops = np.array([to_rgb(color) for color in palette])
             channels = [
                 np.interp(gray_ramp[:, 0], anchors, channel) for channel in stops.T
             ]
@@ -509,10 +510,14 @@ def parse_color_to_rgb(
     color_value: _Color, fallback: _Color = "gray"
 ) -> tuple[int, int, int]:
     """Named/hex/matplotlib color -> RGB tuple (0-255)."""
+    if isinstance(color_value, str) and color_value in _START_COLORS:
+        return _START_COLORS[color_value]
+    from matplotlib.colors import to_rgb
+
     try:
-        rgb = matplotlib.colors.to_rgb(color_value)
+        rgb = to_rgb(color_value)
     except ValueError:
-        rgb = matplotlib.colors.to_rgb(fallback)
+        rgb = to_rgb(fallback)
         log.warning(f'Invalid color "{color_value}", using "{fallback}".')
     r, g, b = (round(c * 255) for c in rgb)
     return r, g, b
@@ -543,9 +548,9 @@ def beam_contours(
     -------
     tuple
         Per fraction, OpenCV contours (N x 1 x 2 int32 arrays of x, y pixel centers);
-        largest first, at most ``config.MAX_CONTOURS``. Islands smaller than
-        1 % of the largest outline are left out (noise). Empty when the peak is
-        within 8 noise σ (of the border) of the baseline: no beam.
+        largest first, at most ``config.MAX_CONTOURS``. Islands with fewer pixels than
+        ``config.MIN_CONTOUR_PIXELS`` are left out. Empty when the peak is within
+        8 noise σ (of the border) of the baseline: no beam.
     """
     data = np.asarray(image, dtype=np.float32)
     if min(data.shape[:2], default=0) < 3:
@@ -562,7 +567,6 @@ def beam_contours(
     if peak - baseline <= max(8 * noise, 1e-5 * max(1.0, abs(peak))):
         return tuple(() for _ in fractions)
     result = []
-    most = max(config.MAX_CONTOURS.values())  # for levels not listed there
     for fraction in fractions:
         height = fraction * (peak - baseline)
         # a view of the booleans as 0/1 bytes: no copy of a large image
@@ -574,13 +578,18 @@ def beam_contours(
         if height < 5 * noise or edges > 16 * len(rows):
             mask = cv2.medianBlur(mask, 5)
         found, _ = cv2.findContours(mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
-        areas = [cv2.contourArea(contour) + len(contour) for contour in found]
-        order = sorted(range(len(found)), key=areas.__getitem__, reverse=True)
+        # enclosed pixels: an outline runs through the centers of the outer ones
+        sizes = [
+            (cv2.contourArea(contour) + cv2.arcLength(contour, True) / 2 + 1) * step**2
+            for contour in found
+        ]
+        order = sorted(range(len(found)), key=sizes.__getitem__, reverse=True)
+        smallest = config.MIN_CONTOUR_PIXELS.get(fraction, 1)
         result.append(
             tuple(
                 found[i] * step
-                for i in order[: config.MAX_CONTOURS.get(fraction, most)]
-                if areas[i] >= 0.01 * areas[order[0]]
+                for i in order[: config.MAX_CONTOURS]
+                if sizes[i] >= smallest
             )
         )
     return tuple(result)
@@ -1140,6 +1149,12 @@ def draw_grid_lines_inplace(
 # --- Private helpers ---
 
 _lut_cache: dict[str, np.ndarray] = {}
+#: The colors every start needs, without importing matplotlib (about 0.3 s) for them.
+_START_COLORS: dict[str, _RGB] = {
+    "black": (0, 0, 0),
+    "gray": (128, 128, 128),
+    "white": (255, 255, 255),
+}
 
 
 def _smoothed(image: ArrayLike) -> tuple[np.ndarray, int]:

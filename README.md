@@ -211,12 +211,15 @@ measurements or raw data.
 
 The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems**
 appears at the bottom right by default when clipping, a missing background or a large fit
-error could make a measurement unreliable. Hover over the warning for details. Click it, or
+error could make a measurement unreliable. The fit error is the difference between the shape of
+the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams give 40 % or more. Hover over the warning for details. Click it, or
 **Capture → Check Conditions**, for a list of everything that is fine or needs attention.
 
 ### Tabs
 
 - **Metrics** plots widths, power and positions over time, with up to 24 h of history.
+  Vertical dashed lines mark changes of the exposure (orange) and, for mean power and ROI sum,
+  of the ROI size (gray).
 - **Profile Mean** and **Profile Max** show horizontal and vertical profiles with the fitted
   Gaussian and an optional reference.
 - **Long-term** records measured quantities for a set duration or until stopped, by
@@ -238,7 +241,8 @@ error could make a measurement unreliable. Hover over the warning for details. C
 ### Power warnings
 
 A banner appears when the peak exceeds the warning level of the camera (**Advanced → Warnings**,
-99 % by default). At 100 %, Camaconda also shows a desktop notification. **Camera → Auto-lower
+99 % by default). At 100 %, the taskbar button also flashes, and **Advanced → Warnings** can
+add a Windows notification. **Camera → Auto-lower
 exposure** shortens the exposure when the peak exceeds a target level.
 
 ### Capture
@@ -247,7 +251,8 @@ Files are saved under `captures/` unless another folder is selected.
 
 - **Snapshot** (Ctrl+S) averages the image over a set time. The default TIFF contains a color
   preview, the raw camera values, an optional background-subtracted image and the settings as
-  metadata. PNG, NumPy and CSV are also available.
+  metadata. PNG, NumPy and CSV are also available. The color preview shows the overlays of the
+  live image, such as fit and contours.
 - **Screenshot** saves the visible panels with the measurement details.
 - **Recording** (Ctrl+R) saves a raw TIFF at full bit depth, a color video or both.
   The two outputs keep the same frames. The recording average has a separate 256 MiB

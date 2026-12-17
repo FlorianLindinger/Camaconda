@@ -2,7 +2,7 @@
 
 SWITCH_OFF_AUTOMATICS = True  # auto exposure and auto gain off: comparable intensities
 FRAME_TIMEOUT_MS = 1000
-PIXEL_SIZE_UM = None  # e.g. 3.45; None = set it in the GUI
+PIXEL_SIZE_UM = None  # e.g. 3.45; None = ask the camera, else set it in the GUI
 
 # Power warning threshold in camera-scaled percent.
 MAX_POWER_ALLOWED_PERCENT = 99.0

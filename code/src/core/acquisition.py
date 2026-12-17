@@ -50,7 +50,7 @@ from src.analysis.processing import (
 )
 from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
 from src.analysis.stability import QUANTITIES, sample_key
-from src.core.annotation import annotate_image, detail_lines, fit_line
+from src.core.annotation import annotate_image, detail_lines, enlarged, fit_line
 from src.core.diff_reference import DiffFrame
 from src.core.log import PROBLEM
 from src.core.saving import (
@@ -451,6 +451,7 @@ class AcquisitionLoop:
         self._applied_controls: dict[str, float] = {}  # what it really uses
         # name -> (value, perf_counter time of the next try) after a failed write
         self._failed_controls: dict[str, tuple[float, float]] = {}
+        self._exposure_changes = 0  # counted, so Metrics knows which samples are newer
         self._peak_lock = threading.Lock()
         self._peak_hold: float | None = None
         self._background: np.ndarray | None = None
@@ -834,6 +835,7 @@ class AcquisitionLoop:
                 "acquired_at": acquired_at,
                 "frame_max_percent": max_percent,
                 "measurement_state": self._measurement_state,
+                "exposure_changes": self._exposure_changes,
                 "fps": np.nan if self._fps is None else self._fps,
             }
             if self._fps is not None:
@@ -925,23 +927,20 @@ class AcquisitionLoop:
             if annotations.saturated is not None:
                 rgb[annotations.saturated] = config.SATURATED_COLOR
             # drawn pixels per camera pixel: lines are one drawn pixel wide or more
-            shown_side = min(self._shape_on_screen(rgb))
+            shown_side = min(_shape_on_screen(rgb, settings))
             zoom = 2 if shown_side < settings.half_pixel_lines_below_px else 1
             if zoom > 1:  # several times faster than np.repeat
                 rgb = cv2.resize(
                     rgb, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST
                 )
-            self._draw_annotations(rgb, annotations, zoom)
-            if settings.show_d4s_ellipse or settings.show_d80_circle:
-                draw_size_overlays(
-                    rgb,
-                    self.shared.beam_sizes.get() or {},
-                    d4s=settings.show_d4s_ellipse,
-                    d80=settings.show_d80_circle,
-                    scale=(zoom, zoom),
-                    thickness=self._overlay_thickness(rgb, zoom),
-                )
-            self._draw_fit_overlay(rgb, zoom)
+            self._draw_overlays(
+                rgb,
+                annotations,
+                settings,
+                self.shared.beam_sizes.get() or {},
+                self.shared.fit_result.get(),
+                zoom,
+            )
             if camera.is_simulated:
                 draw_text_box_multiline(
                     rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6
@@ -1196,7 +1195,7 @@ class AcquisitionLoop:
                 path = save_snapshot(
                     request.path_without_ending,
                     request.fmt,
-                    color_image(shown, minus is not None),
+                    color_image(shown, minus is not None, raw),
                     raw,
                     minus,
                     info,
@@ -1213,14 +1212,16 @@ class AcquisitionLoop:
 
     def _saved_image_function(
         self, settings: Settings, scale: PowerScale, info: dict[str, object]
-    ) -> Callable[[np.ndarray, bool], np.ndarray]:
+    ) -> Callable[[np.ndarray, bool, np.ndarray], np.ndarray]:
         """Measures and colors a saved image with the settings of now (save thread).
 
-        The returned function takes the image and whether its background is subtracted.
-        It replaces the fit and its quality flags in ``info``, which come from the live
-        image, with those of the saved image, and returns the color image.
+        The returned function takes the image, whether its background is subtracted, and
+        the raw image. It replaces the fit and its quality flags in ``info``, which come
+        from the live image, with those of the saved image, and returns the color image.
         """
         settings = copy.copy(settings)  # they may change before the image is saved
+        settings.visible_shape = None  # line widths for the whole image
+        settings.window_minimized = False  # the overlays still belong on the image
         mode = settings.colormap_mode
         custom = settings.colormap_custom_percent
         gain = settings.digital_gain
@@ -1234,7 +1235,7 @@ class AcquisitionLoop:
         }
         hidden = settings.hidden_annotations
 
-        def color(shown: np.ndarray, subtracted: bool) -> np.ndarray:
+        def color(shown: np.ndarray, subtracted: bool, raw: np.ndarray) -> np.ndarray:
             fit, sizes = self._measure_saved_image(
                 shown, subtracted, settings, scale, requested, info
             )
@@ -1249,9 +1250,20 @@ class AcquisitionLoop:
             if bounds is not None:
                 x0, y0, x1, y1 = bounds
                 region = shown[y0:y1, x0:x1]
+            if "overlays" not in hidden:
+                if settings.highlight_saturated:
+                    limit = float(scale.to_raw(settings.saturation_percent))
+                    rgb[raw >= limit] = config.SATURATED_COLOR
+                annotations = ImageAnnotations(
+                    peak_xy=self._crosshair_peak(region, bounds, settings),
+                    contours=_region_contours(shown, bounds, settings),
+                )
+                rgb, zoom = enlarged(rgb)
+                rgb = np.ascontiguousarray(rgb)  # for OpenCV
+                self._draw_overlays(rgb, annotations, settings, sizes, fit, zoom)
             low, high = (float(v) for v in scale.to_percent(limits, subtracted))
             fit_text = (
-                fit_line(fit, pixel_size_um, scale, subtracted, rgb.shape[0], hidden)
+                fit_line(fit, pixel_size_um, scale, subtracted, shown.shape[0], hidden)
                 if fit is not None
                 else ""
             )
@@ -1261,7 +1273,7 @@ class AcquisitionLoop:
                 (low, high),
                 colormap,
                 log_colors,
-                detail_lines(info, fit_text, sizes, rgb.shape[:2], hidden),
+                detail_lines(info, fit_text, sizes, shown.shape[:2], hidden),
                 hidden,
             )
 
@@ -1385,7 +1397,7 @@ class AcquisitionLoop:
                         path = save_snapshot(
                             request.path_without_ending,
                             SnapshotFormat.TIFF,
-                            color_image(shown, subtracted),
+                            color_image(shown, subtracted, raw),
                             raw,
                             minus,
                             info,
@@ -1578,6 +1590,11 @@ class AcquisitionLoop:
             if failed is not None and failed[0] == value and now < failed[1]:
                 continue
             self.camera.stop_read_ahead()  # frames from before the write: dropped
+            # not for the first value a newly connected camera gets
+            if name == "exposure" and (name in self._requested_controls or failed):
+                self._exposure_changes += 1
+                if self.settings.reset_peak_on_exposure:
+                    self.reset_peak_hold()
             try:
                 getattr(camera, f"set_{name}")(value)
             except Exception as e:  # noqa: BLE001
@@ -1845,81 +1862,54 @@ class AcquisitionLoop:
         period = 1 / rate if rate > 0 else 0.0
         self._contours_due = max(self._contours_due + period, now + period / 2)
         self._contours_scope = scope
-        x1, y1 = (bounds[0], bounds[1]) if bounds is not None else (0, 0)
-        region = (
-            display_frame[y1 : bounds[3], x1 : bounds[2]]
-            if bounds is not None
-            else display_frame
-        )
-        offset = np.array([[[x1, y1]]], dtype=np.int32)
-        fractions = [fraction for fraction, _color in config.BEAM_CONTOURS]
-        wanted = [fraction for fraction in fractions if fraction in shown]
-        # one entry per BEAM_CONTOURS level (empty when hidden), so colors stay matched
-        whole_image = region.shape == display_frame.shape
-        own_levels = whole_image or self.settings.contours_of_region
-        levels_from = None if own_levels else display_frame
-        contours = beam_contours(region, wanted, reference=levels_from)
-        found = dict(zip(wanted, contours))
-        self._contours = tuple(
-            tuple(c + offset for c in found.get(f, ())) for f in fractions
-        )
+        self._contours = _region_contours(display_frame, bounds, settings)
         return self._contours
 
-    def _shape_on_screen(self, rgb: np.ndarray) -> tuple[int, int]:
-        """(height, width) of the part of the image the view shows."""
-        height, width = rgb.shape[:2]
-        visible = self.settings.visible_shape or (height, width)
-        return min(visible[0], height), min(visible[1], width)
-
-    def _overlay_thickness(
-        self, rgb: np.ndarray, zoom: int, *, outline: bool = False
-    ) -> int:
-        """Stroke width [image px] for the part on screen: zooming in magnifies it.
-
-        Images drawn enlarged by ``zoom`` always get the thinnest lines.
-        """
-        settings = self.settings
-        if zoom > 1:
-            return 1
-        return overlay_thickness(
-            self._shape_on_screen(rgb),
-            settings.double_outlines_from_px
-            if outline
-            else settings.double_lines_from_px,
-        )
-
-    def _draw_annotations(
-        self, rgb: np.ndarray, annotations: ImageAnnotations, scale: int = 1
+    def _draw_overlays(
+        self,
+        rgb: np.ndarray,
+        annotations: ImageAnnotations,
+        settings: Settings,
+        sizes: Mapping[str, float],
+        fit: FitResult | None,
+        scale: int = 1,
     ) -> None:
-        """Beam contours and crosshairs on the full image, enlarged by ``scale``."""
-        settings = self.settings
+        """Every overlay that is on, on the full image enlarged by ``scale``."""
+        thickness = _line_width(rgb, scale, settings)
         if annotations.contours:
             draw_beam_contours(
                 rgb,
                 annotations.contours,
                 [color for _fraction, color in config.BEAM_CONTOURS],
                 scale=(scale, scale),
-                thickness=self._overlay_thickness(rgb, scale, outline=True),
+                thickness=_line_width(rgb, scale, settings, outline=True),
             )
-        points = annotations.crosshairs(
-            settings, self.shared.beam_sizes.get(), self.shared.fit_result.get()
-        )
+        points = annotations.crosshairs(settings, sizes, fit)
         if points:
             draw_crosshairs(
                 rgb,
                 points,
                 config.CROSSHAIR_STYLES,
                 scale=(scale, scale),
-                thickness=self._overlay_thickness(rgb, scale),
+                thickness=thickness,
             )
+        if settings.show_d4s_ellipse or settings.show_d80_circle:
+            draw_size_overlays(
+                rgb,
+                sizes,
+                d4s=settings.show_d4s_ellipse,
+                d80=settings.show_d80_circle,
+                scale=(scale, scale),
+                thickness=thickness,
+            )
+        if settings.fit_enabled and fit is not None:
+            self._draw_fit_overlay(rgb, fit, settings, scale)
 
-    def _draw_fit_overlay(self, rgb: np.ndarray, scale: int = 1) -> None:
-        settings = self.settings
-        fit = self.shared.fit_result.get()
-        if not settings.fit_enabled or fit is None:
-            return
+    def _draw_fit_overlay(
+        self, rgb: np.ndarray, fit: FitResult, settings: Settings, scale: int = 1
+    ) -> None:
         try:
-            if not self._render_fit(rgb, fit, scale):
+            if not self._render_fit(rgb, fit, settings, scale):
                 return  # no clear beam: an implausible fit is expected, not an error
         except (ValueError, OverflowError, TypeError, cv2.error) as error:
             if not self._overlay_failed:  # a plausible fit that failed to draw: a bug
@@ -1932,16 +1922,17 @@ class AcquisitionLoop:
         else:
             self._overlay_failed = False
 
-    def _render_fit(self, rgb: np.ndarray, fit: FitResult, scale: int = 1) -> bool:
+    def _render_fit(
+        self, rgb: np.ndarray, fit: FitResult, settings: Settings, scale: int = 1
+    ) -> bool:
         """Draw the fit into ``rgb``; False, drawing nothing, for an implausible fit."""
-        settings = self.settings
         _amp, x, y, d_x, d_y, angle_rad, *_ = fit
         x, y = (x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5
         d_x, d_y = d_x * scale, d_y * scale
         angle_deg = math.degrees(angle_rad)
         if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
             return False
-        thickness = self._overlay_thickness(rgb, scale)
+        thickness = _line_width(rgb, scale, settings)
         if (
             settings.show_fit_minor
             or settings.show_fit_major
@@ -1969,7 +1960,7 @@ class AcquisitionLoop:
                 d_y / 2,
                 angle_deg,
                 self._fit_colors,
-                thickness=self._overlay_thickness(rgb, scale, outline=True),
+                thickness=_line_width(rgb, scale, settings, outline=True),
             )
         return True
 
@@ -2337,6 +2328,7 @@ class MetricsLoop:
                 *SIZE_KEYS,
                 *ANGLE_KEYS,
                 "fit_error_percent",
+                "exposure_changes",
             ),
             config.METRICS_HISTORY_POINTS,
         )
@@ -3004,6 +2996,52 @@ def _fit_intensity_bounds_counts(
         (counts(a_min, amplitude=True), counts(a_max, amplitude=True)),
         (counts(o_min, amplitude=False), counts(o_max, amplitude=False)),
         (counts(p_min, amplitude=False), counts(p_max, amplitude=False)),
+    )
+
+
+def _region_contours(
+    image: np.ndarray, bounds: tuple[int, int, int, int] | None, settings: Settings
+) -> tuple[tuple[np.ndarray, ...], ...]:
+    """Beam outlines in the analyzed region (image pixel coordinates).
+
+    One entry per ``config.BEAM_CONTOURS`` level, empty when hidden, so that colors
+    stay matched.
+    """
+    region = image
+    x1, y1 = 0, 0
+    if bounds is not None:
+        x1, y1, x2, y2 = bounds
+        region = image[y1:y2, x1:x2]
+    fractions = [fraction for fraction, _color in config.BEAM_CONTOURS]
+    wanted = [fraction for fraction in fractions if fraction in settings.shown_contours]
+    if not wanted:
+        return ()
+    own_levels = region.shape == image.shape or settings.contours_of_region
+    contours = beam_contours(region, wanted, reference=None if own_levels else image)
+    found = dict(zip(wanted, contours))
+    offset = np.array([[[x1, y1]]], dtype=np.int32)
+    return tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
+
+
+def _shape_on_screen(rgb: np.ndarray, settings: Settings) -> tuple[int, int]:
+    """(height, width) of the part of the image the view shows."""
+    height, width = rgb.shape[:2]
+    visible = settings.visible_shape or (height, width)
+    return min(visible[0], height), min(visible[1], width)
+
+
+def _line_width(
+    rgb: np.ndarray, zoom: int, settings: Settings, *, outline: bool = False
+) -> int:
+    """Stroke width [image px] for the part on screen: zooming in magnifies it.
+
+    Images drawn enlarged by ``zoom`` always get the thinnest lines.
+    """
+    if zoom > 1:
+        return 1
+    return overlay_thickness(
+        _shape_on_screen(rgb, settings),
+        settings.double_outlines_from_px if outline else settings.double_lines_from_px,
     )
 
 

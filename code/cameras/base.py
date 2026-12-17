@@ -293,11 +293,14 @@ def list_sources(all_installs: bool = False) -> list[Source]:
     sources = []
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
+    own_sources = {cls: cls.list_sources() for cls in camera_types()}
     for index, (name, path) in enumerate(devices):
         cls = camera_type_for_device(name)
         type_text = ""
         if cls is not None:
-            if not path and not cls.has_camera():
+            # without a path it is only a driver: skip it if the type lists the camera
+            # itself, by serial number, or if no camera is behind it
+            if not path and (own_sources[cls] or not cls.has_camera()):
                 continue
             missing = cls.missing_software()
             notes = [cls.type_name]
@@ -337,7 +340,7 @@ def list_sources(all_installs: bool = False) -> list[Source]:
                     Source(f"{VIDEO_DEVICE_PREFIX}{index}", f"Camera {index}")
                 )
     for cls in camera_types():
-        own = cls.list_sources()
+        own = own_sources[cls]
         if not cls.tested_on_hardware:
             own = [
                 replace(source, description=f"{source.description} [{UNTESTED_NOTE}]")
