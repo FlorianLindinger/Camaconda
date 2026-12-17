@@ -1,6 +1,6 @@
 """The worker loops: camera acquisition, Gaussian fit and metrics history.
 
-Each loop object has a ``step()`` method that ``qt_helpers.LoopThread`` calls over and over
+Each loop object has a ``step()`` method that ``qt_widgets.LoopThread`` calls over and over
 in its own thread. They talk to the GUI only through ``state.Settings`` (read),
 ``state.SharedData`` (mailboxes) and ``state.AppSignals`` (notifications).
 """

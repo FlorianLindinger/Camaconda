@@ -15,7 +15,7 @@ from src.core.log import PROBLEM
 from src.core.saving import load_background, save_dead_pixels
 from src.core.state import Settings, SharedData
 from src.gui.image_view import ImageView
-from src.gui.qt_helpers import Button, Checkbox, CollapsibleSection, FloatSelector
+from src.gui.qt_widgets import Button, Checkbox, CollapsibleSection, FloatSelector
 
 log = logging.getLogger(__name__)
 

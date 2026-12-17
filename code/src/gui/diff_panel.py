@@ -26,7 +26,7 @@ from src.core.diff_reference import (
 )
 from src.gui.comparison_dialog import ComparisonDialog
 from src.gui.image_view import ImageView
-from src.gui.qt_helpers import Dropdown, FloatSelector, ScrollingRow
+from src.gui.qt_widgets import Dropdown, FloatSelector, ScrollingRow
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
 

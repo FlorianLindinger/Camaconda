@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QLabel
 from src import config
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Checkbox,
     CollapsibleSection,
     Dropdown,

@@ -10,7 +10,7 @@ from src import config
 from src.core.annotation import ANNOTATIONS
 from src.core.saving import RecordingFormat, SnapshotFormat, resolve_save_path
 from src.gui.file_naming import FILE_NAMING
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     Checkbox,
     CollapsibleSection,

@@ -5,12 +5,12 @@ color, fits a rotated two-dimensional Gaussian, measures ISO 11146 second-moment
 (D4σ) and D80, plots profiles and trends over time, warns when the camera approaches
 saturation, and saves snapshots, recordings and CSV logs.
 
-![Camaconda showing a tilted Gaussian fit and beam contours beside four live Metrics plots](code/src/docs/camaconda.png)
+![Camaconda showing a tilted Gaussian fit and beam contours beside six live Metrics plots](code/src/docs/camaconda.png)
 
 *Simulated beam with live history in the Metrics tab.* **1** Camera or simulator selection.
 **2** Peak camera power as a percentage of the configured camera range.
-**3** Dashed 1/e² ellipse from the Gaussian fit. **4** Measurement quality status.
-**5** Measured contours over a noisy pedestal. White marks 50% of peak power and orange marks 13.5%.
+**3** Dashed 1/e² ellipse from the Gaussian fit. **4** Measured contours: white marks 50 % of
+peak power and orange marks 13.5 %. **5** Live plots of power, beam width and position.
 
 ![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](code/src/docs/camaconda_3d_profile.png)
 

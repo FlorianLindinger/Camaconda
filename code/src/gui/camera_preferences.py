@@ -4,7 +4,7 @@ import logging
 from math import isfinite
 
 from cameras import Camera
-from src.gui.qt_helpers import GuiStateStore
+from src.gui.qt_widgets import GuiStateStore
 
 
 class CameraPreferences:

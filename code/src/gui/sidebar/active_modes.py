@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable
 
-from src.gui.qt_helpers import Checkbox, CollapsibleSection
+from src.gui.qt_widgets import Checkbox, CollapsibleSection
 
 
 class ActiveModes:

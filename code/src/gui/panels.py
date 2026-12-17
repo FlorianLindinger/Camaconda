@@ -72,7 +72,7 @@ from src.core.log import PROBLEM
 from src.core.saving import notify_saved, unique_path
 from src.core.state import FitResult, Settings
 from src.gui.plots import LivePlot, MetricTimePlot
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     ButtonsOrMenu,
     Checkbox,

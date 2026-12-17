@@ -34,7 +34,7 @@ from src.analysis.processing import (
 )
 from src.core.state import Status
 from src.gui.bottom_bar import clipped_text
-from src.gui.qt_helpers import ColoredProgressBar
+from src.gui.qt_widgets import ColoredProgressBar
 
 
 class PowerColumn(QWidget):

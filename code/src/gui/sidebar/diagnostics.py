@@ -9,7 +9,7 @@ from cameras.file_source import FileCamera
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QPlainTextEdit
 from src.core.acquisition import AcquisitionLoop, frame_rate_limit
-from src.gui.qt_helpers import CollapsibleSection
+from src.gui.qt_widgets import CollapsibleSection
 
 #: refresh period of the report (at most 5 Hz)
 REFRESH_MS = 200

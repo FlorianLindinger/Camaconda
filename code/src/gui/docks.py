@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
     QTabBar,
     QToolButton,
 )
-from src.gui.qt_helpers import DockArea
+from src.gui.qt_widgets import DockArea
 
 
 class DockWorkspace(DockArea):

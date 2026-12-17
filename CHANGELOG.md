@@ -1,14 +1,15 @@
-# Camaconda changelog
+# App changelog
 
-## Unreleased
-
-### 2026-12-17
+## 2026-12-17
 
 - The folder of saved files is chosen with a small **…** button beside the file name.
 - README.md is for users and for adding cameras. Code layout, tests and checks moved to
   code/README.md.
+- pyproject.toml only holds the Ruff, pytest and Pyrefly settings. Version and packages are
+  defined once, in code/pyapp/developer_settings.py.
+- src/gui/qt_helpers.py is called qt_widgets.py.
 
-### 2026-12-16
+## 2026-12-16
 
 - PyApp runs smoke tests on development pushes and skips documentation-only updates.
   Main, tags and GitHub Actions retain the full automatic suite.
@@ -96,7 +97,7 @@
 - Metrics defaults to a 60-second history and two columns, with Peak power and Avg width
   taking the taller top row. Max tracking starts off in a fresh layout.
 
-### 2026-12-15
+## 2026-12-15
 
 - Metrics: Max, Min and Pin (with its levels) are remembered for the next start, their labels
   are on the left, plots end a little before the right edge. Arrange always gives the same
@@ -140,7 +141,7 @@
 - Metrics show the last 30 s by default (was 60 s); a saved setting is kept.
 - The fit worker process ends with the app, also when the app crashes or Windows closes it.
 
-### 2026-12-14
+## 2026-12-14
 
 - Sidebar: Display, Fit and Long-term (Run and Log, formerly Stability and Data log) are
   sections of their own; Advanced starts with Report a Problem, then Camera power scale,

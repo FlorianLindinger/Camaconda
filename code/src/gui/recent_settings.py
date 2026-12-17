@@ -6,7 +6,7 @@ from typing import TypeVar
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     Checkbox,
     CollapsibleSection,

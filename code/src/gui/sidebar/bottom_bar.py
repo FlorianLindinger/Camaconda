@@ -12,7 +12,7 @@ from src.gui.bottom_bar import (
     DEFAULT_READOUT_PLACES,
     BarPlacement,
 )
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     ChoiceHeader,
     ChoiceRow,

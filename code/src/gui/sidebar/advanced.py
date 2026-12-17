@@ -10,7 +10,7 @@ import pyapp_api
 from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from src import config
-from src.gui.qt_helpers import (
+from src.gui.qt_widgets import (
     Button,
     Checkbox,
     CollapsibleSection,

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QInputDialog, QMenu, QWidget
 from src.gui.plots import METRIC_LABELS
-from src.gui.qt_helpers import Checkbox, FloatSelector, IntSelector, RadioButtons
+from src.gui.qt_widgets import Checkbox, FloatSelector, IntSelector, RadioButtons
 from src.gui.sidebar.display import ROI_MODE_LABELS
 
 if TYPE_CHECKING:
