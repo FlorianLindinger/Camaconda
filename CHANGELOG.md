@@ -7,12 +7,17 @@
   a snapshot keeps the original camera, exposure, gain and averaging details.
 - M² edits update the CSV you opened and its matching fit and plot. Save As lets you work
   on a copy. Removing the last point also clears it from the saved measurement.
+- M² measurements started in the same second get separate folders so each keeps its
+  own points, images and fit results.
 - M² restores the selected fit axes when reopening a measurement. Imported points without
   a pixel size stay in pixels until you confirm the scale with Apply pixel size.
 - Generic cameras report rejected exposure and gain settings. Snapshot metadata identifies
   which settings the camera confirmed. Auto-lower exposure keeps Lower to below Lower above.
 - Raw recordings use BigTIFF so they can grow beyond 4 GiB. The recording status estimates
   free space and remaining time. A failed replacement keeps the previous recording.
+- With automatic numbering or timestamps, if a recording name becomes unavailable
+  during capture, Camaconda saves the recording and its companion files under the
+  next available number. The completion link opens the saved recording.
 - A .frames.csv file beside each recording lists frame numbers, capture times and dropped
   frame counts. MP4 recording handles fractional frame rates more reliably. Color videos
   pad odd image dimensions with a black edge to keep the last row or column.

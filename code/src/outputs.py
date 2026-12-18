@@ -1,14 +1,20 @@
 """Stage related outputs beside their destinations before publishing them."""
 
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 
 @contextmanager
-def staged_outputs(*paths: Path) -> Generator[list[Path], None, None]:
-    """Replace a set of files after successful writes, rolling back a failed rename."""
+def staged_outputs(
+    *paths: Path, publish: Callable[[list[Path]], None] | None = None
+) -> Generator[list[Path], None, None]:
+    """Validate drafts and publish them together.
+
+    By default replace existing files and roll back failed renames. A custom
+    publisher can instead choose the final names once all drafts are ready.
+    """
     token = uuid4().hex
     drafts = [p.with_name(f".{token}.{p.name}") for p in paths]
     backups: dict[Path, Path] = {}
@@ -17,6 +23,9 @@ def staged_outputs(*paths: Path) -> Generator[list[Path], None, None]:
         yield drafts
         if not all(draft.stat().st_size for draft in drafts):
             raise OSError("An output file was empty.")
+        if publish is not None:
+            publish(drafts)
+            return
         try:
             for draft, path in zip(drafts, paths, strict=True):
                 if path.exists():
