@@ -1627,12 +1627,19 @@ def test_check_conditions_follows_the_camera(window: "MainWindow"):
     assert (
         problems["camera"] == () and problems["background"] and problems["pixel_size"]
     )
-    buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
-    buttons["Show Setting"].click()
+
+    def click(title: str) -> None:
+        buttons = {b.text(): b for b in dialog.findChildren(QPushButton)}
+        buttons[title].click()
+
+    click("Show Setting")
     run_events_for(0.3)
     assert window.camera_controls.pixel_size_selector.isVisible()
     window._set_pixel_size(3.0)
-    buttons["Take Background"].click()
+    # Exercise the timer-driven row replacement even on a fast test run.
+    dialog.refresh()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    click("Take Background")
     deadline = time.monotonic() + 10
     while not window.settings.subtract_background and time.monotonic() < deadline:
         run_events_for(0.1)

@@ -40,6 +40,8 @@
   keep the tooltips in their menus.
 - Reset GUI on Next Start also clears preferences changed after the reset. The dead
   pixel preview reports zero change for identical images.
+- Fixed an intermittent failure in the Check Conditions GUI test when the dialog
+  rebuilt its buttons between clicks.
 
 ## 2026-12-17
 
