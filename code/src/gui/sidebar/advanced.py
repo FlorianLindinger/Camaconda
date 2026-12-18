@@ -83,6 +83,9 @@ class AdvancedControls:
             label="Hide integrated cameras", start_value=False
         )
         self.hide_integrated_camera.setObjectName("hide_integrated_camera")
+        self.hide_integrated_camera.setToolTip(
+            "Hide built-in webcams from the camera list. Clear this to select one again."
+        )
         self.offer_package_installs = Checkbox(
             label="List installs for all camera types", start_value=False
         )

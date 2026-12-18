@@ -47,6 +47,12 @@ class ComparisonDialog(QDialog):
         )
         self.mode = mode.widget
         self.register = QCheckBox("Align centroids for plots")
+        self.mode.setToolTip(
+            "Peak-normalized divides each image by its own peak. Absolute counts keep signal differences."
+        )
+        self.register.setToolTip(
+            "Shift the plotted images to align their centroids. Measurements use the original coordinates."
+        )
         self.run = QPushButton("Compare")
         self.export = QPushButton("Save HTML…")
         self.export.setToolTip(

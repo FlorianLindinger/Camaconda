@@ -1316,12 +1316,17 @@ def test_run_keeps_beam_sizes_measured_between_its_samples():
     run.start(0, every_s=1.0)
     for t, sample in (
         (0.0, {"max": 1.0}),
-        (0.5, {"max": 2.0, "d80_px": 7.0}),
-        (1.0, {"max": 3.0}),
+        (
+            0.5,
+            {"max": 2.0, "d80_px": 7.0, "d80_sequence": 5.0, "d80_captured_at": 10.5},
+        ),
+        (1.0, {"max": 3.0, "captured_at": 11.0}),
         (2.0, {"max": 4.0}),
     ):
         run.add(run.start_time + t, sample)
-    series = run.series(("max", "d80_px"))
+    series = run.series(("max", "d80_px", "d80_sequence", "d80_age"))
+    np.testing.assert_array_equal(series["d80_sequence"], [np.nan, 5, np.nan])
+    np.testing.assert_array_equal(series["d80_age"], [np.nan, 0.5, np.nan])
     np.testing.assert_array_equal(series["max"], [1, 3, 4])
     np.testing.assert_array_equal(series["d80_px"], [np.nan, 7, np.nan])
 
@@ -2261,3 +2266,66 @@ def test_bad_format_counts_as_read_failure(
         assert handler.read() is valid
     finally:
         handler.disconnect()
+
+
+def test_run_never_partially_reuses_an_older_fit():
+    run = StabilityRun()
+    run.start(0, every_s=1)
+    run.add(run.start_time, {"max": 1})
+    run.add(
+        run.start_time + 0.5, {"fit_d_short_px": 5, "fit_d_long_px": 9, "fit_d_px": 7}
+    )
+    run.add(run.start_time + 1, {"max": 2})
+    for key in ("fit_d_short_px", "fit_d_long_px", "fit_d_px"):
+        assert np.isnan(run.series([key])[key][-1])
+
+
+def test_live_average_budget_includes_camera_and_float_histories():
+    assert acquisition.averaging_bytes(
+        100, np.dtype("uint16"), (10, 5, 2), corrected=False
+    ) == 100 * (20 + 4 + 20 + 8 + 8 + 8)
+
+
+def test_metrics_use_fit_frame_time_instead_of_completion_time(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from unittest.mock import Mock
+
+    clock = Mock(wraps=time)
+    clock.time.return_value = 100.0
+    clock.sleep = Mock()
+    monkeypatch.setattr(acquisition, "time", clock)
+    settings = Settings(metrics_enabled=True, fit_enabled=True)
+    shared = SharedData()
+    metrics = MetricsLoop(settings, shared)
+    frame = np.ones((20, 20))
+    shared.fit_result.set((1, 9.5, 9.5, 10, 5, 0, 0, 0))
+    shared.fit_result_time.set(100.0)
+    shared.fit_source.set((7, 9.8))
+    shared.metrics_frame.set((9.9, frame, {"sequence": 7}))
+    metrics.step()
+    assert "fit_sequence" not in present(shared.latest_metrics.get())  # warm-up
+    clock.time.return_value = 101.0
+    shared.fit_result_time.set(101.0)
+    shared.metrics_frame.set((10, frame, {"sequence": 8}))
+    metrics.step()
+    sample = present(shared.latest_metrics.get())
+    assert sample["fit_sequence"] == 7 and sample["fit_age"] == pytest.approx(0.2)
+    shared.metrics_frame.set((12, frame, {"sequence": 10}))
+    metrics.step()
+    assert "fit_d_px" not in present(shared.latest_metrics.get())
+
+
+def test_failed_replacement_does_not_link_to_the_old_recording(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
+):
+    loop, _, _ = make_loop(monkeypatch, [])
+    links: list[str] = []
+    loop.signals.print_html.connect(links.append)
+    path = tmp_path / "old.tif"
+    path.write_bytes(b"old")
+    loop.recorder.frames_written = 2
+    loop.recorder.error = "could not finalize"
+    loop._on_recording_finished(path)
+    loop.shutdown()
+    assert links == []

@@ -183,7 +183,12 @@ def _highest_number(folder: Path, name: str) -> int:
     pattern = re.compile("".join(parts), re.IGNORECASE)
     try:
         stems = [
-            re.sub(r"(_stats|_unfinished)?(\.[A-Za-z]\w*)+$", "", path.name)
+            re.sub(
+                r"(_stats|_unfinished)?\.(?:tiff?|png|csv|npz|mp4|avi)(?:\.json|\.frames\.csv)?$",
+                "",
+                path.name,
+                flags=re.IGNORECASE,
+            )
             for path in folder.iterdir()
         ]
     except OSError:  # not there yet

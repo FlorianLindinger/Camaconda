@@ -914,3 +914,83 @@ def test_repeated_positions_do_not_inflate_caustic_coverage():
     assert "at least 10" in text
     d[z == 50] = np.nan
     assert "2 positions" in results_text({"X": fit}, z, len(z), {"X": d})
+
+
+def test_stability_angles_wrap_and_radial_uses_pairs():
+    from src.analysis import stability
+
+    stats = stability.RunningStatistics()
+    for t, angle in enumerate((179.0, 1.0)):
+        stats.add(
+            {
+                "t": np.array([t]),
+                "fit_angle_deg": np.array([angle]),
+                "d4s_angle_deg": np.array([angle]),
+            }
+        )
+    for row in stats.rows({}):
+        assert row["mean"] == pytest.approx(0)
+        assert row["peak_to_peak"] == pytest.approx(2)
+        assert row["std"] == pytest.approx(np.sqrt(2))
+        assert row["drift_per_min"] == pytest.approx(120)
+    rows = stability.statistics(
+        {
+            "t": np.arange(3),
+            "fit_x": np.arange(3),
+            "fit_y": np.array([0, np.nan, 2]),
+            "fit_angle_deg": np.array([0, 90, np.nan]),
+        },
+        {},
+    )
+    assert rows[-1]["samples"] == 2
+    assert np.isnan(rows[-2]["mean"])
+
+
+def test_replace_statistics_and_retry_backup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    from src.analysis import stability
+
+    path = tmp_path / "run.csv"
+    old = {"t": np.arange(2), "max": np.array([1, 3])}
+    stability.save_csv(path, old, {}, stability.statistics(old, {}))
+    new = {"t": np.array([0]), "max": np.array([77])}
+    stability.save_csv(path, new, {}, [])
+    assert len((tmp_path / "run_stats.csv").read_text().splitlines()) == 1
+    backup = tmp_path / "backup.csv"
+    stability.append_csv(backup, old, {}, 0)
+    monkeypatch.setattr(
+        "src.analysis.stability.os.fsync", Mock(side_effect=[OSError("disk"), None])
+    )
+    with pytest.raises(OSError):
+        stability.append_csv(backup, new, {}, 0)
+    stability.append_csv(backup, new, {}, 0)
+    assert len(backup.read_text().splitlines()) == 4
+
+
+def test_partial_backup_batch_is_rolled_back_before_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.analysis import stability
+
+    path = tmp_path / "partial.csv"
+    series = {"t": np.arange(2), "max": np.array([3, 5])}
+    stability.append_csv(path, series, {}, 0)
+    before = path.read_bytes()
+    with monkeypatch.context() as patch:
+
+        def interrupted(_start: float):
+            yield "one row"
+            raise OSError("interrupted")
+
+        def partial(*_args: object):
+            return ["time"], [interrupted(0)]
+
+        patch.setattr(stability, "_table", partial)
+        with pytest.raises(OSError):
+            stability.append_csv(path, series, {}, 0)
+    assert path.read_bytes() == before
+    stability.append_csv(path, series, {}, 0)
+    assert len(path.read_bytes().splitlines()) == 5

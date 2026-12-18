@@ -1,5 +1,41 @@
 # App changelog
 
+## 2026-12-18
+
+- Offline and Diff read raw-only TIFF snapshots with or without a background. Earlier
+  versions could mistake the background-subtracted image for the raw counts. Re-exporting
+  a snapshot keeps the original camera, exposure, gain and averaging details.
+- M² edits update the CSV you opened and its matching fit and plot. Save As lets you work
+  on a copy. Removing the last point also clears it from the saved measurement.
+- M² restores the selected fit axes when reopening a measurement. Imported points without
+  a pixel size stay in pixels until you confirm the scale with Apply pixel size.
+- Generic cameras report rejected exposure and gain settings. Snapshot metadata identifies
+  which settings the camera confirmed. Auto-lower exposure keeps Lower to below Lower above.
+- Raw recordings use BigTIFF so they can grow beyond 4 GiB. The recording status estimates
+  free space and remaining time. A failed replacement keeps the previous recording.
+- A .frames.csv file beside each recording lists frame numbers, capture times and dropped
+  frame counts. MP4 recording handles fractional frame rates more reliably. Color videos
+  pad odd image dimensions with a black edge to keep the last row or column.
+- Long-term records source frame numbers and measurement ages for fits, D4σ and D80.
+  Fit and D4σ angle statistics account for the 180° wraparound. Radial pointing counts
+  only samples with both coordinates.
+- Retrying an interrupted Long-term backup avoids duplicate rows. Replacing a run with
+  a single sample clears the old statistics. Ending a run leaves an independently
+  started recording running.
+- Metrics shows the measured D4σ and D80 rates. Reduce analysis load lowers their rate
+  limits and the plot redraw rate. Long-term skips hidden plots and runs the Gaussian
+  fit only when a recorded quantity or another part of the app needs it.
+- D4σ and D80 use less memory on large images. Camera, Metrics and fit averaging share
+  a 256 MiB budget. If a change of resolution puts them over budget, all three reset
+  to one frame and the app reports the reset.
+- File numbering handles dots in labels. The name preview accounts for existing files
+  and the selected naming rule.
+- Added and clarified tooltips for measurement settings, image annotations, recording
+  and comparison controls. Narrow toolbars collapse button groups one at a time and
+  keep the tooltips in their menus.
+- Reset GUI on Next Start also clears preferences changed after the reset. The dead
+  pixel preview reports zero change for identical images.
+
 ## 2026-12-17
 
 - Long-term combines the former Run and Log. One run records every quantity by default,

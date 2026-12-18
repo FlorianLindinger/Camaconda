@@ -110,7 +110,7 @@ class CameraControls:
             "Mirror the image left-right. Remembered per camera unit."
         )
         self.camera_avg_selector = IntSelector(
-            lambda v: setattr(s, "camera_average_frames", v),
+            lambda v: window._set_average("camera_average_frames", v),
             label="Average frames", start_value=1, min_int=1, max_int=1000,
         )  # fmt: skip
         self.camera_avg_selector.setObjectName("camera_average_frames")
@@ -199,7 +199,7 @@ class CameraControls:
             "time it happens. Only for cameras with an exposure control."
         )
         self.auto_exposure_level = FloatSelector(
-            lambda _v: window._sync_power_level(), start_value=90.0, min_float=1.0,
+            lambda _v: window._sync_power_level(), start_value=90.0, min_float=1.1,
             max_float=100.0, step=1, decimals=1, label="Lower above [%]",
         )  # fmt: skip
         self.auto_exposure_level.setObjectName("auto_lower_exposure_above")
@@ -209,6 +209,9 @@ class CameraControls:
             label="Lower to [%]",
         )  # fmt: skip
         self.auto_exposure_target.setObjectName("auto_lower_exposure_to")
+        self.auto_exposure_target.setToolTip(
+            "Target peak after reducing exposure. Keep it below Lower above. A saturated image may need several reductions."
+        )
 
     def _build_background(self, window: MainWindow) -> None:
         self.take_bg_button = Button(
@@ -257,6 +260,9 @@ class CameraControls:
             )
         self.power_scale_default_button = Button(
             window._reset_power_scale, "Use Camera Default"
+        )
+        self.power_scale_default_button.setToolTip(
+            "Restore this camera's original 0% and 100% signal levels."
         )
         self.open_camera_folder_button = Button(
             window._open_camera_folder, "Open Camera Folder"

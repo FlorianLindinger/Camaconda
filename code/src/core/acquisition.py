@@ -14,7 +14,7 @@ import time
 from collections import deque
 from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 
 import cv2
@@ -420,6 +420,20 @@ class FrameInfo:
     failed: tuple[str, ...]
 
 
+def averaging_bytes(
+    pixels: int, dtype: np.dtype, lengths: tuple[int, int, int], *, corrected: bool
+) -> int:
+    """Upper bound for live histories and sums, allowing the ROI to grow to full frame."""
+    camera, metrics, fit = lengths
+    processed = np.dtype(np.float32) if corrected or camera > 1 else dtype
+    return sum(
+        pixels
+        * (count * kind.itemsize + RollingAverage.sum_dtype(kind, count).itemsize)
+        for count, kind in ((camera, dtype), (metrics, processed), (fit, processed))
+        if count > 1
+    )
+
+
 class AcquisitionLoop:
     """Camera thread: read -> background -> orient -> average -> color map -> hand over."""
 
@@ -448,7 +462,8 @@ class AcquisitionLoop:
         self._display_rgb: np.ndarray | None = None  # last colored image
         self._last_connected_source = ""
         self._requested_controls: dict[str, float] = {}  # accepted by the camera
-        self._applied_controls: dict[str, float] = {}  # what it really uses
+        self._applied_controls: dict[str, float] = {}
+        self._verified_controls: set[str] = set()
         # name -> (value, perf_counter time of the next try) after a failed write
         self._failed_controls: dict[str, tuple[float, float]] = {}
         self._exposure_changes = 0  # counted, so Metrics knows which samples are newer
@@ -709,6 +724,23 @@ class AcquisitionLoop:
                 self._profile_averages.clear()
             raw = _replace_dead_pixels(raw, pixels)
         camera_average_frames = 1 if offline else settings.camera_average_frames
+        metrics_count = 1 if offline else settings.metrics_average_frames
+        fit_count = 1 if offline else settings.analysis_average_frames
+        lengths = (camera_average_frames, metrics_count, fit_count)
+        if (
+            max(lengths) > 1
+            and averaging_bytes(
+                raw.size,
+                raw.dtype,
+                lengths,
+                corrected=settings.subtract_background
+                or settings.two_photon_correction,
+            )
+            > config.RECORDING_AVERAGE_BYTES
+        ):
+            # Settings restored before the first frame or a new camera resolution.
+            self.signals.averaging_over_budget.emit(lengths)
+            return
         if camera_average_frames != self._camera_average_length:
             self._camera_average.reset()
             self._analysis_average.reset()
@@ -815,9 +847,7 @@ class AcquisitionLoop:
         camera_signal = display_frame
         if two_photon:
             display_frame = linearize_two_photon(display_frame, scale, subtracted)
-        fit_region = self._average_fit_region(
-            display_frame, 1 if offline else settings.analysis_average_frames
-        )
+        fit_region = self._average_fit_region(display_frame, fit_count)
         self.shared.analysis_frame.set(display_frame)
         if (
             settings.metrics_history_active
@@ -825,7 +855,7 @@ class AcquisitionLoop:
             or settings.alignment_shown
             or settings.visible_size_readouts
         ):
-            count = 1 if offline else settings.metrics_average_frames
+            count = metrics_count
             if count != self._metrics_average_length:
                 self._metrics_average.reset()
                 self._metrics_average_length = count
@@ -857,7 +887,9 @@ class AcquisitionLoop:
         if fit_region is not None and not (
             offline is not None and self._keep_offline_fit()
         ):
-            self._submit_fit_job(display_frame, fit_region)
+            self._submit_fit_job(
+                display_frame, fit_region, source=(self._sequence, captured_at)
+            )
         self._collect_profiles(
             display_frame, analysis_scope, single=offline is not None
         )
@@ -914,7 +946,9 @@ class AcquisitionLoop:
         )
         self.recording_signature = signature
         if recording:
-            self.recorder.add(oriented_raw, rgb, signature=signature)
+            self.recorder.add(
+                oriented_raw, rgb, signature=signature, captured_at=captured_at
+            )
         if shown and rgb is not None:
             saturation_raw = float(scale.to_raw(settings.saturation_percent))
             annotations = ImageAnnotations(
@@ -1186,7 +1220,7 @@ class AcquisitionLoop:
         self._snapshot_request = None
         scale = self.shared.power_scale.get()
         info = self.snapshot_info(clipped=average.clipped)
-        info["averaged_frames"] = average.count
+        info.setdefault("averaged_frames", average.count)
         info["label"] = request.label
         two_photon = settings.two_photon_correction
         info["digital_gain"] = settings.digital_gain
@@ -1379,7 +1413,7 @@ class AcquisitionLoop:
         controls = self._applied_controls.copy()
         two_photon = settings.two_photon_correction
         info = self.snapshot_info(clipped=average.clipped)
-        info["averaged_frames"] = average.count
+        info.setdefault("averaged_frames", average.count)
         info["digital_gain"] = settings.digital_gain
         info["two_photon_correction"] = two_photon
         color_image = self._saved_image_function(settings, scale, info)
@@ -1552,15 +1586,34 @@ class AcquisitionLoop:
                 analysis_average_frames=1,
                 dead_pixel_correction=camera.info.get("dead_pixel_correction"),
             )
-        for name in ("exposure", "gain"):
-            requested = getattr(settings, name)
-            used = info[name]
-            if requested is None or not isinstance(used, (int, float)):
-                same = requested == used
-            else:
-                same = math.isclose(requested, used, rel_tol=1e-6)
-            if not same:
-                info[f"requested_{name}"] = requested
+            source = camera.info
+            info["original_capture"] = source.get("original_capture", source)
+            info["export_time"] = info["time"]
+            for key in (
+                "time",
+                "camera",
+                "exposure",
+                "exposure_unit",
+                "gain",
+                "gain_unit",
+                "requested_gain",
+                "requested_exposure",
+                "verified_controls",
+                "averaged_frames",
+            ):
+                if key in source:
+                    info[key] = source[key]
+        else:
+            info["verified_controls"] = sorted(self._verified_controls)
+            for name in ("exposure", "gain"):
+                requested = getattr(settings, name)
+                used = info[name]
+                if requested is None or not isinstance(used, (int, float)):
+                    same = requested == used
+                else:
+                    same = math.isclose(requested, used, rel_tol=1e-6)
+                if not same:
+                    info[f"requested_{name}"] = requested
         if fit is not None:
             info["fit"] = _fit_info(fit, settings.pixel_size_um)
         return info
@@ -1609,6 +1662,7 @@ class AcquisitionLoop:
                 # the camera's actual value is unknown now
                 self._requested_controls.pop(name, None)
                 self._applied_controls.pop(name, None)
+                self._verified_controls.discard(name)
                 self._failed_controls[name] = (
                     value,
                     now + config.CAMERA_CONTROL_RETRY_S,
@@ -1619,7 +1673,12 @@ class AcquisitionLoop:
             self._control_changed(camera)
             self._requested_controls[name] = value
             actual = try_call(getattr(camera, f"actual_{name}"))
-            self._applied_controls[name] = value if actual is None else actual
+            if actual is None:
+                self._verified_controls.discard(name)
+                actual = camera.nearest_exposure(value) if name == "exposure" else value
+            else:
+                self._verified_controls.add(name)
+            self._applied_controls[name] = actual
             self._failed_controls.pop(name, None)
 
     def _control_changed(self, camera: Camera) -> None:
@@ -1639,7 +1698,7 @@ class AcquisitionLoop:
             self.signals.background_finished.emit(request, False)
 
     def _control_conditions(self, camera: Camera) -> dict[str, float | str]:
-        """Exposure/gain the camera confirmed, with units (stored with a background)."""
+        """Accepted exposure and gain, using camera readback where available."""
         conditions: dict[str, float | str] = {}
         for name, unit in (
             ("exposure", camera.exposure_unit),
@@ -1691,6 +1750,7 @@ class AcquisitionLoop:
             self._measurement_state += 1
             self._requested_controls = {}
             self._applied_controls = {}
+            self._verified_controls.clear()
             self._failed_controls = {}
             self.reset_display()
             self._last_connected_source = source
@@ -1775,7 +1835,11 @@ class AcquisitionLoop:
         return self._analysis_average.add(frame[y0:y1, x0:x1], count), x0, y0
 
     def _submit_fit_job(
-        self, frame: np.ndarray, region: tuple[np.ndarray, int, int] | None = None
+        self,
+        frame: np.ndarray,
+        region: tuple[np.ndarray, int, int] | None = None,
+        *,
+        source: tuple[int, float] | None = None,
     ) -> None:
         """Hand the fit region of ``frame`` to the fit worker.
 
@@ -1805,7 +1869,7 @@ class AcquisitionLoop:
             epoch,
         )
         if job is not None:
-            self.shared.fit_job.set(job)
+            self.shared.fit_job.set(replace(job, source=source))
             self._last_fit_key = self._fit_key()
 
     def _fit_key(self) -> tuple[object, ...]:
@@ -2160,7 +2224,7 @@ class AcquisitionLoop:
             )
         else:
             log.info(f"Recorded {recorder.frames_written} frames{dropped}")
-        if path.exists() and (recorder.error is None or recorder.frames_written):
+        if recorder.error is None and recorder.frames_written and path.is_file():
             self.signals.print_html.emit(saved_path_html(path))
         # a system notification only for a recording that ended by itself (max length)
         if (
@@ -2221,6 +2285,7 @@ class FitLoop:
             self.shared.fit_limit_result.set(
                 (result, _near_fit_limits(job, result)) if result is not None else None
             )
+            self.shared.fit_source.set(job.source if result is not None else None)
             self.shared.fit_result.set(result)
             self.shared.fit_result_time.set(
                 time.time() if result is not None else float("-inf")
@@ -2353,6 +2418,8 @@ class MetricsLoop:
         self._file_sequence: float | None = None
         self._file_key: tuple[object, ...] | None = None  # of the last file sample
         self._sizes_scope: tuple[object, ...] | None = None
+        self._size_counts = {"d4s": 0, "d80": 0}
+        self._rate_start = time.perf_counter()
         self._sizes_due = {"d4s": 0.0, "d80": 0.0}  # time.perf_counter()
         self._measured_sizes: dict[str, float] = {}  # those of the last sample itself
         self._last_history_time: float | None = None
@@ -2407,6 +2474,21 @@ class MetricsLoop:
         if sample is None:
             return
         sample.update(metadata)
+        if "fit_captured_at" in sample:
+            sample["fit_age"] = captured_at - sample["fit_captured_at"]
+            if (
+                not offline
+                and not 0 <= sample["fit_age"] <= config.METRICS_FIT_FRESHNESS_S
+            ):
+                sample = {
+                    k: v
+                    for k, v in sample.items()
+                    if not k.startswith("fit_") and k != "width_um"
+                }
+        for group in ("d4s", "d80"):
+            if any(k.startswith(group + "_") for k in self._measured_sizes):
+                sample[group + "_sequence"] = metadata.get("sequence", np.nan)
+                sample[group + "_captured_at"] = captured_at
         sample["measured_at"] = time.time()
         if publish:
             self.shared.latest_metrics.set(dict(sample))
@@ -2428,7 +2510,7 @@ class MetricsLoop:
                 and captured_at - previous < period * 0.999
             ):
                 if recording:
-                    self.stability.add(time.time(), self._as_measured(sample))
+                    self.stability.add_capture(captured_at, self._as_measured(sample))
                 return
             paused = self._pause_requested.swap(False)
             if previous is not None and (
@@ -2442,14 +2524,16 @@ class MetricsLoop:
             self._history.append(sample)
             self.shared.metrics_series.set(self._history.series())
         if recording:
-            self.stability.add(time.time(), self._as_measured(sample))
+            self.stability.add_capture(captured_at, self._as_measured(sample))
 
     def _as_measured(self, sample: MetricSample) -> MetricSample:
         """``sample`` without the beam sizes repeated from an earlier one."""
         return {
             key: value
             for key, value in sample.items()
-            if not key.startswith(("d4s_", "d80_")) or key in self._measured_sizes
+            if not key.startswith(("d4s_", "d80_"))
+            or key in self._measured_sizes
+            or key.endswith(("_sequence", "_captured_at"))
         }
 
     def _sample_key(self, frame: np.ndarray, sequence: object) -> tuple[object, ...]:
@@ -2477,7 +2561,14 @@ class MetricsLoop:
         if settings.metrics_history_active:
             requested |= settings.size_plots
         if self.stability.running:
-            requested |= settings.stability_quantities
+            requested |= settings.stability_quantities - {
+                "d4s_sequence",
+                "d80_sequence",
+                "d4s_age",
+                "d80_age",
+            }
+            if "d4s_angle_deg" in requested:
+                requested |= {"d4s_angle"}
         return requested
 
     def _sample(
@@ -2532,8 +2623,10 @@ class MetricsLoop:
                 sample["centroid_y_um"] = sample["centroid_y_px"] * um
 
         sample["width_um"] = sample["fit_x_um"] = sample["fit_y_um"] = np.nan
-        fit = self.shared.fit_result.get()
-        fit_time = self.shared.fit_result_time.get()
+        with self.shared.fit_lock:
+            fit = self.shared.fit_result.get()
+            fit_time = self.shared.fit_result_time.get()
+            source = self.shared.fit_source.get()
         if (
             settings.fit_enabled
             and fit is not None
@@ -2544,6 +2637,8 @@ class MetricsLoop:
             if np.isfinite(d_avg) and d_avg > 0:
                 summary = FitSummary.from_fit(fit, um)
                 sample["fit_time"] = fit_time
+                if source is not None:
+                    sample["fit_sequence"], sample["fit_captured_at"] = source
                 sample["fit_x_px"] = summary.center_x_px
                 sample["fit_y_px"] = height - 1 - summary.center_y_px
                 sample["fit_d_px"] = float(d_avg)
@@ -2599,6 +2694,18 @@ class MetricsLoop:
             self._measured_sizes |= _measure_beam_sizes(
                 roi, wanted, pixel_size_um, origin
             )
+            self._size_counts[group] += 1
+        elapsed = now - self._rate_start
+        if elapsed >= 1:
+            self.shared.size_rates.set(
+                (
+                    now,
+                    self._size_counts["d4s"] / elapsed,
+                    self._size_counts["d80"] / elapsed,
+                )
+            )
+            self._size_counts = {"d4s": 0, "d80": 0}
+            self._rate_start = now
         return sizes | self._measured_sizes
 
 
@@ -2643,6 +2750,7 @@ class StabilityRun:
         self.duration_s = 0.0  # 0: until stopped
         self.every_s = 0.0  # 0: keep every sample
         self.start_time = 0.0  # time.time() at the start
+        self._start_clock = 0.0
         self.completed = False  # ended by its duration, not stopped
         self._samples = _MetricsHistory(
             ("t", *(sample_key(key) for key, _label, _unit in QUANTITIES))
@@ -2669,6 +2777,7 @@ class StabilityRun:
             self.duration_s = float(duration_s)
             self.every_s = float(every_s)
             self.start_time = time.time()
+            self._start_clock = time.perf_counter()
             self.completed = False
             self.running = True
 
@@ -2679,21 +2788,38 @@ class StabilityRun:
                 self.completed = completed
             self.running = False
 
+    def add_capture(self, captured_at: float, sample: MetricSample) -> None:
+        """Use the monotonic frame clock, anchored to the run's wall time."""
+        self.add(self.start_time + max(0.0, captured_at - self._start_clock), sample)
+
     def add(self, now: float, sample: MetricSample) -> None:
         with self._lock:
             if not self.running:
                 return
             t = now - self.start_time
-            for key in SIZE_KEYS:
-                if key in sample:
-                    self._late_sizes[key] = sample[key]
+            # Keep each model-free measurement together with its source. Fits
+            # already carry their own timestamp and must never be merged piecemeal.
+            for group in ("d4s_", "d80_"):
+                measured = {k: v for k, v in sample.items() if k.startswith(group)}
+                if measured:
+                    self._late_sizes = {
+                        k: v
+                        for k, v in self._late_sizes.items()
+                        if not k.startswith(group)
+                    }
+                    self._late_sizes.update(measured)
             # the first sample at or after each multiple of every_s
             if (
                 self._last_t is None
                 or self.every_s <= 0
                 or t // self.every_s > self._last_t // self.every_s
             ):
-                self._samples.append({**self._late_sizes, **sample, "t": t})
+                row = {**self._late_sizes, **sample, "t": t}
+                for group in ("d4s", "d80"):
+                    source = row.get(group + "_captured_at")
+                    if source is not None and "captured_at" in row:
+                        row[group + "_age"] = row["captured_at"] - source
+                self._samples.append(row)
                 self._late_sizes = {}
                 self._last_t = t
             if 0 < self.duration_s <= t:
@@ -2701,19 +2827,25 @@ class StabilityRun:
                 self.completed = True
 
     @property
+    def elapsed(self) -> float:
+        return time.perf_counter() - self._start_clock
+
+    @property
     def progress(self) -> float:
         """Fraction of the duration done; 0 for a run until stopped."""
         if self.duration_s <= 0:
             return 0.0
-        elapsed = time.time() - self.start_time if self.running else self.duration_s
+        elapsed = self.elapsed if self.running else self.duration_s
         return min(1.0, elapsed / self.duration_s)
 
     def series(self, keys: Iterable[str] = METRIC_KEYS) -> MetricSeries:
         """Arrays of "t" and ``keys`` over the samples (NaN where one was missing)."""
         with self._lock:
             stored = self._samples.series()
-        missing = np.full(len(stored["t"]), np.nan)
-        return {key: stored.get(key, missing) for key in ("t", *keys)}
+        return {
+            key: stored[key] if key in stored else np.full(len(stored["t"]), np.nan)
+            for key in ("t", *keys)
+        }
 
 
 _FIT_FUNCTION = ("src.analysis.fitting", "fit_2d_gaussian")

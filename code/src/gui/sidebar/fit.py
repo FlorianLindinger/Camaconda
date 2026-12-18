@@ -31,7 +31,7 @@ class FitControls:
             None, label="Fit average frames", start_value=1, min_int=1, max_int=1000,
         )  # fmt: skip
         # set after construction: setting its limits would report 1 frame first
-        self.analysis_avg_selector.trigger_function = lambda v: self._change_constraint(
+        self.analysis_avg_selector.trigger_function = lambda v: window._set_average(
             "analysis_average_frames", v
         )
         self.analysis_avg_selector.setObjectName("fit_average_frames")
@@ -163,6 +163,13 @@ class FitControls:
                 lambda value, key=key: self._set_overlay(key, value), label
             )
             checkbox.setObjectName(key)
+            checkbox.setToolTip(
+                {
+                    "show_fit_minor": "Draw the shorter 1/e² diameter of the fitted Gaussian.",
+                    "show_fit_major": "Draw the longer 1/e² diameter of the fitted Gaussian.",
+                    "show_fit_center": "Mark the center estimated by the Gaussian fit, which may differ from the brightest pixel.",
+                }[key]
+            )
             self.fit_guides.append(checkbox)
 
     def section(self) -> CollapsibleSection:

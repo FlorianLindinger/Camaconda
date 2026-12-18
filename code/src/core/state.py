@@ -170,6 +170,7 @@ class FitJob:
     roi_width_axes: tuple[bool, bool] = (False, False)
     user_max_width_axes: tuple[bool, bool] = (True, True)
     intensity_bounds: FitIntensityBounds = ((None, None), (None, None), (None, None))
+    source: tuple[int, float] | None = None  # sequence and monotonic capture time
 
 
 @dataclass(frozen=True)
@@ -281,9 +282,13 @@ class SharedData:
     fit_result_time: LockedValue[float] = field(
         default_factory=lambda: LockedValue(float("-inf"))
     )
+    fit_source: LockedValue[tuple[int, float] | None] = field(default_factory=_box)
     fit_fps: LockedValue[float | None] = field(default_factory=_box)
     fit_lock: threading.Lock = field(default_factory=threading.Lock)
     fit_epoch: LockedValue[int] = field(default_factory=lambda: LockedValue(0))
+    size_rates: LockedValue[tuple[float, float, float] | None] = field(
+        default_factory=_box
+    )
     metrics_series: LockedValue[MetricSeries | None] = field(default_factory=_box)
     latest_metrics: LockedValue[MetricSample | None] = field(
         default_factory=_box
@@ -301,6 +306,7 @@ class SharedData:
         with self.fit_lock:
             self.fit_epoch.set(self.fit_epoch.get() + 1)
             self.fit_job.set(None)
+            self.fit_source.set(None)
             self.fit_result.set(None)
             self.fit_limit_result.set(None)
             self.fit_result_time.set(float("-inf"))
@@ -316,6 +322,7 @@ class AppSignals(QObject):
     action_finished = Signal(str)  # "snapshot" or "recording"
     background_finished = Signal(object, bool)  # BackgroundRequest, saved successfully
     background_switched_off = Signal()
+    averaging_over_budget = Signal(object)
     print_html = Signal(str)  # colored message for the terminal
     frame_capture_finished = Signal(object)  # FrameCaptureResult
     diff_reference_finished = Signal(object, str)  # DiffFrame or None, error

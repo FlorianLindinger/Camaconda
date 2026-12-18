@@ -58,3 +58,18 @@ def test_number_counts_on_from_the_highest_in_the_folder(tmp_path: Path):
 
 def test_labels_cannot_leave_the_folder():
     assert file_name_text("..\\a/b:c?") == "_a_b_c_"
+
+
+def test_number_keeps_dots_in_labels_and_patterns(tmp_path: Path):
+    (tmp_path / "GaSe.test_001.tif").touch()
+    values = {**VALUES, "label": "GaSe.test"}
+    assert (
+        expand_save_path(str(tmp_path / "{label}_{num}"), "", values).name
+        == "GaSe.test_002"
+    )
+    assert (
+        expand_save_path(
+            str(tmp_path / "GaSe.test_{num}"), "", {**values, "label": ""}
+        ).name
+        == "GaSe.test_002"
+    )

@@ -303,8 +303,9 @@ def test_stop_without_waiting_returns_while_the_queue_is_full(
     release = threading.Event()
 
     class SlowWriter:
-        def __init__(self, _path: Path):
-            pass
+        def __init__(self, _path: Path, *, bigtiff: bool):
+            assert bigtiff
+            _path.write_bytes(b"test")
 
         def write(self, *_args: object, **_kwargs: object) -> None:
             release.wait(5)
@@ -553,9 +554,15 @@ def test_paired_recording_keeps_the_same_decimated_averages(
     from unittest.mock import Mock
 
     video = Mock()
+
+    def create(path: str, *_args: object):
+        Path(path).write_bytes(b"test")
+        return video
+
+    monkeypatch.setattr("src.core.saving._verify_video", Mock())
     monkeypatch.setattr(
         "src.core.saving.cv2.VideoWriter",
-        Mock(return_value=video, fourcc=Mock(return_value=0)),
+        Mock(side_effect=create, fourcc=Mock(return_value=0)),
     )
     recorder = VideoRecorder()
     path = recorder.start(
@@ -578,3 +585,144 @@ def test_paired_recording_keeps_the_same_decimated_averages(
     ]
     with tifffile.TiffFile(path) as tif:
         assert [page.asarray()[0, 0] for page in tif.pages] == [10, 30, 80]
+
+
+@pytest.mark.parametrize("fmt", [SnapshotFormat.TIFF, SnapshotFormat.RAW_TIFF])
+@pytest.mark.parametrize("background", [False, True])
+@pytest.mark.parametrize("legacy", [False, True])
+def test_snapshot_planes_round_trip(
+    tmp_path: Path, fmt: SnapshotFormat, background: bool, legacy: bool
+):
+    from cameras.file_source import FileCamera
+    from src.core.diff_reference import read_diff_tiff
+
+    info: dict[str, object] = {"power_zero_level": 0, "power_full_scale": 65535}
+    path = save_snapshot(
+        tmp_path / "test", fmt, RGB, RAW, MINUS if background else None, info
+    )
+    if legacy:
+        tifffile.tiffcomment(path, json.dumps({"camaconda_snapshot": info}))
+    camera = FileCamera(path)
+    camera.open()
+    try:
+        diff = read_diff_tiff(path).frame
+        np.testing.assert_array_equal(camera.read(), RAW)
+        np.testing.assert_array_equal(diff.raw, RAW)
+        for plane in (camera.corrected, diff.corrected):
+            if background:
+                np.testing.assert_array_equal(plane, MINUS)
+            else:
+                assert plane is None
+    finally:
+        camera.close()
+
+
+def test_paired_recording_round_trip_odd_size_and_fractional_fps(tmp_path: Path):
+    import csv
+
+    import cv2
+    from cameras.file_source import FileCamera
+
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "demo", RecordingFormat.RAW_TIFF_MP4, PowerScale(0, 65535), 109.677
+    )
+    for i in range(3):
+        recorder.add(
+            np.full((63, 65), i, np.uint16),
+            np.full((63, 65, 3), 60 * i, np.uint8),
+            captured_at=recorder._start_time + i / 109.677,
+        )
+    recorder.stop()
+    assert recorder.error is None
+    with tifffile.TiffFile(path) as tif:
+        assert tif.is_bigtiff and len(tif.pages) == 3
+    camera = FileCamera(path)
+    camera.open()
+    try:
+        assert camera.fps == pytest.approx(109.677)
+        camera.seek(2)
+        np.testing.assert_array_equal(camera.read(), np.full((63, 65), 2))
+    finally:
+        camera.close()
+    with (tmp_path / "demo.tif.frames.csv").open() as stream:
+        rows = list(csv.DictReader(stream))
+    assert len(rows) == 3 and float(rows[-1]["elapsed_s"]) == pytest.approx(2 / 109.677)
+    capture = cv2.VideoCapture(str(path.with_suffix(".mp4")))
+    try:
+        assert capture.isOpened() and capture.getBackendName()
+        rate = capture.get(cv2.CAP_PROP_FPS)
+        assert 3 / rate == pytest.approx(3 / 109.677, rel=0.001)
+        for i in range(3):
+            ok, frame = capture.read()
+            assert ok and frame.shape[:2] == (64, 66)
+            assert frame[20, 20].mean() == pytest.approx(60 * i, abs=8)
+        assert not capture.read()[0]
+    finally:
+        capture.release()
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_failed_paired_replacement_preserves_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, existing: bool
+):
+    from unittest.mock import Mock
+
+    recorder = VideoRecorder()
+    base = tmp_path / "pair"
+    if existing:
+        recorder.start(base, RecordingFormat.RAW_TIFF_MP4, PowerScale(0, 65535), 30)
+        recorder.add(np.ones((32, 32), np.uint16), np.ones((32, 32, 3), np.uint8))
+        recorder.stop()
+        assert recorder.error is None
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+    writer = Mock()
+    writer.isOpened.return_value = False
+    monkeypatch.setattr(
+        "src.core.saving.cv2.VideoWriter",
+        Mock(return_value=writer, fourcc=Mock(return_value=0)),
+    )
+    recorder.start(
+        base, RecordingFormat.RAW_TIFF_MP4, PowerScale(0, 65535), 30, overwrite=True
+    )
+    recorder.add(RAW, RGB)
+    recorder.stop()
+    assert recorder.error and "encoder" in recorder.error
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_failure_installing_a_companion_rolls_back_both_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.outputs import staged_outputs
+
+    first, second = tmp_path / "a.csv", tmp_path / "b.csv"
+    for path in (first, second):
+        path.write_bytes(b"old")
+    original_replace = Path.replace
+
+    def replace(source: Path, target: Path):
+        if source.name.endswith(".b.csv") and target == second:
+            raise OSError("locked")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    with (
+        pytest.raises(OSError, match="locked"),
+        staged_outputs(first, second) as drafts,
+    ):
+        for draft in drafts:
+            draft.write_bytes(b"new")
+    assert set(tmp_path.iterdir()) == {first, second}
+    assert first.read_bytes() == second.read_bytes() == b"old"
+
+
+def test_recording_respects_a_new_file_created_during_capture(tmp_path: Path):
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "rec", RecordingFormat.RAW_TIFF, PowerScale(0, 1), 30
+    )
+    path.write_bytes(b"another capture")
+    recorder.add(RAW, None)
+    recorder.stop()
+    assert recorder.error and path.read_bytes() == b"another capture"
