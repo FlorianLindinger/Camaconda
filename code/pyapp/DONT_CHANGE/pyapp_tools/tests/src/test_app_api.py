@@ -863,8 +863,7 @@ class WindowsTests(unittest.TestCase):
         self.assertEqual(ended.exception.code, 0)
         arguments = start.call_args.args[0]
         self.assertEqual(arguments[4], str(os.getpid()))
-        self.assertTrue(arguments[5].endswith("N.bat"))
-        self.assertEqual(arguments[6], "my-app")
+        self.assertTrue(arguments[5].endswith('N.bat" my-app"'), arguments[5])
 
     def test_a_slow_start_is_not_mistaken_for_a_dead_listener(self):
         self.assertTrue(app_api_support.alive(os.getpid()))

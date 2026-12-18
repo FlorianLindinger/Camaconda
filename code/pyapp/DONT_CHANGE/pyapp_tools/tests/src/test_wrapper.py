@@ -292,9 +292,30 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(variable_frames[-1]["name"], "f")
         self.assertIn("f", variable_frames[-1]["globals"])
 
+    def test_successful_exit_skips_inspection_and_reports_explicit_exit(self):
+        for statement in ("raise SystemExit(0)", "class Exit(SystemExit): pass\nraise Exit(None)"):
+            code, out, run = self.run_app(
+                "class Probe:\n def __repr__(self): print('inspected'); return 'x'\nx=Probe()\n" + statement
+            )
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("inspected", out)
+            self.assertFalse((run / "traceback.json").exists())
+            self.assertEqual(json.loads((run / "result.json").read_text())["kind"], "SystemExit")
+
+    def test_named_exceptions_cannot_override_the_outcome(self):
+        for name in ("SystemExit", "KeyboardInterrupt"):
+            code, out, run = self.run_app(f"class {name}(Exception): pass\nraise {name}('failed')")
+            self.assertEqual(code, 1, out)
+            self.assertEqual(self.report(run)["kind"], "error")
+            self.assertEqual(json.loads((run / "result.json").read_text())["kind"], "error")
+
+    def test_unusual_global_key_preserves_primary_error(self):
+        code, out, run = self.run_app("globals()[(1,2)]='ok'\nraise ValueError('primary')")
+        self.assertEqual(code, 1, out)
+        self.assertIn("ValueError: primary", self.report(run)["plain"])
+
     def test_system_exit_codes(self):
         for source, expected in (
-            ("import sys\nsys.exit(0)\n", 0),
             ("import sys\nsys.exit(3)\n", 3),
             ("import sys\nsys.exit('bye')\n", "bye"),
         ):
@@ -313,6 +334,15 @@ class WrapperTests(unittest.TestCase):
         code, _, run = self.run_app("import os\nos._exit(5)\n")
         self.assertEqual(code, 5)
         self.assertFalse((run / "result.json").exists())
+
+    def test_successful_explicit_exit_cannot_hide_a_worker_failure(self):
+        code, out, run = self.run_app(
+            "import threading\n"
+            "def fail(): raise ValueError('worker failed')\n"
+            "thread=threading.Thread(target=fail)\nthread.start()\nthread.join()\nraise SystemExit(0)"
+        )
+        self.assertEqual(code, 1, out)
+        self.assertIn("worker failed", self.report(run)["plain"])
 
     def test_worker_thread_failure_after_main_returned_is_recorded(self):
         source = """

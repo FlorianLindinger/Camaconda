@@ -182,7 +182,7 @@ def main() -> int:
     print()
     print(style(title, "1;36"))
     print(style(" " + "─" * (len(title) - 1), "33"))
-    warn("The launcher (pyapp\\DONT_CHANGE) is bypassed. This start has no setup, no package")
+    warn("The launcher (code\\pyapp\\DONT_CHANGE) is bypassed. This start has no setup, no package")
     print("    installation or sync, no log or crash log, no single-instance check and no STOP shortcut.")
     print(
         "    Use it to keep working or to find out what is broken; Setup repairs the launcher."

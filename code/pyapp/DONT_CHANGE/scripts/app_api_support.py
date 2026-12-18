@@ -418,13 +418,13 @@ SHORTCUT_TARGETS = {"wt": "W.bat", "conhost": "W.bat", "browser": "B.bat", "no_t
 # a moment to unregister the run, then starts the same shortcut target again.
 RESTART_HELPER = r"""
 import ctypes, subprocess, sys, time
-pid, batch, app_id, folder = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4]
+pid, command, folder = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 handle = ctypes.windll.kernel32.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
 if handle:
     ctypes.windll.kernel32.WaitForSingleObject(handle, 0xFFFFFFFF)
     ctypes.windll.kernel32.CloseHandle(handle)
 time.sleep(1.5)
-subprocess.Popen(["cmd.exe", "/d", "/c", batch, app_id], cwd=folder, creationflags=0x08000000)
+subprocess.Popen(command, cwd=folder, creationflags=0x08000000)
 """
 
 
@@ -436,8 +436,11 @@ def start_after_exit(launch_mode: str, app_id: str) -> None:
     # A fixed helper with the paths as arguments; the restart runs the launcher's own shortcut target.
     import subprocess
 
+    from pyapp.DONT_CHANGE.scripts.standalone.processes import batch_command
+
+    command = batch_command(str(batch), [app_id])
     subprocess.Popen(  # noqa: S603
-        [sys.executable, "-I", "-c", RESTART_HELPER, str(os.getpid()), str(batch), app_id, folder],
+        [sys.executable, "-I", "-c", RESTART_HELPER, str(os.getpid()), command, folder],
         creationflags=flags,
         close_fds=True,
     )

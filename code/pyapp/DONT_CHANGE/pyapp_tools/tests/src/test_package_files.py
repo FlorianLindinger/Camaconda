@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import shutil
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -58,7 +59,7 @@ class ReadingTests(unittest.TestCase):
             pillow = {version = "10.1.0", extras = ["jpeg"]}
             """
         )
-        self.assertEqual(tool.pyproject_packages(poetry), ["requests>=2.31,<3", "rich", "pillow==10.1.0"])
+        self.assertEqual(tool.pyproject_packages(poetry), ["requests>=2.31,<3", "rich", "pillow[jpeg]==10.1.0"])
         pipfile = '[packages]\nflask = ">=3"\nclick = "*"\n\n[dev-packages]\npytest = "*"\n'
         self.assertEqual(tool.pipfile_packages(pipfile), ["flask>=3", "click"])
 
@@ -99,6 +100,52 @@ class ReadingTests(unittest.TestCase):
         for name in ("b:", "c:", "d:"):
             self.assertIn(name, notes)
 
+    def test_poetry_sources_optional_and_comments(self):
+        text = (
+            '[tool.poetry.dependencies]\nlocal = {path="../local"}\nremote = {git="example"}\n'
+            'feature = {version="1",optional=true}\nfoo = "^1.2" # note\n'
+        )
+        self.assertEqual(tool.pyproject_packages(text), ["foo>=1.2,<2"])
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "pyproject.toml"
+            path.write_text(text, encoding="utf-8")
+            self.assertEqual(len(tool.untranslated_constraints(path)), 3)
+
+    @unittest.skipUnless(sys.version_info >= (3, 11), "tomllib")
+    def test_direct_sources_preserve_refs_extras_and_markers(self):
+        text = (
+            'widget = {git="https://example.invalid/widget", tag="v2", extras=["io"], subdirectory="lib", markers="os_name == \'nt\'"}\n'
+            'wheel = {file="https://example.invalid/a.whl"}\n'
+            'local = {path="../local"}\n'
+            'bad = {git="https://example.invalid/a", branch="dev", tag="v2"}\n'
+            'private = {url="https://user@example.invalid/x"}\n'
+            'conditional = {git="https://example.invalid/a", python="^3.11"}\n'
+        )
+        expected = [
+            "widget[io] @ git+https://example.invalid/widget@v2#subdirectory=lib ; os_name == 'nt'",
+            "wheel @ https://example.invalid/a.whl",
+        ]
+        self.assertEqual(tool.pyproject_packages("[tool.poetry.dependencies]\n" + text), expected)
+        self.assertEqual(tool.pipfile_packages("[packages]\n" + text), expected)
+
+    def test_escaped_marker_and_indentation(self):
+        text = '[project]\n  dependencies = ["httpx; python_version < \\"3.12\\""]'
+        self.assertEqual(tool.pyproject_packages(text), ['httpx; python_version < "3.12"'])
+
+    def test_import_preserves_other_branches_and_reports_both_sources(self):
+        branch = "lib>=2; python_version >= '3.12'"
+        self.assertEqual(
+            tool.import_plan([(Path("new"), [branch])], ["lib<2; python_version < '3.12'"]).additions, [branch]
+        )
+        found = [(Path("first"), ["lib<2"]), (Path("second"), ["lib>=2"])]
+        for inputs in (found, found[::-1]):
+            plan = tool.import_plan(inputs, [])
+            self.assertFalse(plan.additions)
+            for name in ("first", "second"):
+                self.assertIn(name, plan.conflicts[0])
+        with self.assertRaisesRegex(tool.SetupError, "Conflicting"):
+            tool.replacement_plan([], ["lib<2", "lib>=2"], [])
+
     def test_each_environment_marker_of_a_package_is_offered(self):
         found = [(Path("requirements.txt"), ["x<2; python_version < '3.11'", 'x>=2 ; python_version >= "3.11"'])]
         self.assertEqual(tool.missing_packages(found, []), found[0][1])
@@ -133,7 +180,7 @@ class ReplacementPlanTests(unittest.TestCase):
     def test_the_plan_names_what_is_added_changed_removed_and_kept(self):
         plan = tool.replacement_plan(
             ["numpy", "requests>=2", "rich", "pillow"],
-            ["requests>=2.31", "numpy", "httpx", "httpx>=0.27", "attrs"],
+            ["requests>=2.31", "numpy", "httpx", "httpx", "attrs"],
             ["attrs"],
         )
         self.assertEqual(plan.wanted, ["requests>=2.31", "numpy", "httpx"])
@@ -218,6 +265,60 @@ class QuestionTests(unittest.TestCase):
         with mock.patch.object(tool, "all_packages", return_value=["numpy"]):
             self.assertEqual(self.run_choice("1"), [])
 
+    def test_settings_are_reviewed_by_source_even_when_package_choices_were_dismissed(self):
+        root_file = self.base / "pyproject.toml"
+        root_file.write_text('[project]\nname = "old-app"\n')
+        code = self.base / "code"
+        code.mkdir()
+        code_file = code / "pyproject.toml"
+        code_file.write_text('[project]\nversion = "1.4.0"\n')
+        self.settings.program_name = "PyApp-Template"
+        self.settings.app_version = None
+        tool.dismiss(
+            [
+                (root_file, []),
+                (code_file, []),
+                (self.base / "requirements.txt", ["requests>=2", "numpy"]),
+            ]
+        )
+
+        with mock.patch.object(tool, "SEARCH_FOLDERS", (str(code), str(self.base))), mock.patch.object(
+            tool.paths, "SHORTCUT_OUTPUT_DIR", str(self.base)
+        ), mock.patch.object(tool, "_ask_packages") as packages, mock.patch(
+            "pyapp.DONT_CHANGE.scripts.config.edit_settings", return_value=[]
+        ) as edit, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
+            answers = mock.Mock(side_effect=["3", "2"])
+            tool.check_package_files(answer=answers)
+            self.assertEqual(answers.call_count, 2)
+            shown = output.getvalue()
+            self.assertIn(f"Migrate app settings from {Path('code/pyproject.toml')}", shown)
+            self.assertIn("Migrate app settings from pyproject.toml", shown)
+            self.assertIn('version -> app_version: "1.4.0"', shown)
+            self.assertIn('name -> program_name: "PyApp-Template" -> "old-app"', shown)
+            self.assertIn("code/pyapp/developer_settings.py", shown)
+            self.assertIn("Don't ask again until this file changes", shown)
+            edit.assert_not_called()
+
+            answers = mock.Mock(return_value="1")
+            tool.check_package_files(answer=answers)
+            answers.assert_called_once()  # only the root file was deferred
+            edit.assert_called_once_with({"program_name": "old-app"})
+            packages.assert_not_called()
+            self.assertEqual(root_file.read_text(), '[project]\nname = "old-app"\n')
+            self.assertEqual(code_file.read_text(), '[project]\nversion = "1.4.0"\n')
+
+            output.truncate(0)
+            output.seek(0)
+            packages.return_value = "later"
+            tool.check_package_files(always=True, answer=lambda _question: "")
+            self.assertIn('version -> app_version: "1.4.0"', output.getvalue())
+
+            code_file.write_text('[project]\nversion = "1.4.1"\n')
+            output.truncate(0)
+            output.seek(0)
+            tool.check_package_files(answer=lambda _question: "")
+            self.assertIn('version -> app_version: "1.4.1"', output.getvalue())
+
     def test_a_cancelled_replacement_asks_again(self):
         with mock.patch.object(tool, "_apply", return_value=False) as apply:
             tool.check_package_files(answer=lambda _question: "3")
@@ -293,7 +394,6 @@ class ProjectImportTests(unittest.TestCase):
                 "requests>=2",
                 "mylib @ git+https://github.com/org/mylib@v2.0",
                 "tool[cli] @ https://example.invalid/tool-1.0.tar.gz ; sys_platform == 'win32'",
-                "local",
             ],
         )
         self.assertEqual(len(notes), 1)
@@ -343,7 +443,7 @@ class ProjectImportTests(unittest.TestCase):
         with mock.patch("pyapp.DONT_CHANGE.scripts.env.pythons.read_python_version_file", return_value="3.10.11"):
             questions = [offer.question for offer in project.settings_offers(details, old, ["matplotlib", "pytest"])]
         self.assertEqual(len(questions), 1)
-        self.assertIn('python_version to ">=3.11"', questions[0])
+        self.assertIn('requires-python -> python_version: ">=3.11"', questions[0])
 
     def test_groups_are_offered_without_their_developer_tools(self):
         groups = {

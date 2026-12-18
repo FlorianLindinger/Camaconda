@@ -1,4 +1,4 @@
-:: What the pre-push hook runs: check_static and the launcher tests (about a minute).
+:: Run check_static and all regular launcher tests (about a minute).
 :: Runs check_all.py quick with the launcher's Python; more arguments are passed on.
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion

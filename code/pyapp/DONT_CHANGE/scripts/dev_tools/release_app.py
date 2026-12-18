@@ -1,0 +1,256 @@
+"""release-app: prepare a release of the app in Git. Nothing is uploaded.
+
+The repository is the release: GitHub offers the files of a tag as "Source code (zip)". This tool
+does what is easily forgotten before that: no uncommitted changes, app_version and an empty
+github_repository set, changelog entry dated, all committed and tagged. Pushing and publishing
+stay with the developer.
+"""
+
+from __future__ import annotations
+
+import datetime
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Dict, List, NamedTuple, Optional, Union
+from urllib.parse import quote
+
+from pyapp.DONT_CHANGE import pyapp_settings as paths
+from pyapp.DONT_CHANGE.scripts.config import app_version_text, edit_settings, settings
+from pyapp.DONT_CHANGE.scripts.console_tools import (
+    ask,
+    print_fields,
+    print_heading,
+    print_info,
+    print_success,
+    print_warn,
+)
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
+from pyapp.DONT_CHANGE.scripts.env.uv import TextCompletedProcess
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.github.issues import URL_LIMIT, detected_repository, issue_target
+from pyapp.DONT_CHANGE.scripts.github.template_workflows import is_template_repository
+from pyapp.DONT_CHANGE.scripts.github.update_check import version_key
+
+CHANGELOG = "CHANGELOG.md"
+SETTINGS_FILE = "code/pyapp/developer_settings.py"
+VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
+COMMITS_SHOWN = 20
+UPDATE_STEPS = (
+    "**Update:** Close the app, download **Source code (zip)** below and extract it to a new folder. "
+    "Copy `code/settings.py` from the old folder if you changed it, then run "
+    "`Setup - run first and after moving folder.cmd`."
+)
+
+
+class Entry(NamedTuple):
+    """The changelog section of a release: its heading's place in the text, and its notes."""
+
+    start: int
+    end: int
+    notes: str
+
+
+def cmd_release_app(arguments: List[str]) -> None:
+    """Prepare a release: version, changelog, commit, tag and release text."""
+    root = Path(paths.SHORTCUT_OUTPUT_DIR)
+    s = settings()
+    print_heading("Release the app")
+    _require_releasable(root)
+    current = app_version_text(s)
+    version = next_version(current, arguments[0] if arguments else _ask_version(root, current))
+    tag = "v" + version
+    if _git(root, "tag", "--list", tag):
+        raise SetupError(f"The tag {tag} already exists. Choose a newer version.")
+    changelog = root / CHANGELOG
+    text = changelog.read_bytes().decode("utf-8") if changelog.is_file() else ""
+    entry = find_entry(text, version)
+    if entry is None:
+        raise SetupError(_missing_entry(root, version))
+
+    changes = {"app_version": version}
+    fields = [("Version", f"{current or 'none'} -> {version}"), ("Tag", tag)]
+    # A downloaded ZIP has no .git folder, so it can only find newer releases with the setting.
+    repository = "" if s.github_repository else detected_repository(str(root), s.program_name)
+    if repository:
+        changes["github_repository"] = repository
+        fields.append(("github_repository", f"empty -> {repository}"))
+    print_fields(fields)
+    print_heading("Changes")
+    print(entry.notes)
+    print()
+    print_info(
+        f"This sets {' and '.join(changes)}, dates the entry in {CHANGELOG}, commits both files and adds the tag."
+    )
+    if not confirm("Nothing is uploaded. Continue?"):
+        print_info("Nothing was changed.")
+        return
+    heading = f"## {version} - {datetime.date.today().isoformat()}"
+    _commit_and_tag(root, changes, text[: entry.start] + heading + text[entry.end :])
+    print_success(f"{tag} is ready.")
+    _show_next_steps(s, tag, entry.notes)
+
+
+def next_version(current: str, request: str) -> str:
+    """The version for "patch", "minor", "major" or an exact one such as 1.2.0."""
+    request = request.strip()
+    request = request[1:] if request[:1] in ("v", "V") else request
+    if request in ("patch", "minor", "major"):
+        if not VERSION.fullmatch(current):
+            raise SetupError(f'app_version is not a version like 1.2.0, so "{request}" cannot raise it.')
+        major, minor, patch = [int(part) for part in (current + ".0").split(".")[:3]]
+        return {
+            "patch": f"{major}.{minor}.{patch + 1}",
+            "minor": f"{major}.{minor + 1}.0",
+            "major": f"{major + 1}.0.0",
+        }[request]
+    if not VERSION.fullmatch(request):
+        raise SetupError(f'"{request}" is not patch, minor, major or a version like 1.2.0.')
+    if version_key(request) < version_key(current):
+        raise SetupError(f"{request} is older than the current app_version {current}.")
+    return request
+
+
+def find_entry(changelog: str, version: str) -> Optional[Entry]:
+    """The newest section, if it is "## unreleased" or already names version and has notes; else None."""
+    # Blanked, not removed: the template's example entry is a comment, and positions must stay valid.
+    visible = re.sub(r"<!--.*?-->", lambda match: " " * len(match.group()), changelog, flags=re.DOTALL)
+    newest = re.search(r"^## +([^\r\n]*)", visible, flags=re.MULTILINE)
+    if newest is None:
+        return None
+    if not re.fullmatch(rf"(?:v?{re.escape(version)}(?: - .*)?|unreleased) *", newest.group(1), flags=re.IGNORECASE):
+        return None
+    following = re.compile(r"^## ", flags=re.MULTILINE).search(visible, newest.end())
+    end = following.start() if following else len(changelog)
+    if not visible[newest.end() : end].strip():
+        return None
+    notes = changelog[newest.end() : end].strip().replace("\r\n", "\n")
+    return Entry(newest.start(), newest.end(), notes)
+
+
+def release_page(repository: str, tag: str, body: str) -> str:
+    """The address of GitHub's new release form, filled in; without the text when it is too long."""
+    base = f"https://github.com/{repository}/releases/new?tag={quote(tag)}&title={quote(tag)}"
+    filled = f"{base}&body={quote(body)}"
+    return filled if len(filled) <= URL_LIMIT else base
+
+
+# --- Private helpers ---
+
+
+def _run_git(root: Path, *arguments: str) -> TextCompletedProcess:
+    git = shutil.which("git")
+    if git is None:
+        raise SetupError("Git was not found. Install it, or release on GitHub by hand (README: Release your app).")
+    # Fixed Git commands in the project's own repository.
+    return subprocess.run(  # noqa: S603
+        [git, "-C", str(root), *arguments],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+
+def _git(root: Path, *arguments: str) -> str:
+    completed = _run_git(root, *arguments)
+    if completed.returncode != 0:
+        details = (completed.stderr.strip() or completed.stdout.strip())[-2000:]
+        raise SetupError(f"git {arguments[0]} failed:\n{details}")
+    return completed.stdout.rstrip()
+
+
+def _require_releasable(root: Path) -> None:
+    """Refuse the template itself, a folder without commits, and changes the release would miss."""
+    if _run_git(root, "rev-parse", "--verify", "HEAD").returncode != 0:
+        raise SetupError("The project has no Git commit yet. Commit it and push it to GitHub first.")
+    if is_template_repository(str(root)):
+        raise SetupError(
+            "This repository is PyApp-Template or a Git worktree, not an app's own repository. "
+            "The template is released with code/pyapp/DONT_CHANGE/pyapp_tools/maintain/release.bat."
+        )
+    # The changelog may be unfinished: its entry is part of the release commit.
+    changes = [line for line in _git(root, "status", "--porcelain").splitlines() if line[3:] != CHANGELOG]
+    if changes:
+        more = [f"... and {len(changes) - COMMITS_SHOWN} more"] if len(changes) > COMMITS_SHOWN else []
+        raise SetupError(
+            "These changes are not committed, so the release would not contain them:\n  "
+            + "\n  ".join(changes[:COMMITS_SHOWN] + more)
+            + "\nCommit them, or add files that do not belong to the app to .gitignore."
+        )
+
+
+def _ask_version(root: Path, current: str) -> str:
+    """Ask for the version; Enter takes the current one while it has no tag, else the next patch."""
+    if not VERSION.fullmatch(current):
+        suggestion = "1.0.0"
+    elif _git(root, "tag", "--list", "v" + current):
+        suggestion = next_version(current, "patch")
+    else:
+        suggestion = current
+    print_info(f"Current version: {current or 'none'}")
+    return ask(f"New version, or patch, minor, major (Enter = {suggestion}):").strip() or suggestion
+
+
+def _missing_entry(root: Path, version: str) -> str:
+    """What to write into the changelog, with the commits since the last tag as a reminder."""
+    described = _run_git(root, "describe", "--tags", "--abbrev=0")
+    last = described.stdout.strip() if described.returncode == 0 else ""
+    commits = _git(root, "log", "--format=%s", f"-{COMMITS_SHOWN}", *([f"{last}..HEAD"] if last else []))
+    message = (
+        f'{CHANGELOG} has no entry for {version}. Add "## unreleased" above the older entries, with short bullets '
+        "about what users will notice, and run release-app again."
+    )
+    if commits:
+        since = f"Commits since {last}" if last else "Latest commits"
+        message += f"\n{since}:\n  " + "\n  ".join(commits.splitlines())
+    return message
+
+
+def _commit_and_tag(root: Path, changes: Dict[str, str], changelog_text: str) -> None:
+    """Write both files, commit only them and tag the commit; put the files back if the commit fails."""
+    version = changes["app_version"]
+    changelog, settings_file = root / CHANGELOG, Path(paths.DEV_SETTINGS_PATH)
+    before = {path: path.read_bytes() for path in (changelog, settings_file)}
+    try:
+        edit_settings(changes)
+        changelog.write_bytes(changelog_text.encode("utf-8"))
+        # Nothing to commit when version and date were already written by hand.
+        if _git(root, "status", "--porcelain", "--", CHANGELOG, SETTINGS_FILE):
+            _git(root, "add", "--", CHANGELOG)  # a new changelog is not tracked yet
+            _git(root, "commit", "-m", f"Release {version}", "--", CHANGELOG, SETTINGS_FILE)
+    except BaseException:
+        for path, content in before.items():
+            path.write_bytes(content)
+        raise
+    _git(root, "tag", "v" + version)
+
+
+def _show_next_steps(s: Union[ModuleType, SimpleNamespace], tag: str, notes: str) -> None:
+    target, where = issue_target(s)
+    repository = where if target == "github" else ""
+    if not target:
+        print_warn(
+            "No GitHub repository found: set github_repository, or downloaded copies cannot find newer releases."
+        )
+    print_heading("Next: publish it")
+    print(f"  1. Upload the commit and the tag:  git push origin HEAD {tag}")
+    if any(str(name).startswith("compile") for name in getattr(s, "github_actions", None) or ()):
+        print("  2. GitHub builds the app and creates the release. Replace its text with the changes above:")
+        print(f"     https://github.com/{repository or 'OWNER/NAME'}/releases")
+        return
+    body = f"{notes}\n\n{UPDATE_STEPS}"
+    print('  2. Publish the release on GitHub. It adds "Source code (zip)", the committed files, by itself.')
+    print_heading("Release text")
+    print(body)
+    print()
+    if not repository:
+        print_info("On GitHub: Releases > Draft a new release, choose the tag and paste the text.")
+        return
+    print_info("Push first: publishing without the pushed tag would release GitHub's older state.")
+    if confirm("Pushed? Open GitHub's release form with this text?"):
+        os.startfile(release_page(repository, tag, body))  # noqa: S606 - a https://github.com address

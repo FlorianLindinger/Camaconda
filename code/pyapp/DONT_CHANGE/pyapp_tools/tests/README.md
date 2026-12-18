@@ -11,8 +11,8 @@ Run them after changing anything in `DONT_CHANGE`, or after updating the templat
 
 | How | What runs |
 | --- | --- |
-| double-click `run_all.bat` in this folder | all tests, with the launcher's Python |
-| `python pyapp_tools/tests/src/run_regressions.py -j 0` (from `DONT_CHANGE`) | all tests, one process per file in parallel (about a minute); the pre-push hook uses it |
+| double-click `run_all.bat` in this folder | all tests, with the launcher's Python (4-6 min; `run_all.bat -j 0`: 1-2 min) |
+| `python pyapp_tools/tests/src/run_regressions.py -j 0` (from `DONT_CHANGE`) | all tests, one process per file in parallel (1-2 min); the pre-push hook uses it |
 | `python pyapp_tools/tests/src/run_regressions.py browser` or `setup git` | one or more groups (below); each also has its own `run_<group>.bat` in this folder |
 | `python pyapp_tools/tests/src/run_regressions.py test_wrapper.py` | single files or file patterns |
 | `python pyapp_tools/tests/src/run_regressions.py --list` | the groups and their files |
@@ -66,11 +66,12 @@ To watch the normally hidden taskbar and API probe, set `PYAPP_TEST_VISIBLE_WIND
 | `test_banner.py` | the banner font renders the app name, supports German letters and Latin-1, skips missing characters; the console font it needs |
 | `test_icons.py` | icons always use the bundled overlays; generated icons update silently, a question per icon for placed ones; small sizes in linear light; every `.ico` size |
 | `test_dev_menu.py` | the dev tools menu offers every command exactly once; every prompt can be cancelled; missing-package recovery; `run-tests` finds the app's tests folders (never the launcher's) and runs them with pytest or unittest |
+| `test_release_app.py` | `release-app`: version, changelog entry, commit and tag in a temporary Git repository. |
 | `test_app_api.py` | `import pyapp_api`: the public names equal `PROTECTED_APP_API_NAMES`, every launcher feature does nothing without the launcher, `on_stop` callbacks (order, failures, once; after Ctrl+C in a real wrapper run, not after a normal end), forwarded starts reach a live listener and dead listeners are removed, `notify` and `restart` arguments |
 | `test_example_app.py` | the example app in `code/main.py`, which every new project starts with: its window builds (never shown) and each button calls its `pyapp_api` function; Crash raises its deliberate error after the window closed. Skipped without a usable Tk |
 | `test_update_check.py` | The launcher update check: off means no request, GitHub asked at most once a day (also when offline), only newer versions shown, "skip this version" and "don't check again" remembered in `tmp` |
 | `test_hidden_caches.py` | Hiding cache folders (only the listed places, already hidden, missing folders, never raising) and the Git failure messages of the template tools (command, Git's text, hints, missing Git) |
-| `test_fallback.py` | `scripts/actions/start_without_launcher.py` from a copy that has nothing else of the launcher: settings, arguments, environment, exit code, missing packages, unreadable settings; Linux shell LF, system/configured/versioned Python, relative paths, ignored generated environments and missing-Python/helper messages (shell execution on POSIX only) |
+| `test_fallback.py` | `scripts/actions/start_without_launcher.py` from a copy that has nothing else of the launcher: settings, arguments, environment, exit code, missing packages, unreadable settings; Linux shell LF, system/configured/versioned Python, relative paths, ignored generated environments and missing-Python/helper messages. Windows skips shell execution here. The full and slow checks run the shell tests in WSL. |
 | `test_windows.py` | Windows only: registry records with job names, Stop ends the whole job (incl. grandchildren), graceful Stop via Ctrl+C, file lock |
 
 Runtime-setting regressions also cover absolute/relative working folders and missing-directory
@@ -90,7 +91,7 @@ folders. They do not register an actual Windows sign-in entry or display a Ctrl+
 | `test_uv_fallback.py` | installing a Python retries once with a newer uv, and reports the error when none is available |
 | `test_imports.py` | stdlib/local/launcher exclusions, nested `pyapp` folders, optional-import guards, unparsable files, installed metadata, the mapping file |
 | `test_app_workflows.py` | `github_actions`: Setup creates, updates and removes only its own workflow files |
-| `test_template_workflows.py` | Setup deletes the template's own workflows only in an app, only unchanged and alone; every template workflow job is skipped outside PyApp-Template |
+| `test_template_workflows.py` | Setup deletes the template's own workflows and contributing guide only in an app and only unchanged; every template workflow job is skipped outside PyApp-Template |
 
 ### `browser`: the browser terminal
 
@@ -110,15 +111,15 @@ folders. They do not register an actual Windows sign-in entry or display a Ctrl+
 | `test_git_hooks.py` | Real shell hooks in disposable repositories: failure diagnostics reach stderr and push refs reach the check |
 | `test_git_leaks.py` | `pyapp_tools/check_git_leaks`: what counts as a leak; secrets are never printed in full |
 | `test_staged_ruff.py` | `pyapp_tools/check_staged_ruff` (pre-commit hook): Ruff on the staged launcher files |
-| `test_check_all.py` | `pyapp_tools/check_all` (pre-push hook): every check at once, with a summary, links to the lines in failed output; `check_changelog`: a push to main with launcher changes needs a `CHANGELOG.md` entry |
+| `test_check_all.py` | `pyapp_tools/check_all` (pre-push hook): full check status, HTML evidence, links to the lines in failed output; `check_changelog`: a push to main with launcher changes needs a `CHANGELOG.md` entry |
 | `test_repository_check.py` | `pyapp_tools/check_repository`: problems that break clones, other PCs or Windows |
 
 ### `tools`: the maintainer tools in `pyapp_tools`
 
 | File | Covers |
 | --- | --- |
-| `test_release.py` | `pyapp_tools/release`: version numbers, the changelog, the zip, the saved protected lists, `check_all` (`--quick` passed on) |
-| `test_tools.py` | `pyapp_tools/test_fresh_clone`, `test_all_pythons` and `check_path_lengths`: the parts that can be checked without a clone |
+| `test_release.py` | `pyapp_tools/release`: version numbers, the changelog, the zip, the saved protected lists, `check_all` and rollback after a Windows guest failure |
+| `test_tools.py` | `test_fresh_clone`, `test_new_app` (reading workflow files), `test_update` (the last release), `test_linux` (simulated WSL), `test_all_pythons`, `check_path_lengths` and simulated VirtualBox runs, cleanup and evidence checks |
 | `test_verify_launcher.py` | diagnostic warnings, tool errors, successful checks and continuing after a failed check |
 | `test_import_map.py` | `make_import_map`: approved HTTPS download sources, redirect restrictions, range headers and byte responses without network access, the cache |
 

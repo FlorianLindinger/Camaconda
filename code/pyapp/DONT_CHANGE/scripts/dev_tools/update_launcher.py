@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 import ast
-import hashlib
 import os
 import re
 import shutil
@@ -28,13 +27,12 @@ from pyapp.DONT_CHANGE.scripts.console_tools import print_fields, print_heading,
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 from pyapp.DONT_CHANGE.scripts.github.update_check import fetch_latest, version_key
+from pyapp.DONT_CHANGE.scripts.standalone.launcher_swap import UpdateTransaction, file_hashes, fingerprint
 
 # Inside generated/ (ignored by Git) and on the same drive as DONT_CHANGE, so the swap only renames.
 # Short names: every launcher file is copied below them, and check_path_lengths counts those paths.
 UPDATE_DIR = Path(paths.GENERATED_DIR) / "update"
 BACKUP_DIR = Path(paths.GENERATED_DIR) / "backups"
-# Local caches and build output, never part of a release.
-NOT_RELEASED = {"tmp", "__pycache__", ".ruff_cache", ".pytest_cache"}
 DOWNLOAD_TIMEOUT_SECONDS = 60
 SHOWN = 15
 
@@ -53,23 +51,36 @@ def cmd_update_launcher(arguments: List[str]) -> None:
     parser.add_argument("--check", action="store_true", help="only show what would change")
     options = parser.parse_args(arguments)
     print_heading("Update the launcher")
-    shutil.rmtree(UPDATE_DIR, ignore_errors=True)
-    UPDATE_DIR.mkdir(parents=True)
-    archive = Path(options.zip) if options.zip else _download_latest(UPDATE_DIR / "release.zip")
-    launcher = extract_launcher(archive, UPDATE_DIR / "DONT_CHANGE")
-    current, new = paths.LAUNCHER_VERSION, launcher_version(launcher)
-    print_fields([("Installed", current), ("New", new), ("Source", archive)])
-    problem = update_problem(current, new, options.allow_major)
-    if problem:
-        shutil.rmtree(UPDATE_DIR, ignore_errors=True)
-        print_info(problem)
-        return
-    _show_changes(Path(paths.DONT_CHANGE_DIR), launcher, current)
-    if options.check or not confirm(f"\nReplace DONT_CHANGE {current} with {new}?"):
-        shutil.rmtree(UPDATE_DIR, ignore_errors=True)
-        print_info("Nothing was changed.")
-        return
-    _start_swap(launcher)
+    UPDATE_DIR.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(dir=UPDATE_DIR, prefix=""))
+    handed_off = False
+    try:
+        archive = Path(options.zip) if options.zip else _download_latest(stage / "release.zip")
+        launcher = extract_launcher(archive, stage / "new")
+        current, new = paths.LAUNCHER_VERSION, launcher_version(launcher)
+        print_fields([("Installed", current), ("New", new), ("Source", archive)])
+        problem = update_problem(current, new, options.allow_major)
+        if problem:
+            print_info(problem)
+            return
+        old = Path(paths.DONT_CHANGE_DIR)
+        before, after = file_hashes(old), file_hashes(launcher)
+        _show_changes(old, launcher, current, compare_hashes(before, after))
+        if not options.check:
+            _refuse_while_running()
+        if options.check or not confirm(f"\nReplace DONT_CHANGE {current} with {new}?"):
+            print_info("Nothing was changed.")
+            return
+        if not options.zip:
+            archive.unlink()
+        transaction = UpdateTransaction(
+            old, launcher, backup_folder(), current, new, fingerprint(before), fingerprint(after)
+        )
+        _start_swap(transaction)
+        handed_off = True
+    finally:
+        if not handed_off:
+            shutil.rmtree(stage, ignore_errors=True)
 
 
 def backup_folder(when: Optional[float] = None) -> Path:
@@ -132,7 +143,10 @@ def extract_launcher(archive: Path, target: Path) -> Path:
 
 def file_changes(old: Path, new: Path) -> Changes:
     """Files added, removed and changed from `old` to `new`, as relative paths."""
-    before, after = _file_hashes(old), _file_hashes(new)
+    return compare_hashes(file_hashes(old), file_hashes(new))
+
+
+def compare_hashes(before: Dict[str, str], after: Dict[str, str]) -> Changes:
     return Changes(
         added=sorted(set(after) - set(before)),
         removed=sorted(set(before) - set(after)),
@@ -142,8 +156,6 @@ def file_changes(old: Path, new: Path) -> Changes:
 
 def setting_names(defaults: Path) -> Set[str]:
     """The settings a developer_settings_default.py defines: its top-level assignments."""
-    if not defaults.is_file():
-        defaults = defaults.with_name("dev_settings_default.py")  # its name in older launchers
     try:
         tree = ast.parse(defaults.read_text(encoding="utf-8"))
     except (OSError, SyntaxError):
@@ -195,16 +207,16 @@ def _download_latest(target: Path) -> Path:
     return target
 
 
-def _file_hashes(folder: Path) -> Dict[str, str]:
-    hashes: Dict[str, str] = {}
-    for path in folder.rglob("*"):
-        relative = path.relative_to(folder)
-        if path.is_file() and not NOT_RELEASED.intersection(relative.parts):
-            hashes[relative.as_posix()] = hashlib.sha256(path.read_bytes()).hexdigest()
-    return hashes
+def _refuse_while_running() -> None:
+    """A running app keeps files in DONT_CHANGE open (the swap would fail) and loads more of them later."""
+    from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
+
+    records, _ = ProcessRegistry(paths.PROCESS_REGISTRY_DIR).records()
+    if records:
+        raise SetupError("The app is running and uses DONT_CHANGE. Close it, then run update-launcher again.")
 
 
-def _show_changes(old: Path, new: Path, current: str) -> None:
+def _show_changes(old: Path, new: Path, current: str, changes: Changes) -> None:
     notes = changelog_since(new / "CHANGELOG.md", current)
     if notes:
         print_heading("What changed (CHANGELOG.md)")
@@ -220,7 +232,6 @@ def _show_changes(old: Path, new: Path, current: str) -> None:
             ("Removed", ", ".join(sorted(before - after)) or "none"),
         ]
     )
-    changes = file_changes(old, new)
     print_heading("Files in DONT_CHANGE")
     for label, names in (("Added", changes.added), ("Removed", changes.removed), ("Changed", changes.changed)):
         print(f"  {label}: {len(names)}")
@@ -230,15 +241,31 @@ def _show_changes(old: Path, new: Path, current: str) -> None:
             print(f"    ... and {len(names) - SHOWN} more")
 
 
-def _start_swap(new: Path) -> None:
+def _start_swap(transaction: UpdateTransaction) -> None:
     """Start launcher_swap.py outside DONT_CHANGE to replace it with the unpacked new launcher `new`."""
-    backup = backup_folder()
+    backup = transaction.backup
     helper = Path(tempfile.mkdtemp(prefix="pyapp_update_")) / "launcher_swap.py"
     shutil.copy2(Path(paths.SCRIPTS_DIR) / "standalone" / "launcher_swap.py", helper)
-    setup = [os.environ.get("COMSPEC", "cmd.exe"), "/c", str(Path(paths.DONT_CHANGE_DIR) / "B" / "run.bat"), "setup"]
+    # Relative to code/pyapp, where the helper runs it: cmd.exe would misread a project folder such as "R&D".
+    launcher = transaction.current.name
+    setup = [os.environ.get("COMSPEC", "cmd.exe"), "/c", f"{launcher}\\B\\run.bat", "setup"]
     # This Python runs the copied helper; it waits for this tool's console (the parent process).
     subprocess.Popen(  # noqa: S603
-        [sys.executable, "-I", str(helper), paths.DONT_CHANGE_DIR, str(new), str(backup), str(os.getppid()), *setup],
+        [
+            sys.executable,
+            "-I",
+            str(helper),
+            str(transaction.current),
+            str(transaction.new),
+            str(backup),
+            str(os.getppid()),
+            "--versions",
+            transaction.installed,
+            transaction.target,
+            transaction.current_digest,
+            transaction.new_digest,
+            *setup,
+        ],
         cwd=str(helper.parent),
         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
         close_fds=True,

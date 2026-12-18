@@ -40,6 +40,20 @@ class ReportTests(unittest.TestCase):
         with mock.patch.object(_pyapp, "installed_packages", side_effect=OSError("broken metadata")):
             self.assertEqual(report_for("raise ValueError('broken')\n")["packages"], [])
 
+    def test_outcome_has_no_frame_payload_and_preserves_failure_category(self):
+        report = report_for("class SystemExit(Exception): pass\nraise SystemExit('failed')")
+        outcome = _pyapp.process_outcome(_pyapp.WrapperExit.APP_FAILED, report)
+        self.assertEqual(outcome["kind"], "error")
+        self.assertIn("failed", outcome["summary"])
+        self.assertNotIn("variables", outcome)
+        self.assertNotIn("packages", outcome)
+
+    def test_shared_globals_are_captured_once_at_failure(self):
+        report = report_for("value=42\ndef f(n):\n if n:f(n-1)\n else:raise ValueError()\nf(5)")
+        frames = report["variables"][-1]["frames"]
+        self.assertEqual(frames[-1]["globals"]["value"], "42")
+        self.assertEqual(sum("value" in frame["globals"] for frame in frames), 1)
+
     def test_variable_snapshot_contains_frame_locals_globals_and_unredacted_values(self):
         report = report_for(
             'GLOBAL_VALUE = 42\ndef fail():\n    local_value = [1, 2]\n    password = "example"\n    raise ValueError("broken")\nfail()\n'
@@ -54,6 +68,20 @@ class ReportTests(unittest.TestCase):
         self.assertIn("GLOBALS", exported)
         self.assertIn("password = 'example'", exported)
         self.assertNotIn("GLOBALS", "\n".join(render(report, colors=False)))
+
+    def test_crash_preview_skips_custom_repr_even_inside_containers(self):
+        class Probe:
+            called = False
+
+            def __repr__(self):
+                self.called = True
+                return "unexpected"
+
+        probe = Probe()
+        text = _pyapp.snapshot_value({"nested": [probe, "x" * 1000000]})
+        self.assertFalse(probe.called)
+        self.assertIn("custom repr skipped", text)
+        self.assertLess(len(text), 4200)
 
     def test_raising_repr_does_not_replace_the_original_exception(self):
         report = report_for(

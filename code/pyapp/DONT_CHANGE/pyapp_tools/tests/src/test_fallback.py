@@ -147,7 +147,7 @@ class FallbackStartTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Linux/POSIX shell")
     def test_linux_shell_uses_system_python_and_preserves_arguments_and_paths(self):
         code = self.project(
-            'program_name = "Probe"\nmain_script_path = "..\\\\app\\\\run.py"\nargs_for_main_py = ["a b"]\nenvironment_for_main_py = {"MODE": "x"}\n'
+            'program_name = "Probe"\nmain_script_path = "..\\\\app\\\\run.py"\nmain_args = ["a b"]\nmain_environment = {"MODE": "x"}\n'
         )
         status, output = self.start(code, "more with spaces", "$(literal)", linux=True, cwd=code.parent)
         self.assertEqual(status, 3, output)
@@ -193,7 +193,7 @@ class FallbackStartTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "posix", "Linux/POSIX shell")
     def test_linux_shell_resolves_relative_python_paths_from_its_own_folder(self):
         code = self.project('main_script_path = "../app/run.py"\n')
-        commands = code / "pyapp" / "my python $(literal)"
+        commands = code / "pyapp" / "fallback_start" / "my python $(literal)"
         commands.mkdir()
         (commands / "python").symlink_to(sys.executable)
         self.select_linux_python(code, "my python $(literal)/python")

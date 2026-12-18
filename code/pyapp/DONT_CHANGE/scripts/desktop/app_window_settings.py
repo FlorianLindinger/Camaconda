@@ -184,9 +184,10 @@ def manage_app_windows(
     on_first_window
         Called once the app's first window shows, after the settings were applied to it; None: not called.
     """
-    from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status
+    from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status, windows_focus
 
-    actions: List[WindowAction] = []
+    # So a later start can find the window again after it was hidden, e.g. into the system tray.
+    actions: List[WindowAction] = [lambda hwnd, _first: windows_focus.mark_shown(hwnd)]
     pollers: List[Callable[[], None]] = []
     if app_id:
         actions.append(TaskbarIdentity(s, launch_mode, app_id).apply)
@@ -218,8 +219,6 @@ def manage_app_windows(
     if on_first_window is not None:
         notify = on_first_window
         actions.append(lambda _hwnd, first: notify() if first else None)
-    if not actions:
-        return
     try:
         seen = follow_app_windows(process_ids, running, actions, poll_seconds, pollers)
         if animate:

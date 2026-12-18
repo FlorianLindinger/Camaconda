@@ -121,6 +121,37 @@ class ProcessTreeTests(unittest.TestCase):
             child.wait()
 
 
+@unittest.skipUnless(os.name == "nt", "needs cmd.exe")
+class RestartTests(unittest.TestCase):
+    def test_both_restarts_work_in_a_folder_with_special_characters(self):
+        from pyapp.DONT_CHANGE.scripts import app_api_support
+        from pyapp.DONT_CHANGE.scripts.actions import restart_program
+
+        for name in ("A & B (1)", "R&D"):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary) / name
+                (root / "B").mkdir(parents=True)
+                batch, started = root / "B" / "W.bat", root / "started.txt"
+                batch.write_bytes(b"@echo off\r\n>started.tmp echo %~1\r\nren started.tmp started.txt\r\n")
+                env = {"START_DIR": str(root), "PYAPP_START_DIR": str(root)}
+                # PID 0 cannot be opened, so the helper does not wait for this test to end.
+                with mock.patch.dict(os.environ, env), mock.patch.object(
+                    app_api_support, "DONT_CHANGE", root
+                ), mock.patch.object(app_api_support.os, "getpid", return_value=0), mock.patch(
+                    "subprocess.Popen"
+                ) as popen:
+                    app_api_support.start_after_exit("wt", "my.app")
+                    restart_program.start([str(batch), "my.app"])
+                self.assertEqual(popen.call_count, 2)
+                for call in popen.call_args_list:
+                    subprocess.run(call.args[0], cwd=str(root), check=True, timeout=30)  # noqa: S603
+                    deadline = time.monotonic() + 15
+                    while not started.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    self.assertEqual(started.read_text().strip(), "my.app")
+                    started.unlink()
+
+
 class WindowsProcessTests(unittest.TestCase):
     # typing.override requires Python 3.12; keep this override dependency-free on 3.8.
     def setUp(self):  # pyrefly: ignore[missing-override-decorator]

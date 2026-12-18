@@ -1,4 +1,4 @@
-"""scripts/github/template_workflows.py: Setup removes the template's own workflows from an app, and only then."""
+"""scripts/github/template_workflows.py: Setup removes the template's own files in .github from an app, and only then."""
 
 from __future__ import annotations
 
@@ -15,7 +15,8 @@ from project_location import PROJECT_ROOT
 
 from pyapp.DONT_CHANGE.scripts.github import template_workflows as tool
 
-WORKFLOWS = PROJECT_ROOT / ".github" / "workflows"
+GITHUB = PROJECT_ROOT / ".github"
+WORKFLOWS = GITHUB / "workflows"
 GUARD = re.compile(r"(?m)^    if: endsWith\(github\.repository, '/PyApp-Template'\)\s*$")
 
 
@@ -42,6 +43,11 @@ class ShippedWorkflowTests(unittest.TestCase):
                     tool.KNOWN_TEMPLATE_WORKFLOWS.get(path.name, frozenset()),
                     f"add {digest} to KNOWN_TEMPLATE_WORKFLOWS[{path.name!r}] in scripts/github/template_workflows.py",
                 )
+
+    @unittest.skipUnless((GITHUB / tool.CONTRIBUTING).is_file(), "this copy has no contributing guide")
+    def test_the_contributing_guide_is_a_known_version(self):
+        digest = tool.workflow_hash((GITHUB / tool.CONTRIBUTING).read_bytes())
+        self.assertIn(digest, tool.KNOWN_CONTRIBUTING, f"add {digest} to KNOWN_CONTRIBUTING")
 
 
 @unittest.skipUnless(sorted(WORKFLOWS.glob("pyapp-template-*.yml")), "this copy has no template workflows")
@@ -70,6 +76,22 @@ class RemovalTests(unittest.TestCase):
                 self.origin(url)
                 self.assertTrue(self.remove())
                 self.assertFalse((self.root / ".github").exists())
+
+    def test_an_app_keeps_the_issue_forms_and_loses_the_rest(self):
+        shutil.copytree(GITHUB / "ISSUE_TEMPLATE", self.root / ".github" / "ISSUE_TEMPLATE")
+        shutil.copyfile(GITHUB / tool.CONTRIBUTING, self.root / ".github" / tool.CONTRIBUTING)
+        self.assertTrue(self.remove())
+        self.assertTrue(tool.remove_template_contributing(str(self.root)))
+        self.assertEqual([path.name for path in (self.root / ".github").iterdir()], ["ISSUE_TEMPLATE"])
+
+    def test_the_contributing_guide_stays_in_the_template_or_when_edited(self):
+        guide = self.root / ".github" / tool.CONTRIBUTING
+        guide.write_text("How to work on My-App", encoding="utf-8")
+        self.assertFalse(tool.remove_template_contributing(str(self.root)))
+        shutil.copyfile(GITHUB / tool.CONTRIBUTING, guide)
+        self.origin("https://github.com/someone/PyApp-Template.git")
+        self.assertFalse(tool.remove_template_contributing(str(self.root)))
+        self.assertTrue(guide.is_file())
 
     def test_a_downloaded_copy_without_git_is_an_app(self):
         self.assertTrue(self.remove())

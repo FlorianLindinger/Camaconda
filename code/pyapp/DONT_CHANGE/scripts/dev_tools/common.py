@@ -10,7 +10,7 @@ from pyapp.DONT_CHANGE.scripts.config import settings, validate
 from pyapp.DONT_CHANGE.scripts.console_tools import ask
 from pyapp.DONT_CHANGE.scripts.env.venv import AppPython, ensure_environment
 
-COMMIT_HINT = "Commit developer_settings.py and pyapp/generated/uv.lock."
+COMMIT_HINT = "Commit developer_settings.py and code/pyapp/generated/uv.lock."
 
 
 def confirm(question: str) -> bool:

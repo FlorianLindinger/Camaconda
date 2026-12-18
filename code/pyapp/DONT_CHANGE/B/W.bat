@@ -40,6 +40,6 @@ set "PYAPP_LAUNCH_MODE=terminal"
 rem The launcher's Python file that does the start; scripts\bootstrap\run.bat runs it.
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\start_program.py"
 rem Hand over to the shared bootstrap and pass on the arguments (Setup puts the app's ID there).
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 rem Pass the result on, so whoever started this file can see success or failure.
 exit /b %ERRORLEVEL%

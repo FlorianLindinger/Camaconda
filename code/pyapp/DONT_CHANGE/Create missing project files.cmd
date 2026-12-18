@@ -52,7 +52,7 @@ set "PYAPP_PROJECT_FILES_CREATED=code/pyapp/developer_settings.py"
 :run
 rem Python does the rest: scripts\bootstrap\run.bat finds or installs uv and Python, as Setup would.
 set "PYAPP_ENTRY_SCRIPT=%~dp0scripts\actions\create_project_files.py"
-call "%~dp0scripts\bootstrap\run.bat"
+call "%%~dp0scripts\bootstrap\run.bat"
 set "exit_code=%ERRORLEVEL%"
 goto finish
 

@@ -21,8 +21,10 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
+import _github_summary
+import _parallel
 import _ui
 from _paths import CODE_DIR, DONT_CHANGE_DIR
 
@@ -35,6 +37,9 @@ OLDEST_SUPPORTED = "3.8"
 NEWEST = "newest"
 TIMEOUT_SECONDS = 600
 SHOWN_FAILURE_LINES = 60
+# Each Python runs the suite at the same time as the others when there is room.
+SUITE_PROCESSES = 4
+SUITE_MEMORY_GB = 0.6
 
 
 def find_uv() -> str:
@@ -60,17 +65,21 @@ def uv_environment() -> Dict[str, str]:
     return env
 
 
-def uv_output(uv: str, arguments: List[str]) -> Optional[str]:
-    """Output of a uv command, or None if it failed. Outside the project: uv would prefer its environment."""
+def uv_output(uv: str, arguments: List[str]) -> str:
+    """Run uv outside the project so it cannot prefer the app's environment."""
     # The launcher's uv with fixed arguments and version numbers.
     completed = subprocess.run(  # noqa: S603
         [uv, *arguments],
         cwd=tempfile.gettempdir(),
         env=uv_environment(),
         capture_output=True,
+        timeout=TIMEOUT_SECONDS,
         check=False,
     )
-    return completed.stdout.decode("utf-8", "replace") if completed.returncode == 0 else None
+    if completed.returncode:
+        detail = (completed.stderr or completed.stdout).decode("utf-8", "replace").strip()
+        raise RuntimeError(f"uv {' '.join(arguments)} failed ({completed.returncode}): {detail}")
+    return completed.stdout.decode("utf-8", "replace").strip()
 
 
 def newest_stable(downloads: List[Dict[str, str]]) -> str:
@@ -117,25 +126,23 @@ def configured_python_request() -> str:
 def python_for(uv: str, request: str) -> str:
     """The interpreter for a version, downloaded the first time."""
 
-    def find() -> str:
-        lines = (uv_output(uv, ["python", "find", "--no-project", request]) or "").split()
-        return " ".join(lines)
-
-    found = find()
-    if not found:
-        _ui.step(f"Downloading Python {request} ...")
-        uv_output(uv, ["python", "install", request])
-        found = find()
-    if not found:
-        raise RuntimeError(f"uv could not provide Python {request}.")
-    return found
+    find = ["python", "find", "--no-project", request]
+    try:
+        return uv_output(uv, find)
+    except RuntimeError as error:
+        _ui.info(str(error))
+    # An interrupted install can leave the managed directory in place without python.exe.
+    # A normal install then considers the request satisfied. Only repair our private cache.
+    _ui.step(f"Installing or repairing Python {request} ...")
+    uv_output(uv, ["python", "install", "--reinstall", request])
+    return uv_output(uv, find)
 
 
 def summary_of(output: str) -> Tuple[str, str]:
     """(number of tests, unittest's result line) of the runner's output."""
-    ran = re.search(r"^Ran (\d+) tests? in", output, flags=re.MULTILINE)
+    ran = re.findall(r"^Ran (\d+) tests? in", output, flags=re.MULTILINE)
     results = re.findall(r"^(?:OK|FAILED)\b.*$", output, flags=re.MULTILINE)
-    return (ran.group(1) if ran else "?"), (results[-1].strip() if results else "no result")
+    return (ran[-1] if ran else "?"), (results[-1].strip() if results else "no result")
 
 
 def failure_details(output: str) -> List[str]:
@@ -145,10 +152,49 @@ def failure_details(output: str) -> List[str]:
     return lines[start:][:SHOWN_FAILURE_LINES]
 
 
+def summary_markdown(rows: List[Tuple[str, str, str, str]], failures: List[Tuple[str, str]]) -> str:
+    """GitHub's summary page: the result on each Python, then the failed tests with their reasons."""
+    cell, table = _github_summary.cell, _github_summary.table
+    parts = [
+        "**Launcher tests: " + ("failed" if failures else "passed") + "**",
+        table(
+            ("Python", "Tests", "Time", "Result"), [(p, tests, time_, cell(result)) for p, tests, time_, result in rows]
+        ),
+    ]
+    pythons: Dict[Tuple[str, str], List[str]] = {}  # (test, reason): where it failed
+    for request, output in failures:
+        # A crash, a timeout or a failed download names no test: show its last line instead.
+        tests = _github_summary.failed_tests(output) or [("", (output.strip().splitlines() or ["no output"])[-1])]
+        for test in tests:
+            pythons.setdefault(test, []).append(request)
+    failed = [(", ".join(where), cell(name), cell(reason)) for (name, reason), where in pythons.items()]
+    if failed:
+        shown = failed[: _github_summary.FAILED_TESTS_SHOWN]
+        parts.append(table(("Python", "Failed test", "Reason"), shown))
+        if len(failed) > len(shown):
+            parts.append(f"{len(failed) - len(shown)} more are in the log.")
+    return "\n\n".join(parts)
+
+
 def run_tests(python: str, pattern: Optional[str]) -> Tuple[bool, str]:
     """Run the suite with one interpreter; (passed, combined output)."""
-    env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYAPP_")}
-    command = [python, "-B", "-X", "utf8", str(RUNNER), "-q", *([pattern] if pattern else [])]
+    # Tests that run the tools' main() must not write to this run's summary page.
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.upper().startswith("PYAPP_") and key != _github_summary.VARIABLE
+    }
+    command = [
+        python,
+        "-B",
+        "-X",
+        "utf8",
+        str(RUNNER),
+        "-q",
+        "-j",
+        str(SUITE_PROCESSES),
+        *([pattern] if pattern else []),
+    ]
     try:
         # The chosen interpreter runs this checkout's fixed test runner.
         completed = subprocess.run(  # noqa: S603
@@ -163,7 +209,8 @@ def run_tests(python: str, pattern: Optional[str]) -> Tuple[bool, str]:
         )
     except subprocess.TimeoutExpired:
         return False, f"The tests did not finish within {TIMEOUT_SECONDS} seconds."
-    return completed.returncode == 0, completed.stdout.decode("utf-8", "replace")
+    # Newer Pythons color unittest's result lines on GitHub; summary_of and failure_details read plain text.
+    return completed.returncode == 0, _ui.strip_ansi(completed.stdout.decode("utf-8", "replace"))
 
 
 def main() -> int:
@@ -176,19 +223,40 @@ def main() -> int:
 
     _ui.heading("Launcher tests on several Pythons")
     uv = find_uv()
-    requests = resolve_requests(uv, arguments.versions or [OLDEST_SUPPORTED, configured_python_request(), NEWEST])
-    _ui.fields([("Pythons", ", ".join(requests)), ("Kept in", PYTHONS_DIR)])
-    rows = []
+    versions = arguments.versions or [OLDEST_SUPPORTED, configured_python_request(), NEWEST]
+    rows: List[Tuple[str, str, str, str]] = []
     failures: List[Tuple[str, str]] = []
-    for request in requests:
-        python = python_for(uv, request)
-        _ui.step(f"Testing on Python {request} ...")
+    try:
+        requests = resolve_requests(uv, versions)
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, ValueError) as error:
+        failures.append((NEWEST, str(error)))
+        requests = list(dict.fromkeys(version for version in versions if version != NEWEST))
+    _ui.fields([("Pythons", ", ".join(requests)), ("Kept in", PYTHONS_DIR)])
+    pythons: Dict[str, str] = {}
+    for request in requests:  # one after the other: they share uv's folder
         started = time.monotonic()
-        passed, output = run_tests(python, arguments.pattern)
-        tests, result = summary_of(output)
-        rows.append((request, tests, f"{time.monotonic() - started:.0f} s", result))
+        try:
+            pythons[request] = python_for(uv, request)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            failures.append((request, str(error)))
+            rows.append((request, "-", f"{time.monotonic() - started:.0f} s", "setup failed"))
+    ready = list(pythons)
+
+    def test_on(python: str) -> Callable[[], Tuple[bool, str]]:
+        return lambda: run_tests(python, arguments.pattern)
+
+    def finished(index: int, result: Tuple[bool, str], seconds: float) -> None:
+        passed, output = result
+        tests, summary = summary_of(output)
+        rows.append((ready[index], tests, f"{seconds:.0f} s", summary))
         if not passed:
-            failures.append((request, output))
+            failures.append((ready[index], output))
+
+    _parallel.run_jobs(
+        [_parallel.Job(request, test_on(pythons[request]), SUITE_MEMORY_GB, SUITE_PROCESSES) for request in ready],
+        started=lambda index: _ui.step(f"Testing on Python {ready[index]} ({pythons[ready[index]]}) ..."),
+        finished=finished,
+    )
 
     _ui.heading("Result")
     _ui.table(("Python", "tests", "time", "result"), rows)
@@ -196,6 +264,7 @@ def main() -> int:
         _ui.heading(f"Failures on Python {request}")
         for line in failure_details(output):
             _ui.info(line)
+    _github_summary.write(summary_markdown(rows, failures))
     _ui.blank_line()
     if failures:
         _ui.error(f"Tests failed on: {', '.join(request for request, _ in failures)}.")

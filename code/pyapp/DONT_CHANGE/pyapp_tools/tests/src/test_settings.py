@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import importlib.util
 import os
 import py_compile
@@ -73,6 +74,9 @@ class ValidationTests(unittest.TestCase):
             ),
             ({"always_on_top": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
             ({"START_MODES": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
+            ({"SEPARATOR": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
+            (["logs", "settings"], {"terminal": ""}, "taskbar_jump_list"),
+            ({"logs": "auto"}, {"START_MODES": "Others"}, "jump_list_labels"),
             ({"SEPARATOR_0": "auto"}, {"terminal": ""}, "taskbar_jump_list"),
             ({"logs": True}, {"terminal": ""}, "taskbar_jump_list"),
             ({"logs": "auto"}, {"terminal": " "}, "jump_list_labels"),
@@ -237,6 +241,24 @@ class ValidationTests(unittest.TestCase):
             startfile.assert_called_once_with(target)
             self.assertTrue(Path(target).is_dir())
 
+    def test_the_help_shortcut_opens_help_url(self):
+        from pyapp.DONT_CHANGE.scripts.actions import open_file
+
+        argv = mock.patch.object(open_file.sys, "argv", ["open_file.py", "help"])
+        for value, opened in (("", False), ("no such file.md", False), ("https://example.com/help", True)):
+            with self.subTest(value=value), support.temporary_settings(append([f"help_url_or_path = {value!r}"])) as (
+                _,
+                load,
+            ), mock.patch.object(open_file, "settings", load), argv, mock.patch.object(
+                open_file.os, "startfile", create=True
+            ) as startfile:
+                if opened:
+                    open_file.main()
+                    startfile.assert_called_once_with(value)
+                else:
+                    self.assertRaisesRegex(SettingsError, "help_url_or_path", open_file.main)
+                    startfile.assert_not_called()
+
     def test_none_is_rejected_with_the_empty_string_alternative(self):
         with support.temporary_settings(append(f"{name} = None" for name in self.DISABLED_TEXT_SETTINGS)) as (
             _,
@@ -360,6 +382,15 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("NameError", problem)
         self.assertRegex(problem, r"line \d+")
         self.assertIn("capital letter", problem)
+
+    def test_syntax_error_with_a_path_filename_reports_the_settings_line(self):
+        filename = Path("app") / "developer_settings.py"
+        error = SyntaxError("invalid syntax", (None, 7, 1, "invalid"))
+        with mock.patch.object(error, "filename", filename):
+            message = entrypoint.settings_file_problem(error)
+        self.assertIn("line 7", message or "")
+        self.assertIn(str(filename), message or "")
+        self.assertIsNone(entrypoint.settings_file_problem(SyntaxError("no filename")))
 
     def test_errors_elsewhere_are_not_blamed_on_the_settings(self):
         self.assertIsNone(entrypoint.settings_file_problem(ValueError("x")))
@@ -500,6 +531,14 @@ class EditingTests(unittest.TestCase):
         self.assertEqual(module.terminal_shortcut_name, value)  # f-strings still follow program_name
         self.assertEqual(module.uv_cache, "local")  # the last definition is the one Python uses
         self.assertIn(b'uv_cache = "local"  # trailing comment', raw)
+
+    def test_a_byte_order_mark_is_accepted_and_kept(self):
+        with support.temporary_settings(lambda text: "\ufeff" + text) as (path, load):
+            config.validate(load())
+            config.edit_settings({"python_version": "3.13"})
+            self.assertEqual(load().python_version, "3.13")
+            self.assertEqual(path.read_bytes().count(codecs.BOM_UTF8), 1)
+            self.assertTrue(path.read_bytes().startswith(codecs.BOM_UTF8))
 
     def test_edit_keeps_parentheses_around_a_value_on_its_own_lines(self):
         def parenthesized(text: str):

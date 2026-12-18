@@ -139,7 +139,7 @@ def available_update(
     now = time.time() if now is None else now
     latest = state.get("latest")
     checked = state.get("checked")
-    if not isinstance(checked, (int, float)) or now - checked >= CHECK_INTERVAL_SECONDS:
+    if not isinstance(checked, (int, float)) or not 0 <= now - checked < CHECK_INTERVAL_SECONDS:
         latest = fetch()
         # Stored even after a failed request: an offline PC does not wait for the timeout on every start.
         state.update(checked=now, latest=latest)
@@ -191,7 +191,7 @@ def tell_about_update(enabled: bool, interactive: bool = True) -> None:
         if stored == "skip_version":
             print_info(f"Version {update['version']} will not be shown again.")
         elif stored == "never":
-            print_info("No more update checks. Delete DONT_CHANGE/tmp/update_check.json to undo.")
+            print_info("No more update checks. Delete code/pyapp/DONT_CHANGE/tmp/update_check.json to undo.")
     except Exception:
         note_ignored("launcher update check")
 

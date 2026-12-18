@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import io
 import os
 import re
@@ -10,6 +11,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from typing import Dict, List, Tuple
@@ -18,14 +21,62 @@ from unittest import mock
 from project_location import DONT_CHANGE
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
-    import _paths  # noqa: F401 - imported by the tool; the tools folder is only on sys.path here
+    import _durations
+    import _parallel
+    import _paths
     import check_all as tool
     import check_changelog
+    import check_examples
     import check_protected
     import test_compilation_presets as preset_tool
 
 
+class ReadmeExampleChecks(unittest.TestCase):
+    def test_only_command_tables_contribute_documented_commands(self):
+        guide = (
+            "| Command | What it does |\n"
+            "| --- | --- |\n"
+            "| `package-files` | Reviews app settings. |\n\n"
+            "| Source | Destination |\n"
+            "| --- | --- |\n"
+            "| `requires-python` | `python_version` |\n\n"
+            "| Command | What it does |\n"
+            "| --- | --- |\n"
+            "| `run-tests [arguments]` | Runs the app's tests. |\n"
+        )
+        self.assertEqual(check_examples.documented_commands(guide), ["package-files", "run-tests"])
+
+
 class CompilationPresetChecks(unittest.TestCase):
+    def test_space_for_large_checks(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(_paths, "DONT_CHANGE_DIR", Path(folder)):
+            for system, project, local in [(1, 100, True), (1, 1, False), (20, 100, False)]:
+                with mock.patch.object(
+                    shutil, "disk_usage", side_effect=[mock.Mock(free=size * 1024**3) for size in (system, project)]
+                ):
+                    expected = Path(folder) / "tmp" if local else Path(tempfile.gettempdir())
+                    self.assertEqual(_paths.check_temp_dir(), expected)
+
+    def test_other_compiler_and_presets_run_after_failures(self):
+        outputs: List[Path] = []
+
+        def build(name: str, options: object, probe: Path, output: Path, env: object):
+            if outputs:
+                self.assertFalse(outputs[-1].exists())
+            outputs.append(output)
+            output.mkdir()
+            if name == "pyinstaller":
+                raise OSError("no space")
+            return [name, "", "passed"]
+
+        with mock.patch.object(preset_tool, "VENV_PYTHON", Path(sys.executable)), mock.patch.object(
+            preset_tool.compilation,
+            "temporary_compiler",
+            side_effect=[RuntimeError("Nuitka missing"), contextlib.nullcontext({})],
+        ), mock.patch.object(preset_tool, "_test_preset", side_effect=build), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(preset_tool.main(["standalone", "pyinstaller", "pyinstaller-onefile-gui"]), 1)
+        self.assertEqual([path.name for path in outputs], ["pyinstaller", "pyinstaller-onefile-gui"])
+
     def test_disposable_builds_leave_an_unowned_compiled_folder_alone(self):
         with tempfile.TemporaryDirectory() as folder:
             compiled = Path(folder) / "compilation" / "output"
@@ -40,7 +91,8 @@ class CompilationPresetChecks(unittest.TestCase):
                 output: Path,
                 _env: Dict[str, str],
             ) -> List[str]:
-                self.assertEqual(output, probe.parent / "builds" / name)
+                self.assertEqual(output.parent.parent, probe.parent)
+                self.assertEqual(output.name, name)
                 self.assertTrue(output.parent.is_dir())
                 return [name, "", "passed"]
 
@@ -335,23 +387,59 @@ class CheckAllTests(unittest.TestCase):
             ran.append(step.label)
             self.assertEqual(hook, "--pushing" in argv)
             self.assertEqual(
-                "--allow-warnings" in step.command, step.label == VERIFY.label and "--allow-warnings" in argv
+                "--allow-warnings" in step.command,
+                step.label in (VERIFY.label, tool.LATEST.label) and "--allow-warnings" in argv,
             )
             if step.reads_refs:
                 self.assertTrue(refs.startswith("refs/heads/"))
             return codes.get(step.label, 0)
 
-        with mock.patch.object(tool, "run_step", side_effect=fake_run), mock.patch.object(
+        with tempfile.TemporaryDirectory() as output, mock.patch.object(
+            tool.check_report, "new_report", return_value=Path(output)
+        ), mock.patch.object(tool, "run_step", side_effect=fake_run), mock.patch.object(
             tool, "refs_of_current_branch", return_value="refs/heads/dev a refs/heads/dev b\n"
         ), mock.patch.object(tool.sys, "stdin", mock.Mock(read=lambda: "refs/heads/x 1 refs/heads/x 2\n")), mock.patch(
             "builtins.print"
         ):
             return tool.main(argv), ran
 
+    def test_full_report_escapes_failures_and_links_windows_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "windows").mkdir()
+            (root / "windows/screen shot.png").touch()
+            (root / "windows/bootstrap.log").write_text("PASS Guest <test>", encoding="utf-8")
+            step = tool.Step(
+                "Probe", [sys.executable, "-c", "print('<failure>');raise SystemExit(1)"], log=root / "01.log"
+            )
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(tool.run_step(step, ""), 1)
+            tool.check_report.render(root, [["Probe", "FAILED", "1 s"]], "dev")
+            page = (root / "index.html").read_text(encoding="utf-8")
+            self.assertIn("&lt;failure&gt;", page)
+            self.assertIn("windows/screen%20shot.png", page)
+            self.assertIn("PASS Guest &lt;test&gt;", page)
+            self.assertIn("01.log", page)
+
     def test_everything_passes(self):
         code, ran = self.run_main({}, [])
         self.assertEqual(code, 0)
-        self.assertEqual(ran, [step.label for step in tool.GROUPS["full"]])
+        steps = tool.GROUPS["full"]
+        short = [step.label for step in steps if not step.beside]
+        self.assertEqual(ran[: len(short)], short)  # these in order, then the long ones side by side
+        self.assertCountEqual(ran, [step.label for step in steps])
+
+    def test_clean_windows_is_required_for_full_and_can_be_omitted_explicitly(self):
+        failed = {tool.WINDOWS_STEP.label: 1}
+        full: List[List[str]] = [[], ["full"], ["full", "--allow-warnings"]]
+        for argv in full:
+            code, ran = self.run_main(failed, argv)
+            self.assertEqual(code, 1)
+            self.assertEqual(ran.count(tool.WINDOWS_STEP.label), 1)
+        for argv in (["full", "--skip-clean-windows"], ["quick"], ["--pushing"], ["slow"], ["compile"]):
+            code, ran = self.run_main(failed, argv)
+            self.assertEqual(code, 2 if "--skip-clean-windows" in argv else 0)
+            self.assertNotIn(tool.WINDOWS_STEP.label, ran)
 
     def test_every_group_has_its_batch_file(self):
         checks = DONT_CHANGE / "pyapp_tools" / "checks"
@@ -363,10 +451,52 @@ class CheckAllTests(unittest.TestCase):
         code, ran = self.run_main({}, ["static", "--allow-warnings"])
         self.assertEqual((code, ran), (0, [step.label for step in tool.STATIC_STEPS]))
 
+    def test_push_test_selection(self):
+        for branch, mode, smoke in (
+            ("dev", None, True),
+            ("dev", "full", False),
+            ("dev", "unknown", False),
+            ("main", "smoke", False),
+        ):
+            refs = f"HEAD {'a' * 40} refs/heads/{branch} {'0' * 40}"
+            with self.subTest(branch=branch, mode=mode), mock.patch.dict(os.environ), mock.patch.object(
+                tool.sys, "stdin", io.StringIO(refs)
+            ), mock.patch.object(tool, "only_markdown_pushed", return_value=False), mock.patch.object(
+                tool, "run_step", return_value=0
+            ) as run, mock.patch("builtins.print"):
+                os.environ.pop("PYAPP_DEV_PUSH_TESTS", None)
+                if mode:
+                    os.environ["PYAPP_DEV_PUSH_TESTS"] = mode
+                self.assertEqual(tool.main(["--pushing"]), 0)
+                steps = [call.args[0] for call in run.call_args_list]
+                self.assertEqual(tuple(steps[:-1]), tuple(tool.STATIC_STEPS))
+                self.assertEqual("--smoke" in steps[-1].command, smoke)
+
+    def test_smoke_push_requires_one_development_destination(self):
+        ref = f"HEAD {'a' * 40} refs/heads/dev {'0' * 40}"
+        self.assertTrue(tool.development_push(ref))
+        for other in (
+            "",
+            "bad",
+            ref + "\n" + ref,
+            ref.replace("heads/dev", "heads/main"),
+            ref.replace("heads/dev", "tags/v1"),
+            ref.replace("a" * 40, "0" * 40),
+        ):
+            self.assertFalse(tool.development_push(other))
+
     def test_quick_runs_and_the_hook_skip_the_slow_steps(self):
         for argv in (["--quick"], ["--pushing"]):
             with self.subTest(argv):
                 self.assertEqual(self.run_main({}, argv), (0, [step.label for step in tool.STEPS]))
+
+    def test_wsl_failure_blocks_full_and_slow_checks_only(self):
+        for group in ("full", "slow"):
+            with self.subTest(group=group):
+                code, ran = self.run_main({tool.LINUX_STEP.label: 1}, [group])
+                self.assertEqual(ran.count(tool.LINUX_STEP.label), 1)
+                self.assertEqual(code, 1)
+        self.assertNotIn(tool.LINUX_STEP, tool.GROUPS["quick"])
 
     def test_slow_steps_get_no_launcher_variables_and_no_input(self):
         with mock.patch.object(tool.subprocess, "run", return_value=mock.Mock(returncode=0)) as run, mock.patch.dict(
@@ -377,6 +507,14 @@ class CheckAllTests(unittest.TestCase):
         self.assertEqual((env.get("OTHER"), "PYAPP_PYTHON" in env), ("kept", False))
         self.assertEqual(env["PYAPP_SLOW_TESTS"], "1")  # the step's own variable is set afterwards
         self.assertIs(run.call_args.kwargs["stdin"], tool.subprocess.DEVNULL)
+
+    def test_full_runs_the_app_checker_and_continues_after_an_app_error(self):
+        checker = tool.APP_CHECKS
+        self.assertEqual(checker.command[-2:], ["dev", "check-ruff-pyrefly"])
+        code, ran = self.run_main({checker.label: 1}, ["full"])
+        self.assertEqual(code, 1)
+        self.assertIn("App tests", ran)
+        self.assertNotIn(checker, tool.GROUPS["quick"])
 
     def test_app_tests_keep_the_checks_console_and_report_their_output(self):
         step = next(step for step in tool.SLOW_STEPS if step.label == "App tests")
@@ -412,8 +550,10 @@ class CheckAllTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(ran, [step.label for step in tool.STATIC_STEPS if step is not VERIFY])
 
-    def test_missing_ruff_or_pyrefly_skips_verification(self):
-        code, _ = self.run_main({"Verify launcher (Ruff, Pyrefly)": tool.SKIPPED}, [])
+    def test_missing_ruff_skips_verification(self):
+        code, _ = self.run_main({VERIFY.label: tool.SKIPPED}, [])
+        self.assertEqual(code, 1)
+        code, _ = self.run_main({VERIFY.label: tool.SKIPPED}, ["quick"])
         self.assertEqual(code, 0)
         code, _ = self.run_main({"Tests": tool.SKIPPED}, [])
         self.assertEqual(code, 1, "only verify_launcher may be skipped")
@@ -433,6 +573,77 @@ class CheckAllTests(unittest.TestCase):
 
 @unittest.skipIf(shutil.which("git") is None, "needs Git")
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})
+class DurationTests(unittest.TestCase):
+    def test_every_check_has_a_usual_duration(self):
+        for step in {step.label: step for steps in tool.GROUPS.values() for step in steps}.values():
+            with self.subTest(step=step.label):
+                self.assertIsNotNone(_durations.usual(step.command))
+        for batch in (DONT_CHANGE / "pyapp_tools" / "checks" / "single").glob("*.bat"):
+            with self.subTest(batch=batch.name):
+                self.assertIsNotNone(_durations.usual([batch.with_suffix(".py")]))
+
+    def test_the_most_specific_entry_and_readable_ranges(self):
+        self.assertEqual(
+            _durations.usual(["python", "-B", "x/check_git_leaks.py", "--pushing"]),
+            _durations.USUAL["check_git_leaks.py --pushing"],
+        )
+        self.assertIsNone(_durations.usual(["unknown.py"]))
+        for seconds, text in (
+            (None, ""),
+            ((1, 5), "a few seconds"),
+            ((15, 30), "15-30 s"),
+            ((30, 120), "1-2 min"),
+            ((100, 110), "about 2 min"),
+        ):
+            self.assertEqual(_durations.describe(seconds), text)
+
+    def test_checks_that_did_not_run_show_their_usual_duration(self):
+        self.assertEqual(
+            tool._not_run([tool.WINDOWS_STEP]), [[tool.WINDOWS_STEP.label, "not run", "usually 10-30 min"]]
+        )
+
+
+class ParallelTests(unittest.TestCase):
+    def most_at_once(self, jobs: List[Tuple[float, int]], *, free: float, one_at_a_time: bool = False) -> int:
+        """How many of the (memory, processors) jobs ran at the same time."""
+        lock = threading.Lock()
+        counts = [0, 0]  # running now, most so far
+
+        def work(index: int) -> int:
+            with lock:
+                counts[0] += 1
+                counts[1] = max(counts)
+            time.sleep(0.2)  # longer than a busy PC needs to start the other jobs
+            with lock:
+                counts[0] -= 1
+            return index
+
+        with mock.patch.object(_parallel, "free_memory_gb", return_value=free), mock.patch.object(
+            _parallel.os, "cpu_count", return_value=8
+        ):
+            results = _parallel.run_jobs(
+                [_parallel.Job(str(i), functools.partial(work, i), *needs) for i, needs in enumerate(jobs)],
+                one_at_a_time=one_at_a_time,
+            )
+        self.assertEqual(results, list(range(len(jobs))))
+        return counts[1]
+
+    def test_memory_and_processors_limit_what_runs_side_by_side(self):
+        reserved = _parallel.RESERVED_GB
+        self.assertEqual(self.most_at_once([(1, 1)] * 4, free=reserved + 10), 4)
+        self.assertEqual(self.most_at_once([(1, 1)] * 4, free=reserved + 2), 2)
+        self.assertEqual(self.most_at_once([(1, 4)] * 4, free=reserved + 10), 2)
+        self.assertEqual(self.most_at_once([(1, 1)] * 4, free=reserved + 10, one_at_a_time=True), 1)
+        self.assertEqual(self.most_at_once([(4, 99)] * 2, free=0), 1)  # always one, even if too large
+
+    def test_a_smaller_job_fills_the_gap(self):
+        self.assertEqual(self.most_at_once([(4, 1), (4, 1), (1, 1)], free=_parallel.RESERVED_GB + 5), 2)
+
+    def test_an_exception_reaches_the_caller(self):
+        with self.assertRaisesRegex(RuntimeError, "broken"):
+            _parallel.run_jobs([_parallel.Job("x", mock.Mock(side_effect=RuntimeError("broken")), 0, 1)])
+
+
 class ChangelogTests(unittest.TestCase):
     """pyapp_tools/check_changelog: a push to main that changes the launcher must touch its CHANGELOG.md."""
 

@@ -44,7 +44,20 @@ _progress_shown = False
 
 
 def run(main: Callable[[], Optional[int]], failure_context: str = "") -> Optional[int]:
-    """Run a tool: problems it expects become a short message, programming errors keep their traceback."""
+    """Run a tool: problems it expects become a short message, programming errors keep their traceback.
+
+    In a terminal, a check that takes a while first says how long it usually does.
+    """
+    if interactive():
+        import _durations  # only the tools, which have this folder on their import path, get here
+
+        note = _durations.announcement(sys.argv)
+        if note:
+            info(note)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        import _github_summary  # like _durations
+
+        main = _github_summary.reporting(main, Path(sys.argv[0]).stem)
     try:
         return main()
     except KeyboardInterrupt:

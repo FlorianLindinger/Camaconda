@@ -204,7 +204,7 @@ def _run_folder() -> Iterator[Entry]:
 def _launcher_update(existing: List[Entry]) -> Iterator[Entry]:
     from pyapp.DONT_CHANGE.scripts.dev_tools.update_launcher import UPDATE_DIR, backup_folder
 
-    copies = ((UPDATE_DIR / "DONT_CHANGE", "update"), (backup_folder(), "update backup"))
+    copies = ((UPDATE_DIR / "12345678" / "new", "update"), (backup_folder(), "update backup"))
     for relative in _below(existing, DONT_CHANGE_DIR):
         for target, source in copies:
             yield Entry(str(target / relative), False, source)

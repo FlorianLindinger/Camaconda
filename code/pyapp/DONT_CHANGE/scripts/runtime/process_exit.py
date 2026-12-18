@@ -277,8 +277,8 @@ def save_variables(report: Dict[str, Any], crash_log: Optional[str] = None, *, a
         return str(saved)
     if not report.get("variables") or (auto and not crash_log):
         return None
-    text = variable_dump(report)
-    report["variables_size"] = len(text.encode("utf-8", "backslashreplace"))
+    data = variable_dump(report).encode("utf-8", "backslashreplace")
+    report["variables_size"] = len(data)
     if auto and report["variables_size"] > VARIABLES_AUTO_SAVE_BYTES:
         return None
     # Without crash logging, system temp rather than the launcher's short-lived run folder.
@@ -288,16 +288,17 @@ def save_variables(report: Dict[str, Any], crash_log: Optional[str] = None, *, a
         else Path(tempfile.gettempdir()) / f"pyapp-variables-{uuid.uuid4().hex}.txt"
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(text, encoding="utf-8", errors="backslashreplace")
+    destination.write_bytes(data)
     report["variables_saved_path"] = str(destination)
     return str(destination)
 
 
 def save_and_open_variables(report: Dict[str, Any], crash_log: Optional[str] = None) -> None:
-    """Save the variable values if that has not happened yet, then open the file."""
+    """Open the variables file, deferring opening a newly saved oversized file to the next menu."""
     if not report.get("variables"):
         print_info("No variable values are available for this error.")
         return
+    already_saved = bool(report.get("variables_saved_path"))
     try:
         destination = save_variables(report, crash_log)
     except OSError as error:
@@ -306,6 +307,8 @@ def save_and_open_variables(report: Dict[str, Any], crash_log: Optional[str] = N
     if not destination:
         return
     print_labeled_path("Variable values:", destination)
+    if not already_saved and report["variables_size"] > VARIABLES_AUTO_SAVE_BYTES:
+        return  # The next menu offers Open. Large files can hang a text editor.
     try:
         os.startfile(destination)  # noqa: S606 - explicitly requested local diagnostic text file
     except OSError as error:
@@ -351,10 +354,15 @@ def issue_form_url(s: Any, report: Dict[str, Any], template: bool = False) -> st
 
 def variables_label(report: Dict[str, Any]) -> str:
     """The menu line for the variable values; names their size when they were too large to save at once."""
-    size = report.get("variables_size") or 0
+    if "variables_size" not in report:
+        report["variables_size"] = len(variable_dump(report).encode("utf-8", "backslashreplace"))
+    size = report["variables_size"]
     if report.get("variables_saved_path") or size <= VARIABLES_AUTO_SAVE_BYTES:
-        return "Open the variable values (may contain passwords or personal data)"
-    return f"Save and open the variable values ({size / 1_000_000:.1f} MB, slow to open; may contain passwords or personal data)"
+        return "Open the variables file (may contain passwords or personal data)"
+    return (
+        f"Save the variables file anyway ({size / 1_000_000:.2f} MB, too large to save automatically, "
+        "may contain passwords or personal data)"
+    )
 
 
 def crash_options(report: Optional[Dict[str, Any]], crash_log: Optional[str] = None) -> List[Tuple[str, str]]:
@@ -383,6 +391,13 @@ def crash_options(report: Optional[Dict[str, Any]], crash_log: Optional[str] = N
     return options
 
 
+def print_crash_choices(options: List[Tuple[str, str]], report: Optional[Dict[str, Any]]) -> None:
+    """Refresh Save to Open after the user creates a large variables file."""
+    print_choices(
+        variables_label(report) if action == "open_variables" and report else label for action, label in options
+    )
+
+
 def wait_for_report(report: Optional[Dict[str, Any]], crash_log: Optional[str] = None) -> None:
     """Keep the window open with a numbered menu of what applies (crash_options); Enter closes it."""
     options = crash_options(report, crash_log)
@@ -391,7 +406,7 @@ def wait_for_report(report: Optional[Dict[str, Any]], crash_log: Optional[str] =
         return
     while True:
         print_heading("What now?")
-        print_choices(label for _, label in options)
+        print_crash_choices(options, report)
         try:
             answer = ask("Choose a number (Enter = close):").strip()
         except (EOFError, KeyboardInterrupt):
@@ -506,7 +521,7 @@ def handle_missing_module(
             print()
         first_round = False
         print_warn(headline)
-        print_choices(label for _, label in options)
+        print_crash_choices(options, report)
         # Enter: the last option, quit.
         answer = ask("Choose a number (Enter = quit):").strip() or str(len(options))
         if not answer.isdecimal() or not 1 <= int(answer) <= len(options):
@@ -619,6 +634,11 @@ def complete(
                 variables = None
             if variables:
                 print_labeled_path("Variable values:", variables)
+            elif report and report.get("variables_size", 0) > VARIABLES_AUTO_SAVE_BYTES:
+                print_info(
+                    f"Variables file not created ({report['variables_size']:,} bytes exceed "
+                    f"the {VARIABLES_AUTO_SAVE_BYTES:,}-byte automatic limit)."
+                )
         if crash_log and outcome == "failure" and s.open_crash_log_after_failure:
             try:
                 # Run the launcher restart helper or open the configured local log file.
@@ -725,7 +745,8 @@ def main() -> None:
         hint = " See the .output.log next to the log file for the interpreter's last output." if log_path else ""
         if not crashed:
             # e.g. os._exit(1), or a library ending Python itself; os._exit(0) counts as a success
-            hint = " It may have called os._exit() with a non-zero code." + hint
+            hint = " You may have force-stopped the app, or it may have called os._exit() with a non-zero code." + hint
+        hint += " No variable values were captured."
         complete(
             "failure",
             log_path,
@@ -768,7 +789,7 @@ def main() -> None:
         )
         return
 
-    kind = report.get("exception_type") or "Exception"
+    kind = report.get("kind", report.get("exception_type")) or "Exception"
     if kind == "SystemExit":
         code = report.get("system_exit_code")
         if exit_code_is_success(code):

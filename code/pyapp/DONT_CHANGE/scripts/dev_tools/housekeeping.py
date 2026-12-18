@@ -112,7 +112,7 @@ def cmd_clean(_arguments: List[str]) -> None:
             if crash_folder
             else "Crash logs: disabled",
         ),
-        ("runs", f"Per-run diagnostics in tmp/runs: {_folder_contents(paths.RUNS_DIR)}"),
+        ("runs", f"Per-run diagnostics in code/pyapp/DONT_CHANGE/tmp/runs: {_folder_contents(paths.RUNS_DIR)}"),
     ]
     print_heading("Clean")
     print_choices(label for _, label in options)
@@ -171,6 +171,81 @@ def cmd_remove_shortcuts(_arguments: List[str]) -> None:
     for path in removed:
         print_info("Removed: " + path)
     print_success(f"Removed {len(removed)} shortcut(s). Run Setup to create them again.")
+
+
+def setting_action(name: str) -> str:
+    """What to do after editing a developer setting."""
+    if name in ("packages", "requirements_path", "package_indexes", "dependency_groups"):
+        return "Run dev sync to reconcile installed packages"
+    if name in ("python_version", "python_source"):
+        return "Run Setup and review the Python migration prompt if shown"
+    if name in ("git_hooks", "github_actions", "test_runs"):
+        return "Run Setup to refresh Git hooks and workflows"
+    if name == "app_check_exclude_folders":
+        return "Next app check"
+    if name == "app_test_workers":
+        return "Next test run"
+    if name.startswith("uv_") or name in ("use_system_certificates", "register_python_globally"):
+        return "Next environment setup"
+    if name.endswith("_shortcut_name") or name in (
+        "program_name",
+        "start_menu_shortcuts",
+        "desktop_shortcuts",
+        "generate_batch_shortcuts_for_args_launch",
+        "windows_startup_launch_mode",
+        "start_with_windows",
+        "user_settings_path",
+        "open_folder_path",
+        "help_url_or_path",
+        "icon_symbol_size",
+        "main_script_path",
+        "taskbar_jump_list",
+        "jump_list_labels",
+        "hide_root_items",
+        "log_path",
+        "crash_log_path",
+    ):
+        return "Run Setup to refresh Windows integration"
+    return "Next launch"
+
+
+def cmd_settings_diff(_arguments: List[str]) -> None:
+    """Show developer settings that differ from their defaults."""
+    from types import SimpleNamespace
+
+    from pyapp.DONT_CHANGE.scripts.config import SHORTCUT_NAME_SETTINGS, fill_missing_settings, with_folder_name
+
+    current = settings()
+    defaults = SimpleNamespace()
+    names = fill_missing_settings(defaults)
+    if not names:
+        raise RuntimeError("Could not read the launcher defaults.")
+    # An app rename also changes the default titles and shortcuts.
+    if current.program_name != defaults.program_name:
+        original = defaults.program_name
+        defaults = SimpleNamespace(program_name=current.program_name)
+        fill_missing_settings(defaults)
+        defaults.program_name = original
+
+    print_heading("Developer settings compared with defaults")
+    changed = 0
+    for name in names:
+        expected = getattr(defaults, name)
+        if name in SHORTCUT_NAME_SETTINGS and isinstance(expected, str):
+            expected = with_folder_name(expected, current.open_folder_path)
+        actual = getattr(current, name)
+        if actual == expected and type(actual) is type(expected):
+            continue
+        changed += 1
+        print_info(f"{name}  -  {setting_action(name)}")
+        if name in ("main_environment", "main_args", "package_indexes", "packages") or "://" in repr(actual):
+            print_info("  Value hidden because it may contain credentials.")
+        else:
+            print_fields([("Default", repr(expected)), ("Current", repr(actual))], indent=4)
+    if changed:
+        print_info(f"{changed} of {len(names)} settings differ from their defaults.")
+    else:
+        print_success("All developer settings match their defaults.")
 
 
 def cmd_status(_arguments: List[str]) -> None:
@@ -298,7 +373,7 @@ def cmd_test(arguments: List[str]) -> None:
 
     script = paths.TEST_RUNNER_PATH
     if not Path(script).is_file():
-        print_info("The tests folder DONT_CHANGE/pyapp_tools/tests was removed; nothing to run.")
+        print_info("The tests folder code/pyapp/DONT_CHANGE/pyapp_tools/tests was removed; nothing to run.")
         return
     print_heading("Launcher tests")
     # Run this checkout's test runner with the current Python interpreter.
@@ -306,4 +381,4 @@ def cmd_test(arguments: List[str]) -> None:
     print()
     if code:
         raise SetupError("Some launcher tests failed (see above).")
-    print_success("All launcher tests passed.")
+    print_success("Launcher smoke tests passed." if "--smoke" in arguments else "All launcher tests passed.")

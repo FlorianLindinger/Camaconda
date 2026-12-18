@@ -72,9 +72,29 @@ class ZipTests(unittest.TestCase):
             (launcher / "pyapp_settings.py").write_text('LAUNCHER_VERSION = "1.2.4"\n', encoding="utf-8")
             files = [release.LAUNCHER_FOLDER + "pyapp_settings.py", release.LAUNCHER_FOLDER + "gone.py"]
             with mock.patch.object(release, "PROJECT_ROOT", root):
-                target = release.build_zip("1.2.4", files)
+                with self.assertRaisesRegex(RuntimeError, "gone.py"):
+                    release.build_zip("1.2.4", files)
+                target = release.build_zip("1.2.4", files[:1])
             with zipfile.ZipFile(target) as archive:
                 self.assertEqual(archive.namelist(), ["DONT_CHANGE/pyapp_settings.py"])
+
+    def test_verify_zip_rejects_missing_extra_and_modified_members(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(release, "PROJECT_ROOT", Path(folder)):
+            source = Path(folder) / release.LAUNCHER_FOLDER / "pyapp_settings.py"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b'LAUNCHER_VERSION = "1.0.0"')
+            names = [release.LAUNCHER_FOLDER + source.name]
+            candidate = Path(folder) / "candidate.zip"
+            for case in ("missing", "extra", "modified"):
+                with zipfile.ZipFile(candidate, "w") as archive:
+                    if case != "missing":
+                        archive.writestr(
+                            release.archive_name(names[0]), b"wrong" if case == "modified" else source.read_bytes()
+                        )
+                    if case == "extra":
+                        archive.writestr("unexpected", b"")
+                with self.assertRaisesRegex(RuntimeError, "manifest|differs"):
+                    release.verify_zip(candidate, "1.0.0", names)
 
 
 class FailedReleaseTests(unittest.TestCase):
@@ -116,9 +136,13 @@ class FailedReleaseTests(unittest.TestCase):
         self.assertEqual((data["launcher_version"], data["PROTECTED_PATHS"]), ("1.2.4", ["run.bat"]))
 
     def test_check_all_runs_and_quick_skips_its_slow_checks(self):
-        with mock.patch.object(release.subprocess, "run") as run, mock.patch.object(
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            release, "CHANGELOG_PATH", Path(folder) / "CHANGELOG.md"
+        ), mock.patch.object(release.subprocess, "run") as run, mock.patch.object(
             release, "git", return_value=""
         ), mock.patch("builtins.print"):
+            # A real release leaves the project's unreleased section empty.
+            release.CHANGELOG_PATH.write_bytes(CHANGELOG.encode("utf-8"))
             run.return_value = mock.Mock(returncode=1)
             self.assertEqual(release.main([]), 1)  # a failed check stops the release
             self.assertEqual(run.call_args.args[0][-1], str(release.CHECK_ALL))
@@ -127,6 +151,61 @@ class FailedReleaseTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[0][-2:], [str(release.CHECK_ALL), "--quick"])
             self.assertEqual(release.main(["--quick", "--allow-warnings"]), 0)
             self.assertEqual(run.call_args.args[0][-3:], [str(release.CHECK_ALL), "--quick", "--allow-warnings"])
+
+    def test_only_the_deferred_windows_check_can_be_outstanding(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(release.subprocess, "run") as run:
+            report = Path(folder)
+            run.return_value.returncode = 2
+            self.assertFalse(release.checks_pass(False, report=report))
+            for status in ("skipped", "FAILED", "passed"):
+                rows = [["Verification", status, ""], ["Windows", "omitted by request", ""]]
+                release.check_report.render(report, rows, "dev")
+                self.assertEqual(release.checks_pass(False, report=report), status == "passed")
+            release.check_report.finish_candidate(report, "passed", 12.0, "test.zip")
+            self.assertIn("PyApp checks | Passed", (report / "index.html").read_text(encoding="utf-8"))
+
+    def test_windows_failure_restores_metadata_and_preserves_a_previous_zip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            launcher = root / release.LAUNCHER_FOLDER
+            launcher.mkdir(parents=True)
+            settings = launcher / "pyapp_settings.py"
+            changelog = launcher / "CHANGELOG.md"
+            baseline = launcher / "protected_baseline.json"
+            original = b'LAUNCHER_VERSION = "1.2.3"\nPROTECTED = {}\n'
+            settings.write_bytes(original)
+            changelog.write_bytes(CHANGELOG.encode())
+            baseline.write_bytes(b"old baseline")
+            previous = launcher / release.RELEASES_FOLDER / "PyApp-Template-launcher-1.2.4.zip"
+            previous.parent.mkdir(parents=True)
+            previous.write_bytes(b"preserve me")
+
+            def reject(candidate: Path, vm: str, *, evidence: Path) -> None:
+                self.assertEqual(vm, "PyApp-Windows11")
+                with zipfile.ZipFile(candidate) as bundle:
+                    self.assertIn(b'"1.2.4"', bundle.read("DONT_CHANGE/pyapp_settings.py"))
+                raise RuntimeError("guest failed")
+
+            with mock.patch.multiple(
+                release,
+                PROJECT_ROOT=root,
+                SETTINGS_PATH=settings,
+                CHANGELOG_PATH=changelog,
+                BASELINE_PATH=baseline,
+                git=mock.Mock(return_value=""),
+                tracked_launcher_files=mock.Mock(return_value=[release.LAUNCHER_FOLDER + "pyapp_settings.py"]),
+                checks_pass=mock.Mock(return_value=True),
+            ), mock.patch.object(release.check_report, "new_report", return_value=root), mock.patch.object(
+                release.test_clean_windows, "vboxmanage"
+            ), mock.patch.object(release.test_clean_windows, "check_zip", side_effect=reject), mock.patch(
+                "builtins.print"
+            ), self.assertRaisesRegex(RuntimeError, "guest failed"):
+                release.main(["patch"])
+            self.assertEqual(previous.read_bytes(), b"preserve me")
+            self.assertEqual(list(previous.parent.iterdir()), [previous])
+            self.assertEqual(settings.read_bytes(), original)
+            self.assertEqual(changelog.read_bytes(), CHANGELOG.encode())
+            self.assertEqual(baseline.read_bytes(), b"old baseline")
 
     def test_a_wrong_version_in_the_zip_is_refused_without_leaving_a_file(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -12,5 +12,5 @@ rem "no_terminal": run the app without a console window.
 set "PYAPP_LAUNCH_MODE=no_terminal"
 rem The launcher's Python file that does the start; scripts\bootstrap\run.bat runs it.
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\start_program.py"
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 exit /b %ERRORLEVEL%

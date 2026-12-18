@@ -9,5 +9,5 @@ rem "browser": the console runs in a browser tab; browser_terminal\ is the small
 set "PYAPP_LAUNCH_MODE=browser"
 rem The launcher's Python file that does the start; scripts\bootstrap\run.bat runs it.
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\start_program.py"
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 exit /b %ERRORLEVEL%

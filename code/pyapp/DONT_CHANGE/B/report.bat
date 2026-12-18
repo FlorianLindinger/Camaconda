@@ -14,5 +14,5 @@ if not defined PYAPP_TERMINAL_TITLE (
 if not defined PYAPP_START_DIR set "PYAPP_START_DIR=%CD%"
 cd /d "%~dp0"
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\report_issue.py"
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 exit /b %ERRORLEVEL%
