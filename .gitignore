@@ -37,6 +37,8 @@ __pycache__/
 .Python
 # Keep generated files with local machine paths out of Git.
 nuitka-crash-report.xml
+# Private notes that stay on this PC, for example TODO.local.md:
+*.local.md
 # Profiling results
 *.lprof
 *.prof

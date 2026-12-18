@@ -9,8 +9,10 @@ like the page does; no browser is opened. Run them from anywhere:
 from __future__ import annotations
 
 import base64
+import http.server
 import json
 import os
+import re
 import shutil
 import socket
 import struct
@@ -21,7 +23,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Tuple
+from typing import Any, Callable, Dict, List, Tuple, Union
 from unittest import mock
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -577,11 +579,18 @@ class PageClient:
         )
         self.socket.sendall(header + mask + bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload)))
 
-    def wait_for(self, text: bytes, seconds: float = 20) -> bool:
+    def wait_for(self, text: Union[str, bytes], seconds: float = 20) -> bool:
+        """Match visible text across terminal control sequences, or raw bytes for escape tests."""
         deadline = time.monotonic() + seconds
-        while text not in self.output and time.monotonic() < deadline:
+        while True:
+            if isinstance(text, str):
+                if text in _visible_text(self.output):
+                    return True
+            elif text in self.output:
+                return True
+            if time.monotonic() >= deadline:
+                return False
             time.sleep(0.02)
-        return text in self.output
 
     def close(self) -> None:
         self.socket.close()
@@ -617,7 +626,7 @@ class HostTest(unittest.TestCase):
             page = PageClient(port, path + "ws")
             page.send({"t": "r", "c": 80, "r": 24})
             # ConPTY may encode the prompt's trailing space as a cursor movement.
-            self.assertTrue(page.wait_for(b"ready?"), page.output)
+            self.assertTrue(page.wait_for("ready?"), page.output)
             page.socket.shutdown(socket.SHUT_RDWR)
             page.close()
             time.sleep(0.8)
@@ -625,7 +634,7 @@ class HostTest(unittest.TestCase):
             reconnected = PageClient(port, path + "ws")
             self.addCleanup(reconnected.close)
             reconnected.send({"t": "i", "d": "Bob\r"})
-            self.assertTrue(reconnected.wait_for(b"resumed Bob"), reconnected.output)
+            self.assertTrue(reconnected.wait_for("resumed Bob"), reconnected.output)
             deadline = time.monotonic() + 10
             while "code" not in result and time.monotonic() < deadline:
                 time.sleep(0.02)
@@ -666,10 +675,7 @@ class HostTest(unittest.TestCase):
         return "/" + path, int(host.rsplit(":", 1)[1]), result
 
     def test_a_fixed_address_is_used_and_a_busy_port_skipped(self):
-        busy = socket.socket()
-        busy.bind(("127.0.0.1", 0))
-        self.addCleanup(busy.close)
-        taken = busy.getsockname()[1]
+        taken = self._busy_port_with_free_neighbor()
         path, port, _ = self.start(
             "import time; time.sleep(30)", host_name="my-tool.localhost", port=taken, key="fixed-key-123456"
         )
@@ -690,13 +696,14 @@ class HostTest(unittest.TestCase):
         self.addCleanup(page.close)
         self.assertEqual(page.status, 101)
         page.send({"t": "r", "c": 100, "r": 30})
-        self.assertTrue(page.wait_for(b"name? "), page.output)
-        self.assertIn("tty True True", page.output.decode("utf-8", "replace"))
+        self.assertTrue(page.wait_for("name? "), page.output)
+        text = _visible_text(page.output)
+        self.assertIn("tty True True", text)
         # The program started at the page's size, not at a default one that would be redrawn later.
-        self.assertIn("size 100 30", page.output.decode("utf-8", "replace"))
-        self.assertIn("äöü €", page.output.decode("utf-8", "replace"))
+        self.assertIn("size 100 30", text)
+        self.assertIn("äöü €", text)
         page.send({"t": "i", "d": "Bob\r"})
-        self.assertTrue(page.wait_for(b"hi Bob, waiting for Ctrl+C"), page.output)
+        self.assertTrue(page.wait_for("hi Bob, waiting for Ctrl+C"), page.output)
         # Icon and color requests of the launcher processes reach the page.
         icon = str(self.run_dir / "icon.ico")
         (self.run_dir / "browser-ui.jsonl").write_text(
@@ -717,7 +724,7 @@ class HostTest(unittest.TestCase):
         opened.assert_called_once_with("C:\\x\\main.py", 9)
         # Ctrl+C typed in the page is a KeyboardInterrupt in the program.
         page.send({"t": "i", "d": "\x03"})
-        self.assertTrue(page.wait_for(b"interrupted"), page.output)
+        self.assertTrue(page.wait_for("interrupted"), page.output)
         deadline = time.monotonic() + 20
         while "code" not in result and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -734,11 +741,19 @@ class HostTest(unittest.TestCase):
         self.assertLessEqual(abs(started / 1000 - time.time()), 60)
         self.assertGreaterEqual(exit_message["at"], started)
 
+    def test_a_busy_server_refuses_none_of_a_pages_connections(self):
+        # A page opens about ten connections at once; one refused script leaves it blank.
+        early = opener.listen(0)
+        self.addCleanup(early.close)
+        server = browser_terminal.start_server(0, http.server.BaseHTTPRequestHandler)
+        self.addCleanup(server.server_close)
+        for listener in (early, server.socket):  # nothing accepts on either of them
+            for _ in range(30):
+                client = socket.create_connection(listener.getsockname(), timeout=5)
+                self.addCleanup(client.close)
+
     def test_a_page_opened_before_the_host_runs_is_served_on_its_socket(self):
-        busy = socket.socket()
-        busy.bind(("127.0.0.1", 0))
-        self.addCleanup(busy.close)
-        taken = busy.getsockname()[1]
+        taken = self._busy_port_with_free_neighbor()
         listener = opener.listen(taken)
         port = listener.getsockname()[1]
         self.assertEqual(port, taken + 1)
@@ -761,7 +776,7 @@ class HostTest(unittest.TestCase):
             self.addCleanup(page.close)
             self.assertEqual(page.status, 101)
             page.send({"t": "r", "c": 80, "r": 24})
-            self.assertTrue(page.wait_for(b"served"), page.output)
+            self.assertTrue(page.wait_for("served"), page.output)
             deadline = time.monotonic() + 20
             while "code" not in result and time.monotonic() < deadline:
                 time.sleep(0.05)
@@ -787,7 +802,7 @@ class HostTest(unittest.TestCase):
         page = PageClient(port, path + "ws")
         self.addCleanup(page.close)
         page.send({"t": "r", "c": 100, "r": 30})
-        self.assertTrue(page.wait_for(b"size 100 30"), page.output)
+        self.assertTrue(page.wait_for("size 100 30"), page.output)
         deadline = time.monotonic() + 20
         while "code" not in result and time.monotonic() < deadline:
             time.sleep(0.05)
@@ -810,6 +825,33 @@ class HostTest(unittest.TestCase):
             while "code" not in result and time.monotonic() < deadline:
                 time.sleep(0.05)
         self.assertIn("code", result)
+
+    def _busy_port_with_free_neighbor(self) -> int:
+        # Windows often assigns consecutive ephemeral ports to parallel Python runs.
+        # Claim separate pairs below the dynamic range and keep the first port occupied.
+        for port in range(31000, 33000, 2):
+            busy = socket.socket()
+            try:
+                busy.bind(("127.0.0.1", port))
+                with socket.socket() as neighbor:
+                    neighbor.bind(("127.0.0.1", port + 1))
+            except OSError:
+                busy.close()
+                continue
+            self.addCleanup(busy.close)
+            return port
+        raise OSError("No available pair of loopback ports")
+
+
+# --- Private helpers ---
+
+# OSC (ended by BEL or ST) and CSI sequences: ConPTY may put a window title or a cursor
+# change anywhere in the output, even in the middle of a printed line.
+_ESCAPE_SEQUENCE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+def _visible_text(output: bytes) -> str:
+    return _ESCAPE_SEQUENCE.sub("", output.decode("utf-8", "replace"))
 
 
 if __name__ == "__main__":

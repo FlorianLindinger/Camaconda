@@ -20,6 +20,7 @@ def notify_in_background() -> None:
 def main() -> None:
     """Show a window with one button per pyapp_api example."""
     root = tk.Tk()  # The launcher sets the window title and icon.
+    root.minsize(300, 0)
     crash_requested = False
 
     def crash() -> None:

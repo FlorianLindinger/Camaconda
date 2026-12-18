@@ -1,13 +1,13 @@
 # icons
 
 The images of your app: the window and taskbar icon, and the icons of the shortcuts Setup makes.
-Every `.ico` here is built from one picture, `icon.png`.
+The generator uses `icon.png` as the base for every `.ico` here.
 
 **Change the icons:** replace `icon.png` with your picture (keep the name; best square and at
 least 256 × 256 pixels; a picture that is not square keeps its proportions), double-click `regenerate icons.cmd`, then run Setup again
 (`Setup - run first and after moving folder.cmd` in the project folder) so the shortcuts show
 the new icons. Commit the `.ico` files together with `../generated/auto_generated_icons.json`
-(it exists only for icons made from your own `icon.png`).
+(it exists for icons made with your own base image or symbol).
 
 | File | Where it is shown |
 | --- | --- |
@@ -21,21 +21,44 @@ the new icons. Commit the `.ico` files together with `../generated/auto_generate
 | `crash_log.ico` | The Crash-Logs shortcut. |
 | `open_code.ico` | The Edit-Code shortcut. |
 | `folder.ico` | The Folder shortcut (`open_folder_path`). |
-| `regenerate icons.cmd` | Builds the `.ico` files from `icon.png` again. |
+| `help.ico` | The Help shortcut (`help_url_or_path`). |
+| `regenerate icons.cmd` | Builds the `.ico` files from `icon.png` and the overlay symbols. |
 
 ## Overlays
 
-Every icon but `icon.ico` is your picture with a small symbol on top (a gear, a stop sign, a
-check mark, ...), so the shortcuts can be told apart. Settings, Stop, Logs, Crash-Logs, Edit-Code and Folder
-reuse the artwork from their jump list entries. The symbols are part of the launcher
-(`../DONT_CHANGE/data/icons`). To use your own symbol, put a PNG with a transparent background
-next to `icon.png`, named after the icon plus `_symbol`: `folder_symbol.png` for `folder.ico` (for
-example a camera for a captures folder), `settings_symbol.png`, `log_symbol.png`, ... Then
-regenerate the icons and run Setup; the jump list then shows your symbol alone, like its own symbols. Their size and position
-are in `SUB_ICONS` in `../DONT_CHANGE/pyapp_settings.py`, for example
-`"settings": (0.35, "bottom right")`: the share of the icon's area the symbol covers (more than 0,
-at most 1) and its position (`"bottom right"`, `"top"`, `"center"`, `"center left"`, ...).
-`None` instead of the pair makes that icon without a symbol.
+Every icon but `icon.ico` is your picture with a small symbol on top (sliders, a stop sign, a
+check mark, ...), so the shortcuts can be told apart. Settings, Stop, Logs, Crash-Logs, Edit-Code, Folder
+and Help show the same pictures as their jump list entries, most of them here on a dark tile.
+
+To change one symbol, replace its `*_symbol.png` in this folder with a PNG with a transparent
+background. Keep the file name. For example, replace `folder_symbol.png` with a camera
+symbol for a captures folder. Run `regenerate icons.cmd`, then run Setup to refresh the
+shortcuts and jump list. The jump list shows the replacement symbol on its own.
+
+An untouched starter PNG or a missing file uses PyApp's bundled symbol. Delete your replacement
+and regenerate to restore that symbol. The symbol's size is `icon_symbol_size` in
+`developer_settings.py` (the share of the icon's area it covers, 0.4 by default). Its position is in
+`SUB_ICONS` in `../DONT_CHANGE/pyapp_settings.py`, for example `"settings": "bottom right"`
+(`"top"`, `"center"`, `"center left"`, ...); `None` makes that icon without a symbol.
+
+## Jump list icons
+
+The other entries of the taskbar button's right-click menu have a starter of their own. Replace
+it the same way and run Setup; `regenerate icons.cmd` is not needed, no shortcut uses them.
+
+| File | Jump list entry |
+| --- | --- |
+| `minimize_to_tray_symbol.png` | Minimize to tray |
+| `always_on_top_symbol.png` | Always on top (on/off) |
+| `restart_symbol.png` | Restart |
+| `project_folder_symbol.png` | Open project folder (otherwise Explorer's icon) |
+| `report_problem_symbol.png` | Report a problem |
+| `request_feature_symbol.png` | Request a feature |
+| `check_for_updates_symbol.png` | Check for updates |
+
+The launch modes show `icon.ico`; add `terminal_symbol.png`, `no_terminal_symbol.png` or
+`browser_terminal_symbol.png` to give one its own picture. Delete a replacement and run Setup to
+get the bundled icon back. Compiled programs use your pictures too.
 
 ## Your own icon for one case
 

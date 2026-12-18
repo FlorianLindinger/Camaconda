@@ -93,7 +93,7 @@ class VerifyLauncherTests(unittest.TestCase):
         self.assertNotIn("could not complete", output.getvalue())
 
     def test_main_runs_remaining_checks_after_a_warning(self):
-        def command_for(name: str) -> List[str]:
+        def command_for(name: str, **_options: object) -> List[str]:
             return [name]
 
         output = io.StringIO()
@@ -102,9 +102,12 @@ class VerifyLauncherTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(verify_launcher, "tool_command", side_effect=command_for))
             run = stack.enter_context(mock.patch.object(verify_launcher.subprocess, "run"))
             stack.enter_context(contextlib.redirect_stdout(output))
-            run.side_effect = [subprocess.CompletedProcess([], code) for code in (1, 0, 0)]
+            run.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 0, 1, 0, 0)]
             self.assertEqual(verify_launcher.main(), 1)
-        self.assertEqual(run.call_count, 3)
+        self.assertEqual(run.call_count, 5)
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list[:2]], [["ruff", "--version"], ["pyrefly", "--version"]]
+        )
         self.assertIn(str(DONT_CHANGE / "ruff.toml"), output.getvalue())
         self.assertIn("Ruff lint reported problems", output.getvalue())
         self.assertIn("The launcher failed verification.", output.getvalue())
@@ -119,6 +122,27 @@ class ToolVersionTests(unittest.TestCase):
             verify_launcher.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, f"ruff {version}\n", "")
         ), mock.patch.dict(verify_launcher.os.environ, {"PYAPP_UV": ""}):
             return verify_launcher.tool_command("ruff")
+
+    def test_old_pyrefly_uses_uvx_or_fails_verification(self):
+        with mock.patch.object(sys, "argv", ["verify_launcher.py"]), mock.patch.object(
+            verify_launcher.shutil, "which", side_effect={"pyrefly": "pyrefly.exe", "uvx": "uvx.exe"}.get
+        ) as which, mock.patch.object(verify_launcher, "tool_version", return_value=(1, 4, 1)), mock.patch.dict(
+            verify_launcher.os.environ, {"PYAPP_UV": ""}
+        ), contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(verify_launcher.tool_command("pyrefly"), ["pyrefly.exe"])
+            command = verify_launcher.tool_command("pyrefly", minimum=verify_launcher.LAUNCHER_PYREFLY_MINIMUM)
+            self.assertEqual(command, ["uvx.exe", "--from", "pyrefly>=1.5.0", "pyrefly"])
+            which.side_effect = {"pyrefly": "pyrefly.exe", "ruff": "ruff.exe"}.get
+            self.assertEqual(verify_launcher.main(), 1)
+            self.assertIn("1.5.0 or newer", output.getvalue())
+
+    def test_latest_ignores_installed_tool_and_refreshes(self):
+        with mock.patch.dict(verify_launcher.os.environ, {"PYAPP_UV": "uv.exe"}):
+            self.assertEqual(verify_launcher.latest_command("pyrefly")[-2:], ["pyrefly>=1.5.0", "pyrefly"])
+            self.assertEqual(
+                verify_launcher.latest_command("ruff"),
+                ["uv.exe", "tool", "run", "--isolated", "--refresh", "--from", "ruff", "ruff"],
+            )
 
     def test_a_new_enough_tool_on_path_is_used(self):
         self.assertEqual(self.command("0.17.4"), ["C:\\bin\\ruff.exe"])

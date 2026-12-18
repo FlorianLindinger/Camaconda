@@ -28,6 +28,16 @@ SETTINGS = types.SimpleNamespace(
 
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})
 class CrashLogTests(unittest.TestCase):
+    def test_unreported_exit_mentions_possible_forced_stop(self):
+        with mock.patch.dict(os.environ, {"PYAPP_UNEXPECTED_EXIT": "3489660927"}), mock.patch.object(
+            sys, "argv", ["process_exit", "1", "", "false", "app.log", "main.py"]
+        ), mock.patch.object(process_exit, "complete") as complete:
+            process_exit.main()
+        message = complete.call_args.args[3]
+        self.assertIn("0xCFFFFFFF", message)
+        self.assertIn("force-stopped", message)
+        self.assertIn("No variable values", message)
+
     def test_a_missing_cleanup_script_does_not_replace_the_crash_report(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(bg_watchdog, "note_ignored"), mock.patch.object(
             bg_watchdog.subprocess, "Popen"
@@ -256,7 +266,35 @@ class VariableExportTests(unittest.TestCase):
             self.assertIsNone(process_exit.save_variables(report, str(log), auto=True))
             self.assertFalse(Path(folder, "crash_variables.txt").exists())
             self.assertIn("MB", process_exit.variables_label(report))
-            self.assertTrue(Path(process_exit.save_variables(report, str(log)) or "").is_file())
+            self.assertIn("too large", process_exit.variables_label(report))
+            with mock.patch.object(process_exit.os, "startfile") as open_file, mock.patch("builtins.print"):
+                process_exit.run_crash_option("open_variables", report, str(log))
+                saved = Path(folder, "crash_variables.txt")
+                self.assertTrue(saved.is_file())
+                open_file.assert_not_called()
+                self.assertIn("Open", process_exit.variables_label(report))
+                process_exit.run_crash_option("open_variables", report, str(log))
+                open_file.assert_called_once_with(str(saved))
+
+    def test_limit_is_exact_and_also_applies_without_logging(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            process_exit.tempfile, "gettempdir", return_value=folder
+        ), mock.patch.object(process_exit.os, "startfile") as opened, mock.patch("builtins.print"):
+            for delta in (-1, 0, 1):
+                report = self.report()
+                data = process_exit.variable_dump(report).encode()
+                with mock.patch.object(process_exit, "VARIABLES_AUTO_SAVE_BYTES", len(data) - delta):
+                    path = process_exit.save_variables(report, str(Path(folder, "log.txt")), auto=True)
+                    if delta <= 0:
+                        self.assertEqual(Path(path or "").read_bytes(), data)
+                    else:
+                        self.assertIsNone(path)
+                        report = self.report()
+                        self.assertIn("Save", process_exit.variables_label(report))
+                        process_exit.save_and_open_variables(report)
+                        opened.assert_not_called()
+                        process_exit.save_and_open_variables(report)
+                        opened.assert_called_once()
 
     def test_export_without_crash_logging_uses_a_separate_system_temp_file(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
@@ -440,6 +478,21 @@ class HiddenCompletionTests(unittest.TestCase):
             )
         self.assertEqual(completed.returncode, 1, completed.stdout + completed.stderr)
         self.assertIn("Unknown exit mode 99", completed.stdout)
+
+
+class LogWithoutPrintsTests(unittest.TestCase):
+    def test_only_a_log_with_nothing_but_the_launchers_notes_is_removed(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for prints, removed in (("", True), ("12:00:00 | hello\n", False), ("---- my own line\n", False)):
+                with self.subTest(prints=prints):
+                    log = Path(folder) / "log.txt"
+                    bg_watchdog.log_note(str(log), "Started App.")
+                    with log.open("a", encoding="utf-8") as stream:
+                        stream.write(prints)
+                    bg_watchdog.log_note(str(log), "Ended normally after 1.0 s (exit code 0).")
+                    self.assertEqual(bg_watchdog.remove_log_without_prints(str(log)), removed)
+                    self.assertEqual(log.exists(), not removed)
+                    log.unlink(missing_ok=True)
 
 
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})

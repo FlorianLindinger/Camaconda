@@ -45,6 +45,9 @@ if errorlevel 1 exit /b 1
 call :find_python
 if errorlevel 1 exit /b 1
 set "PYAPP_BOOT_UV=%boot_uv%"
+rem A first start that stops after this line hangs in resolve_runtime.py, not in this file. That
+rem file removes the line again when all is well.
+echo Checking uv and Python ...
 "%boot_python%" -I -S -X utf8 "%bootstrap%resolve_runtime.py" --stamp "%stamp%"
 exit /b %ERRORLEVEL%
 
@@ -54,7 +57,7 @@ call :error "No usable uv found and uv_install_if_missing = 'never'. Install uv 
 exit /b 1
 
 :uv_blocked
-call :error_blocked "%blocked_uv%"
+call :error_blocked "%%blocked_uv%%"
 exit /b 1
 
 rem ---------------------------------------------------------------- settings
@@ -83,13 +86,13 @@ rem standard install folders, the copy the launcher downloaded earlier. The firs
 :find_uv
 set "boot_uv="
 set "blocked_uv="
-call :try_uv "%generated%\uv\uv.exe"
+call :try_uv "%%generated%%\uv\uv.exe"
 for /f "delims=" %%U in ('where uv.exe 2^>nul') do call :try_uv "%%U"
-if defined UV_INSTALL_DIR call :try_uv "%UV_INSTALL_DIR%\uv.exe"
-if defined XDG_BIN_HOME call :try_uv "%XDG_BIN_HOME%\uv.exe"
-call :try_uv "%USERPROFILE%\.local\bin\uv.exe"
-call :try_uv "%USERPROFILE%\.cargo\bin\uv.exe"
-call :try_uv "%user_data%\PyApp-Template\uv\uv.exe"
+if defined UV_INSTALL_DIR call :try_uv "%%UV_INSTALL_DIR%%\uv.exe"
+if defined XDG_BIN_HOME call :try_uv "%%XDG_BIN_HOME%%\uv.exe"
+call :try_uv "%%USERPROFILE%%\.local\bin\uv.exe"
+call :try_uv "%%USERPROFILE%%\.cargo\bin\uv.exe"
+call :try_uv "%%user_data%%\PyApp-Template\uv\uv.exe"
 exit /b 0
 
 rem try_uv PATH: uses PATH if nothing was found yet, the file exists and "uv --version" runs. A uv that
@@ -154,7 +157,7 @@ del /f /q "%boot_dir%\%archive%" "%boot_dir%\%archive%.sha256" 2>nul
 set "boot_uv=%boot_dir%\uv.exe"
 "%boot_uv%" --version >nul 2>&1
 if not errorlevel 1 exit /b 0
-call :error_blocked "%boot_uv%"
+call :error_blocked "%%boot_uv%%"
 set "boot_uv="
 exit /b 1
 
@@ -163,7 +166,7 @@ call :error "curl.exe or tar.exe is missing from Windows (they are part of Windo
 exit /b 1
 
 :unknown_architecture
-call :error "Unsupported Windows architecture '%architecture%' for uv."
+call :error "Unsupported Windows architecture '%%architecture%%' for uv."
 exit /b 1
 
 :download_failed
@@ -179,7 +182,7 @@ call :error "The downloaded uv archive does not match its published SHA-256 chec
 exit /b 1
 
 :no_boot_dir
-call :error "Could not create a folder for the uv download in '%user_data%\PyApp-Template'."
+call :error "Could not create a folder for the uv download in '%%user_data%%\PyApp-Template'."
 exit /b 1
 
 :unpack_failed
@@ -245,7 +248,7 @@ if not defined boot_python goto python_install_failed
 popd
 "%boot_python%" -I -S -c "" >nul 2>&1
 if not errorlevel 1 exit /b 0
-call :error_blocked "%boot_python%"
+call :error_blocked "%%boot_python%%"
 exit /b 1
 
 rem drop_version_range: a range such as 3.12-3.14 is not a uv request. resolve_runtime.py converts it;
@@ -274,7 +277,7 @@ exit /b 1
 
 :python_install_failed
 popd
-call :error "uv could not install Python '%request%'. A firewall or proxy may block the download from github.com. Ask your IT department to allow it, use a Python they installed with python_source = 'system', or copy a folder made with the make_self_contained dev tool to this PC."
+call :error "uv could not install Python '%%request%%'. A firewall or proxy may block the download from github.com. Ask your IT department to allow it, use a Python they installed with python_source = 'system', or copy a folder made with the make_self_contained dev tool to this PC."
 exit /b 1
 
 rem ---------------------------------------------------------------- messages

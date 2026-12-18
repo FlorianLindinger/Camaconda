@@ -1,6 +1,7 @@
 """Prepare a launcher release: check, bump the version, finish the changelog and build the zip.
 
     release.bat                     only check whether a release is possible
+    release.bat 1.0.0               test the candidate ZIP on a VirtualBox clone before accepting it
     release.bat patch               also: 1.2.3 -> 1.2.4 (minor, major, or an exact version)
     release.bat 1.0.0 --allow-dirty release although there are uncommitted changes
     release.bat patch --quick       check_all --quick (not test_all_pythons, test_fresh_clone)
@@ -24,12 +25,15 @@ import re
 import runpy
 import subprocess
 import sys
+import time
 import zipfile
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 import _git
 import _ui
+import check_report
+import test_clean_windows
 from _paths import DONT_CHANGE_DIR, PROJECT_ROOT
 
 SETTINGS_PATH = DONT_CHANGE_DIR / "pyapp_settings.py"
@@ -126,23 +130,46 @@ def archive_name(path: str) -> str:
     return "DONT_CHANGE/" + path[len(LAUNCHER_FOLDER) :]
 
 
-def build_zip(version: str, files: List[str]) -> Path:
-    target = PROJECT_ROOT / LAUNCHER_FOLDER / RELEASES_FOLDER / f"PyApp-Template-launcher-{version}.zip"
+def verify_zip(candidate: Path, version: str, files: List[str]) -> None:
+    """Require one exact copy of every tracked launcher file and the expected version."""
+    expected = {archive_name(name): PROJECT_ROOT / name for name in files}
+    with zipfile.ZipFile(candidate) as archive:
+        names = archive.namelist()
+        missing = sorted(expected.keys() - set(names))
+        extra = sorted(set(names) - expected.keys())
+        if missing or extra or len(names) != len(expected):
+            raise RuntimeError(f"ZIP manifest mismatch or duplicate entries. Missing {missing}, unexpected {extra}.")
+        for member, source in expected.items():
+            if archive.read(member) != source.read_bytes():
+                raise RuntimeError(f"ZIP differs from the checkout at {member}.")
+        settings = archive.read("DONT_CHANGE/pyapp_settings.py").decode("utf-8")
+        if current_version(settings) != version:
+            raise RuntimeError("The zip does not contain the new version.")
+
+
+def build_zip(
+    version: str,
+    files: List[str],
+    *,
+    clean_windows: Optional[str] = None,
+    destination: Optional[Path] = None,
+    report: Optional[Path] = None,
+) -> Path:
+    folder = destination or PROJECT_ROOT / LAUNCHER_FOLDER / RELEASES_FOLDER
+    target = folder / f"PyApp-Template-launcher-{version}.zip"
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(target.name + ".tmp")
     try:
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
             for name in files:
                 source = PROJECT_ROOT / name
-                if source.is_file():
-                    archive.write(source, archive_name(name))
-        with zipfile.ZipFile(temporary) as archive:
-            damaged = archive.testzip()
-            if damaged:
-                raise RuntimeError(f"The zip is damaged at {damaged}.")
-            settings = archive.read("DONT_CHANGE/pyapp_settings.py").decode("utf-8")
-        if current_version(settings) != version:
-            raise RuntimeError("The zip does not contain the new version.")
+                if not source.is_file():
+                    raise RuntimeError(f"Missing tracked file: {name}")
+                archive.write(source, archive_name(name))
+        verify_zip(temporary, version, files)
+        if clean_windows is not None:
+            # Leave any previous ZIP intact until this exact candidate has passed.
+            test_clean_windows.check_zip(temporary, clean_windows, evidence=report / "windows" if report else None)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)  # a failed attempt leaves no half-written zip
@@ -164,7 +191,7 @@ def protected_baseline(version: str) -> str:
     return json.dumps(data, indent=2) + "\n"
 
 
-def checks_pass(quick: bool, *, allow_warnings: bool = False) -> bool:
+def checks_pass(quick: bool, *, allow_warnings: bool = False, report: Optional[Path] = None) -> bool:
     """check_all: leaks, changelog, repository, Ruff, Pyrefly and tests, with its own output.
 
     Without `quick` also test_all_pythons (Python 3.8, the configured Python and the newest) and test_fresh_clone, which
@@ -172,10 +199,14 @@ def checks_pass(quick: bool, *, allow_warnings: bool = False) -> bool:
     shows; both take minutes.
     """
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYAPP_")}
+    if "PYAPP_STARTUP_BASELINE" in os.environ:
+        env["PYAPP_STARTUP_BASELINE"] = os.environ["PYAPP_STARTUP_BASELINE"]
     # This Python runs a fixed tool of this checkout; its output is shown as it comes.
     command = [sys.executable, "-B", "-X", "utf8", str(CHECK_ALL)]
     if quick:
         command.append("--quick")
+    if report:
+        command.extend(["--skip-clean-windows", "--report-dir", str(report)])
     if allow_warnings:
         command.append("--allow-warnings")
     completed = subprocess.run(  # noqa: S603
@@ -184,6 +215,11 @@ def checks_pass(quick: bool, *, allow_warnings: bool = False) -> bool:
         stdin=subprocess.DEVNULL,
         check=False,
     )
+    if report:
+        if completed.returncode != 2 or not (report / "results.json").is_file():
+            return False
+        _, rows = json.loads((report / "results.json").read_text(encoding="utf-8"))
+        return [row[1] for row in rows if row[1] != "passed"] == ["omitted by request"]
     return completed.returncode == 0
 
 
@@ -194,6 +230,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--skip-tests", action="store_true", help="do not run check_all")
     parser.add_argument("--quick", action="store_true", help="check_all --quick: not on 3.8/newest or a clone")
     parser.add_argument("--allow-warnings", action="store_true", help="let Pyrefly pass with only warnings")
+    parser.add_argument("--verify-zip", type=Path, help="compare a ZIP with a clean checkout of its release commit")
     arguments = parser.parse_args(argv)
 
     settings_text, settings_crlf = read_text(SETTINGS_PATH)
@@ -202,6 +239,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     new = next_version(current, arguments.version) if arguments.version else None
     uncommitted = [line for line in git("status", "--porcelain").splitlines() if line.strip()]
 
+    if arguments.verify_zip:
+        if uncommitted or new:
+            raise RuntimeError("Check out the release commit with a clean working tree and omit the version.")
+        verify_zip(arguments.verify_zip, current, tracked_launcher_files())
+        _ui.success(f"ZIP matches {git('rev-parse', 'HEAD').strip()} (launcher {current}).")
+        return 0
     _ui.heading("Launcher release")
     _ui.fields(
         [
@@ -217,27 +260,41 @@ def main(argv: Optional[List[str]] = None) -> int:
     if uncommitted and not arguments.allow_dirty:
         _ui.error("Commit your changes first, or use --allow-dirty. The zip should match a commit.")
         return 1
+    # A full versioned release checks the final ZIP once, after writing the new metadata.
+    test_candidate = bool(new and not arguments.quick and not arguments.skip_tests)
+    if test_candidate:
+        test_clean_windows.vboxmanage()
+    report = check_report.new_report() if test_candidate else None
     if not arguments.skip_tests:
         _ui.step("Running check_all ...")
-        if not checks_pass(arguments.quick, allow_warnings=arguments.allow_warnings):
+        if not checks_pass(arguments.quick, allow_warnings=arguments.allow_warnings, report=report):
             _ui.error("A check failed, so nothing was changed.")
             return 1
     if not new:
-        _ui.success("A release is possible. Run this again with patch, minor, major or a version.")
+        if arguments.quick or arguments.skip_tests:
+            _ui.warn("Partial checks only. Release readiness has not been established.")
+        else:
+            _ui.success("A release is possible. Run this again with patch, minor, major or a version.")
         return 0
 
     # The zip is built from the edited files, so they are written first and put back if anything
     # fails: a retry then makes the same release instead of skipping a version.
     originals = {path: path.read_bytes() for path in (SETTINGS_PATH, CHANGELOG_PATH)}
     baseline_before = BASELINE_PATH.read_bytes() if BASELINE_PATH.is_file() else None
+    started = time.monotonic()
     try:
         write_text(SETTINGS_PATH, with_version(settings_text, new), settings_crlf)
         today = datetime.date.today().isoformat()
         write_text(CHANGELOG_PATH, with_released_changelog(changelog, new, today), changelog_crlf)
         BASELINE_PATH.write_bytes(protected_baseline(new).encode("utf-8"))  # bytes: LF on every Python
         _ui.step("Building the zip ...")
-        target = build_zip(new, tracked_launcher_files())
-    except BaseException:
+        target = build_zip(
+            new,
+            tracked_launcher_files(),
+            clean_windows=test_clean_windows.DEFAULT_VM if test_candidate else None,
+            report=report,
+        )
+    except BaseException as error:
         for path, data in originals.items():
             path.write_bytes(data)
         if baseline_before is None:
@@ -247,10 +304,17 @@ def main(argv: Optional[List[str]] = None) -> int:
         _ui.error(
             f"The release failed; {SETTINGS_PATH.name}, {CHANGELOG_PATH.name} and the protected lists are unchanged."
         )
+        if report and (report / "results.json").is_file():
+            check_report.finish_candidate(report, "FAILED", time.monotonic() - started, str(error))
         raise
+    if report:
+        check_report.finish_candidate(report, "passed", time.monotonic() - started, str(target))
     _ui.fields([("Zip", target), ("Size", f"{target.stat().st_size / 1_048_576:.1f} MB")])
     _ui.blank_line()
-    _ui.success(f"Launcher {new} is ready. Review the changes, then commit them.")
+    if test_candidate:
+        _ui.success(f"Launcher {new} is ready. Review the changes, then commit them.")
+    else:
+        _ui.warn(f"Built {new} with partial checks. This ZIP has not passed release validation.")
     return 0
 
 

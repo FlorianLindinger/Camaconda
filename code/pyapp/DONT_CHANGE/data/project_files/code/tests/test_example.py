@@ -9,20 +9,29 @@ How a test works:
   logic in functions and import them here.
 
 Import your own modules as main.py does, e.g. `from mypackage.calc import average`, but
-avoid importing a script that starts the app when imported. pytest, if added with
-add_packages, runs these tests too. They also run on GitHub with "checks" in
-github_actions, and before each push with "tests" in git_hooks (both in
-pyapp/developer_settings.py).
+avoid importing a script that starts the app when imported. pytest also runs
+these tests if installed. Use "checks-main" or "checks-all" in
+github_actions for CI. For a quick local check, run dev run-tests --suite smoke.
+Use test_smoke_ for fast checks of real app behavior. See pyapp/README.md for test_runs.
 """
 
+import json
 import os
-import py_compile
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
 import pyapp_api
 
 CODE = Path(__file__).resolve().parents[1]  # the code folder
+
+# True also starts the app for START_SECONDS and fails if it ends with an error. Off by
+# default: the test really runs main.py, so it opens windows, uses devices and changes
+# files as the app does. GitHub runs it too, where no devices are connected.
+TEST_APP_START = False
+START_SECONDS = 5
 
 
 def average(numbers: list[float]) -> float:
@@ -32,10 +41,24 @@ def average(numbers: list[float]) -> float:
     return sum(numbers) / len(numbers)
 
 
+def save_settings(path: Path, settings: dict[str, object]) -> None:
+    """A second placeholder: code that writes a file."""
+    path.write_text(json.dumps(settings), encoding="utf-8")
+
+
+def load_settings(path: Path) -> dict[str, object]:
+    """The saved settings; none if the file is missing or damaged."""
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return settings if isinstance(settings, dict) else {}
+
+
 class AverageTests(unittest.TestCase):
     """Tests of average(): replace them with tests of your own code."""
 
-    def test_smoke_average_of_three_numbers(self) -> None:
+    def test_average_of_three_numbers(self) -> None:
         result = average([1, 2, 6])  # 1. call your code
         self.assertEqual(result, 3)  # 2. check the result
 
@@ -48,8 +71,28 @@ class AverageTests(unittest.TestCase):
             average([])
 
 
+class SettingsFileTests(unittest.TestCase):
+    """Tests that write files: in a temporary folder, never next to the app's real files."""
+
+    def setUp(self) -> None:
+        # setUp runs before each test; addCleanup deletes the folder after it.
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "settings.json"
+
+    def test_settings_survive_a_restart(self) -> None:
+        settings: dict[str, object] = {"name": "Zoë", "volume": 0.5}
+        save_settings(self.path, settings)
+        self.assertEqual(load_settings(self.path), settings)
+
+    def test_a_missing_or_damaged_file_gives_no_settings(self) -> None:
+        self.assertEqual(load_settings(self.path), {})
+        self.path.write_text('{"name": ', encoding="utf-8")
+        self.assertEqual(load_settings(self.path), {})
+
+
 class LauncherTests(unittest.TestCase):
-    """pyapp_api works without the launcher too: its functions then do nothing."""
+    """Check notification behavior outside the launcher."""
 
     def test_notify_does_nothing_without_the_launcher(self) -> None:
         # Tests run without the launcher, so no notification appears and notify returns False.
@@ -59,7 +102,7 @@ class LauncherTests(unittest.TestCase):
 class SafetyNetTests(unittest.TestCase):
     """Checks that apply to every app; you don't need to understand how they work."""
 
-    def test_every_python_file_compiles(self) -> None:
+    def test_smoke_every_python_file_compiles(self) -> None:
         """Find syntax errors also in files that a quick start never imports.
 
         Compiling only reads each file; it runs nothing.
@@ -73,7 +116,30 @@ class SafetyNetTests(unittest.TestCase):
                 if name.endswith(".py"):
                     path = Path(folder) / name
                     with self.subTest(file=str(path.relative_to(CODE))):
-                        py_compile.compile(str(path), doraise=True)
+                        compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
+
+    @unittest.skipUnless(TEST_APP_START, "set TEST_APP_START = True to start the app")
+    def test_app_starts_without_an_error(self) -> None:
+        """Find errors that appear only when the app runs, such as a missing package."""
+        command = [sys.executable, str(CODE / "main.py")]
+        with (
+            tempfile.TemporaryFile() as output,
+            subprocess.Popen(
+                command,
+                cwd=CODE,
+                stdin=subprocess.PIPE,  # an app that asks for input waits
+                stdout=output,
+                stderr=subprocess.STDOUT,
+            ) as app,
+        ):
+            try:
+                exit_code = app.wait(START_SECONDS)
+            except subprocess.TimeoutExpired:
+                app.kill()  # still running: it started
+                return
+            output.seek(0)
+            text = output.read().decode(errors="replace")
+        self.assertEqual(exit_code, 0, f"The app ended with an error:\n{text}")
 
 
 if __name__ == "__main__":

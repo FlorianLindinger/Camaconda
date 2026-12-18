@@ -59,8 +59,12 @@ exposure limit.
 
 ### Launcher (recommended, no installation required)
 
-1. Run `Setup - run first and after moving folder.cmd` once.
-2. Start Camaconda with the **Camaconda** shortcut. **Camaconda (with
+1. Download `Camaconda-<version>.zip` from the
+   [latest release](https://github.com/FlorianLindinger/Camaconda/releases/latest). To avoid a
+   Windows warning, right-click the ZIP, choose **Properties** and tick **Unblock**. Extract it to
+   the folder where Camaconda should stay.
+2. Run `Setup - run first and after moving folder.cmd` once.
+3. Start Camaconda with the **Camaconda** shortcut. **Camaconda (with
    Terminal)** keeps a terminal open for troubleshooting.
 
 The first start installs uv, Python 3.12 and the required packages for the current Windows

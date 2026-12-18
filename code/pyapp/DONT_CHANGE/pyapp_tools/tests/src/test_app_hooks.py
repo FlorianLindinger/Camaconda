@@ -149,6 +149,20 @@ class HookChecksTests(unittest.TestCase):
         self.assertEqual(names("pre-push", ["leaks", "tests"]), ["run-tests"])
         self.assertEqual(run_app_hooks.commands("pre-push", ["leaks"]), [])
 
+    def test_push_dispatch_groups_destinations_and_skips_deletions(self):
+        import io
+
+        refs = "HEAD aaa refs/heads/dev 000\nHEAD aaa refs/tags/v1 000\nHEAD bbb refs/heads/other 000\n(delete) 000 refs/heads/deleted aaa"
+        with mock.patch.object(run_app_hooks.sys, "stdin", io.StringIO(refs)), mock.patch.object(
+            run_app_hooks.git_snapshot, "git", side_effect=[b"aaa", b"aaa", b"bbb"]
+        ), mock.patch.object(run_app_hooks, "git", return_value=""), mock.patch.object(
+            config, "settings", return_value=mock.Mock(git_hooks=[], test_runs={"push": "smoke", "push_main": "all"})
+        ), mock.patch.object(run_app_hooks, "run_submitted", return_value=0) as run:
+            self.assertEqual(run_app_hooks.main(["pre-push"]), 0)
+            self.assertEqual(
+                [(call.args[1], call.args[2][-2]) for call in run.call_args_list], [("aaa", "all"), ("bbb", "smoke")]
+            )
+
     def test_suites_follow_destinations_and_keep_uncertain_updates(self):
         plan = run_app_hooks.test_plan
         runs = {"push": "smoke", "push_main": "all", "commit_main": "standard"}

@@ -42,6 +42,9 @@ jobs:
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
 
           args=(git --redact=100 --report-format=sarif --report-path="$RUNNER_TEMP/gitleaks.sarif")
+          if [[ ! -f .gitleaks.toml ]]; then
+            args+=(--config=code/pyapp/DONT_CHANGE/data/gitleaks.toml)
+          fi
           if [[ -f .github/.gitleaksignore ]]; then
             args+=(--gitleaks-ignore-path=.github/.gitleaksignore)
           fi

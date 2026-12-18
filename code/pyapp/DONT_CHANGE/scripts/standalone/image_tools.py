@@ -39,6 +39,7 @@ def _run_wpf_powershell(script: str, **extra_env: str) -> str:
         [POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
         capture_output=True,
         text=True,
+        errors="replace",  # localized error messages
         check=False,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         env=environment,
@@ -82,7 +83,7 @@ def generate_ico_from_png(
     output_path: str,
     base_png_path: str,
     sub_png_path: Optional[str] = None,
-    sub_icon_area_scale_factor: float = 0.35,
+    sub_icon_area_scale_factor: float = 0.4,
     sub_icon_alignment: str = "bottom right",
     override: bool = True,
     icon_sizes: Iterable[int] = (256, 128, 64, 48, 32, 24, 16),
@@ -93,7 +94,8 @@ def generate_ico_from_png(
     as a PNG layer in the ICO. The overlay's area is controlled by
     ``sub_icon_area_scale_factor`` and its compass-style position by
     ``sub_icon_alignment``. Set ``override`` to ``False`` to preserve an
-    existing output. Returns the absolute ICO path.
+    existing output. Returns the absolute ICO path; raises ``RuntimeError`` for
+    an unreadable picture.
     """
     import base64
     import json
@@ -128,6 +130,7 @@ def generate_ico_from_png(
         Path(output_folder).mkdir(parents=True, exist_ok=True)
 
     script = r"""
+$ErrorActionPreference = 'Stop'  # an unreadable picture is an error, not an empty icon
 Add-Type -AssemblyName PresentationCore
 # Each image is decoded straight to the pixel size it gets in the icon: Windows' decoder then
 # averages all source pixels (Fant). Drawing a large image small would sample only a few of them,

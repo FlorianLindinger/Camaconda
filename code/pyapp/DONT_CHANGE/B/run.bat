@@ -21,7 +21,7 @@ if /i "%~1"=="icons-help" goto icons_help
 rem "goto label" jumps to the line ":label" further down.
 if not defined PYAPP_ENTRY_SCRIPT goto unknown
 rem The command word itself is passed on too; the Python tool reads its own arguments after it.
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 exit /b %ERRORLEVEL%
 
 :icons_help

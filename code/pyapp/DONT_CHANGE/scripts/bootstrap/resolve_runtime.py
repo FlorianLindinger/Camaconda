@@ -54,7 +54,10 @@ LOCAL_PYTHONS_DIR = GENERATED_DIR / "pythons"
 LOCAL_CACHE_DIR = GENERATED_DIR / "uv-cache"
 VERSION_FILE = GENERATED_DIR / ".python-version"
 MINIMUM_PYTHON = (3, 8)
-DOWNLOAD_TIMEOUT_SECONDS = 300
+DOWNLOAD_TIMEOUT_SECONDS = 300  # without any data
+DOWNLOAD_DEADLINE_SECONDS = 900  # in all: a download that keeps trickling must end, too
+# uv --version, uv python find/list and Python probes answer in seconds; a hung one must not stall the start.
+CAPTURE_TIMEOUT_SECONDS = 300
 # Same list as _OWN_UV_VARIABLES in scripts/env/uv.py (a test compares them); see there why
 # UV_CACHE_DIR is missing.
 OWN_UV_VARIABLES = (
@@ -99,6 +102,41 @@ def _enable_colors() -> None:
             kernel32.SetConsoleMode(handle, mode.value | 0x0004)
     except (AttributeError, OSError):
         pass  # plain escape codes are only a cosmetic problem
+
+
+def console_cursor() -> Optional[Tuple[int, int]]:
+    """Column and row of the cursor; None without a console or in its last row, where output scrolls instead."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class ScreenBufferInfo(ctypes.Structure):
+            _fields_ = (
+                ("size", wintypes._COORD),
+                ("cursor", wintypes._COORD),
+                ("attributes", wintypes.WORD),
+                ("window", wintypes.SMALL_RECT),
+                ("maximum_window", wintypes._COORD),
+            )
+
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetStdHandle.restype = wintypes.HANDLE
+        kernel32.GetConsoleScreenBufferInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(ScreenBufferInfo)]
+        info = ScreenBufferInfo()
+        if not kernel32.GetConsoleScreenBufferInfo(kernel32.GetStdHandle(-11), ctypes.byref(info)):
+            return None
+        return None if info.cursor.Y >= info.size.Y - 1 else (info.cursor.X, info.cursor.Y)
+    except (AttributeError, OSError):
+        return None
+
+
+def clear_checking_line(before: Optional[Tuple[int, int]]) -> None:
+    """Remove "Checking uv and Python ..." (resolve_runtime.bat) if nothing, e.g. uv, printed after it.
+
+    before is console_cursor() from the start. In a log, the line stays.
+    """
+    if before is not None and before[0] == 0 and before[1] > 0 and console_cursor() == before:
+        print("\x1b[1A\x1b[2K", end="", flush=True)
 
 
 def step(message: str) -> None:
@@ -230,9 +268,14 @@ def run_captured(executable: object, arguments: List[str]) -> Tuple[int, List[st
     """(exit code, non-empty output lines). A program that cannot start counts as failed and is remembered."""
     try:
         # The uv and Python chosen by this bootstrap, with fixed arguments.
-        completed = subprocess.run([str(executable), *arguments], capture_output=True, check=False)  # noqa: S603
+        completed = subprocess.run(  # noqa: S603
+            [str(executable), *arguments], capture_output=True, check=False, timeout=CAPTURE_TIMEOUT_SECONDS
+        )
     except OSError as error:
         _start_problems.append(explain_start_failure(executable, error))
+        return 1, []
+    except subprocess.TimeoutExpired:
+        _start_problems.append(f"{executable} {' '.join(arguments)} did not finish within {CAPTURE_TIMEOUT_SECONDS} s.")
         return 1, []
     output = completed.stdout.decode("utf-8", "replace").splitlines()
     return completed.returncode, [line for line in output if line.strip()]
@@ -251,8 +294,15 @@ def download(url: str, target: Path) -> None:
     try:
         # Fixed HTTPS addresses for uv's releases and GitHub's release API.
         request = urllib.request.Request(url, headers={"User-Agent": "PyApp-Template"})  # noqa: S310
+        deadline = time.monotonic() + DOWNLOAD_DEADLINE_SECONDS
         with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response, target.open("wb") as stream:  # noqa: S310
-            shutil.copyfileobj(response, stream)
+            while True:
+                chunk = response.read(1 << 16)
+                if not chunk:
+                    break
+                stream.write(chunk)
+                if time.monotonic() > deadline:
+                    raise OSError(f"it took longer than {DOWNLOAD_DEADLINE_SECONDS // 60} minutes")
     except (urllib.error.URLError, OSError) as error:
         raise BootstrapError(
             f"Could not download {url}: {error}. A firewall or proxy may block it. Ask your IT department to allow "
@@ -833,6 +883,7 @@ def file_lock(path: Path, busy_message: str) -> Generator[None, None, None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as stream:
         deadline = time.monotonic() + 600
+        waiting = False
         while True:
             try:
                 stream.seek(0)
@@ -841,6 +892,9 @@ def file_lock(path: Path, busy_message: str) -> Generator[None, None, None]:
             except OSError as error:
                 if time.monotonic() > deadline:
                     raise BootstrapError(busy_message) from error
+                if not waiting:
+                    step(f"{busy_message} Waiting up to 10 minutes ...")
+                    waiting = True
                 time.sleep(0.1)
         try:
             yield
@@ -866,6 +920,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
     arguments = parser.parse_args(argv)
     _enable_colors()
+    cursor = console_cursor()
     try:
         with bootstrap_lock():
             if arguments.install_newer_than:
@@ -873,6 +928,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 return 0 if install_newer_shared_uv(settings, arguments.install_newer_than) else 1
             resolve(arguments.stamp)
         remove_bootstrap_folders()
+        clear_checking_line(cursor)
         return 0
     except BootstrapError as error:
         show_error(str(error))

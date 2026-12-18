@@ -26,9 +26,10 @@ def main() -> None:
 
     sys.path.append(str(CODE_DIR))
     from pyapp.DONT_CHANGE.scripts.config import settings
-    from pyapp.DONT_CHANGE.scripts.desktop.splash import helper_command
+    from pyapp.DONT_CHANGE.scripts.desktop.splash import helper_command, warn_about_long_messages
 
     s = settings()
+    warn_about_long_messages(s)
     print(f"Showing the splash: {s.program_name}. Click it or press Escape to close.", flush=True)
     # The same process and arguments as a no-terminal start, plus the preview flag (closes on a click or Escape).
     subprocess.run(helper_command(s, args.seconds or 0.0, preview=True), check=False)  # noqa: S603

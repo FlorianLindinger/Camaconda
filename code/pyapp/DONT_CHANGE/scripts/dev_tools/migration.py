@@ -136,7 +136,7 @@ def add_exclude(gap: ConfigGap) -> None:
     lines = raw.splitlines(keepends=True)
     index = 0
     if gap.section:
-        index = next(i for i, line in enumerate(lines) if line.strip() == f"[{gap.section}]") + 1
+        index = next(i for i, line in enumerate(lines) if _is_header(line, gap.section)) + 1
     lines.insert(index, gap.line + newline)
     gap.path.write_bytes("".join(lines).encode("utf-8"))
 
@@ -194,11 +194,16 @@ def _python_files(folder: Path) -> Iterator[Path]:
                 yield Path(directory) / name
 
 
+def _is_header(line: str, section: str) -> bool:
+    # "[section]", also with a comment behind it.
+    return line.split("#", 1)[0].strip() == f"[{section}]"
+
+
 def _section(text: str, section: str) -> Optional[str]:
     # The lines of one TOML table, up to the next table header; "" is the top level. None: no such table.
     lines = text.splitlines()
     if section:
-        starts = [i for i, line in enumerate(lines) if line.strip() == f"[{section}]"]
+        starts = [i for i, line in enumerate(lines) if _is_header(line, section)]
         if not starts:
             return None
         lines = lines[starts[0] + 1 :]

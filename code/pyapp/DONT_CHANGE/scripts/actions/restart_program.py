@@ -14,6 +14,7 @@ import sys
 from typing import List
 
 from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.standalone.processes import batch_command
 
 fail_message = "Failed to restart: {e}"
 pause_on_success = False
@@ -50,7 +51,7 @@ def start(command: List[str]) -> None:
         The target .bat and its arguments, e.g. ["...\\W.bat", "<app id>"].
     """
     folder = os.environ.get("PYAPP_START_DIR") or None
-    arguments = ["cmd.exe", "/d", "/c", *command]
+    arguments = batch_command(command[0], command[1:])
     flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
     try:
         # Out of the launcher's job, so the new start survives this helper's exit.

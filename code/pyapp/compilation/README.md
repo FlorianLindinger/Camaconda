@@ -14,6 +14,7 @@ old file stays behind; `--keep` builds into a new folder with the date and time 
 - [Settings to supply](#settings-to-supply)
 - [Commands and precedence](#commands-and-precedence)
 - [What happens](#what-happens)
+- [Taskbar menu](#taskbar-menu)
 - [Building on GitHub, with proof of origin](#building-on-github-with-proof-of-origin)
 - [Repeated builds](#repeated-builds)
 - [Prints, crashes and faulthandler in a compiled program](#prints-crashes-and-faulthandler-in-a-compiled-program)
@@ -75,6 +76,7 @@ shared compiler caches.
 | `include_package_data` | Package resource data not otherwise discovered, e.g. `["my_package"]` |
 | `include_data_files` | File mappings, e.g. `["assets/defaults.json=assets/defaults.json"]` |
 | `include_data_dirs` | Whole data directories, e.g. `["assets=assets"]` |
+| `jump_list` | `true` (default) gives the program a right-click menu in the taskbar, see [below](#taskbar-menu); `false` leaves it out |
 | `extra_args` | Additional arguments for the preset's compiler; leave empty until a specific need appears |
 
 Resource source paths start at `code`; destinations are inside the distribution. With
@@ -137,6 +139,26 @@ embedded. A compiled GUI needs its own diagnostics. Compilation does not protect
 `main_args` and `main_environment` are launch settings, not compiler options:
 provide the required runtime arguments/environment when starting the executable.
 
+## Taskbar menu
+
+With `"jump_list": true` the program writes its own right-click menu (jump list) a few seconds after
+each start. It takes the entries of `taskbar_jump_list` in `developer_settings.py` that work without
+the launcher, with your `jump_list_labels` and jump list pictures (`icons/README.md`):
+
+| Entry | In the compiled program |
+| --- | --- |
+| `project_folder` | Opens the folder of the `.exe` |
+| `report_problem`, `request_feature` | Opens the issue form of `github_repository` in the browser |
+| `check_for_updates` | Opens the newest release of `github_repository` in the browser |
+| `help` | Opens `help_url_or_path` in the browser, when it is a web address (a file is not part of the build) |
+
+The GitHub entries need `github_repository` to be set: a repository only found through the git remote
+could be private, so it is not built into a program you share. *compile-app* prints the entries.
+
+Not in Nuitka's single `.exe` (it runs from a temporary folder, where Windows cannot keep a menu) and
+not in Linux builds. In PyInstaller's single `.exe` the entries show the program's icon. Windows
+Terminal shows its own menu; the classic console and GUI windows show the program's.
+
 ## Building on GitHub, with proof of origin
 
 With `"compile-all"` in `github_actions` (`developer_settings.py`), Setup adds a workflow that builds
@@ -144,7 +166,7 @@ the app on GitHub's Windows runner with the preset in `settings.json`, on every 
 `v1.2.0` and whenever you start it by hand (Actions tab → *Compile app* → *Run workflow*):
 
 Use `"compile-main"` to build tags whose commits are in `main`'s history and allow manual branch
-runs only on `main`.
+runs only on `main`. The original `"compile"` setting is an alias for `"compile-all"`.
 
 1. Add your chosen compile option to `github_actions`, run Setup, commit `.github/workflows/pyapp-app-compile.yml`
    and push.

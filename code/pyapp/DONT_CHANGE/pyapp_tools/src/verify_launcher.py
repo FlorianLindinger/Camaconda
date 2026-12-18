@@ -18,13 +18,13 @@ import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import _github_summary
 import _ui
 from _paths import DONT_CHANGE_DIR
 
-# The oldest versions that pass with ruff.toml and pyrefly.toml (found by trying the releases):
-# older Pyrefly stops at the error names in pyrefly.toml ("Fatal configuration error"), and older
-# Ruff reports problems the configuration does not expect. ruff.toml also has required-version.
+# The shared defaults also apply to opt-in app checks. The launcher exercises --extend-project-excludes.
 MINIMUM_VERSIONS: Dict[str, Tuple[int, ...]] = {"ruff": (0, 17, 0), "pyrefly": (1, 4, 0)}
+LAUNCHER_PYREFLY_MINIMUM = (1, 5, 0)
 
 
 def version_text(version: Tuple[int, ...]) -> str:
@@ -63,7 +63,16 @@ def tool_command(tool: str, *, minimum: Optional[Tuple[int, ...]] = None) -> Lis
             f'"{tool}" on PATH is {found}; the launcher\'s checks need {version_text(minimum)} or newer '
             f"(update it, e.g. uv tool upgrade {tool}, or install uv for uvx)."
         )
-    raise FileNotFoundError(f'Neither "{tool}" nor "uvx" was found on PATH.')
+    raise FileNotFoundError(f"Install {tool} {version_text(minimum)} or newer, or install uv for uvx.")
+
+
+def latest_command(tool: str) -> List[str]:
+    """Resolve the latest release independently of user-installed tools."""
+    uv = os.environ.get("PYAPP_UV") or shutil.which("uv")
+    if not uv:
+        raise FileNotFoundError("The latest checker test needs uv.")
+    requirement = f"pyrefly>={version_text(LAUNCHER_PYREFLY_MINIMUM)}" if tool == "pyrefly" else tool
+    return [uv, "tool", "run", "--isolated", "--refresh", "--from", requirement, tool]
 
 
 def only_warnings(report: Path) -> bool:
@@ -141,11 +150,18 @@ def main() -> int:
     parser.add_argument("--fix", action="store_true", help="apply safe Ruff fixes and formatting before checking")
     parser.add_argument("--unsafe-fixes", action="store_true", help="also apply Ruff's unsafe fixes")
     parser.add_argument("--allow-warnings", action="store_true", help="let Pyrefly pass with only warnings")
+    parser.add_argument("--latest", action="store_true", help="resolve fresh isolated Ruff and Pyrefly releases")
     arguments = parser.parse_args()
     fix = arguments.fix or arguments.unsafe_fixes
     try:
-        ruff = tool_command("ruff")
-        pyrefly = tool_command("pyrefly")
+        pyrefly = (
+            latest_command("pyrefly") if arguments.latest else tool_command("pyrefly", minimum=LAUNCHER_PYREFLY_MINIMUM)
+        )
+    except FileNotFoundError as error:
+        _ui.error(error)
+        return 1
+    try:
+        ruff = latest_command("ruff") if arguments.latest else tool_command("ruff")
     except FileNotFoundError as error:
         _ui.error(error)
         return 2
@@ -165,6 +181,9 @@ def main() -> int:
             ("Pyrefly config", DONT_CHANGE_DIR / "pyrefly.toml"),
         ]
     )
+    for tool in (ruff, pyrefly):
+        if not run_check("Tool version", [*tool, "--version"]):
+            return 1
     results = [(label, run_check(label, command)) for label, command in checks]
     passed = run_check("Pyrefly", [*pyrefly, "check"], pyrefly=True, allow_warnings=arguments.allow_warnings)
     results.append(("Pyrefly", passed))
@@ -175,6 +194,8 @@ def main() -> int:
         _ui.success("The launcher passed verification.")
         return 0
     _ui.error("The launcher failed verification.")
+    rows = [(label, "passed" if passed else "**failed**") for label, passed in results]
+    _github_summary.write("**Ruff and Pyrefly: failed**\n\n" + _github_summary.table(("Check", "Result"), rows))
     return 1
 
 

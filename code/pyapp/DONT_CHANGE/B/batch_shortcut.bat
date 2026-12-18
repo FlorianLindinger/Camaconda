@@ -6,7 +6,7 @@ rem pyapp_settings.py); everything it points to may move between versions.
 rem Called with CALL and without arguments: the user's arguments stay in the calling file, which
 rem passes them to Python itself, because every extra batch file would parse them again.
 rem No setlocal: the variables below must reach the caller. ensure_runtime.bat sets PYAPP_PYTHON.
-call "%~dp0..\scripts\bootstrap\ensure_runtime.bat"
+call "%%~dp0..\scripts\bootstrap\ensure_runtime.bat"
 if errorlevel 1 exit /b 1
 rem "for %%F in (...)" with one item turns "a\..\b" into a clean full path (%%~fF).
 for %%F in ("%~dp0..\scripts\entrypoint.py") do set "PYAPP_ENTRYPOINT=%%~fF"

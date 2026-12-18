@@ -1,8 +1,5 @@
 # App TODO
 
-update template version
-release a versiondo
-
 
 
 do: DOI (through Zenodo): the most valuable for a scientific tool, because people can cite an exact version in papers. It needs a first release.
@@ -11,9 +8,7 @@ Update github title "Live beam profiler for FLIR Boson, PointGrey and other came
 
 ## Release and sharing
 
-- [ ] Check for a stable PyApp Template release and update the launcher when ready.
 - [ ] Verify interactive Windows Setup, desktop integration and the remaining native dialogs.
-- [ ] Review release readiness and publish the first GitHub release.
 - [ ] Send to KL.
 - [ ] Add an Among Us beam profile example to the README.
 

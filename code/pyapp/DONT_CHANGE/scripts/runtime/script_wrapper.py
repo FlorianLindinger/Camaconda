@@ -534,13 +534,13 @@ def capture_legacy_atexit_errors(record: Callable[[BaseException], None]) -> Non
     vars(atexit)["register"] = register
 
 
-def save_result(code: int) -> None:
+def save_result(code: int, report: Optional[Dict[str, Any]] = None) -> None:
     """Atomic completion marker; its absence tells the watchdog the interpreter died abruptly."""
     if result_path:
         import json
 
         with Path(result_path + ".tmp").open("w", encoding="utf-8") as stream:
-            json.dump({"wrapper_exit_code": code}, stream)
+            json.dump(protocol.process_outcome(code, report), stream)
         Path(result_path + ".tmp").replace(result_path)
 
 
@@ -1023,12 +1023,14 @@ def main() -> None:
         if isinstance(error, SystemExit) and protocol.exit_code_is_success(error.code):
             finish_requested_stop(config)
             background_error = pending_background_error()
-            if background_error is not None:
-                error = background_error
+            if background_error is None:
+                save_result(protocol.WrapperExit.SUCCESS, {"kind": "SystemExit", "system_exit_code": error.code})
+                return
+            error = background_error
         if isinstance(error, KeyboardInterrupt):
             run_stop_callbacks()  # pyapp_api.on_stop: Ctrl+C or the Stop shortcut ended the app
-        protocol.save_report(error, script_path, report_path, app_root, context_lines)
-        save_result(protocol.WrapperExit.APP_FAILED)
+        report = protocol.save_report(error, script_path, report_path, app_root, context_lines)
+        save_result(protocol.WrapperExit.APP_FAILED, report)
         sys.exit(protocol.WrapperExit.APP_FAILED)
 
 

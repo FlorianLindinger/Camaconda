@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="code/pyapp/icons/icon.ico" alt="App icon" width="96">
+<img src="../../icons/icon.ico" alt="App icon" width="96">
 
 # PyApp-Template
 
@@ -20,7 +20,7 @@ current Windows user and without admin rights. Nobody installs Python, activates
 types a command.
 
 <p align="center">
-  <img src="code/pyapp/DONT_CHANGE/data/readme_resources/taskbar-comparison.png" alt="Taskbar comparison. Before: three entries for a batch window, a terminal and an app with a default icon and name. With PyApp-Template: a single entry named My App with its own icon. After a crash: one entry named Failure, with the terminal showing the error." width="620">
+  <img src="../data/readme_resources/taskbar-comparison.png" alt="Taskbar comparison. Before: three entries for a batch window, a terminal and an app with a default icon and name. With PyApp-Template: a single entry named My App with its own icon. After a crash: one entry named Failure, with the terminal showing the error." width="620">
 </p>
 
 - [Quick start](#quick-start)
@@ -35,7 +35,7 @@ types a command.
 **You need:** Windows 11 (x64) and an internet connection for the first setup. Python is not
 required. Windows 10 should work too, but is not tested yet.
 
-1. Clone or [download](../../archive/refs/heads/main.zip) this repository.
+1. Clone or [download](https://github.com/FlorianLindinger/PyApp-Template/archive/refs/heads/main.zip) this repository.
 2. Optional: set `program_name` and `python_version` in `code/pyapp/developer_settings.py`.
 3. Run **`Setup - run first and after moving folder.cmd`**.
 4. Start the example app with the new shortcut named after `program_name`.
@@ -131,10 +131,10 @@ name and the version.
 ### Python version
 
 ```python
-python_version = "3.14"     # newest 3.14.x
-python_version = "3.14.6"   # exactly this version
-python_version = "3.14t"    # free-threaded build
-python_version = ""         # newest stable, chosen once and then kept
+python_version = "3.14"  # newest 3.14.x
+python_version = "3.14.6"  # exactly this version
+python_version = "3.14t"  # free-threaded build
+python_version = ""  # newest stable, chosen once and then kept
 ```
 
 Ranges such as `"3.12-3.14"` work too. Changing the version later shows a menu to keep or upgrade
@@ -150,7 +150,7 @@ status icon is made from that one image, sharpened for the small sizes.
 
 `import pyapp_api`. Every function also runs with plain `python main.py`, where launcher features do
 nothing and return a neutral value. Each docstring in
-[`app_api.py`](code/pyapp/DONT_CHANGE/app_api.py) has the details.
+[`app_api.py`](../app_api.py) has the details.
 
 | Function | What it does |
 | --- | --- |
@@ -187,7 +187,7 @@ pyapp_api.notify("Export finished", "12 files written")
 
 The launcher also passes values such as `PROGRAM_NAME`, `APP_VERSION`, `ICON_PATH` and `LOG_PATH`
 as environment variables; read them with a fallback, e.g. `os.environ.get("PROGRAM_NAME", "My App")`.
-[The full list](code/pyapp/DONT_CHANGE/README.md#what-the-app-gets).
+[The full list](../README.md#what-the-app-gets).
 
 ### Tests, checks and coding agents
 
@@ -195,7 +195,7 @@ as environment variables; read them with a fallback, e.g. `os.environ.get("PROGR
 - *check-ruff-pyrefly* lints, format-checks and type-checks your code.
 - `git_hooks` runs the leak check before each commit (default), and optionally Ruff before each
   commit and the tests before each push ([details](#git-hooks-and-github-actions)).
-- [`AGENTS.md`](AGENTS.md) tells AI coding agents which files to edit and how to add packages and
+- [`AGENTS.md`](../../../../AGENTS.md) tells AI coding agents which files to edit and how to add packages and
   run tests with the launcher's tools. Extend it with your app's conventions.
 
 ### The browser terminal
@@ -206,12 +206,12 @@ clickable file paths that open in your editor, notifications when the program en
 for the logs and settings. It listens on `127.0.0.1` only, behind a secret key.
 
 <p align="center">
-  <img src="code/pyapp/DONT_CHANGE/data/readme_resources/browser-terminal.png" alt="The browser terminal: timestamped output of a data-fitting program with colored OK and warning lines, a finished progress bar and an input prompt. The search bar is open with the term fit, and its five matches are highlighted." width="760">
+  <img src="../data/readme_resources/browser-terminal.png" alt="The browser terminal: timestamped output of a data-fitting program with colored OK and warning lines, a finished progress bar and an input prompt. The search bar is open with the term fit, and its five matches are highlighted." width="760">
 </p>
 
 It is a self-contained folder that also works without the template:
 `python browser_terminal -- python my_tool.py`. See
-[its README](code/pyapp/DONT_CHANGE/browser_terminal/README.md).
+[its README](../browser_terminal/README.md).
 
 ## Shipping your app
 
@@ -221,18 +221,18 @@ versions.
 
 **As a self-contained folder.** Run *make-self-contained*, then copy the whole folder, for example
 as a zip. Nothing is downloaded on the other PC. The folder then contains Python and the packages,
-so [their licenses apply too](LICENSE.md).
+so [their licenses apply too](../../../../LICENSE.md).
 
 **As an `.exe`.** *compilation* builds one with Nuitka or PyInstaller, if you need it. With
 `"compile"` in `github_actions`, GitHub builds it for every release tag and signs where it came
 from, so anyone can verify that the file was built from your code. See
-[the compilation guide](code/pyapp/compilation/README.md).
+[the compilation guide](../../compilation/README.md).
 
 **Versions and updates.** `app_version` is shown on the splash screen and below the banner.
 `git pull` or copied files reach users on the next start. With `check_for_app_updates` (on by
 default), users get one Windows notification per newer release on `github_repository`.
 
-Before you publish, replace the license placeholder in [`LICENSE.md`](LICENSE.md).
+Before you publish, replace the license placeholder in [`LICENSE.md`](../../../../LICENSE.md).
 
 ## Reference
 
@@ -270,7 +270,7 @@ name when the app starts.
 | `close_app_window_to_tray` | The X hides the app's window into the tray instead of closing it |
 | `git_hooks`, `github_actions` | Checks before commits and pushes; GitHub workflows |
 
-[Runtime settings](code/pyapp/DONT_CHANGE/docs/RUNTIME_SETTINGS.md) explains the working folder,
+[Runtime settings](../docs/RUNTIME_SETTINGS.md) explains the working folder,
 Ctrl+C, the tray, taskbar indicators, notifications and Windows Startup in detail.
 
 ### Logs and crash reports
@@ -299,7 +299,7 @@ command, e.g. `"Open Developer Tools Menu.cmd" add requests`.
 | `terminal` / `status` / `clean` | A prompt with the environment active; the current state; cleanup |
 | `update-launcher` | Update the launcher, showing the changes first |
 
-The [developer guide](code/pyapp/README.md#developer-tools) describes every command.
+The [developer guide](../../README.md#developer-tools) describes every command.
 
 ### Git hooks and GitHub Actions
 
@@ -351,7 +351,7 @@ ignored on purpose.
 
 The launcher is Windows only. `code/pyapp/fallback_start/Start without launcher --LINUX.sh` starts
 the app directly with a Python you choose, and *test-linux* runs it in WSL. See
-[fallback_start](code/pyapp/fallback_start/README.md).
+[fallback_start](../../fallback_start/README.md).
 
 ## Project layout
 
@@ -374,9 +374,9 @@ the app directly with a Python you choose, and *test-linux* runs it in WSL. See
 └── crash logs/
 ```
 
-How the launcher works is in the [launcher documentation](code/pyapp/DONT_CHANGE/README.md#overview);
+How the launcher works is in the [launcher documentation](../README.md#overview);
 which files your app does not need is in
-[What you can delete](code/pyapp/README.md#what-you-can-delete).
+[What you can delete](../../README.md#what-you-can-delete).
 
 **Updating the template:** run *update-launcher*. It shows the changelog, new settings and changed
 files, and replaces `code/pyapp/DONT_CHANGE` after you agree, keeping a backup. Your code and
@@ -387,6 +387,6 @@ settings are outside that folder. Set `check_for_launcher_updates = True` to hea
 The launcher (`code/pyapp/DONT_CHANGE`) is MIT-licensed, including the bundled
 [xterm.js](https://github.com/xtermjs/xterm.js) files (MIT, © the xterm.js authors). uv, Python and
 third-party packages keep their own licenses. Your project's license goes in
-[`LICENSE.md`](LICENSE.md).
+[`LICENSE.md`](../../../../LICENSE.md).
 
 Made by [Florian Lindinger](https://github.com/FlorianLindinger/PyApp-Template).
