@@ -464,28 +464,36 @@ def test_roi_grid_lines_survive_pixmap_scaling(
 
 @pytest.mark.parametrize("same_colors", [False, True])
 def test_roi_fit_strokes_scale_with_display_size_without_baked_overlay(
-    window: "MainWindow", same_colors: bool
+    qapp: QApplication, same_colors: bool
 ):
-    window.display_controls.roi_same_cmap_checkbox.set(same_colors)
-    window._set_grid_lines(0)
-    window.display_controls.edge_numbers_checkbox.set_and_trigger(False)
-    window.settings.shown_contours = frozenset()
-    window.settings.roi_rect = (10, 10, 120, 120)
-    window.settings.colormap = "Gray"
-    window.settings.fit_enabled = True
-    window.settings.show_fit = False
-    window.settings.show_fit_major = True
-    window.settings.show_fit_center = True
-    window.shared.fit_result.set((1, 69.5, 69.5, 70, 40, 0, 0, 0))
-    window.shared.display_frame.set(np.zeros((140, 140), dtype=np.uint16))
+    from src.core.state import Settings, SharedData
+    from src.gui.roi_view import RoiView
+
+    # A live window's acquisition thread can clear the injected frame and fit
+    # while it resets the display on startup.
+    settings = Settings(
+        roi_rect=(10, 10, 120, 120),
+        colormap="Gray",
+        fit_enabled=True,
+        show_fit=False,
+        show_fit_major=True,
+        show_fit_center=True,
+        shown_contours=frozenset(),
+    )
+    shared = SharedData()
+    shared.fit_result.set((1, 69.5, 69.5, 70, 40, 0, 0, 0))
+    shared.display_frame.set(np.zeros((140, 140), dtype=np.uint16))
     rgb = np.full((140, 140, 3), 70, dtype=np.uint8)
-    for marker in window.image_view.markers:
-        marker.hide()
+    view = RoiView(settings, shared, ImageView(QPixmap(140, 140)))
+    view.ensurePolished()
 
     def stroke_width(size: int) -> int:
-        window.roi_view_image.setFixedSize(size, size)
-        window._update_roi_view(rgb)
-        image = window.roi_view_image.pixmap().toImage()
+        view.setFixedSize(size, size)
+        view.update_view(
+            rgb, same_colors=same_colors, grid_lines=0, edge_numbers=False, ruler=False
+        )
+        image = view.pixmap().toImage()
+        assert image.size() == view.contentsRect().size()
         assert image.pixelColor(0, 0).red() == 0
         assert (
             image.pixelColor(image.width() // 2, int(image.height() * 0.48)).red()
@@ -5194,6 +5202,7 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
     row.resize(present(group.menu_button.sizeHint()).width() + 2, 40)
     run_events_for(0.05)
     assert not group.is_expanded() and not group.menu_button.isHidden()
+    assert present(group.menu_button.menu()).toolTipsVisible()
     for action in present(group.menu_button.menu()).actions():
         action.trigger()
     assert clicks == ["A", "B"]
@@ -5669,6 +5678,10 @@ def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(
     assert progress.draggable_level("exposure") == pytest.approx(0.9)
     window._on_power_arrow_moved("exposure", 0.8)
     assert window.camera_controls.auto_exposure_level.get() == 80.0
+    window._on_power_arrow_moved("exposure", 0.5)
+    assert window.camera_controls.auto_exposure_target.get() < 50
+    window._on_power_arrow_moved("exposure", 0.8)
+    window.camera_controls.auto_exposure_target.set_and_trigger(70)
     window.acquisition.request_frame_capture(3)
     window._on_status(Status(max_percent=95.0))
     assert window.settings.exposure == 1000
@@ -6261,6 +6274,12 @@ def test_m2_panel_fits_tilted_beams_along_their_own_axes(
     residual_z, residual_d = panel._residuals[0].getData()
     assert len(present(residual_z)) == len(positions)
     assert np.abs(present(residual_d)).max() < 2
+    panel.beam_axes_checkbox.set(False)
+    panel.open_session(tmp_path / "m2.csv")
+    assert panel.beam_axes_checkbox.get()
+    reopened = next(iter(panel.fits.values()))
+    assert reopened is not None
+    assert reopened.waist_diameter_um == pytest.approx(80, rel=0.02)
 
 
 # --- Private helpers ---
@@ -6444,3 +6463,117 @@ def test_calibration_change_saves_run_without_overwriting_stats(
     assert old.read_text() == "original"
     assert (tmp_path / "run_0_stats.csv").is_file()
     assert "180.0" in (tmp_path / "run_0.csv").read_text(encoding="utf-8")
+
+
+def test_m2_copy_preserves_path_missing_calibration_and_empty_session(
+    window: "MainWindow", tmp_path: Path
+):
+    from src.analysis import m2
+
+    panel = window.m2_panel
+    original = tmp_path / "m2.csv"
+    original.write_bytes(b"untouched")
+    copy = tmp_path / "m2_copy.csv"
+    m2.save_csv(copy, [m2.M2Point(0, 10, 12, None)], {"Horizontal": None}, 1030)
+    window.settings.pixel_size_um = 8.5
+    panel.open_session(copy)
+    panel.refresh()
+    panel.wavelength_selector.set_and_trigger(1050)
+    assert panel.points[0].pixel_size_um is None
+    assert m2.load_csv(copy)[1] == 1050
+    panel.table.selectRow(0)
+    panel.remove_selected()
+    assert m2.load_csv(copy)[0] == []
+    assert original.read_bytes() == b"untouched"
+    assert (tmp_path / "m2_copy_plot.png").exists()
+
+
+def test_review_controls_have_hover_help(window: "MainWindow"):
+    from src.gui.qt_widgets import ValueWidget
+
+    missing = []
+    for control in window.findChildren(ValueWidget):
+        name = control.objectName()
+        if not name or name.startswith(("bar_button_", "bar_readout_", "section_")):
+            continue
+        parent: QWidget | None = control
+        while parent is not None and not parent.toolTip():
+            parent = parent.parentWidget()
+        if parent is None:
+            missing.append(name)
+    assert not missing
+
+
+def test_peak_only_run_and_independent_video(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    window.settings.window_minimized = True
+    window.settings.metrics_in_background = False
+    window.settings.stability_quantities = frozenset({"max"})
+    window._set_operation_active("stability", True)
+    assert not window.settings.fit_enabled
+    recorder = window.acquisition.recorder
+    window._recording_for_run = recorder.recording_id
+    recorder.recording_id += 1
+    monkeypatch.setattr(type(recorder), "is_recording", True)
+    toggle = Mock()
+    monkeypatch.setattr(window, "_toggle_recording", toggle)
+    window._on_stability_activity(False)
+    toggle.assert_not_called()
+    window._set_operation_active("stability", False)
+
+
+def test_gui_reset_discards_later_direct_writes(window: "MainWindow"):
+    state = window.gui_state
+    state.reset()
+    state.setValue("camera/sample/gain", 7)
+    state.setValue("reminder", 85)
+    state.save_state()
+    assert state.allKeys() == []
+
+
+def test_review_dead_pixel_preview_and_recording_hint(
+    window: "MainWindow", tmp_path: Path
+):
+    from src.gui.dead_pixel_preview import DeadPixelPreview
+
+    image = np.zeros((10, 10), dtype=np.uint16)
+    preview = DeadPixelPreview(image, image, ((2, 2),), 0, False, "Gray")
+    assert any(
+        "up to 0 camera units" in label.text() for label in preview.findChildren(QLabel)
+    )
+    selector = window.save_controls.snapshot_path_selector
+    (tmp_path / "GaSe.test.tif").touch()
+    selector.set(str(tmp_path / "GaSe.test"))
+    selector.show_target()
+    assert "GaSe.test_0" in selector.folder_label.text()
+    window.metrics_controls.low_rate_button.widget.click()
+    assert window.settings.d4s_rate_hz == 2 and window.settings.d80_rate_hz == 1
+
+
+def test_m2_save_as_and_explicit_calibration(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.analysis import m2
+
+    panel = window.m2_panel
+    original = tmp_path / "m2.csv"
+    m2.save_csv(
+        original,
+        [m2.M2Point(0, 10, 12, None), m2.M2Point(1, 15, 17, 3.2)],
+        {"Horizontal": None},
+        1030,
+    )
+    panel.open_session(original)
+    copy = tmp_path / "new.csv"
+    monkeypatch.setattr(
+        "src.gui.panels.QFileDialog.getSaveFileName", returns((str(copy), ""))
+    )
+    panel.save_as()
+    monkeypatch.setattr(panel, "_confirm", returns(True))
+    window.settings.pixel_size_um = 7.5
+    panel.apply_calibration()
+    assert [p.pixel_size_um for p in m2.load_csv(copy)[0]] == [7.5, 3.2]
+    assert m2.load_csv(original)[0][0].pixel_size_um is None

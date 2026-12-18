@@ -80,6 +80,10 @@ def test_snapshot_planes_are_used_once(tmp_path: Path, qapp: QApplication):
         "power_zero_level": 10,
         "power_full_scale": 1000,
         "pixel_size_um": 5.86,
+        "exposure": 12.5,
+        "gain": 4,
+        "averaged_frames": 12,
+        "camera": "Original camera",
     }
     path = save_snapshot(
         tmp_path / "beam",
@@ -106,6 +110,11 @@ def test_snapshot_planes_are_used_once(tmp_path: Path, qapp: QApplication):
         loop.step()
         camera = loop.camera.camera
         assert isinstance(camera, FileCamera)
+        exported = loop.snapshot_info()
+        assert exported["original_capture"] == info
+        assert exported["camera"] == "Original camera"
+        assert exported["exposure"] == 12.5 and exported["gain"] == 4
+        assert exported["averaged_frames"] == 12
         assert loop.request_background(1) is None
         np.testing.assert_array_equal(shared.analysis_frame.get(), corrected)
         assert shared.background_subtracted.get()

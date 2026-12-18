@@ -7,7 +7,7 @@ from threading import Lock
 
 import numpy as np
 import tifffile
-from src.core.diff_reference import read_plane, tiff_metadata
+from src.core.diff_reference import read_plane, snapshot_planes, tiff_metadata
 
 from cameras.base import Camera, register_camera
 
@@ -72,16 +72,12 @@ class FileCamera(Camera):
                 if not isinstance(settings, dict):
                     raise TypeError("Invalid recording settings.")
                 self.info = settings
-            elif isinstance(snapshot, dict) and len(tif.pages) in (2, 3):
+            elif isinstance(snapshot, dict) and len(tif.pages) in (1, 2, 3):
                 self.info = snapshot
                 self.zero_level = _number(snapshot.get("power_zero_level"))
                 self.full_scale = _number(snapshot.get("power_full_scale"))
-                self._raw = read_plane(tif.pages[1])
-                if len(tif.pages) == 3:
-                    self.corrected = read_plane(tif.pages[2])
-                    if self.corrected.shape != self._raw.shape:
-                        raise ValueError("Snapshot page dimensions disagree.")
-                    self.use_corrected = True
+                self._raw, self.corrected = snapshot_planes(tif, meta)
+                self.use_corrected = self.corrected is not None
             else:
                 raise ValueError(
                     "Choose a Camaconda TIFF snapshot or raw TIFF recording."

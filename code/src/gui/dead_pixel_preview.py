@@ -50,7 +50,8 @@ class DeadPixelPreview(QDialog):
         low, high = float(original.min()), float(original.max())
         if not high > low:
             high = low + 1.0
-        spread = float(np.abs(difference).max()) or 1.0
+        maximum = float(np.abs(difference).max())
+        spread = maximum or 1.0
         layout = QGridLayout(self)
         for column, (title, image, limits, name) in enumerate(
             (
@@ -76,7 +77,7 @@ class DeadPixelPreview(QDialog):
         changed = int(np.count_nonzero(difference))
         summary = QLabel(
             f"{len(pixels)} marked pixel(s), circled; {changed} changed by the "
-            f"correction, by up to {spread:.4g} camera units. The images use the "
+            f"correction, by up to {maximum:.4g} camera units. The images use the "
             "current frame."
         )
         summary.setWordWrap(True)

@@ -2003,6 +2003,7 @@ class ButtonsOrMenu(QWidget):
         # push buttons, like the other tab controls (tool buttons look different)
         self.menu_button = QPushButton(literal_ampersands(title))
         menu = QMenu(self.menu_button)
+        menu.setToolTipsVisible(True)
         self.menu_button.setMenu(menu)
         layout.addWidget(self.menu_button)
         self.buttons: dict[str, QPushButton] = {}
@@ -2147,13 +2148,11 @@ class ScrollingRow(QScrollArea):
         needed += sum(width for widget, width in optional if widget.isHidden())
         if more is not None and not more.isHidden():
             needed -= more_width
-        expanded = needed <= self.width()
-        if not expanded:
-            needed -= sum(
-                group.expanded_width() - group.menu_button.sizeHint().width()
-                for group in groups
-            )
-        for group in groups:
+        # Collapse the rightmost groups first, keeping earlier actions visible.
+        for group in reversed(groups):
+            expanded = needed <= self.width()
+            if not expanded:
+                needed -= group.expanded_width() - group.menu_button.sizeHint().width()
             group.set_expanded(expanded)
         if needed > self.width():
             needed += more_width
@@ -2479,6 +2478,12 @@ class GuiStateStore(QSettings):
 
     def save_state(self) -> None:
         if self.do_not_save_on_next_close:
+            # Device settings and reminders can be written directly after Reset.
+            pending = self.value(self._PENDING_PROFILE)
+            self.clear()
+            if pending:
+                self.setValue(self._PENDING_PROFILE, pending)
+            self.sync()
             return
         for key, value in self._widget_state().items():
             self.setValue(key, value)

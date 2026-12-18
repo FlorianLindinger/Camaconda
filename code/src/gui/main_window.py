@@ -7,7 +7,7 @@ import time
 from collections.abc import Collection, Iterable
 from dataclasses import replace
 from functools import partial
-from math import ceil, isfinite
+from math import ceil, isfinite, prod
 from pathlib import Path
 
 import numpy as np
@@ -75,6 +75,7 @@ from src.core.acquisition import (
     BackgroundRequest,
     FitLoop,
     MetricsLoop,
+    averaging_bytes,
 )
 from src.core.log import PROBLEM
 from src.core.packages import PackageInstaller, install_description
@@ -109,7 +110,7 @@ from src.gui.dead_pixel_preview import DeadPixelPreview
 from src.gui.diff_panel import DiffPanel
 from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
-from src.gui.file_naming import output_target, placeholder_values
+from src.gui.file_naming import FILE_NAMING, output_target, placeholder_values
 from src.gui.image_view import (
     THEME_REFRESH_EVENT_TYPES,
     ImageView,
@@ -137,6 +138,7 @@ from src.gui.qt_widgets import (
     Button,
     Checkbox,
     CollapsibleSection,
+    Dropdown,
     FloatSelector,
     ImageWindow,
     IntSelector,
@@ -319,6 +321,7 @@ class MainWindow(ImageWindow):
         self._colormap_history_timer.timeout.connect(self._commit_recent_colormap)
         self.image_view = image_view  # same widget as self.image, with its real type
         self.signals.status.connect(self._on_status)
+        self.signals.averaging_over_budget.connect(self._reset_large_averages)
         self.signals.camera_run_reminder.connect(self._notify_camera_run)
         self.signals.power_saturated.connect(self._notify_saturation)
         self.signals.source_changed.connect(self._on_source_changed)
@@ -344,7 +347,7 @@ class MainWindow(ImageWindow):
         self._metrics_fps_shown_t = 0.0
         self._metrics_draws = 0  # redraws since the shown rate was measured
         self._taskbar_progress: tuple[float | None, str] | None = None
-        self._recording_for_run = False  # a long-term run started the recording
+        self._recording_for_run: int | None = None
         self._tray_notification: QSystemTrayIcon | None = None
         self._saturation_tint = False
         self._banner_clear_since: float | None = None  # warning cause gone since
@@ -483,6 +486,25 @@ class MainWindow(ImageWindow):
         )
         for selector in self.path_selectors:
             selector.values = self._placeholder_values
+        save = self.save_controls
+        for selector, naming in zip(
+            self.path_selectors,
+            (
+                save.file_naming_dropdown,
+                save.screenshot_naming_dropdown,
+                save.record_naming_dropdown,
+                self.metrics_controls.run_naming_dropdown,
+            ),
+            strict=True,
+        ):
+            selector.preview = partial(self._preview_target, selector, naming)
+            naming.widget.currentTextChanged.connect(selector.show_target)
+        save.snapshot_format_dropdown.widget.currentTextChanged.connect(
+            save.snapshot_path_selector.show_target
+        )
+        save.record_format_dropdown.widget.currentTextChanged.connect(
+            save.record_path_selector.show_target
+        )
         self.advanced_controls = AdvancedControls(self)
         camera = self.camera_controls
         sections = [
@@ -609,6 +631,7 @@ class MainWindow(ImageWindow):
         )
         # choices made during a run apply once it has finished
         self.stability_panel.activity_changed.connect(self._on_stability_activity)
+        self.stability_panel.files_finished.connect(self._show_save_paths)
         self.m2_panel = M2Panel(self.settings, self.acquisition)
         self.height_map_panel = HeightMapPanel(self._sync_fit_demand)
         self.height_map_panel.install_requested.connect(
@@ -1256,7 +1279,10 @@ class MainWindow(ImageWindow):
             or fit_plot
             or fit_readout
             or ("alignment" in visible and self.alignment_panel.uses_fit)
-            or "stability" in self._active_operations
+            or (
+                "stability" in self._active_operations
+                and any(key.startswith("fit_") for key in settings.stability_quantities)
+            )
         )
         if settings.fit_enabled != demand:
             settings.fit_enabled = demand
@@ -1383,14 +1409,15 @@ class MainWindow(ImageWindow):
         if active and self.metrics_controls.run_record_checkbox.get():
             if recorder.is_recording:
                 log.log(PROBLEM, "Already recording: the run adds no video")
-            else:
-                self._recording_for_run = self._toggle_recording(
-                    self.stability_panel.run.duration_s
-                )
+            elif self._toggle_recording(self.stability_panel.run.duration_s):
+                self._recording_for_run = recorder.recording_id
         elif not active:
-            if self._recording_for_run and recorder.is_recording:
+            if (
+                self._recording_for_run == recorder.recording_id
+                and recorder.is_recording
+            ):
                 self._toggle_recording()
-            self._recording_for_run = False
+            self._recording_for_run = None
             # a finished run takes the quantities chosen meanwhile
             self._on_stability_quantities()
         self._update_activity()
@@ -1674,6 +1701,12 @@ class MainWindow(ImageWindow):
         now = time.monotonic()
         if now - self._last_range_update >= 0.2:
             self._last_range_update = now
+            rates = self.shared.size_rates.get()
+            self.metrics_controls.size_rate_label.setText(
+                f"D4σ {rates[1]:.1f} Hz   D80 {rates[2]:.1f} Hz"
+                if rates and time.perf_counter() - rates[0] < 2
+                else "D4σ —   D80 —"
+            )
             for label, title, values in (
                 (
                     self.display_controls.cmap_range_label,
@@ -1751,6 +1784,9 @@ class MainWindow(ImageWindow):
 
     def _sync_power_level(self):
         auto = None
+        self.camera_controls.auto_exposure_target.set_maximum(
+            self.camera_controls.auto_exposure_level.get() - 0.1
+        )
         if self._camera is not None and self._auto_exposure_available():
             auto = self.camera_controls.auto_exposure_level.get() / 100
         progress = self.power_bar.progress
@@ -1782,6 +1818,9 @@ class MainWindow(ImageWindow):
         ):
             return
         trigger = self.camera_controls.auto_exposure_level.get()
+        if self.camera_controls.auto_exposure_target.get() >= trigger:
+            self._sync_power_level()
+            return
         now = time.monotonic()
         if peak < trigger or now < self._auto_exposure_hold_until:
             return
@@ -1957,6 +1996,37 @@ class MainWindow(ImageWindow):
             field.set_recent(self._recent_labels)
         if not self.gui_state.do_not_save_on_next_close:
             self.gui_state.setValue("capture/recent_labels", self._recent_labels)
+
+    def _preview_target(
+        self, selector: SavePathSelector, naming: Dropdown, base: Path
+    ) -> Path:
+        choice = naming.get()
+        if choice == FILE_NAMING["ask"]:
+            return base
+        save = self.save_controls
+        endings: tuple[str, ...]
+        if selector is save.snapshot_path_selector:
+            endings = next(
+                f.endings
+                for f in SnapshotFormat
+                if f.label == save.snapshot_format_dropdown.get()
+            )
+        elif selector is save.record_path_selector:
+            fmt = next(
+                f
+                for f in RecordingFormat
+                if f.label == save.record_format_dropdown.get()
+            )
+            endings = (fmt.ending, *fmt.companions)
+        elif selector is save.screenshot_path_selector:
+            endings = (".png",)
+        else:
+            endings = (".csv", "_stats.csv")
+        resolved = output_target(self, choice, base, endings[0], also=endings[1:])
+        assert resolved is not None
+        return unique_path(
+            resolved[0], endings[0], resolved[1], endings[1:]
+        ).with_suffix("")
 
     def _show_save_paths(self) -> None:
         for selector in self.path_selectors:
@@ -2808,6 +2878,7 @@ class MainWindow(ImageWindow):
             log.error(f"Could not save screenshot: {error}")
             return
         self.signals.print_html.emit(saved_path_html(path))
+        self._show_save_paths()
 
     def _update_roi_view(self, rgb: np.ndarray) -> None:
         self.roi_view_image.update_view(
@@ -3122,6 +3193,54 @@ class MainWindow(ImageWindow):
         _, divisor = _exposure_display_units(unit)
         self._on_camera_control("exposure", displayed_value * divisor)
 
+    def _average_controls(self) -> dict[str, IntSelector]:
+        return {
+            "camera_average_frames": self.camera_controls.camera_avg_selector,
+            "metrics_average_frames": self.metrics_controls.metrics_avg_selector,
+            "analysis_average_frames": self.fit_controls.analysis_avg_selector,
+        }
+
+    def _reset_large_averages(self, lengths: tuple[int, int, int]) -> None:
+        controls = self._average_controls()
+        if tuple(getattr(self.settings, k) for k in controls) != lengths:
+            return
+        log.log(
+            PROBLEM,
+            "Averaging exceeds the live memory budget at this resolution. Resetting camera, Metrics and fit averaging to one frame.",
+        )
+        for name, selector in controls.items():
+            setattr(self.settings, name, 1)
+            selector.set(1)
+        self._invalidate_fit()
+
+    def _set_average(self, name: str, value: int) -> None:
+        previous = getattr(self.settings, name)
+        if previous == value:
+            return
+        frame = self.acquisition.frame_info
+        if frame is not None and value > previous:
+            controls = self._average_controls()
+            camera, metrics, fit = (
+                value if k == name else getattr(self.settings, k) for k in controls
+            )
+            required = averaging_bytes(
+                prod(frame.shape),
+                np.dtype(frame.dtype),
+                (camera, metrics, fit),
+                corrected=self.settings.subtract_background
+                or self.settings.two_photon_correction,
+            )
+            if required > config.RECORDING_AVERAGE_BYTES:
+                controls[name].set(previous)
+                log.log(
+                    PROBLEM,
+                    f"Combined live averaging needs up to {required / 1024**2:.1f} MiB. Limit is {config.RECORDING_AVERAGE_BYTES / 1024**2:g} MiB. Reduce the frame counts.",
+                )
+                return
+        setattr(self.settings, name, value)
+        if name == "analysis_average_frames":
+            self._invalidate_fit()
+
     def _on_camera_control(self, name: str, value: float) -> None:
         """Exposure/gain: the camera thread sends it to the camera."""
         if name == "exposure" and self._camera is not None:
@@ -3154,12 +3273,7 @@ class MainWindow(ImageWindow):
         slider.setAccessibleName("Visual gain")
         selector.widget.setAccessibleName("Visual gain")
         selector.setToolTip(
-            "Makes the shown image brighter so weak parts are easier to see: at 2, the "
-            "color map reaches its top color at half the range. 1 changes nothing, less "
-            "makes it darker. The slider covers 1 to 5; the field takes any positive "
-            "value. "
-            "Measurements and raw data are unaffected, unlike with the camera gain, "
-            "which amplifies the signal in the camera itself."
+            "Brightens the display. At 2×, half the signal range reaches the highest color. Measurements and raw data stay unchanged."
         )
         selector.trigger_function = self._on_digital_gain_change
         return selector
@@ -3476,7 +3590,7 @@ class MainWindow(ImageWindow):
             fmt.ending,
             "Recording file",
             controls.record_naming_dropdown.get(),
-            also=(".mp4",) if fmt is RecordingFormat.RAW_TIFF_MP4 else (),
+            also=fmt.companions,
         )
         if target is None:
             return False
@@ -3521,6 +3635,8 @@ class MainWindow(ImageWindow):
             self.status_snapshot_button.stop_running_appearance()
             self._show_save_paths()  # the next number
         elif action == "recording":
+            self._recording_for_run = None
+            self._show_save_paths()
             self.save_controls.record_button.widget.setText("Start Recording (Ctrl+R)")
             self._update_activity()
             self.save_controls.record_button.widget.setStyleSheet("")

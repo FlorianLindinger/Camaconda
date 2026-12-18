@@ -77,11 +77,16 @@ class GenericCamera(Camera):
         return to_grayscale(frame)
 
     def set_exposure(self, value: float) -> None:
-        if self._capture is not None:
-            self._capture.set(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25)  # DirectShow: manual
-            if self.backend == cv2.CAP_DSHOW:
-                value = _directshow_exposure(value)
-            self._capture.set(cv2.CAP_PROP_EXPOSURE, float(value))
+        self._write(cv2.CAP_PROP_AUTO_EXPOSURE, 0.25, "manual exposure")
+        if self.backend == cv2.CAP_DSHOW:
+            value = _directshow_exposure(value)
+        self._write(cv2.CAP_PROP_EXPOSURE, float(value), "exposure")
+
+    def actual_exposure(self) -> float | None:
+        value = self._read_control(cv2.CAP_PROP_EXPOSURE)
+        if value is not None and self.backend == cv2.CAP_DSHOW:
+            return 1000 * 2.0**value
+        return value
 
     def exposure_limits(self) -> tuple[float, float] | None:
         if self.backend == cv2.CAP_DSHOW:
@@ -94,8 +99,21 @@ class GenericCamera(Camera):
         return 1000 * 2.0 ** _directshow_exposure(value)
 
     def set_gain(self, value: float) -> None:
-        if self._capture is not None:
-            self._capture.set(cv2.CAP_PROP_GAIN, float(value))
+        self._write(cv2.CAP_PROP_GAIN, float(value), "gain")
+
+    def actual_gain(self) -> float | None:
+        return self._read_control(cv2.CAP_PROP_GAIN)
+
+    def _write(self, prop: int, value: float, name: str) -> None:
+        if self._capture is None or not self._capture.set(prop, value):
+            raise OSError(f"OpenCV rejected {name}")
+
+    def _read_control(self, prop: int) -> float | None:
+        if self._capture is None:
+            return None
+        value = self._capture.get(prop)
+        # OpenCV also returns zero for unsupported properties.
+        return value if value and math.isfinite(value) else None
 
     def gain_limits(self) -> tuple[float, float] | None:
         return settings.GAIN_LIMITS

@@ -90,6 +90,9 @@ class DiffPanel(QWidget):
             "Difference at full color. Auto uses the largest difference."
         )
         self.plain_corrected = QCheckBox("TIFF already background-subtracted")
+        self.plain_corrected.setToolTip(
+            "Select this for a corrected reference TIFF. Enable live background subtraction to compare it."
+        )
         self.plain_corrected.toggled.connect(self._change_plain_basis)
 
         self.source_label = QLabel()

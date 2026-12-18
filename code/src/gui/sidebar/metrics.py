@@ -9,8 +9,14 @@ from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
 from src.gui.panels import LONG_TERM_FOLDER
-from src.gui.plots import DEFAULT_METRIC_COLUMNS, METRIC_LABELS, MaxOnExposure
+from src.gui.plots import (
+    DEFAULT_METRIC_COLUMNS,
+    METRIC_HELP,
+    METRIC_LABELS,
+    MaxOnExposure,
+)
 from src.gui.qt_widgets import (
+    Button,
     Checkbox,
     CollapsibleSection,
     FloatSelector,
@@ -28,12 +34,10 @@ class MetricsControls:
     """Metrics plot and long-term run choices; changes go to ``window``."""
 
     def __init__(self, window: MainWindow) -> None:
-        s = window.settings
         self.normalize_d80 = Checkbox(window._on_normalize_d80, "D80 as 1/e² diameter")
         self.normalize_d80.setObjectName("normalize_d80")
         self.normalize_d80.setToolTip(
-            "Multiply D80 by √(2 / ln 5). D4σ and fitted widths already use the "
-            "Gaussian 1/e² convention."
+            "Show a Gaussian-equivalent 1/e² diameter in Metrics and the bars. Recorded D80 stays the measured diameter."
         )
         # shown in the Metrics panel's settings menu, not in the sidebar
         self.metrics_seconds_selector = IntSelector(
@@ -44,7 +48,7 @@ class MetricsControls:
         self.metrics_seconds_selector.setObjectName("metrics_history_s")
         self.metrics_seconds_selector.setToolTip("Time span of the Metrics panel")
         self.metrics_avg_selector = IntSelector(
-            lambda v: setattr(s, "metrics_average_frames", v),
+            lambda v: window._set_average("metrics_average_frames", v),
             label="Metrics average frames",
             start_value=1,
             min_int=1,
@@ -81,16 +85,7 @@ class MetricsControls:
         )
         self.max_on_exposure.setObjectName("metrics_max_on_exposure")
         self.max_on_exposure.setToolTip(
-            "Reset: the max lines start again at a new exposure. That of mean power also "
-            "starts again at a new ROI size, and that of ROI sum only without background "
-            "subtraction.\n"
-            "Scale: like Reset, but the max of peak power, mean power and ROI sum is "
-            "multiplied by new / old exposure time and marked ≈ MAX until a measured "
-            "value is higher. Needs background subtraction, an exposure in units of time "
-            "and a max without clipped pixels, otherwise it is reset.\n"
-            "Keep: the lines stay.\n"
-            "Vertical dashed lines mark the changes in any case: orange for the "
-            "exposure, gray for the ROI size."
+            "Reset starts a new maximum. Scale estimates it for the new exposure when possible, otherwise resets it. Keep preserves the previous maximum."
         )
         self.average_line_checkbox = Checkbox(
             window._on_metrics_average_line, "Average line", start_value=True
@@ -105,14 +100,12 @@ class MetricsControls:
             label="Average line window [s]",
         )
         self.average_line_selector.setObjectName("metrics_average_line_s")
-        for control in (self.average_line_checkbox, self.average_line_selector):
-            control.setToolTip(
-                "A line through the mean of the values around each time, half of the "
-                "window before and half after it: it has no delay.\nAt the newest value "
-                "only the earlier half exists, so the line's end still changes. Values "
-                "before and after an exposure change are not mixed, nor for mean power "
-                "and ROI sum those of different ROI sizes."
-            )
+        self.average_line_checkbox.setToolTip(
+            "Show a centered moving average. The newest part changes as samples arrive. Exposure changes are kept separate."
+        )
+        self.average_line_selector.setToolTip(
+            "Total duration in seconds, split equally before and after each sample."
+        )
         default_plots = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
@@ -122,8 +115,7 @@ class MetricsControls:
                 start_value=key in default_plots,
             )
             checkbox.setObjectName(f"metric_visible_{key}")
-            if key == "sum":
-                checkbox.setToolTip(config.ROI_SUM_UNIT_TOOLTIP)
+            checkbox.setToolTip(METRIC_HELP[key])
             self.metric_checkboxes[key] = checkbox
         #: in the CSV files; and those also shown in the Long-term tab
         self.record_checkboxes: dict[str, Checkbox] = {}
@@ -152,7 +144,11 @@ class MetricsControls:
                     start_value=key in default,
                 )
                 checkbox.setObjectName(f"{name}_{key}")
-                checkbox.setToolTip(tip.format(label))
+                metric = {"fit_d": "width", "fit_error_percent": "fit_error"}.get(
+                    key, key.removesuffix("_deg")
+                )
+                help_text = METRIC_HELP.get(metric) or _RUN_HELP[key]
+                checkbox.setToolTip(f"{help_text} {tip.format(label)}")
                 checkboxes[key] = checkbox
         self._build_size_rates(window)
         self._build_run_settings()
@@ -171,6 +167,8 @@ class MetricsControls:
             self.average_line_selector,
             self.d4s_rate_selector,
             self.d80_rate_selector,
+            self.size_rate_label,
+            self.low_rate_button,
             self.max_on_exposure,
             CollapsibleSection(
                 "Plots", *self.metric_checkboxes.values(), self.normalize_d80
@@ -218,12 +216,28 @@ class MetricsControls:
             decimals=1, label="Max D80 rate [Hz]", empty_at_minimum=True,
         )  # fmt: skip
         self.d80_rate_selector.setObjectName("d80_max_rate_hz")
+        self.size_rate_label = LiveLabel("D4σ —   D80 —")
+        self.size_rate_label.setToolTip(
+            "Measurements per second over the last interval. Only requested quantities are measured."
+        )
+        self.low_rate_button = Button(self._lower_rates, "Reduce analysis load")
+        self.low_rate_button.setToolTip(
+            "Cap D4σ at 2 Hz, D80 at 1 Hz and Metrics redraw at 5 Hz. Adjust the fields to change the limits again."
+        )
         for selector in (self.d4s_rate_selector, self.d80_rate_selector):
             selector.setToolTip(
                 "Measured this often per second at most, for readouts, plots and "
                 "long-term runs. Empty: with every metrics sample. Lower it for a "
                 "higher frame rate with large images."
             )
+
+    def _lower_rates(self) -> None:
+        for selector, cap in (
+            (self.d4s_rate_selector, 2),
+            (self.d80_rate_selector, 1),
+            (self.redraw_rate, 5),
+        ):
+            selector.set_and_trigger(min(selector.get() or cap, cap))
 
     def _build_run_settings(self) -> None:
         self.run_every_selector = FloatSelector(
@@ -251,3 +265,21 @@ class MetricsControls:
         )
         self.run_naming_dropdown = file_naming_dropdown("stability_file_naming")
         self.run_naming_dropdown.set(FILE_NAMING["time"])
+
+
+_RUN_HELP = {
+    "frame_max_percent": "Brightest pixel in the full frame, including outside the selected region.",
+    "fit_ellipticity": "Ratio of the two fitted Gaussian diameters.",
+    "centroid_x": "Horizontal signal-weighted center above the region median.",
+    "centroid_y": "Vertical signal-weighted center above the region median.",
+    "fps": "Camera acquisition rate in frames per second.",
+    "sequence": "Camera frame used for the current sample.",
+    "fit_sequence": "Source frame of the fitted Gaussian. A recent fit can be shared across samples.",
+    "fit_age": "Seconds between the fitted frame and the sample frame.",
+    "d4s_sequence": "Source frame of the most recent D4σ measurement since the previous row.",
+    "d80_sequence": "Source frame of the most recent D80 measurement since the previous row.",
+    "d4s_age": "Seconds since the source frame of the D4σ measurement.",
+    "d80_age": "Seconds since the source frame of the D80 measurement.",
+    "clipped": "1 if the camera averaging window included clipped pixels, otherwise 0.",
+    "exposure_changes": "Cumulative count of exposure adjustments.",
+}

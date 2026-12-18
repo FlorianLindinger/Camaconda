@@ -45,6 +45,9 @@ class BarControls:
         )  # fmt: skip
         self.rate.trigger_function = on_change
         self.rate.setObjectName("bottom_bar_rate")
+        self.rate.setToolTip(
+            "Limit how often the top and bottom readouts refresh. Camera and analysis rates are separate."
+        )
         self.top_font_size = self._font_size_selector("Top", "top_bar_font_size")
         self.bottom_font_size = self._font_size_selector(
             "Bottom", "bottom_bar_font_size"

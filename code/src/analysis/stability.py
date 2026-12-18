@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import TypedDict
 
 import numpy as np
+from src.outputs import staged_outputs
 
 LENGTH = "length"  # unit placeholder: µm with a pixel size, else px
 
@@ -33,8 +34,18 @@ QUANTITIES = (
     ("d4s_average", "D4σ width", LENGTH),
     ("d4s_minor", "D4σ minor width", LENGTH),
     ("d4s_major", "D4σ major width", LENGTH),
+    ("d4s_angle_deg", "D4σ angle", "°"),
     ("d80", "D80 width", LENGTH),
     ("fps", "Camera FPS", ""),
+    ("sequence", "Frame number", ""),
+    ("fit_sequence", "Fit frame", ""),
+    ("fit_age", "Fit age", "s"),
+    ("d4s_sequence", "D4σ frame", ""),
+    ("d80_sequence", "D80 frame", ""),
+    ("d4s_age", "D4σ age", "s"),
+    ("d80_age", "D80 age", "s"),
+    ("clipped", "Clipping flag", ""),
+    ("exposure_changes", "Exposure changes", ""),
 )
 LABELS = {key: label for key, label, _unit in QUANTITIES}
 #: plotted unless chosen otherwise: signal and pointing of the fitted beam
@@ -74,13 +85,15 @@ def convert(
     for key, _label, unit in QUANTITIES:
         if key not in keys:
             continue
-        values = np.asarray(samples.get(sample_key(key), np.full(len(t), np.nan)))
+        values = samples.get(sample_key(key))
+        if values is None:
+            values = np.full(len(t), np.nan)
         if unit == LENGTH:
             if pixel_size_um:
                 values, unit = values * pixel_size_um, "µm"
             else:
                 unit = "px"
-        series[key] = values.astype(np.float64)
+        series[key] = values.astype(np.float64, copy=False)
         units[key] = unit
     return series, units
 
@@ -98,7 +111,9 @@ class RunningStatistics:
         t = series["t"]
         for key, values in series.items():
             if key != "t":
-                self._moments.setdefault(key, _Moments()).add(t, values)
+                self._moments.setdefault(key, _Moments()).add(
+                    t, values, axial=key.endswith("_angle_deg")
+                )
         x, y = series.get("fit_x"), series.get("fit_y")
         if x is not None and y is not None:
             both = np.isfinite(x) & np.isfinite(y)
@@ -107,7 +122,7 @@ class RunningStatistics:
 
     def mean(self, key: str) -> float:
         """Mean of the finite values so far; 0 without any."""
-        return self._moments[key].mean if key in self._moments else 0.0
+        return self._moments[key].reported_mean if key in self._moments else 0.0
 
     def rows(
         self, units: Mapping[str, str], keys: Collection[str] | None = None
@@ -126,10 +141,10 @@ class RunningStatistics:
                 {
                     "quantity": label,
                     "unit": units.get(key, ""),
-                    "mean": m.mean,
+                    "mean": m.reported_mean,
                     "std": std,
                     "rel_std_percent": abs(std / m.mean) * 100
-                    if m.mean
+                    if m.mean and m.vector is None
                     else float("nan"),
                     "peak_to_peak": m.high - m.low,
                     "drift_per_min": m.products / m.t_squares * 60
@@ -149,7 +164,7 @@ class RunningStatistics:
                     "rel_std_percent": float("nan"),
                     "peak_to_peak": float("nan"),
                     "drift_per_min": float("nan"),
-                    "samples": self._moments["fit_x"].count,
+                    "samples": x.count,
                 }
             )
         return rows
@@ -202,14 +217,20 @@ def save_csv(
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     header, columns = _table(series, units, start_time)
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(header)
-        writer.writerows(zip(*columns))
     stats_path = path.with_name(path.stem + "_stats.csv")
-    if rows:
-        with stats_path.open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+    outputs = [path, stats_path] if rows or stats_path.exists() else [path]
+    with staged_outputs(*outputs) as drafts:
+        samples = drafts[0]
+        with samples.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(header)
+            writer.writerows(zip(*columns))
+        if len(drafts) == 1:
+            return path
+        with drafts[1].open("w", newline="", encoding="utf-8") as f:
+            writer = csv.DictWriter(
+                f, fieldnames=list(StabilityStatistics.__annotations__)
+            )
             writer.writeheader()
             # Preserve quantity names consumed by existing CSV readers.
             legacy = {
@@ -241,14 +262,21 @@ def append_csv(
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     header, columns = _table(series, units, start_time)
-    is_new = not path.exists()
-    with path.open("a", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        if is_new:
-            writer.writerow(header)
-        writer.writerows(zip(*columns))
-        f.flush()
-        os.fsync(f.fileno())
+    start = path.stat().st_size if path.exists() else 0
+    try:
+        with path.open("a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            if not start:
+                writer.writerow(header)
+            writer.writerows(zip(*columns))
+            f.flush()
+            os.fsync(f.fileno())
+    except OSError:
+        # Close the buffered stream before truncating, including on flush errors.
+        if path.exists() and path.stat().st_size > start:
+            with path.open("r+b") as rollback:
+                rollback.truncate(start)
+        raise
 
 
 # --- Private helpers ---
@@ -286,12 +314,32 @@ class _Moments:
         self.squares = self.t_squares = self.products = 0.0  # Σdv², Σdt², Σdt·dv
         self.low, self.high = math.inf, -math.inf
 
-    def add(self, t: np.ndarray, values: np.ndarray) -> None:
+        self.vector: complex | None = None
+        self.last_angle: float | None = None
+
+    @property
+    def reported_mean(self) -> float:
+        if self.vector is None:
+            return self.mean
+        if abs(self.vector) <= 1e-12 * self.count:
+            return math.nan
+        angle = math.degrees(math.atan2(self.vector.imag, self.vector.real)) / 2 % 180
+        return 0.0 if math.isclose(angle, 180) else angle
+
+    def add(self, t: np.ndarray, values: np.ndarray, *, axial: bool = False) -> None:
         finite = np.isfinite(values)
         t, values = t[finite], values[finite]
         new = values.size
         if not new:
             return
+        if axial:
+            self.vector = (self.vector or 0j) + complex(
+                np.exp(2j * np.deg2rad(values)).sum()
+            )
+            # Follow the shortest axial step across batch boundaries for spread and drift.
+            previous = values[0] if self.last_angle is None else self.last_angle
+            values = np.unwrap(np.r_[previous, values], period=180)[1:]
+            self.last_angle = float(values[-1])
         mean, t_mean = float(values.mean()), float(t.mean())
         dv, dt = values - mean, t - t_mean
         step, t_step = mean - self.mean, t_mean - self.t_mean

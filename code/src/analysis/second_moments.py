@@ -33,11 +33,14 @@ def second_moment_widths(
     image: ArrayLike, iterations: int = 6, aperture_factor: float = 3.0
 ) -> SecondMoments | None:
     """ISO 11146 widths of ``image`` (a crop around the beam). ``None`` without signal."""
-    data = np.asarray(image, dtype=np.float64)
+    data = np.asarray(image)
+    if data.dtype.kind not in "uif":
+        data = data.astype(np.float64)
     h, w = data.shape
     if h < 3 or w < 3:
         return None
-    signal = np.maximum(data - _background_level(data), 0)
+    signal = np.subtract(data, _background_level(data), dtype=np.float64)
+    np.maximum(signal, 0, out=signal)
     window = (0, h, 0, w)  # y1, y2, x1, x2
     result = None
     for _ in range(iterations):
@@ -82,11 +85,13 @@ def encircled_power_d80(image: ArrayLike) -> float | None:
 
 def encircled_power_d80_circle(image: ArrayLike) -> tuple[float, float, float] | None:
     """(center x, center y, diameter) in pixels of the D80 circle; see ``encircled_power_d80``."""
-    data = np.asarray(image, dtype=np.float64)
+    data = np.asarray(image)
+    if data.dtype.kind not in "uif":
+        data = data.astype(np.float64)
     if not data.size:
         return None
     baseline = _background_level(data)
-    weights = data - baseline
+    weights = np.subtract(data, baseline, dtype=np.float64)
     weights[~(np.isfinite(weights) & (weights > 0))] = 0
     col_sums, row_sums = weights.sum(axis=0), weights.sum(axis=1)
     total = row_sums.sum()
@@ -127,7 +132,7 @@ def _background_level(data: np.ndarray):
             data[:, -border:].ravel(),
         ]
     )
-    finite = edges[np.isfinite(edges)]
+    finite = edges[np.isfinite(edges)].astype(np.float64, copy=False)
     return float(np.median(finite)) if finite.size else 0.0
 
 

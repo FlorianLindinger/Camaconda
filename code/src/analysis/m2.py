@@ -13,6 +13,7 @@ from pathlib import Path
 import numpy as np
 from numpy.typing import ArrayLike
 from src.analysis.second_moments import SecondMoments
+from src.outputs import staged_outputs
 
 #: ISO 11146 asks for at least this many positions, half of them within one Rayleigh
 #: length of the waist and half beyond two Rayleigh lengths.
@@ -272,38 +273,59 @@ def save_csv(
     points: Sequence[M2Point],
     fits: dict[str, CausticFit | None],
     wavelength_nm: float,
+    *,
+    beam_axes: bool | None = None,
 ) -> Path:
     """Points and fit results as two CSV files (``path`` and ``path``_fit.csv)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["z_mm", "d_x_um", "d_y_um", *_POINT_FIELDS[1:]])
-        for p in points:
+    fit_path = path.with_name(path.stem + "_fit.csv")
+    with staged_outputs(path, fit_path) as (samples, companion):
+        with samples.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["z_mm", "d_x_um", "d_y_um", *_POINT_FIELDS[1:]])
+            for p in points:
+                writer.writerow(
+                    [
+                        p.z_mm,
+                        p.d_x_um,
+                        p.d_y_um,
+                        *(getattr(p, n) for n in _POINT_FIELDS[1:]),
+                    ]
+                )
+        with companion.open("w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            names = [
+                name
+                for name in CausticFit.__dataclass_fields__
+                if name != "coefficients"
+            ]
             writer.writerow(
                 [
-                    p.z_mm,
-                    p.d_x_um,
-                    p.d_y_um,
-                    *(getattr(p, n) for n in _POINT_FIELDS[1:]),
+                    "axis",
+                    "wavelength_nm",
+                    *names,
+                    "a_um2",
+                    "b_um2_per_mm",
+                    "c_um2_per_mm2",
+                    "beam_axes",
                 ]
             )
-    fit_path = path.with_name(path.stem + "_fit.csv")
-    with fit_path.open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        names = [
-            name for name in CausticFit.__dataclass_fields__ if name != "coefficients"
-        ]
-        writer.writerow(
-            ["axis", "wavelength_nm", *names, "a_um2", "b_um2_per_mm", "c_um2_per_mm2"]
-        )
-        for axis, fit in fits.items():
-            if fit is None:
-                writer.writerow([axis, wavelength_nm])
-                continue
-            values = asdict(fit)
-            writer.writerow(
-                [axis, wavelength_nm, *(values[n] for n in names), *fit.coefficients]
-            )
+            for axis, fit in fits.items():
+                if fit is None:
+                    writer.writerow(
+                        [axis, wavelength_nm, *([""] * (len(names) + 3)), beam_axes]
+                    )
+                    continue
+                values = asdict(fit)
+                writer.writerow(
+                    [
+                        axis,
+                        wavelength_nm,
+                        *(values[n] for n in names),
+                        *fit.coefficients,
+                        beam_axes,
+                    ]
+                )
     return path
 
 
@@ -316,8 +338,10 @@ def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
         If the file has no ``z_mm``, ``d_x_px`` or ``d_y_px`` column.
     """
     with path.open(newline="", encoding="utf-8") as f:
-        rows = list(csv.DictReader(f))
-    if rows and not {"z_mm", "d_x_px", "d_y_px"} <= rows[0].keys():
+        reader = csv.DictReader(f)
+        rows = list(reader)
+        columns = set(reader.fieldnames or ())
+    if not {"z_mm", "d_x_px", "d_y_px"} <= columns:
         raise ValueError(f"{path.name} is not an M² point file")
     points = [
         M2Point(
@@ -353,6 +377,21 @@ def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
                     wavelength = float(row["wavelength_nm"])
                     break
     return points, wavelength
+
+
+def saved_beam_axes(path: Path) -> bool | None:
+    """Read the selected mode or infer it from older fit axis names."""
+    fit_path = path.with_name(path.stem + "_fit.csv")
+    if not fit_path.exists():
+        return None
+    with fit_path.open(newline="", encoding="utf-8") as file:
+        row = next(csv.DictReader(file), None)
+    if row is None:
+        return None
+    if row.get("beam_axes"):
+        return row["beam_axes"] == "True"
+    axis = row.get("axis", "")
+    return axis.startswith("Axis ") if axis else None
 
 
 def results_text(

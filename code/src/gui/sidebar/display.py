@@ -149,12 +149,18 @@ class DisplayControls:
             select_all_on_focus=True,
         )  # fmt: skip
         self.cmap_min_selector.setObjectName("colormap_min")
+        self.cmap_min_selector.setToolTip(
+            "In Custom mode, signals at or below this level share the lowest color. Measurements stay unchanged."
+        )
         self.cmap_max_selector = FloatSelector(
             lambda _v: window._on_custom_range_change(), start_value=100.0,
             min_float=-1e6, max_float=1e6, step=0.5, decimals=1, label="Max [%]",
             select_all_on_focus=True,
         )  # fmt: skip
         self.cmap_max_selector.setObjectName("colormap_max")
+        self.cmap_max_selector.setToolTip(
+            "In Custom mode, signals at or above this level share the highest color. Measurements stay unchanged."
+        )
         self.power_bar_colormap = Dropdown(
             POWER_BAR_FILLS,
             lambda _: window._update_power_palette(),
@@ -236,6 +242,9 @@ class DisplayControls:
             start_value=True,
         )
         self.show_roi_checkbox.setObjectName("show_roi_outline")
+        self.show_roi_checkbox.setToolTip(
+            "Show the boundary of the analyzed region. Hiding it keeps the same analysis region."
+        )
         self.roi_same_cmap_checkbox = Checkbox()
         # short: it sits in the ROI View title bar (the tooltip says more)
         self.roi_same_cmap_checkbox.widget.setText("Full colors")

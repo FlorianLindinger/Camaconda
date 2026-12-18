@@ -101,6 +101,7 @@ class StabilityPanel(LazyPlotPanel):
     """Long-term run: records pointing, signal and width and shows statistics."""
 
     activity_changed = Signal(bool)
+    files_finished = Signal()
 
     #: plot colors, one per quantity in stability.QUANTITIES order
     COLORS = (
@@ -118,6 +119,7 @@ class StabilityPanel(LazyPlotPanel):
         self._plotted: frozenset[str] = frozenset(stability.DEFAULT_QUANTITIES)
         self._statistics = stability.RunningStatistics()
         self._statistics_samples = 0  # of the run's samples, those included in it
+        self._scaled: dict[str, np.ndarray] = {}
         self._statistics_run: float | None = None  # start time of that run
         self._was_running = False
         self._next_update = 0.0  # time.perf_counter() of the next plots and statistics
@@ -144,11 +146,7 @@ class StabilityPanel(LazyPlotPanel):
         )
         self.start_button = Button(self.toggle, START_RUN_TEXT)
         self.start_button.setToolTip(
-            "Records the quantities chosen in the sidebar (Long-term → Record) at the "
-            "chosen interval. At the end the samples (with date and time) and "
-            "statistics are saved as CSV. "
-            "Until then they are in a file ending in _unfinished.csv, which stays if "
-            "the app or the computer stops working."
+            "Save samples and statistics at the end. During the run an unfinished CSV is updated about every five seconds."
         )
         self.progress_label = LiveLabel()
         self.stats_label = LiveLabel("Start a run to see statistics.")
@@ -189,8 +187,11 @@ class StabilityPanel(LazyPlotPanel):
         return self._plots
 
     def _make_plots(self) -> None:
-        for (key, label, _unit), color in zip(stability.QUANTITIES, self.COLORS):
-            plot = MetricTimePlot(label, color=color, show_xlabel=True)
+        for index, (key, label, _unit) in enumerate(stability.QUANTITIES):
+            color = self.COLORS[index % len(self.COLORS)]
+            plot = MetricTimePlot(
+                label, color=color, show_xlabel=True, preserve_gaps=True
+            )
             plot.show_values_right()
             self._plot_layout.addWidget(plot, 1)
             self._plots[key] = plot
@@ -199,6 +200,14 @@ class StabilityPanel(LazyPlotPanel):
         samples = self.run.series(stability.sample_key(k) for k in self.quantities)
         if len(samples["t"]):
             self._show(samples)
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        if self._plots_built:
+            self._next_update = 0
+            samples = self.run.series(stability.sample_key(k) for k in self.quantities)
+            if len(samples["t"]):
+                self._show(samples)
 
     def set_quantities(self, keys: Collection[str]) -> None:
         """Record these quantities (keys of stability.QUANTITIES)."""
@@ -209,6 +218,7 @@ class StabilityPanel(LazyPlotPanel):
     def set_plotted(self, keys: Collection[str]) -> None:
         """Show plots and statistics of these quantities, if they are recorded."""
         self._plotted = frozenset(keys)
+        self._scaled.clear()
         self._show_plots()
         self._next_update = 0.0
 
@@ -218,7 +228,7 @@ class StabilityPanel(LazyPlotPanel):
             self.run.stop(completed=True)
         running = self.run.running
         if running:
-            elapsed = time.time() - self.run.start_time
+            elapsed = self.run.elapsed
             if self.run.duration_s > 0:
                 remaining = (1 - self.run.progress) * self.run.duration_s
                 text = f"{self.run.progress * 100:.0f} %, {remaining:.0f} s left"
@@ -298,21 +308,34 @@ class StabilityPanel(LazyPlotPanel):
             self._statistics = stability.RunningStatistics()
             self._statistics_run = self.run.start_time
             self._statistics_samples = 0
-        new = {
-            key: values[self._statistics_samples :] for key, values in samples.items()
-        }
-        self._statistics.add(
-            stability.convert(new, self.quantities, self._pixel_size_um)[0]
-        )
+            self._scaled.clear()
+        start = self._statistics_samples
+        new = {key: values[start:] for key, values in samples.items()}
+        converted, units = stability.convert(new, self.quantities, self._pixel_size_um)
+        self._statistics.add(converted)
         self._statistics_samples = count
         shown = [key for key in self.quantities if key in self._plotted]
-        series, units = stability.convert(samples, shown, self._pixel_size_um)
-        for key in shown:
-            values = series[key]
-            if key in stability.RELATIVE:
-                values = values - self._statistics.mean(key)
-            if self._plots_built:
-                self._plots[key].update_plot(series["t"], values)
+        if self._plots_built and self.isVisible():
+            for key in shown:
+                values = samples[stability.sample_key(key)]
+                if units[key] == "µm" and self._pixel_size_um is not None:
+                    # Grow geometrically, as for the raw run history. The pitch
+                    # stays fixed throughout the run.
+                    buffer = self._scaled.get(key)
+                    if buffer is None or buffer.size < count:
+                        larger = np.empty(max(2048, 2 * count))
+                        if buffer is not None:
+                            larger[:start] = buffer[:start]
+                        else:
+                            larger[:start] = values[:start] * self._pixel_size_um
+                        self._scaled[key] = buffer = larger
+                    buffer[start:count] = converted[key]
+                    values = buffer[:count]
+                if key in stability.RELATIVE:
+                    values = values - self._statistics.mean(key)
+                self._plots[key].update_plot(samples["t"], values)
+        else:
+            self._scaled.clear()
         self.stats_label.setText(
             stability.statistics_text(self._statistics.rows(units, shown))
         )
@@ -340,6 +363,7 @@ class StabilityPanel(LazyPlotPanel):
             self._backup,
             notify=self.run.completed,  # stopped by hand: the user is there already
         )
+        self._save_job.add_done_callback(lambda _: self.files_finished.emit())
         missing = [
             stability.LABELS[key]
             for key in self.quantities
@@ -468,8 +492,14 @@ class HeightMapPanel(QWidget):
             label="Match Full Image colors", start_value=True
         )
         self.match_full_colors.setObjectName("height_map_match_full_colors")
+        self.match_full_colors.setToolTip(
+            "Use the full image color limits so the same signal has the same color in both views."
+        )
         self.show_fit = Checkbox(on_fit_change, "Gaussian fit", start_value=True)
         self.show_fit.setObjectName("height_map_show_gaussian")
+        self.show_fit.setToolTip(
+            "Draw the fitted Gaussian over the measured surface to compare their shapes."
+        )
         self.depth_colors = Checkbox(
             lambda _value: self._draw_fit_wire(),
             label="Distinguish below surface",
@@ -977,6 +1007,8 @@ class M2Panel(QWidget):
         self.fits: dict[str, m2.CausticFit | None] = dict.fromkeys(m2.IMAGE_AXES)
         self.beam_angle_deg: float | None = None  # common axis angle in beam-axes mode
         self._session_dir: Path | None = None
+        self._session_name = "m2.csv"
+        self._imported = False
         self._pending: FrameCapture | None = None  # being collected
         self._pending_context: _CaptureContext | None = None
         self._capture_deadline = 0.0
@@ -1032,10 +1064,26 @@ class M2Panel(QWidget):
             "Wait until the button is free again before moving the camera."
         )
         self.remove_button = Button(self.remove_selected, "Remove Selected")
+        self.remove_button.setToolTip(
+            "Delete the selected points from this measurement and recalculate the fit."
+        )
+        self.wavelength_selector.setToolTip(
+            "Laser wavelength in vacuum, in nm. Changing it recalculates and saves M²."
+        )
+        self.save_as_button = Button(self.save_as, "Save As…")
+        self.save_as_button.setToolTip(
+            "Save the points, fit and plot as a new session and continue editing that copy."
+        )
+        self.calibrate_button = Button(self.apply_calibration, "Apply pixel size…")
+        self.calibrate_button.setToolTip(
+            "Apply the current pixel size only to points without a saved calibration."
+        )
         self.clear_button = Button(self.clear, "New Measurement")
         self.clear_button.setToolTip("Forget all points and start a new session folder")
         self.open_button = Button(self.open_session, "Open…")
-        self.open_button.setToolTip("Continue a saved measurement (its m2.csv)")
+        self.open_button.setToolTip(
+            "Continue a saved measurement. Edits update the selected CSV, fit and plot."
+        )
 
         self.results_label = LiveLabel()
         self.results_label.setWordWrap(True)
@@ -1100,7 +1148,7 @@ class M2Panel(QWidget):
             self.position_selector, self.step_selector, self.capture_button,
             self.wavelength_selector, self.frames_selector, self.save_image_checkbox,
             self.beam_axes_checkbox, self.remove_button, self.clear_button,
-            self.open_button,
+            self.open_button, self.save_as_button, self.calibrate_button,
         ):  # fmt: skip
             needed = widget in (self.position_selector, self.capture_button)
             controls.addWidget(widget, optional=not needed)
@@ -1201,6 +1249,8 @@ class M2Panel(QWidget):
         self.cancel_capture()
         self.points = []
         self._session_dir = None
+        self._session_name = "m2.csv"
+        self._imported = False
         self._refresh()
 
     def open_session(self, path: str | Path | None = None) -> None:
@@ -1212,26 +1262,78 @@ class M2Panel(QWidget):
                 return
             start = captures_folder() / "m2"
             path, _ = QFileDialog.getOpenFileName(
-                self, "Open M² measurement", str(start), "M² points (m2*.csv)"
+                self, "Open M² measurement", str(start), "M² points (*.csv)"
             )
             if not path:
                 return
         path = Path(path)
         try:
             points, wavelength = m2.load_csv(path)
+            beam_axes = m2.saved_beam_axes(path)
         except (OSError, ValueError, KeyError) as error:
             log.log(PROBLEM, f"Could not open {path}: {error}")
             return
         self.cancel_capture()
         self.points = sorted(points, key=lambda p: p.z_mm)
         self._session_dir = path.parent
+        self._session_name = path.name
+        self._imported = True
+        if beam_axes is not None:
+            self.beam_axes_checkbox.set(beam_axes)
         if wavelength is not None:
             self.wavelength_selector.set(wavelength)
         self._refresh()
 
+    def save_as(self) -> None:
+        """Continue editing a separate copy of the current measurement."""
+        name, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save M² measurement as",
+            str((self._session_dir or captures_folder()) / "m2_copy.csv"),
+            "M² points (*.csv)",
+        )
+        if not name:
+            return
+        path = Path(name)
+        if path.suffix.lower() != ".csv":
+            path = path.with_name(path.name + ".csv")
+            if path.exists() and not self._confirm(
+                "Replace measurement", f"Replace {path.name}?"
+            ):
+                return
+        if any(
+            path.with_name(path.stem + suffix).exists()
+            for suffix in ("_fit.csv", "_plot.png")
+        ) and not self._confirm(
+            "Replace companion files",
+            f"Replace the existing fit or plot for {path.name}?",
+        ):
+            return
+        if self._save(path):
+            self._session_dir = path.parent
+            self._session_name = path.name
+
+    def apply_calibration(self) -> None:
+        """Fill only missing scales after confirming the proposed calibration."""
+        pitch = self._settings.pixel_size_um
+        if not pitch:
+            log.log(PROBLEM, "Set a pixel size in the camera sidebar first.")
+            return
+        camera = self._acquisition.camera.camera
+        source = camera.description if camera else "current camera settings"
+        if self._confirm(
+            "Apply pixel size",
+            f"Use {pitch:g} µm/px from {source} for all uncalibrated points?",
+        ):
+            self.points = [
+                p if p.pixel_size_um else replace(p, pixel_size_um=pitch)
+                for p in self.points
+            ]
+            self._refresh(save=True)
+
     def refresh(self) -> None:
         """Redraw, e.g. after the pixel size changed."""
-        self._refresh(save=bool(self.points))
+        self._refresh(save=bool(self.points) and not self._imported)
 
     @Slot(object)
     def on_capture_finished(self, result: FrameCaptureResult) -> None:
@@ -1353,7 +1455,7 @@ class M2Panel(QWidget):
 
     def _refresh(self, save: bool = False) -> None:
         pixel_size = self._settings.pixel_size_um
-        if pixel_size:  # points taken before the pixel size was set
+        if pixel_size and not self._imported:  # points captured in this session
             self.points = [
                 p if p.pixel_size_um else replace(p, pixel_size_um=pixel_size)
                 for p in self.points
@@ -1375,14 +1477,26 @@ class M2Panel(QWidget):
         self._fill_table(z, diameters, axes, unit)
         self._draw_plot(z, diameters, axes, unit)
         self.results_label.setText(self._results(z, diameters, in_um, wavelength))
-        if save and self._session_dir is not None and points:
-            try:
-                m2.save_csv(self._session_dir / "m2.csv", points, self.fits, wavelength)
-                plot = self._session_dir / "m2_plot.png"
-                if not self.plots.grab().save(str(plot)):
-                    log.error(f"Saved m2.csv but could not save the plot to {plot}")
-            except OSError as error:
-                log.error(f"Could not save the M² data: {error}")
+        self.calibrate_button.setEnabled(any(not p.pixel_size_um for p in points))
+        if save and self._session_dir is not None:
+            self._save(self._session_dir / self._session_name)
+
+    def _save(self, path: Path) -> bool:
+        try:
+            m2.save_csv(
+                path,
+                self.points,
+                self.fits,
+                self.wavelength_selector.get(),
+                beam_axes=self.beam_axes_checkbox.get(),
+            )
+        except OSError as error:
+            log.error(f"Could not save the M² data: {error}")
+            return False
+        plot = path.with_name(path.stem + "_plot.png")
+        if not self.plots.grab().save(str(plot)):
+            log.error(f"Saved {path.name} but could not save the plot to {plot}")
+        return True
 
     def _axis_widths(self) -> tuple[tuple[str, str], list[np.ndarray]]:
         """Axis names and D4σ [px] per point along them (image or beam axes)."""
@@ -1479,7 +1593,7 @@ class M2Panel(QWidget):
         if not points:
             return "Enter the position, then capture a point."
         if not in_um:
-            return "Set the camera pixel size (sidebar) to get M²."
+            return "Set the camera pixel size, then choose Apply pixel size to calibrate missing points."
         if self.beam_axes_checkbox.get() and self.beam_angle_deg is None:
             if any(p.angle_deg is None for p in points):
                 return (

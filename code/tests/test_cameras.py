@@ -235,9 +235,10 @@ def test_generic_camera_takes_milliseconds_in_directshow_steps():
     sent = []
 
     class Capture:
-        def set(self, prop: int, value: float) -> None:
+        def set(self, prop: int, value: float) -> bool:
             if prop == cv2.CAP_PROP_EXPOSURE:
                 sent.append(value)
+            return True
 
     camera.__dict__["_capture"] = Capture()
     assert camera.exposure_unit == "ms"
@@ -1212,3 +1213,25 @@ def test_pointgrey_rejects_unexpected_depth(fake_pyspin: _FakeSpinCamera):
             camera.read()
     finally:
         camera.close()
+
+
+def test_generic_controls_check_writes_and_report_readback():
+    from unittest.mock import Mock
+
+    import cv2
+
+    camera = GenericCamera(backend=cv2.CAP_DSHOW)
+    capture = Mock()
+    camera.__dict__["_capture"] = capture
+    capture.set.side_effect = [False, True, False, False]
+    with pytest.raises(OSError, match="manual"):
+        camera.set_exposure(10)
+    with pytest.raises(OSError, match="rejected exposure"):
+        camera.set_exposure(10)
+    with pytest.raises(OSError, match="gain"):
+        camera.set_gain(5)
+    capture.get.side_effect = [-7.0, 4.5, 0.0, float("nan")]
+    assert camera.actual_exposure() == 1000 / 128
+    assert camera.actual_gain() == 4.5
+    assert camera.actual_exposure() is None
+    assert camera.actual_gain() is None

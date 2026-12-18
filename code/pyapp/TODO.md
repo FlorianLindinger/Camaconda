@@ -7,6 +7,9 @@
 
 
 
+
+
+
 think about if the zoomed in warning is good how ot is ontop as banner
 
 should i rememerb fit params for camera?  problab not? per intefcae i guess but offset and so on is quite per cam?

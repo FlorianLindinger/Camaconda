@@ -68,6 +68,28 @@ def tiff_metadata(tif: tifffile.TiffFile) -> dict[str, object]:
     return description if isinstance(description, dict) else {}
 
 
+def snapshot_planes(
+    tif: tifffile.TiffFile, metadata: dict[str, object]
+) -> tuple[np.ndarray, np.ndarray | None]:
+    """Decode both layouts, including older snapshots without explicit roles."""
+    first = tif.pages.first
+    preview = first.photometric == tifffile.PHOTOMETRIC.RGB
+    start = int(preview)
+    count = len(tif.pages) - start
+    if count not in (1, 2):
+        raise ValueError("Invalid snapshot page count.")
+    roles = ["Color", "Raw"] if preview else ["Raw"]
+    if count == 2:
+        roles.append("Raw minus background")
+    if metadata.get("planes", roles) != roles:
+        raise ValueError("Snapshot page roles disagree with TIFF layout.")
+    raw = read_plane(tif.pages[start])
+    corrected = read_plane(tif.pages[start + 1]) if count == 2 else None
+    if corrected is not None and corrected.shape != raw.shape:
+        raise ValueError("Snapshot page dimensions disagree.")
+    return raw, corrected
+
+
 def read_diff_tiff(path: Path) -> DiffReference:
     """Read a local reference copy, Camaconda snapshot, or single grayscale image."""
     with tifffile.TiffFile(path) as tif:
@@ -98,11 +120,7 @@ def read_diff_tiff(path: Path) -> DiffReference:
             snapshot = description.get("camaconda_snapshot")
             if isinstance(snapshot, dict):
                 return DiffReference(
-                    DiffFrame(
-                        read_plane(tif.pages[1]),
-                        read_plane(tif.pages[2]) if len(tif.pages) >= 3 else None,
-                        snapshot,
-                    )
+                    DiffFrame(*snapshot_planes(tif, description), snapshot)
                 )
         if len(tif.pages) == 1:
             return DiffReference(

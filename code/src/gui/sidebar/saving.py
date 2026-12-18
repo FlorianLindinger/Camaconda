@@ -166,6 +166,17 @@ class SaveControls:
                 checkbox.setToolTip("Written below the image while the fit runs")
             elif key == "beam_sizes":
                 checkbox.setToolTip("Written below the image while they are measured")
+            else:
+                checkbox.setToolTip(
+                    {
+                        "overlays": "Include the enabled drawing guides in the color image. Raw pixels stay unchanged.",
+                        "color_bar": "Show the signal scale beside the preview. Statistics markers need this bar.",
+                        "time_camera": "Identify the capture time, camera and experiment label below the image.",
+                        "image_size": "Print the image dimensions and pixel calibration below the image.",
+                        "roi": "Print the position and dimensions of the analyzed region.",
+                        "camera_settings": "Print the capture settings and background subtraction state below the image.",
+                    }[key]
+                )
             self.annotation_checkboxes[key] = checkbox
         self.snapshot_path_selector = SavePathSelector(
             "snapshots", "snapshot", "Snapshot path"
@@ -200,21 +211,24 @@ class SaveControls:
     def _build_recording(self, window: MainWindow) -> None:
         self.record_button = Button(window._on_record_click, "Start Recording (Ctrl+R)")
         self.record_button.setToolTip("Record a video with the settings below (Ctrl+R)")
+        # Earlier profiles stored the original dropdown text.
+        key = "value/recording_format"
+        previous = window.gui_state.value(key)
+        for fmt in (RecordingFormat.COLOR_MP4, RecordingFormat.COLOR_AVI):
+            if previous == fmt.label.replace("no overlays", "as shown"):
+                window.gui_state.setValue(key, fmt.label)
         self.record_format_dropdown = Dropdown(
             [fmt.label for fmt in RecordingFormat], on_select_function=lambda _v: None
         )
         self.record_format_dropdown.setObjectName("recording_format")
         self.record_format_dropdown.setToolTip(
-            "Raw TIFF keeps all bits of the camera (read it e.g. with Python's "
-            "tifffile). The color videos record the image as shown and are small; "
-            "'+ color MP4' writes one beside the TIFF to watch in any video player."
+            "BigTIFF preserves camera counts. Color video uses the color map without overlays or saturation highlighting. Odd dimensions are padded with black."
         )
         self.record_average_selector = average_seconds_selector(
             "recording_average_s", 0.0
         )
         self.record_average_selector.setToolTip(
-            "Each recorded frame is the mean of the frames of the last this many "
-            "seconds (0 = no extra averaging)"
+            "Average the most recent frames. The starting camera rate fixes the frame count. Set 0 for no extra averaging."
         )
         self.record_seconds_selector = FloatSelector(
             None, start_value=0.0, min_float=0.0, max_float=7 * 24 * 3600.0, step=10,
@@ -228,6 +242,9 @@ class SaveControls:
             None, label="Keep every n-th frame", start_value=1, min_int=1, max_int=10000
         )
         self.record_every_selector.setObjectName("recording_every_nth")
+        self.record_every_selector.setToolTip(
+            "Save every n-th camera frame. At 60 FPS, 3 saves 20 FPS. Averaging still uses intervening frames."
+        )
         self.record_path_selector = SavePathSelector(
             "recordings", "recording", "Recording path"
         )
@@ -258,6 +275,7 @@ class SavePathSelector(FilePathSelector):
     def __init__(self, group: str, start_value: str, placeholder: str) -> None:
         self._group = group
         self._default_name = start_value
+        self.preview: Callable[[Path], Path] | None = None
         #: text for the placeholders now; the main window sets it
         self.values: Callable[[], Mapping[str, str]] = _no_values
         super().__init__(label="…", box_pos="left", placeholder_text=placeholder)
@@ -324,6 +342,8 @@ class SavePathSelector(FilePathSelector):
     def show_target(self, *_signal_args: object) -> None:
         """Update the hint below: the folder, and the name if it is not the typed one."""
         target = self.target()
+        if self.preview is not None:
+            target = self.preview(target)
         folder = target.parent
         self.folder_label.setToolTip(str(folder))
         if folder.is_relative_to(config.CAPTURES_DIR.parent):

@@ -159,7 +159,7 @@ Copy [the camera template](code/cameras/template_company_series/) and follow
 
 ## User guide
 
-Every setting has a tooltip, and the search field above the sidebar finds settings by name.
+Hover over a setting for help. The sidebar search matches setting names and tooltip text.
 **Help** in the bottom bar lists all shortcuts.
 
 | Shortcut | Action |
@@ -202,6 +202,10 @@ Coordinates are counted from the bottom-left corner of the image, with y increas
 Color map, visual gain and overlays affect only the display and color images, never
 measurements or raw data.
 
+The combined live camera, Metrics and fit averaging budget is 256 MiB, allowing for a
+full-frame fit. An oversized selection is rejected. If a camera or resolution change
+puts saved settings over budget, all three averages reset to one frame with a message.
+
 ### Choosing a beam width
 
 | Width | Definition | Suited for |
@@ -228,14 +232,22 @@ the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams giv
 - **Long-term** records measured quantities for a set duration or until stopped, by
   default all of them every 0.1 s, and reports mean, standard deviation, peak-to-peak, drift
   and pointing stability. The sidebar chooses what is recorded and what the tab plots. D4σ and
-  D80 have their own maximum rates under **Metrics**; samples between two measurements are
-  empty (`nan`) in the CSV file. Changing the camera or pixel size
+  D80 have separate rate limits and achieved rates under **Metrics**. **Reduce analysis load**
+  caps them at 2 Hz and 1 Hz and limits Metrics redraw to 5 FPS.
+  A saved row uses the newest size measurement since the previous row, or `nan` if none arrived.
+  Frame numbers and ages in seconds identify the source of each measurement. Online Gaussian
+  fits older than 0.75 s are excluded. Angle means use the 180° axis period. An ambiguous
+  mean is blank in the display. Spread, range and drift follow the shortest steps between
+  consecutive axis angles. Changing the camera or pixel size
   stops the run and saves the samples collected so far. During the run, a CSV file ending in
   `_unfinished.csv` receives the samples every 5 s. It is deleted once the run is saved, so one
   that is still there after a crash holds the samples of the interrupted run.
 - **3D** shows the analyzed region as a rotatable surface.
 - **M²** fits a caustic to widths captured at several positions and gives M², waist, Rayleigh
   length, divergence and astigmatism. It reports how many more positions ISO 11146 requires.
+  Opening a session restores the saved axis mode. Edits update the selected CSV, its
+  `_fit.csv` and `_plot.png`. Use **Save As** before editing to keep a separate copy.
+  **Apply pixel size** fills missing calibration only after you confirm the scale.
 - **Diff** compares the live image with a reference, or two saved TIFF files with each other.
 - **Alignment** shows how far the beam is from a target, with an arrow for the way to move it
   and a circle that turns green within the tolerance. The target is remembered for each camera
@@ -258,7 +270,12 @@ Files are saved under `captures/` unless another folder is selected.
   live image, such as fit and contours.
 - **Screenshot** saves the visible panels with the measurement details.
 - **Recording** (Ctrl+R) saves a raw TIFF at full bit depth, a color video or both.
-  The two outputs keep the same frames. The recording average has a separate 256 MiB
+  Raw recordings use BigTIFF. Color videos omit overlays and saturation highlighting.
+  A black edge pads odd dimensions to even sizes. Both outputs keep the same frames.
+  A `.frames.csv` beside the main file lists the saved index, input frame number,
+  elapsed capture time in seconds and cumulative queue drops. The video plays at a fixed
+  rate. Use the timestamps for measurements. The recording status estimates free space
+  and remaining minutes from observed writes. The recording average has a separate 256 MiB
   budget for buffered frames and running sums. If the requested interval is too long,
   reduce **Average over [s]** using the frame limit in the message and the camera FPS.
   **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
@@ -294,9 +311,11 @@ import tifffile
 
 with tifffile.TiffFile("captures/snapshots/snapshot.tif") as tif:
     info = json.loads(tif.pages[0].description)["camaconda_snapshot"]
-    color = tif.pages[0].asarray()  # the image as displayed (RGB)
-    raw = tif.pages[1].asarray()  # raw camera values (averaged if configured)
-    minus_bg = tif.pages[2].asarray() if len(tif.pages) > 2 else None
+    preview = tif.pages.first.photometric == tifffile.PHOTOMETRIC.RGB
+    color = tif.pages.first.asarray() if preview else None
+    i = int(preview)  # raw-only files start at page zero
+    raw = tif.pages[i].asarray()
+    minus_bg = tif.pages[i + 1].asarray() if len(tif.pages) > i + 1 else None
 
 pixel_um = info["pixel_size_um"]  # None if unset
 x, y, w, h = info["roi_rect"] or (0, 0, raw.shape[1], raw.shape[0])
@@ -307,6 +326,10 @@ percent = (
 )
 fit = info.get("fit")  # diameters, angle and center if the fit was on and worked
 ```
+
+For live snapshots, `verified_controls` lists properties with camera readback.
+Other accepted values can be estimates. Rejected controls have no applied value.
+An Offline re-export retains `original_capture` separately from the export settings.
 
 Images are stored rotated and mirrored as displayed (`rotation_deg`, `mirror`). Array
 indices count rows from the top; Camaconda's displayed y coordinate is
