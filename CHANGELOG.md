@@ -2,6 +2,17 @@
 
 ## 2026-12-18
 
+- Check Conditions shows the pixel size alongside the camera or file reference
+  and flags missing background settings. A background taken at 100 ms is
+  rejected at 100 µs even though both controls display the number 100.
+- Long-term records whether each sample used background subtraction. Live
+  counters retain clipped frames, rejected backgrounds and interruptions
+  between saved samples.
+- Metrics and Long-term draw dense histories with a one-pixel line to keep the
+  window responsive. Zooming in restores the normal line width.
+- The leak check recognizes four reviewed test and library matches from the
+  original launcher import. Future changes to those files are still scanned.
+
 - Offline and Diff read raw-only TIFF snapshots with or without a background. Earlier
   versions could mistake the background-subtracted image for the raw counts. Re-exporting
   a snapshot keeps the original camera, exposure, gain and averaging details.
@@ -18,6 +29,10 @@
 - With automatic numbering or timestamps, if a recording name becomes unavailable
   during capture, Camaconda saves the recording and its companion files under the
   next available number. The completion link opens the saved recording.
+- Ask for a name each time lists existing files in one replacement prompt. If a
+  recording or long-term file appears or changes after confirmation, Camaconda
+  keeps it and saves the new set under a numbered name. This includes timing and
+  statistics files.
 - A .frames.csv file beside each recording lists frame numbers, capture times and dropped
   frame counts. MP4 recording handles fractional frame rates more reliably. Color videos
   pad odd image dimensions with a black edge to keep the last row or column.

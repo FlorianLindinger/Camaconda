@@ -1,0 +1,7 @@
+# Exact findings in the original PyApp import. New changes to these files are still scanned.
+# Two local WebSocket test keys and one deliberately fake scanner input.
+29eecb8ecda3f4939427c9227974b9782fd488ab:code/pyapp/DONT_CHANGE/browser_terminal/tests/test_host.py:generic-api-key:674
+29eecb8ecda3f4939427c9227974b9782fd488ab:code/pyapp/DONT_CHANGE/browser_terminal/tests/test_host.py:generic-api-key:747
+29eecb8ecda3f4939427c9227974b9782fd488ab:code/pyapp/DONT_CHANGE/pyapp_tools/tests/src/test_git_leaks.py:generic-api-key:33
+# The FourKeyMap export in the bundled xterm.js library.
+29eecb8ecda3f4939427c9227974b9782fd488ab:code/pyapp/DONT_CHANGE/browser_terminal/web/xterm.js:generic-api-key:1

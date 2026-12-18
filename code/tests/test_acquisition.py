@@ -983,6 +983,86 @@ def test_background_from_another_exposure_is_not_subtracted(
     loop.shutdown()
 
 
+def test_background_compares_units_and_reports_missing_conditions(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    camera = ExposureCamera([np.full((4, 4), 15, np.uint16)] * 4)
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", exposure=100.0, stability_enabled=True)
+    loop = AcquisitionLoop(settings, SharedData(), AppSignals())
+    try:
+        loop.step()
+        settings.subtract_background = True
+        loop._background = np.zeros((4, 4), np.float32)
+        loop._background_conditions = {"exposure": 100.0, "exposure_unit": "ms"}
+        loop.step()
+        assert not loop.shared.background_subtracted.get()
+        assert "ms" in loop._background_problem and "us" in loop._background_problem
+        sample = loop.shared.metrics_frame.get()
+        assert sample is not None and sample[2]["background_subtracted"] == 0
+        loop._background_rejected = False
+        loop._background_conditions["exposure_unit"] = "µs"
+        loop.step()
+        sample = loop.shared.metrics_frame.get()
+        assert sample is not None and sample[2]["background_subtracted"] == 1
+        assert not loop.background_status()[1]
+        loop._background_conditions = {}
+        loop.step()
+        assert loop.shared.background_subtracted.get()
+        _, warnings = loop.background_status()
+        assert "exposure" in warnings[0] and "retake" in warnings[0]
+    finally:
+        loop.shutdown()
+
+
+def test_long_term_quality_survives_skipped_frames(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path
+):
+    from src.analysis import stability
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    camera = FakeCamera([np.full((4, 4), v, np.uint16) for v in (15, 20, 20, 15, 15)])
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", stability_enabled=True)
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+    metrics = MetricsLoop(settings, shared)
+    run = metrics.stability
+    keys = (
+        "clipped",
+        "clipped_frames",
+        "background_subtracted",
+        "background_rejections",
+        "interruptions",
+    )
+    run.start(0)
+    try:
+        loop.step()
+        metrics.step()
+        settings.subtract_background = True
+        loop.step()
+        loop.step()
+        settings.subtract_background = False
+        loop._last_read = time.perf_counter() - camera.warn_after_no_frames_s - 1
+        loop.step()
+        metrics.step()
+        loop.request_reconnect()
+        loop.step()
+        metrics.step()
+        data, units = stability.convert(run.series(keys), keys, None)
+        assert data["clipped"].tolist() == [0, 0, 0]
+        assert data["clipped_frames"].tolist() == [0, 2, 2]
+        assert data["background_rejections"].tolist() == [0, 1, 1]
+        assert data["background_subtracted"].tolist() == [0, 0, 0]
+        assert data["interruptions"].tolist() == [0, 1, 2]
+        path = stability.save_csv(tmp_path / "run.csv", data, units, [])
+        assert (
+            "background_rejections" in path.read_text(encoding="utf-8").splitlines()[0]
+        )
+    finally:
+        loop.shutdown()
+
+
 def test_failed_exposure_is_retried_and_resent_after_reconnect(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):

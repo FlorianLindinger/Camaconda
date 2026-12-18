@@ -5,7 +5,6 @@ from __future__ import annotations  # Camera only in annotations: see TYPE_CHECK
 import csv
 import json
 import logging
-import os
 import queue
 import shutil
 import threading
@@ -26,7 +25,7 @@ import tifffile
 from src import config
 from src.analysis.processing import PowerScale, RollingAverage
 from src.core.session import captures_folder
-from src.outputs import staged_outputs
+from src.outputs import Overwrite, publish_numbered, staged_outputs, unique_path
 
 log = logging.getLogger(__name__)
 
@@ -95,27 +94,6 @@ def resolve_save_path(text: str | Path, group: str = "") -> Path:
     return path if path.is_absolute() else captures_folder() / group / path
 
 
-def unique_path(
-    path_without_ending: Path,
-    ending: str,
-    overwrite: bool = False,
-    also: tuple[str, ...] = (),
-) -> Path:
-    """``path + ending``; with ``overwrite=False`` adds _0, _1, ... if the file exists.
-
-    ``also``: further endings written beside it (e.g. ".png"); their files must be
-    free under the same name too.
-    """
-    base = path_without_ending
-    i = 0
-    while not overwrite and any(
-        base.with_name(base.name + suffix).exists() for suffix in (ending, *also)
-    ):
-        base = path_without_ending.with_name(f"{path_without_ending.name}_{i}")
-        i += 1
-    return base.with_name(base.name + ending)
-
-
 def strip_ending(path: Path, endings: list[str]) -> Path:
     name = path.name
     for ending in sorted(endings, key=len, reverse=True):
@@ -131,7 +109,7 @@ def save_snapshot(
     raw: np.ndarray,
     raw_minus_background: np.ndarray | None,
     info: dict[str, object],
-    overwrite: bool = False,
+    overwrite: Overwrite = False,
     analyzed: np.ndarray | None = None,
 ) -> Path:
     """Save one snapshot and return its main file.
@@ -150,7 +128,7 @@ def save_snapshot(
         Fit, signal, settings, ...: stored as JSON, in a ``.json`` file beside formats
         without room for it (PNG, NumPy, CSV).
     overwrite
-        Replace an existing file; by default the name gets a free number.
+        Replace all or only confirmed files. The default finds a free number.
     analyzed
         Values the analysis used, for CSV; by default those without corrections
         beyond the background.
@@ -550,14 +528,14 @@ class VideoRecorder:
         fps: float,
         max_seconds: float = 0.0,
         every_nth: float | str = 1,
-        overwrite: bool = False,
+        overwrite: Overwrite = False,
         info: Mapping[str, object] | None = None,
         signature: tuple[object, ...] | None = None,
         average_frames: int = 1,
     ) -> Path:
         """Start writing and return the planned path.
 
-        If a name is taken during capture with overwrite disabled, the final
+        If a name is taken or a confirmed file changes during capture, the final
         numbered path is available through ``path`` and ``on_finished``.
 
         ``average_frames``: each recorded frame is the mean of the last this many.
@@ -765,7 +743,7 @@ class VideoRecorder:
         try:
             paired = fmt is RecordingFormat.RAW_TIFF_MP4
             targets = _recording_paths(path, fmt)
-            publish = None if self._overwrite else self._publish_new
+            publish = None if self._overwrite is True else self._publish_new
             with staged_outputs(*targets, publish=publish) as drafts:
                 self._encode(drafts, fmt, scale, fps, info)
                 if self.error or not self.frames_written:
@@ -788,36 +766,12 @@ class VideoRecorder:
                 self.on_finished(self.path or path)
 
     def _publish_new(self, drafts: list[Path]) -> None:
-        """Keep all drafts available until every name has been claimed."""
-        path = self.path
-        assert path is not None
-        # Avoid moving any files for known conflicts. The exclusive operations
-        # below still protect against another writer finishing at the same time.
-        if any(p.exists() for p in _recording_paths(path, self._fmt)):
-            path = unique_path(self._base, self._fmt.ending, also=self._fmt.companions)
-        number = 0
-        while True:
-            targets = _recording_paths(path, self._fmt)
-            try:
-                with ExitStack() as rollback:
-                    for draft, target in zip(drafts, targets, strict=True):
-                        # Windows rename refuses existing targets. POSIX rename
-                        # replaces them, so use an exclusive link there instead.
-                        if os.name == "nt":
-                            draft.rename(target)
-                            rollback.callback(target.rename, draft)
-                        else:
-                            target.hardlink_to(draft)
-                            rollback.callback(target.unlink)
-                    rollback.pop_all()
-            except FileExistsError:
-                path = self._base.with_name(
-                    f"{self._base.name}_{number}{self._fmt.ending}"
-                )
-                number += 1
-                continue
-            self.path = path
-            return
+        self.path = publish_numbered(
+            drafts,
+            self._base,
+            (self._fmt.ending, *self._fmt.companions),
+            self._overwrite,
+        )
 
     def _encode(
         self,

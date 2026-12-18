@@ -26,6 +26,7 @@ def readiness_checks(
     camera: Camera | None,
     settings: Settings,
     measured_sizes: Collection[str] = (),
+    background_status: tuple[str, tuple[str, ...]] = ("Background subtraction", ()),
 ) -> list[Check]:
     """Sort the quality flags into checks that apply to ``camera`` and ``settings``.
 
@@ -39,6 +40,8 @@ def readiness_checks(
         Say which measurements run and whether the pixel size is known.
     measured_sizes
         Keys of the beam sizes measured now, such as "d80_px".
+    background_status
+        Correction and camera controls for the latest frame, if available.
     """
     general = list(flags.get("General", ()))
 
@@ -60,9 +63,22 @@ def readiness_checks(
     if not offline:
         if not settings.subtract_background and not background:
             background = ("Background not subtracted",)
-        checks.append(Check("background", "Background fits the settings", background))
-    unknown = () if settings.pixel_size_um else ("Not set: sizes are in pixels only",)
-    checks.append(Check("pixel_size", "Pixel size set", unknown))
+        title, warnings = background_status
+        checks.append(Check("background", title, background + warnings))
+    pixel = settings.pixel_size_um
+    title = "Pixel size"
+    if pixel:
+        title += f" {pixel:g} µm"
+        reference = camera.pixel_size_um
+        source = "file" if offline else "camera"
+        if not reference:
+            title += f" — user setting, no {source} value"
+        elif pixel != round(reference, 2):
+            title += f" — override ({source} value {reference:g} µm)"
+        else:
+            title += f" — matches {source} value"
+    unknown = () if pixel else ("Not set: sizes are in pixels only",)
+    checks.append(Check("pixel_size", title, unknown))
     checks.append(Check("roi", "ROI inside the image", take("roi outside")))
     gaussian = list(flags.get("Gaussian", ()))
     filling = take("still filling") + tuple(r for r in gaussian if "filling" in r)

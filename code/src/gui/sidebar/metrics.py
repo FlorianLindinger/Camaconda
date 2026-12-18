@@ -281,5 +281,9 @@ _RUN_HELP = {
     "d4s_age": "Seconds since the source frame of the D4σ measurement.",
     "d80_age": "Seconds since the source frame of the D80 measurement.",
     "clipped": "1 if the camera averaging window included clipped pixels, otherwise 0.",
+    "clipped_frames": "Total live frames reaching 100%, including frames between saved rows.",
+    "background_subtracted": "1 when Camaconda used a background-corrected image for this sample, otherwise 0.",
+    "background_rejections": "Total failed attempts to use a missing, unreadable or incompatible background.",
+    "interruptions": "Total live camera reconnects and gaps longer than the camera's no-frame warning interval. Increases when acquisition resumes.",
     "exposure_changes": "Cumulative count of exposure adjustments.",
 }
