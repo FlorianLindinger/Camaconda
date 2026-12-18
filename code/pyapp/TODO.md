@@ -5,6 +5,8 @@ release a versiondo
 
 
 
+do: DOI (through Zenodo): the most valuable for a scientific tool, because people can cite an exact version in papers. It needs a first release.
+
 Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
 
 ## Release and sharing
