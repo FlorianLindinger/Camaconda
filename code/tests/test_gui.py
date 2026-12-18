@@ -6190,6 +6190,42 @@ def _beam(
     return peak * np.exp(-2 * ((u / (major / 2)) ** 2 + (v / (minor / 2)) ** 2))
 
 
+def test_m2_measurements_started_in_same_second_are_independent(
+    qapp: QApplication, tmp_path: Path
+):
+    from datetime import datetime
+    from unittest.mock import Mock, patch
+
+    from src.analysis import m2
+    from src.core.state import Settings
+    from src.gui.panels import M2Panel
+
+    acquisition = Mock(fps=30)
+    acquisition.camera.camera = None
+    acquisition.camera.connected = True
+    panel = M2Panel(Settings(), acquisition)
+    panel.save_image_checkbox.set(False)
+    with (
+        patch("src.gui.panels.captures_folder", return_value=tmp_path),
+        patch("src.gui.panels.datetime") as clock,
+    ):
+        clock.now.return_value = datetime(2026, 12, 18, 14, 30, 1)
+        panel.capture()
+        _deliver_m2_point(panel, _beam(0), 0)
+        first = present(panel._session_dir)
+        original = {p.name: p.read_bytes() for p in first.iterdir()}
+        with patch.object(panel, "_confirm", return_value=True):
+            panel.clear()
+        panel.capture()
+        _deliver_m2_point(panel, _beam(1), 1)
+        second = present(panel._session_dir)
+
+    assert first != second
+    assert {p.name: p.read_bytes() for p in first.iterdir()} == original
+    assert [p.z_mm for p in m2.load_csv(first / "m2.csv")[0]] == [0]
+    assert [p.z_mm for p in m2.load_csv(second / "m2.csv")[0]] == [1]
+
+
 def test_m2_panel_rejects_bad_points_and_saves_metadata(
     window: "MainWindow",
     tmp_path: Path,

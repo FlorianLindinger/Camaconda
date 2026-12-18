@@ -717,12 +717,51 @@ def test_failure_installing_a_companion_rolls_back_both_files(
     assert first.read_bytes() == second.read_bytes() == b"old"
 
 
-def test_recording_respects_a_new_file_created_during_capture(tmp_path: Path):
-    recorder = VideoRecorder()
-    path = recorder.start(
-        tmp_path / "rec", RecordingFormat.RAW_TIFF, PowerScale(0, 1), 30
-    )
-    path.write_bytes(b"another capture")
-    recorder.add(RAW, None)
+@pytest.mark.parametrize("collision", [".tif", ".tif.frames.csv", ".mp4"])
+def test_recording_respects_a_new_file_created_during_capture(
+    tmp_path: Path, collision: str, monkeypatch: pytest.MonkeyPatch
+):
+    finished: list[Path] = []
+    recorder = VideoRecorder(on_finished=finished.append)
+    paired = collision == ".mp4"
+    fmt = RecordingFormat.RAW_TIFF_MP4 if paired else RecordingFormat.RAW_TIFF
+    raw = np.full((32, 32), 30000, dtype=np.uint16)
+    rgb = np.zeros((32, 32, 3), np.uint8) if paired else None
+    path = recorder.start(tmp_path / "rec", fmt, PowerScale(0, 65535), 30)
+    recorder.add(raw, rgb)
+    other = tmp_path / ("rec" + collision)
+    other.write_bytes(b"another capture")
+    occupied = tmp_path / "rec_0.tif.frames.csv"
+    exists = Path.exists
+
+    def race_on_first_numbered_name(candidate: Path) -> bool:
+        # A second writer takes the timing file just after the free-name check.
+        taken = exists(candidate)
+        if candidate == occupied and not taken:
+            occupied.write_bytes(b"other timing")
+        return taken
+
+    monkeypatch.setattr(Path, "exists", race_on_first_numbered_name)
     recorder.stop()
-    assert recorder.error and path.read_bytes() == b"another capture"
+
+    assert path == tmp_path / "rec.tif"
+    assert other.read_bytes() == b"another capture"
+    assert occupied.read_bytes() == b"other timing"
+    assert recorder.error is None
+    saved = tmp_path / "rec_1.tif"
+    assert recorder.path == saved and finished == [saved]
+    np.testing.assert_array_equal(tifffile.imread(saved), raw)
+    timing = tmp_path / "rec_1.tif.frames.csv"
+    assert len(timing.read_text(encoding="utf-8").splitlines()) == 2
+    expected = {other, occupied, saved, timing}
+    if paired:
+        import cv2
+
+        video = saved.with_suffix(".mp4")
+        reader = cv2.VideoCapture(str(video))
+        try:
+            assert reader.read()[0]
+        finally:
+            reader.release()
+        expected.add(video)
+    assert set(tmp_path.iterdir()) == expected

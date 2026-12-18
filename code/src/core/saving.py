@@ -5,6 +5,7 @@ from __future__ import annotations  # Camera only in annotations: see TYPE_CHECK
 import csv
 import json
 import logging
+import os
 import queue
 import shutil
 import threading
@@ -554,18 +555,23 @@ class VideoRecorder:
         signature: tuple[object, ...] | None = None,
         average_frames: int = 1,
     ) -> Path:
-        """Start writing; returns the file.
+        """Start writing and return the planned path.
+
+        If a name is taken during capture with overwrite disabled, the final
+        numbered path is available through ``path`` and ``on_finished``.
 
         ``average_frames``: each recorded frame is the mean of the last this many.
         """
         self.stop()
-        also = fmt.companions
+        self._base = path_without_ending
         self._overwrite = overwrite
         self.recording_id += 1
         self._disk_status = ""
         self._disk_check = 0.0
         self._space_warned = False
-        self.path = unique_path(path_without_ending, fmt.ending, overwrite, also)
+        self.path = unique_path(
+            path_without_ending, fmt.ending, overwrite, fmt.companions
+        )
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._fmt = fmt
         self._signature = signature
@@ -758,13 +764,10 @@ class VideoRecorder:
     ) -> None:
         try:
             paired = fmt is RecordingFormat.RAW_TIFF_MP4
-            targets = [path, path.with_name(path.name + ".frames.csv")]
-            if paired:
-                targets.append(path.with_suffix(".mp4"))
-            with staged_outputs(*targets) as drafts:
+            targets = _recording_paths(path, fmt)
+            publish = None if self._overwrite else self._publish_new
+            with staged_outputs(*targets, publish=publish) as drafts:
                 self._encode(drafts, fmt, scale, fps, info)
-                if not self._overwrite and any(p.exists() for p in targets):
-                    raise FileExistsError("A recording target appeared during capture.")
                 if self.error or not self.frames_written:
                     raise OSError(self.error or "No frames recorded")
                 if paired or not fmt.raw:
@@ -782,7 +785,39 @@ class VideoRecorder:
             if self.error is not None and self.on_finished is None:
                 log.error(f"Recording failed: {self.error}")
             if self.on_finished is not None:
-                self.on_finished(path)
+                self.on_finished(self.path or path)
+
+    def _publish_new(self, drafts: list[Path]) -> None:
+        """Keep all drafts available until every name has been claimed."""
+        path = self.path
+        assert path is not None
+        # Avoid moving any files for known conflicts. The exclusive operations
+        # below still protect against another writer finishing at the same time.
+        if any(p.exists() for p in _recording_paths(path, self._fmt)):
+            path = unique_path(self._base, self._fmt.ending, also=self._fmt.companions)
+        number = 0
+        while True:
+            targets = _recording_paths(path, self._fmt)
+            try:
+                with ExitStack() as rollback:
+                    for draft, target in zip(drafts, targets, strict=True):
+                        # Windows rename refuses existing targets. POSIX rename
+                        # replaces them, so use an exclusive link there instead.
+                        if os.name == "nt":
+                            draft.rename(target)
+                            rollback.callback(target.rename, draft)
+                        else:
+                            target.hardlink_to(draft)
+                            rollback.callback(target.unlink)
+                    rollback.pop_all()
+            except FileExistsError:
+                path = self._base.with_name(
+                    f"{self._base.name}_{number}{self._fmt.ending}"
+                )
+                number += 1
+                continue
+            self.path = path
+            return
 
     def _encode(
         self,
@@ -984,3 +1019,8 @@ def _write_calibration_json(
         draft.replace(path)
     finally:
         draft.unlink(missing_ok=True)
+
+
+def _recording_paths(path: Path, fmt: RecordingFormat) -> list[Path]:
+    base = path.name.removesuffix(fmt.ending)
+    return [path, *(path.with_name(base + suffix) for suffix in fmt.companions)]

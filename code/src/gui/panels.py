@@ -1196,8 +1196,11 @@ class M2Panel(QWidget):
         ):
             return
         if self._session_dir is None:
-            name = f"m2_{datetime.now():%Y-%m-%d_%H-%M-%S}"
-            self._session_dir = captures_folder() / "m2" / name
+            try:
+                self._session_dir = _new_m2_folder()
+            except OSError as error:
+                log.log(PROBLEM, f"Could not create the M² measurement folder: {error}")
+                return
         path = (
             self._session_dir / f"z_{z:+.3f}mm"
             if self.save_image_checkbox.get()
@@ -1908,3 +1911,18 @@ def _gl_module() -> ModuleType | None:
 def _opengl_works():
     """True if this display can create an OpenGL context."""
     return QOpenGLContext().create()
+
+
+def _new_m2_folder() -> Path:
+    root = captures_folder() / "m2"
+    root.mkdir(parents=True, exist_ok=True)
+    name = f"m2_{datetime.now():%Y-%m-%d_%H-%M-%S}"
+    folder = root / name
+    number = 2
+    while True:
+        try:
+            folder.mkdir()
+            return folder
+        except FileExistsError:
+            folder = root / f"{name}_{number}"
+            number += 1
