@@ -1,5 +1,9 @@
 # Camaconda
 
+[![App checks](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml/badge.svg?branch=main)](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/FlorianLindinger/Camaconda)](https://github.com/FlorianLindinger/Camaconda/releases)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE.md)
+
 Camaconda is a live laser beam profiler for Windows. It displays a camera image in false
 color, fits a rotated two-dimensional Gaussian, measures ISO 11146 second-moment widths
 (D4σ) and D80, plots profiles and trends over time, warns when the camera approaches
@@ -403,8 +407,9 @@ percentages of all pixels in the analyzed region, given in k% (1000 percentage p
 
 ## Development
 
-To work on Camaconda itself, see [code/README.md](code/README.md): code layout, tests, checks
-and packages. To add a camera, follow [Adding a camera type](#adding-a-camera-type).
+See [Contributing to Camaconda](.github/CONTRIBUTING.md) to report a problem, test a camera
+or submit a pull request. The [development guide](code/README.md) covers the code layout,
+packages and tests. To add a camera, follow [Adding a camera type](#adding-a-camera-type).
 
 ## License
 
