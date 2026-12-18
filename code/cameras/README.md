@@ -99,3 +99,20 @@ installs the wheel like any other package.
 - Tests are in `code/tests/test_cameras.py`; a fake SDK module or device is enough (see
   the Basler, pylablib and Seek tests). Set `tested_on_hardware = True` only after a real
   camera ran through the checks in the template's README.
+
+## Device test record
+
+Copy this table into the test notes for each model and acquisition mode. Record the date,
+Camaconda revision, camera model, Windows version, driver, SDK and connection type. Use
+pass, fail, skipped or unsupported for each result. Keep serial numbers and raw captures
+in local lab records.
+
+| Check | What to record | Result |
+| --- | --- | --- |
+| Discovery and connection | Device list entry, selected model, time to first frame | Pending |
+| Image format | Width × height, dtype, bit depth, dark and full-scale values, observed FPS | Pending |
+| Controls | Requested and reported exposure and gain with units, effect on image, any rejected writes | Pending |
+| Calibration | Reference and active pixel sizes, background captured at known settings, response after changing exposure | Pending |
+| Recording | Duration, frame count, drops, disk space used, comparison of first and last frames in Offline | Pending |
+| Recovery | Disconnect message, time to reconnect, first resumed frame and Long-term interruption count | Pending |
+| Shutdown | Camera released and available to a second application | Pending |

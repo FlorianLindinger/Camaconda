@@ -167,6 +167,7 @@ from src.gui.sidebar.display import (
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
+from src.outputs import Overwrite
 
 log = logging.getLogger(__name__)
 
@@ -1571,6 +1572,7 @@ class MainWindow(ImageWindow):
             self.acquisition.camera.camera,
             self.settings,
             self.shared.beam_sizes.get() or {},
+            self.acquisition.background_status(),
         )
 
     def _check_conditions(self) -> None:
@@ -2058,7 +2060,7 @@ class MainWindow(ImageWindow):
         naming: str | None = None,
         *,
         also: tuple[str, ...] = (),
-    ) -> tuple[Path, bool] | None:
+    ) -> tuple[Path, Overwrite] | None:
         """(base path, overwrite) for a new file; None = cancelled.
 
         ``naming``: a `FILE_NAMING` label; None uses the Snapshot's choice.
@@ -2067,7 +2069,7 @@ class MainWindow(ImageWindow):
             naming = self.save_controls.file_naming_dropdown.get()
         return output_target(self, naming, base, ending, title, also=also)
 
-    def _run_target(self) -> tuple[Path, bool] | None:
+    def _run_target(self) -> tuple[Path, Overwrite] | None:
         """Where a long-term run saves its CSV files (sidebar: Long-term)."""
         controls = self.metrics_controls
         self._remember_label()

@@ -79,6 +79,7 @@ from src.core.state import (
     Status,
 )
 from src.core.utils import LockedValue, call_by_name, prepare_worker_process
+from src.outputs import Overwrite
 
 log = logging.getLogger(__name__)
 
@@ -351,7 +352,7 @@ class SnapshotRequest:
     path_without_ending: Path
     fmt: SnapshotFormat
     frames: int | None  # None: average until ``until`` (perf_counter time)
-    overwrite: bool
+    overwrite: Overwrite
     until: float = 0.0
     label: str = ""  # that of the request: the user may type the next one meanwhile
     average: FrameAccumulator = field(init=False)
@@ -485,6 +486,10 @@ class AcquisitionLoop:
         self._measurement_state = 0
         self._settling = 0
         self._sequence = 0
+        # Count on the camera thread so even events between saved samples survive.
+        self._clipped_frames = 0
+        self._background_rejections = 0
+        self._interruptions = 0
         self.frame_info: FrameInfo | None = None
         #: the last camera frame before the dead pixel correction (unoriented)
         self.last_raw: np.ndarray | None = None
@@ -554,7 +559,7 @@ class AcquisitionLoop:
         path_without_ending: Path,
         fmt: SnapshotFormat,
         frames: int,
-        overwrite: bool,
+        overwrite: Overwrite,
         *,
         seconds: float | None = None,
     ) -> None:
@@ -615,6 +620,42 @@ class AcquisitionLoop:
         )
         self._background_request = request
         return request
+
+    def background_status(self) -> tuple[str, tuple[str, ...]]:
+        """Return the correction summary and warnings for unchecked controls."""
+        camera = self.camera.camera
+        if camera is None or not self.shared.background_subtracted.get():
+            return "Background subtraction off", ()
+        if isinstance(camera, FileCamera):
+            return "Recorded background correction in use", ()
+        details = []
+        unchecked = []
+        stored = self._background_conditions
+        current = self._control_conditions(camera)
+        for key, unit in (
+            ("exposure", camera.exposure_unit),
+            ("gain", camera.gain_unit),
+        ):
+            if unit is None:
+                continue
+            value = current.get(key)
+            if (
+                not isinstance(stored.get(key), (int, float))
+                or not isinstance(value, (int, float))
+                or stored.get(f"{key}_unit") is None
+            ):
+                unchecked.append(key)
+            else:
+                details.append(f"{key} {value:g} {unit}")
+        title = "Background subtracted" + (
+            " — " + ", ".join(details) if details else ""
+        )
+        if unchecked:
+            controls = " and ".join(unchecked)
+            return title, (
+                f"Set {controls} and retake the background to verify the match",
+            )
+        return title, ()
 
     def background_exists(self) -> bool:
         camera = self.camera.camera
@@ -698,7 +739,11 @@ class AcquisitionLoop:
             messages=camera.power_messages_enabled,
         )
         if offline is None:
+            if clipped:
+                self._clipped_frames += 1
             if self._last_read is not None:
+                if captured_at - self._last_read > camera.warn_after_no_frames_s:
+                    self._interruptions += 1
                 self._intervals.append(captured_at - self._last_read)
                 self._read_waits.append(captured_at - read_started)
                 if self.camera.frame_was_waiting is not None:
@@ -873,6 +918,12 @@ class AcquisitionLoop:
                     else np.nan
                 ),
                 "clipped": float(self.frame_info.clipped_window),
+                "background_subtracted": float(subtracted),
+                "clipped_frames": self._clipped_frames if not offline else np.nan,
+                "background_rejections": self._background_rejections
+                if not offline
+                else np.nan,
+                "interruptions": self._interruptions if not offline else np.nan,
                 "fps": np.nan if self._fps is None else self._fps,
             }
             if self._fps is not None:
@@ -1111,17 +1162,17 @@ class AcquisitionLoop:
                 )
                 self._background = None
             else:
-                problem = _conditions_mismatch(
-                    self._background_conditions, self._control_conditions(camera)
-                )
-                # older backgrounds store what was asked for, not what the camera used
+                current = self._control_conditions(camera)
+                problem = _conditions_mismatch(self._background_conditions, current)
+                # Legacy backgrounds may store requested values. Units still apply.
                 if problem and not _conditions_mismatch(
-                    self._background_conditions, dict(self._requested_controls)
+                    self._background_conditions, {**current, **self._requested_controls}
                 ):
                     problem = None
         if problem:
             log.log(PROBLEM, f"{problem}")
             self._background_problem = problem
+            self._background_rejections += 1
             self._background_rejected = True
             self.signals.background_switched_off.emit()
             return None
@@ -1753,6 +1804,10 @@ class AcquisitionLoop:
             self._verified_controls.clear()
             self._failed_controls = {}
             self.reset_display()
+            if self._last_connected_source == source and not isinstance(
+                self.camera.camera, FileCamera
+            ):
+                self._interruptions += 1
             self._last_connected_source = source
             return True
         self._connect_failures += 1
@@ -2989,8 +3044,17 @@ def _conditions_mismatch(
         then, now = stored.get(name), current.get(name)
         if not isinstance(then, (int, float)) or not isinstance(now, (int, float)):
             continue
+        unit = current.get(f"{name}_unit", "")
+        old_unit = stored.get(f"{name}_unit")
+        microseconds = ("µs", "μs", "us")
+        equivalent = (
+            name == "exposure" and old_unit in microseconds and unit in microseconds
+        )
+        if old_unit and unit and old_unit != unit and not equivalent:
+            return (
+                f"Background {name} unit changed from {old_unit} to {unit}. Retake it"
+            )
         if not math.isclose(float(then), float(now), rel_tol=1e-6, abs_tol=1e-12):
-            unit = current.get(f"{name}_unit", "")
             return (
                 f"The background was taken at {name} {then:g} {unit}, now it is "
                 f"{now:g} {unit}. Retake it"

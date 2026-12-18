@@ -320,6 +320,7 @@ class MetricTimePlot(LivePlot):
         *,
         preserve_gaps: bool = False,
     ) -> None:
+        self._dense_samples = False
         self._extremes: dict[str, _Extreme] = {}  # first: the base applies the theme
         super().__init__(title, x_label="Time [s]" if show_xlabel else "")
         self._preserve_gaps = preserve_gaps
@@ -525,6 +526,13 @@ class MetricTimePlot(LivePlot):
             self.set_extreme_tracking_enabled(kind, extreme.enabled)
         self._sync_marker_bounds()
 
+    def _metric_pen(self) -> QPen:
+        pen = super()._metric_pen()
+        if self._dense_samples:
+            # Qt has a fast one-pixel path for overlapping min/max strokes.
+            pen.setWidth(1)
+        return pen
+
     def _draw_samples(self) -> None:
         """Draw the samples; of long histories only what the screen can show."""
         t, y = self._t, self._y
@@ -534,7 +542,10 @@ class MetricTimePlot(LivePlot):
         low, high = self.getViewBox().viewRange()[0]
         columns = self._pixel_columns()
         self._drawn_view = None
+        dense = False
         if t.size > _SAMPLES_PER_COLUMN * columns:
+            left, right = np.searchsorted(t, (low, high))
+            dense = right - left > _SAMPLES_PER_COLUMN * columns
             self._drawn_view = (low, high, columns)
             # a margin, as `_refresh_detail` lets the view move a little
             margin = _DETAIL_MARGIN * (high - low)
@@ -545,6 +556,9 @@ class MetricTimePlot(LivePlot):
                 round((1 + 2 * _DETAIL_MARGIN) * columns),
             )
             t, y = t[shown], y[shown]
+        if dense != self._dense_samples:
+            self._dense_samples = dense
+            self.curve.setPen(self._metric_pen())
         self.curve.setData(t, y, connect="finite" if self._preserve_gaps else "auto")
         self._draw_average()
 

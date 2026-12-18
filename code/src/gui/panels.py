@@ -82,6 +82,7 @@ from src.gui.qt_widgets import (
     LiveLabel,
     ScrollingRow,
 )
+from src.outputs import Overwrite
 
 if TYPE_CHECKING:
     from src.gui.height_map_gl import GLItems, HeightMapView
@@ -126,8 +127,10 @@ class StabilityPanel(LazyPlotPanel):
         #: seconds between kept samples (0: all); set by the main window
         self.sample_every: Callable[[], float] = lambda: 0.0
         #: (path without ending, overwrite) for a new run; None cancels the start
-        self.output_target: Callable[[], tuple[Path, bool] | None] = _default_target
-        self._target: tuple[Path, bool] | None = None
+        self.output_target: Callable[[], tuple[Path, Overwrite] | None] = (
+            _default_target
+        )
+        self._target: tuple[Path, Overwrite] | None = None
         # writing hours of samples takes seconds; one thread: runs never share a name
         self._save_executor = ThreadPoolExecutor(1, thread_name_prefix="save-run")
         self._save_job: Future[None] | None = None
@@ -1624,7 +1627,7 @@ class M2Panel(QWidget):
 # --- Private helpers ---
 
 
-def _default_target() -> tuple[Path, bool]:
+def _default_target() -> tuple[Path, Overwrite]:
     stamp = f"{datetime.now():%Y-%m-%d_%H-%M-%S}"
     return captures_folder() / LONG_TERM_FOLDER / f"long_term_{stamp}", False
 
@@ -1690,7 +1693,7 @@ class _RunBackup:
 
 
 def _save_run(
-    target: tuple[Path, bool],
+    target: tuple[Path, Overwrite],
     series: dict[str, np.ndarray],
     units: dict[str, str],
     start_time: float,
@@ -1710,6 +1713,7 @@ def _save_run(
             units,
             stability.statistics(series, units),
             start_time,
+            overwrite,
         )
     except OSError as error:
         log.error(f"Could not save the long-term run: {error}")

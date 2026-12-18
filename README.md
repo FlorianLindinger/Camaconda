@@ -219,6 +219,10 @@ appears beside the fit values at the bottom by default when clipping, a missing 
 error could make a measurement unreliable. The fit error is the difference between the shape of
 the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams give 40 % or more. Hover over the warning for details. Click it, or
 **Capture → Check Conditions**, for a list of everything that is fine or needs attention.
+The pixel size row compares the scale in use with the camera or file value, when available.
+An override can be intentional, for example when using magnification. This comparison cannot
+verify the optics. The background row shows the exposure and gain used for comparison.
+If a value is missing, set that control and take a new background to check the match.
 
 ### Tabs
 
@@ -242,6 +246,12 @@ the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams giv
   stops the run and saves the samples collected so far. During the run, a CSV file ending in
   `_unfinished.csv` receives the samples every 5 s. It is deleted once the run is saved, so one
   that is still there after a crash holds the samples of the interrupted run.
+  **Background subtracted** is 1 for a corrected sample and 0 otherwise. For live cameras,
+  subtract the first row's counters from a later row's to count **Clipped frames**,
+  **Background rejections** and **Acquisition interruptions** between the two samples.
+  The counters include events between saved rows and can start above zero. Interruptions
+  count reconnects to the same camera and gaps beyond its warning interval when frames
+  resume. Offline playback leaves these three counters unavailable (`nan`).
 - **3D** shows the analyzed region as a rotatable surface.
 - **M²** fits a caustic to widths captured at several positions and gives M², waist, Rayleigh
   length, divergence and astigmatism. It reports how many more positions ISO 11146 requires.

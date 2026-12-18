@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TypedDict
 
 import numpy as np
-from src.outputs import staged_outputs
+from src.outputs import Overwrite, publish_numbered, staged_outputs
 
 LENGTH = "length"  # unit placeholder: µm with a pixel size, else px
 
@@ -45,6 +45,10 @@ QUANTITIES = (
     ("d4s_age", "D4σ age", "s"),
     ("d80_age", "D80 age", "s"),
     ("clipped", "Clipping flag", ""),
+    ("clipped_frames", "Clipped frames", ""),
+    ("background_subtracted", "Background subtracted", ""),
+    ("background_rejections", "Background rejections", ""),
+    ("interruptions", "Acquisition interruptions", ""),
     ("exposure_changes", "Exposure changes", ""),
 )
 LABELS = {key: label for key, label, _unit in QUANTITIES}
@@ -199,6 +203,7 @@ def save_csv(
     units: Mapping[str, str],
     rows: Sequence[StabilityStatistics],
     start_time: float | None = None,
+    overwrite: Overwrite = True,
 ) -> Path:
     """Samples and statistics as two CSV files (``path`` and ``path``_stats.csv).
 
@@ -214,34 +219,47 @@ def save_csv(
         The statistics, as from `statistics`.
     start_time
         Unix time of t = 0; adds a first column with the local date and time.
+    overwrite
+        Replace existing files by default. Otherwise keep unconfirmed files.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     header, columns = _table(series, units, start_time)
     stats_path = path.with_name(path.stem + "_stats.csv")
     outputs = [path, stats_path] if rows or stats_path.exists() else [path]
-    with staged_outputs(*outputs) as drafts:
+
+    def publish(drafts: list[Path]) -> None:
+        nonlocal path
+        path = publish_numbered(
+            drafts, path.with_suffix(""), (".csv", "_stats.csv"), overwrite
+        )
+
+    with staged_outputs(
+        *outputs, publish=None if overwrite is True else publish
+    ) as drafts:
         samples = drafts[0]
         with samples.open("w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
             writer.writerow(header)
             writer.writerows(zip(*columns))
-        if len(drafts) == 1:
-            return path
-        with drafts[1].open("w", newline="", encoding="utf-8") as f:
-            writer = csv.DictWriter(
-                f, fieldnames=list(StabilityStatistics.__annotations__)
-            )
-            writer.writeheader()
-            # Preserve quantity names consumed by existing CSV readers.
-            legacy = {
-                "Peak power": "Max power",
-                "Mean power": "Mean power",
-                "Integrated ROI power": "Sum power",
-            }
-            for row in rows:
-                writer.writerow(
-                    {**row, "quantity": legacy.get(row["quantity"], row["quantity"])}
+        if len(drafts) == 2:
+            with drafts[1].open("w", newline="", encoding="utf-8") as f:
+                writer = csv.DictWriter(
+                    f, fieldnames=list(StabilityStatistics.__annotations__)
                 )
+                writer.writeheader()
+                # Preserve quantity names consumed by existing CSV readers.
+                legacy = {
+                    "Peak power": "Max power",
+                    "Mean power": "Mean power",
+                    "Integrated ROI power": "Sum power",
+                }
+                for row in rows:
+                    writer.writerow(
+                        {
+                            **row,
+                            "quantity": legacy.get(row["quantity"], row["quantity"]),
+                        }
+                    )
     return path
 
 

@@ -1,5 +1,6 @@
 """Names of saved files: placeholders like {date} and what to do if a name is taken."""
 
+import os
 import re
 from collections.abc import Mapping
 from datetime import datetime
@@ -7,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMessageBox, QWidget
 from src.core.saving import resolve_save_path
+from src.outputs import Overwrite
 
 #: how saved files are named when the name is taken (Snapshot section)
 FILE_NAMING = {
@@ -82,7 +84,7 @@ def output_target(
     title: str = "Save",
     *,
     also: tuple[str, ...] = (),
-) -> tuple[Path, bool] | None:
+) -> tuple[Path, Overwrite] | None:
     """(path without ending, overwrite) for a new file; None if the user cancelled.
 
     Parameters
@@ -98,7 +100,7 @@ def output_target(
     title
         Title of the file dialog.
     also
-        Additional file endings that need separate overwrite confirmation.
+        Companion files to include in the overwrite confirmation.
     """
     if naming == FILE_NAMING["replace"]:
         return base, True
@@ -108,32 +110,45 @@ def output_target(
     if naming == FILE_NAMING["ask"]:
         base.parent.mkdir(parents=True, exist_ok=True)
         selected, _ = QFileDialog.getSaveFileName(
-            parent, title, str(base.with_name(base.name + ending)), f"*{ending}"
+            parent,
+            title,
+            str(base.with_name(base.name + ending)),
+            f"*{ending}",
+            options=QFileDialog.Option.DontConfirmOverwrite,
         )
         if not selected:
             return None
         path = Path(selected)
         if path.suffix.lower() == ending.lower():
             path = path.with_suffix("")
-        # The native dialog only confirms replacement of the exact selected file.
-        suffixes = (
-            also if Path(selected).suffix.lower() == ending.lower() else (ending, *also)
-        )
-        for suffix in suffixes:
-            related = path.with_name(path.name + suffix)
-            if (
-                related.exists()
-                and QMessageBox.question(
-                    parent,
-                    title,
-                    f"Also replace {related.name}?",
-                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                    QMessageBox.StandardButton.No,
+        # Confirm the actual output names together, including any added extension.
+        existing: dict[Path, os.stat_result] = {}
+        for suffix in (ending, *also):
+            output = path.with_name(path.name + suffix)
+            try:
+                existing[output] = output.stat()
+            except FileNotFoundError:
+                continue
+            except OSError as error:
+                QMessageBox.warning(
+                    parent, title, f"Could not check {output.name}.\n{error}"
                 )
-                != QMessageBox.StandardButton.Yes
-            ):
                 return None
-        return path, True
+        if not existing:
+            return path, False
+        names = "\n".join(output.name for output in existing)
+        if (
+            QMessageBox.question(
+                parent,
+                title,
+                f"Replace the following files?\n\n{names}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            != QMessageBox.StandardButton.Yes
+        ):
+            return None
+        return path, existing
     return base, False
 
 

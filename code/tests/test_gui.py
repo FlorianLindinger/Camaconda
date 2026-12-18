@@ -1621,6 +1621,7 @@ def test_check_conditions_follows_the_camera(window: "MainWindow"):
     while window._camera is None and time.monotonic() < deadline:
         run_events_for(0.1)
     window._set_pixel_size(None)
+    window.settings.gain = 1.0
     run_events_for(1)
     problems = {c.key: c.problems for c in window._readiness()}
     assert (
@@ -1645,6 +1646,9 @@ def test_check_conditions_follows_the_camera(window: "MainWindow"):
     run_events_for(0.6)
     problems = {check.key: check.problems for check in window._readiness()}
     assert problems["background"] == () == problems["pixel_size"]
+    titles = {check.key: check.title for check in window._readiness()}
+    assert "3 µm" in titles["pixel_size"] and "12 µm" in titles["pixel_size"]
+    assert "subtracted" in titles["background"] and "gain" in titles["background"]
     # every quality problem shows up somewhere
     flags = {
         "General": ["Camera average still filling", "ROI outside image", "New problem"],
@@ -4086,10 +4090,14 @@ def test_long_time_plots_draw_what_the_screen_can_show(
     plot.resize(500, 200)
     plot.show()
     run_events_for(0.05)
+    normal_width = _pen(plot.curve).widthF()
     plot.update_plot(t, y)
     run_events_for(0.05)
     drawn_t, drawn_y = (present(values) for values in plot.curve.getData())
     assert len(drawn_t) < 3000
+    assert _pen(plot.curve).widthF() == 1
+    plot.apply_theme()
+    assert _pen(plot.curve).widthF() == 1
     assert np.nanmax(drawn_y) == 9.0 and np.nanmin(drawn_y) == -7.0
     assert (drawn_t[0], drawn_t[-1], drawn_y[-1]) == (t[0], t[-1], 0.5)
     gaps = drawn_t[np.isnan(drawn_y)]
@@ -4104,6 +4112,7 @@ def test_long_time_plots_draw_what_the_screen_can_show(
     run_events_for(0.1)
     drawn_t, drawn_y = (present(values) for values in plot.curve.getData())
     shown = (t >= 1230) & (t <= 1240) & (preserve_gaps | np.isfinite(y))
+    assert _pen(plot.curve).widthF() == normal_width > 1
     inside = (drawn_t >= 1230) & (drawn_t <= 1240)
     np.testing.assert_array_equal(drawn_t[inside], t[shown])
     np.testing.assert_array_equal(drawn_y[inside], y[shown])
@@ -5776,7 +5785,7 @@ def test_file_naming_options(
     monkeypatch.setattr(
         QFileDialog, "getSaveFileName", returns((str(tmp_path / "x.tif"), ""))
     )
-    assert window._output_target(base, ".tif") == (tmp_path / "x", True)
+    assert window._output_target(base, ".tif") == (tmp_path / "x", False)
     (tmp_path / "x.png").touch()
     monkeypatch.setattr(QMessageBox, "question", returns(QMessageBox.StandardButton.No))
     assert window._output_target(base, ".tif", also=(".png",)) is None
