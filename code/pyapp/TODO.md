@@ -1,5 +1,12 @@
 # App TODO
 
+update template version
+release a versiondo
+
+
+
+Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
+
 ## Release and sharing
 
 - [ ] Check for a stable PyApp Template release and update the launcher when ready.
