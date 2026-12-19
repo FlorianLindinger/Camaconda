@@ -52,6 +52,7 @@ The next launch runs the new code.
 This works well for internal tools, lab software and desktop utilities that change often.
 The launcher requires Windows, and anyone with the folder can read the source. If you need
 an executable, the project also includes [optional build tools](code/pyapp/compilation/README.md).
+The template is tested every month against the newest uv and Python.
 
 ## Try the demo
 
@@ -59,7 +60,7 @@ Start on **Windows 11 x64** with internet access for the first setup.
 
 1. Download `PyApp-Template-<version>.zip` from the [latest release](https://github.com/FlorianLindinger/PyApp-Template/releases/latest) and extract it
    into the folder where you want the app to live.
-2. Double-click **`Setup - run first and after moving folder.cmd`**. Setup prepares the
+2. Double-click **`Setup - run first and after folder move.cmd`**. Setup prepares the
    environment and creates shortcuts in the project folder and the Start menu.
    Windows may ask once whether to run the downloaded file: choose **Run**. To avoid the question,
    right-click the ZIP before extracting it, choose **Properties** and tick **Unblock**.

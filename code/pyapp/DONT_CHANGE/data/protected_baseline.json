@@ -1,5 +1,5 @@
 {
-  "launcher_version": "1.0.0",
+  "launcher_version": "1.1.0",
   "note": "Written by pyapp_tools/release: what was protected at that release. Do not edit by hand.",
   "PROTECTED_PATHS": [
     "B\\run.bat",
@@ -125,6 +125,8 @@
     "open_help_shortcut_name",
     "help_url_or_path",
     "icon_symbol_size",
+    "icon_symbol_tile",
+    "icon_symbol_tile_fill",
     "enable_crash_log",
     "enable_log_for_no_terminal_start",
     "enable_log_for_terminal_start",

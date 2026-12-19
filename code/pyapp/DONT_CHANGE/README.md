@@ -286,7 +286,7 @@ The "open" shortcuts carry no path: on every click their `B\*.bat` runs
 (else Notepad) or the folder in Explorer. So they follow a changed setting without Setup, and their
 command line stays short. Resolving costs about 0.2 s per click compared with a stored path.
 
-`Setup - run first and after moving folder.cmd` (project root) runs `scripts\actions\setup.py`: banner,
+`Setup - run first and after folder move.cmd` (project root) runs `scripts\actions\setup.py`: banner,
 environment, then every enabled shortcut (project folder, Start Menu, Desktop), and removes the
 shortcuts it created earlier that are no longer wanted. `code\pyapp\Open Developer Tools Menu.cmd`
 and `code\pyapp\compilation\Compilation Tools.cmd` run `scripts\dev_tools\main.py <command>`
@@ -608,7 +608,7 @@ wiring lives in the module that uses them.
 | `data/gitleaks.toml` | Gitleaks settings of the leak check workflow: skips three launcher files with sample keys. An app's own `.gitleaks.toml` in the project folder replaces it. |
 | `data/git_hooks/` | The app's Git hooks (`pre-commit`, `pre-push`, `run_hook.sh`): checks from `git_hooks` and `test_runs`, then `code/git_hooks/` and `.git/hooks/`. LF line endings. |
 | `data/fonts/` | Banner font, an original drawing made for this project (see [Licensing](#licensing)). |
-| `data/icons/` | Bundled default PNGs: the default base image (used when the project's `icon.png` in `code/pyapp/icons` is missing or unchanged) and the overlays. The standalone jump list ICOs sit alongside their source PNGs. Matching project shortcuts use the same pictures on a dark tile as overlays; `*_plain.png` is the version without the tile for the jump list. How to change the icons is in `code/pyapp/icons/README.md` (`run.bat icons-help` opens it). |
+| `data/icons/` | Bundled default PNGs: the default base image (used when the project's `icon.png` in `code/pyapp/icons` is missing or unchanged) and the overlays. The standalone jump list ICOs sit alongside their source PNGs. Project shortcuts use the same pictures as overlays, on `symbol_tile.png`. How to change the icons is in `code/pyapp/icons/README.md` (`run.bat icons-help` opens it). |
 | `data/readme_resources/` | Screenshots and images used by the project README. |
 | `pyapp_tools/` | Development tools and the regression tests ([tests/README.md](pyapp_tools/tests/README.md)) for the launcher itself, `.bat` files whose code is in `pyapp_tools/src`: `checks`, `inspect`, `maintain` and the template's Git hooks; see [pyapp_tools/README.md](pyapp_tools/README.md). The launcher never uses them, except the app checks and app Git hooks. |
 

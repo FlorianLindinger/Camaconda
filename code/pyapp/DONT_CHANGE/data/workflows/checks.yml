@@ -48,7 +48,7 @@ jobs:
         shell: bash
         run: |
           echo "Skipped: the checks already passed with the same files. Run the workflow by hand to repeat them." >> "$GITHUB_STEP_SUMMARY"
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         if: steps.passed.outputs.cache-hit != 'true'
         with:
           enable-cache: false

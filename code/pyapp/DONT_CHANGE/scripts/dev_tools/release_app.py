@@ -41,8 +41,7 @@ VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 COMMITS_SHOWN = 20
 UPDATE_STEPS = (
     "**Update:** Close the app, download **Source code (zip)** below and extract it to a new folder. "
-    "Copy `code/settings.py` from the old folder if you changed it, then run "
-    "`Setup - run first and after moving folder.cmd`."
+    "Copy `code/settings.py` from the old folder if you changed it, then run the Setup file in the new folder."
 )
 
 

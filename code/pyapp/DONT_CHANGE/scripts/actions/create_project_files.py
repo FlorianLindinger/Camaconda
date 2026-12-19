@@ -195,7 +195,7 @@ def main() -> None:
 
     apply_root_visibility(settings().hide_root_items)
     if created or missing_icons:
-        print_info('Next: run "Setup - run first and after moving folder.cmd" in the project folder.')
+        print_info("Next: run Setup (the Setup file in the project folder).")
 
 
 # --- Private helpers ---

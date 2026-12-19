@@ -41,7 +41,7 @@ def uv_exe() -> str:
     if found:
         return found
     raise SetupError(
-        "uv was not found. Start the app through a shortcut or 'Setup - run first and after moving folder.cmd' so the bootstrap can install it."
+        "uv was not found. Start the app through a shortcut or run the Setup file in the project folder, so the bootstrap can install it."
     )
 
 

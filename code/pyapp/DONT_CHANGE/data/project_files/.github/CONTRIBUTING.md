@@ -7,7 +7,7 @@ how to add settings, shortcuts and icons, and its [README](../code/pyapp/DONT_CH
 
 ## Set up
 
-1. Clone the repository on Windows and run `Setup - run first and after moving folder.cmd`.
+1. Clone the repository on Windows and run `Setup - run first and after folder move.cmd`.
 2. Run `code\pyapp\DONT_CHANGE\pyapp_tools\maintain\enable_git_hooks.bat`, so the checks run before
    you commit and push.
 
