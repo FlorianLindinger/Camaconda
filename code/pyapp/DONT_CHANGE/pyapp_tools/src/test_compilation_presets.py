@@ -1,4 +1,4 @@
-"""Build a small probe with every compilation preset and start each build.
+"""Build and launch the example for gui and pyinstaller-gui and a probe for the other presets.
 
     test_compilation_presets.bat                    every preset of compilation/presets.json
     test_compilation_presets.bat standalone gui     only these presets
@@ -7,20 +7,25 @@
 Each build uses the preset's own options (not settings.json) with the app's Python and the preset's
 compiler (Nuitka or PyInstaller), the same way compile-app does. The probe writes a file and exits,
 so a build passes when its .exe starts and finishes on this PC. Nuitka needs a C compiler or
-downloads one and takes minutes per preset (repeated builds are faster through its cache).
+downloads one and takes minutes per preset (repeated builds are faster through its cache). After a
+compiler's first build, two run at the same time when the memory allows.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import _parallel
 import _ui
 from _paths import CODE_DIR, VENV_PYTHON
 
@@ -35,6 +40,40 @@ Path(os.environ["PYAPP_PRESET_PROBE"]).write_text("ok " + sys.version.split()[0]
 print("probe ok")
 """
 RUN_TIMEOUT_SECONDS = 120
+BUILD_MEMORY_GB = 1.5  # one build with its C compilers
+
+
+def prepare_gui(work: Path) -> Path:
+    """Build the shipped Tk example with a one-shot event loop smoke test."""
+    gui = work / "gui"
+    gui.mkdir()
+    template = CODE_DIR / "pyapp/DONT_CHANGE/data/project_files/code"
+    source = (template / "main.py").read_text(encoding="utf-8")
+    if source.count("    root.mainloop()") != 1:
+        raise RuntimeError("Update the GUI smoke test for the example's new event loop.")
+    shutil.copyfile(template / "pyapp_api.py", gui / "pyapp_api.py")
+    launcher = CODE_DIR / "pyapp/DONT_CHANGE"
+    target = gui / "pyapp/DONT_CHANGE"
+    shutil.copytree(launcher / "scripts", target / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("app_api.py", "pyapp_settings.py"):
+        shutil.copyfile(launcher / name, target / name)
+    probe = gui / "probe.py"
+    probe.write_text(
+        source.replace(
+            "    root.mainloop()",
+            """    root.after(350, root.quit)
+    root.mainloop()
+    if not root.winfo_viewable() or len(frame.winfo_children()) < 5:
+        raise RuntimeError("Example window or buttons missing")
+    root.destroy()
+    import os
+    import sys
+    from pathlib import Path
+    Path(os.environ["PYAPP_PRESET_PROBE"]).write_text("ok " + sys.version.split()[0], encoding="utf-8")""",
+        ),
+        encoding="utf-8",
+    )
+    return probe
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -51,13 +90,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     results: List[List[str]] = []
     with tempfile.TemporaryDirectory(prefix="pyapp_presets_") as folder:
         work = Path(folder)
-        output = work / "builds"
-        output.mkdir()
+        _ui.info(f"Temporary builds: {work} ({shutil.disk_usage(work).free / 1024**3:.1f} GiB free)")
+        saved = compilation.OUTPUT / "windows" / "preset-test"
         if arguments.keep:
-            output = compilation.OUTPUT / "windows" / "preset-test"
-            compilation.reserve_output(output)
+            compilation.reserve_output(saved)
         probe = work / "probe.py"
         probe.write_text(PROBE, encoding="utf-8")
+        gui_presets = ("gui", "pyinstaller-gui")
+        gui = prepare_gui(work) if any(name in gui_presets for name in presets) else probe
         # Only preset defaults: a missing settings file.
         no_settings = work / "no_settings.json"
         builds: Dict[str, compilation.BuildOptions] = {}
@@ -69,9 +109,34 @@ def main(argv: Optional[List[str]] = None) -> int:
         # One temporary installation per compiler, shared by its presets.
         for backend in compilation.BACKENDS:
             names = [name for name, build in builds.items() if build.backend == backend]
-            if names:
+            if not names:
+                continue
+            try:
                 with compilation.temporary_compiler(str(VENV_PYTHON), backend, fallback_dir=work) as env:
-                    results.extend(_test_preset(name, builds[name], probe, output / name, env) for name in names)
+
+                    def build(name: str, env: Dict[str, str] = env) -> List[str]:
+                        script = gui if name in gui_presets else probe
+                        try:
+                            # Release each build as soon as it is tested, including after a failed compilation.
+                            target = (
+                                contextlib.nullcontext(str(saved))
+                                if arguments.keep
+                                else tempfile.TemporaryDirectory(dir=work)
+                            )
+                            with target as directory:
+                                return _test_preset(name, builds[name], script, Path(directory) / name, env)
+                        except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                            return [name, "", f"failed: {error}"]
+
+                    # The first one alone: it downloads what the compiler needs and fills its cache.
+                    results.append(build(names[0]))
+                    # Then two at a time: more would only wait for the same processors.
+                    half = max(1, (os.cpu_count() or 1) // 2)
+                    results += _parallel.run_jobs(
+                        [_parallel.Job(name, partial(build, name), BUILD_MEMORY_GB, half) for name in names[1:]]
+                    )
+            except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                results.extend([name, "", f"compiler unavailable: {error}"] for name in names)
     _ui.heading("Result")
     _ui.table(("preset", "build", "result"), [(name, seconds, result) for name, seconds, result in results])
     _ui.blank_line()
@@ -94,11 +159,26 @@ def _test_preset(
     started = time.monotonic()
     # No questions while building, e.g. whether Nuitka may download a C compiler.
     extra = [*build.extra_args, "--assume-yes-for-downloads"] if build.backend == "nuitka" else build.extra_args
+    if build.backend == "nuitka" and not any(arg.startswith(("--jobs", "-j")) for arg in extra):
+        # Each concurrent C compiler can allocate hundreds of MB, especially for the GUI.
+        extra.append("--jobs=2")
+    if name == "gui":
+        extra = [*extra, "--enable-plugin=tk-inter"]
     command = compilation.build_command(
         str(VENV_PYTHON), probe, build.mode, build.variant == "terminal", extra, output, build.backend
     )
     # The app's Python runs the compiler with the preset's fixed options.
-    built = subprocess.run(command, cwd=probe.parent, env=env, stdin=subprocess.DEVNULL, check=False)  # noqa: S603
+    # Its output is shown afterwards: another build may run at the same time.
+    built = subprocess.run(  # noqa: S603
+        command,
+        cwd=probe.parent,
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        check=False,
+    )
+    _ui.info(f"Output of {name}:\n" + "\n".join(built.stdout.decode("utf-8", "replace").splitlines()))
     seconds = f"{time.monotonic() - started:.0f} s"
     if built.returncode:
         return [name, seconds, f"build failed (exit code {built.returncode})"]

@@ -32,6 +32,7 @@ override those restrictions or turn browser hide into native minimize-to-tray.
 | Icon creation or notification request fails | Keep/restore access to the terminal; record diagnostics. Never leave it hidden without a recovery route. Windows may accept a notification but suppress its banner. |
 | Hidden; tray icon/notification click or Restore menu | Restore and request foreground; remove the tray icon. A second restore callback must not unmaximize an already visible maximized window. |
 | Hidden; another launcher foreground request restores it | The timer notices visibility and removes the icon. No second minimize/restore cycle is required. |
+| Hidden; a later start chooses **Show the running app** (or `instance_policy = "focus"`) | The window returns from the tray with its maximized state and gets the foreground. Also works when another program hid it. |
 | Hidden; Explorer broadcasts `TaskbarCreated` | Treat the old icon as lost, restore the window immediately, and leave no icon for the now-visible window. Recreate one on its next minimize. |
 | Visible; Explorer restarts | Keep placement/state; no idle tray icon is created. |
 | Hidden; controller fails | Restore access and remove any surviving icon. |

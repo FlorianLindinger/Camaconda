@@ -264,6 +264,16 @@ class CommitTests(unittest.TestCase):
         self.assertEqual(self.check(""), 0)
 
 
+class TurnOffHintTests(unittest.TestCase):
+    def test_an_app_learns_which_setting_turns_the_check_off(self):
+        target = "pyapp.DONT_CHANGE.scripts.github.template_workflows.is_template_repository"
+        with mock.patch(target, return_value=False):
+            self.assertIn('remove "leaks" from git_hooks', tool.turn_off_hint("git_hooks"))
+            self.assertIn('remove "leaks-main" from github_actions', tool.turn_off_hint("github_actions"))
+        with mock.patch(target, return_value=True):
+            self.assertEqual(tool.turn_off_hint("git_hooks"), "", "the template has its own hooks")
+
+
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})
 class HistoryTests(unittest.TestCase):
     LOG = f"""commit abc1234
@@ -306,6 +316,11 @@ diff --git a/app.py b/app.py
             [f.where for f in tool.parse_history(self.LOG + self.LOG.replace("abc1234", "def5678"))],
             ["app.py:1 (commit abc1234)", "app.py:1 (commit def5678)"],
         )
+
+    def test_the_checkers_own_examples_at_earlier_places_are_skipped(self):
+        """Old commits hold the checker's tests at former paths; the whole-history check must pass."""
+        old = self.LOG.replace("app.py", "code/backend/DONT_CHANGE/tests/test_git_leaks.py")
+        self.assertEqual(tool.parse_history(old), [])
 
     def test_history_is_read_line_by_line_too(self):
         """scan_history streams git log; parse_history gets the lines with their line breaks."""

@@ -308,12 +308,12 @@ def remove_abandoned_venvs(min_age_seconds: float = 3600) -> None:
 def swap_in_venv(staging: str) -> None:
     previous = VENV_DIR + ".previous-" + os.urandom(4).hex()
     if Path(VENV_DIR).is_dir():
-        Path(VENV_DIR).rename(previous)
+        _rename_venv(Path(VENV_DIR), Path(previous))
     try:
-        Path(staging).rename(VENV_DIR)
+        _rename_venv(Path(staging), Path(VENV_DIR))
     except OSError:
         if Path(previous).is_dir():
-            Path(previous).rename(VENV_DIR)
+            _rename_venv(Path(previous), Path(VENV_DIR))
         raise
     if Path(previous).is_dir():
         import shutil
@@ -362,7 +362,13 @@ def ensure_environment(interactive: bool = True, fast_only: bool = False) -> App
         # Fast path: nothing relevant changed since the last successful check, so skip the uv
         # lock check, the sync and the venv check (each starts a process).
         fingerprint = environment_fingerprint(s)
-        if _read_stamp() == fingerprint:
+        saved = _read_stamp()
+        cached = saved == fingerprint
+        if os.environ.get("PYAPP_STARTUP_PROFILE"):
+            from pyapp.DONT_CHANGE.scripts.startup_profile import mark
+
+            mark("cached" if cached else "changed" if saved else "missing")
+        if cached:
             return AppPython(VENV_PYTHON_EXE, APP_PYTHON_FLAGS)
         if fast_only:
             raise NeedsVisibleConsole("the environment needs to be checked or synced")
@@ -487,7 +493,7 @@ def handle_version_change(current: str, s: Union[ModuleType, SimpleNamespace], i
     show_setup_window()
     print()
     print_warn(
-        f"python_version in developer_settings.py is {describe_python_request(wanted)}, but this project uses Python {current} (pyapp\\generated\\.python-version)."
+        f"python_version in developer_settings.py is {describe_python_request(wanted)}, but this project uses Python {current} (code\\pyapp\\generated\\.python-version)."
     )
     choices = [
         f"Switch to Python {wanted}; re-lock, keeping package versions where possible",
@@ -665,3 +671,21 @@ def open_package_terminal(s: Optional[Union[ModuleType, SimpleNamespace]] = None
     from pyapp.DONT_CHANGE.pyapp_settings import CMD_EXE
 
     return subprocess.run([CMD_EXE, "/d"], cwd=PYTHON_SCRIPTS_DIR, env=env, check=False).returncode  # noqa: S603
+
+
+# --- Private helpers ---
+
+
+def _rename_venv(source: Path, target: Path) -> None:
+    """Retry Windows directory renames briefly while another process has a handle open."""
+    import time
+
+    deadline = time.monotonic() + 2.0
+    while True:
+        try:
+            source.rename(target)
+            return
+        except OSError as error:
+            if getattr(error, "winerror", None) not in (5, 32, 33) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)

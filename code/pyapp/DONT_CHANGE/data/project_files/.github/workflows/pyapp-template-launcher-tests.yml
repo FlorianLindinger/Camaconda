@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           enable-cache: false
       - name: Tests on Python 3.8 and the newest Python
@@ -31,3 +31,39 @@ jobs:
       - name: Ruff and Pyrefly
         if: ${{ !cancelled() }}
         run: uv run --no-project --python 3.14 python code/pyapp/DONT_CHANGE/pyapp_tools/src/verify_launcher.py
+      - name: Workflow syntax (actionlint)
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.14 python code/pyapp/DONT_CHANGE/pyapp_tools/src/check_workflows.py
+
+  new-app-and-update:
+    if: endsWith(github.repository, '/PyApp-Template')
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          # With the tags: the update test starts from the last release.
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: First push of a new app (Setup and the app checks workflow)
+        run: uv run --no-project --python 3.14 python code/pyapp/DONT_CHANGE/pyapp_tools/src/test_new_app.py
+      - name: Update from the last release
+        if: ${{ !cancelled() }}
+        run: uv run --no-project --python 3.14 python code/pyapp/DONT_CHANGE/pyapp_tools/src/test_update.py
+
+  linux:
+    if: endsWith(github.repository, '/PyApp-Template')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Shell tests and fallback start
+        run: python3 code/pyapp/DONT_CHANGE/pyapp_tools/src/test_linux.py --no-build
+      - name: First push of a new app (leak check workflow)
+        if: ${{ !cancelled() }}
+        run: python3 code/pyapp/DONT_CHANGE/pyapp_tools/src/test_new_app.py

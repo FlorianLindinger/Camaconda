@@ -1,5 +1,13 @@
 # Camaconda
 
+[![App checks](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml/badge.svg?branch=main)](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml?query=branch%3Amain)
+[![Release](https://img.shields.io/github/v/release/FlorianLindinger/Camaconda)](https://github.com/FlorianLindinger/Camaconda/releases)
+[![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#vendor-sdks-and-drivers)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE.md)
+[![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Pyrefly](https://img.shields.io/endpoint?url=https://pyrefly.org/badge.json)](https://github.com/facebook/pyrefly)
+
 Camaconda is a live laser beam profiler for Windows. It displays a camera image in false
 color, fits a rotated two-dimensional Gaussian, measures ISO 11146 second-moment widths
 (D4σ) and D80, plots profiles and trends over time, warns when the camera approaches
@@ -51,8 +59,12 @@ exposure limit.
 
 ### Launcher (recommended, no installation required)
 
-1. Run `Setup - run first and after moving folder.cmd` once.
-2. Start Camaconda with the **Camaconda** shortcut. **Camaconda (with
+1. Download `Camaconda-<version>.zip` from the
+   [latest release](https://github.com/FlorianLindinger/Camaconda/releases/latest). To avoid a
+   Windows warning, right-click the ZIP, choose **Properties** and tick **Unblock**. Extract it to
+   the folder where Camaconda should stay.
+2. Run `Setup - run first and after folder move.cmd` once.
+3. Start Camaconda with the **Camaconda** shortcut. **Camaconda (with
    Terminal)** keeps a terminal open for troubleshooting.
 
 The first start installs uv, Python 3.12 and the required packages for the current Windows
@@ -403,8 +415,9 @@ percentages of all pixels in the analyzed region, given in k% (1000 percentage p
 
 ## Development
 
-To work on Camaconda itself, see [code/README.md](code/README.md): code layout, tests, checks
-and packages. To add a camera, follow [Adding a camera type](#adding-a-camera-type).
+See [Contributing to Camaconda](.github/CONTRIBUTING.md) to report a problem, test a camera
+or submit a pull request. The [development guide](code/README.md) covers the code layout,
+packages and tests. To add a camera, follow [Adding a camera type](#adding-a-camera-type).
 
 ## License
 

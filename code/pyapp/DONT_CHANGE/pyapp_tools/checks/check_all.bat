@@ -1,4 +1,4 @@
-:: Everything: check_quick, check_slow, then check_compile. Takes a while and needs internet.
+:: Full checks include online and offline Windows 11 VirtualBox clones. See pyapp_tools/README.md for setup.
 :: Runs check_all.py full with the launcher's Python; more arguments are passed on.
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion

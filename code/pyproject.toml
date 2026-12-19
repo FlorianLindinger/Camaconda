@@ -1,11 +1,12 @@
-# Settings of the development tools only: Ruff, pytest and Pyrefly.
+# Settings of the development tools only: Ruff, pytest and Pyrefly. Paths are relative to this folder.
 # The app's name, version, Python version and packages are in code/pyapp/developer_settings.py.
 
 [tool.ruff]
 target-version = "py310"  # the launcher uses 3.12, but the app also runs in your own Python 3.10+
 # PyApp-Template's launcher files: checked by its own tools (code/pyapp/DONT_CHANGE)
-extend-exclude = ["code/pyapp", "code/pyapp_api.py", "code/cameras/*/not_synced_sdk"]
+extend-exclude = ["pyapp", "pyapp_api.py", "cameras/*/not_synced_sdk"]
 force-exclude = true  # also when a hook or an editor passes those files by name
+src = [".."]  # sort imports of the app's own packages (cameras, src) together with the installed ones
 
 [tool.ruff.lint]
 # Ruff's defaults plus BLE: a catch-all `except Exception` needs a `noqa: BLE001`
@@ -13,21 +14,21 @@ force-exclude = true  # also when a hook or an editor passes those files by name
 extend-select = ["BLE"]
 
 [tool.pytest.ini_options]
-testpaths = ["code/tests"]
-pythonpath = ["code"]
+testpaths = ["tests"]
+pythonpath = ["."]
 markers = ["smoke: quick camera, analysis, recording and GUI checks for development pushes"]
 
 [tool.pyrefly]
-search-path = ["code"]
+search-path = ["."]
 # Pyrefly's default excludes, plus PyApp-Template's launcher files (checked by its own tools)
 project-excludes = [
     "**/node_modules",
     "**/__pycache__",
     "**/venv/**",
     "**/.[!/.]*/**",
-    "code/pyapp/**",
-    "code/pyapp_api.py",
-    "code/cameras/*/not_synced_sdk/**",  # vendor downloads (git-ignored)
+    "pyapp/**",
+    "pyapp_api.py",
+    "cameras/*/not_synced_sdk/**",  # vendor downloads (git-ignored)
 ]
 preset = "strict"
 # optional camera SDKs and the 3D view's OpenGL: imported only where available

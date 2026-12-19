@@ -113,7 +113,7 @@ def cmd_upgrade(arguments: List[str]) -> None:
     )
     run_uv(lock_arguments)
     sync(paths.VENV_PYTHON_EXE, exact=True)
-    print_success("Packages upgraded. Test the app, then commit pyapp/generated/uv.lock.")
+    print_success("Packages upgraded. Test the app, then commit code/pyapp/generated/uv.lock.")
 
 
 def cmd_sync(_arguments: List[str]) -> None:

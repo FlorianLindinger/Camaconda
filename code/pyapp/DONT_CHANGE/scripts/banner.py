@@ -1,23 +1,28 @@
 """The program name in ASCII art at the top of windows that stay open for a while.
 
 Shown by Setup, the dev tools, the first-time installation of Python or packages, and at the
-start of an app with a terminal; never twice in the same window, and not at all when
-show_program_name_banner is False. The font is data/fonts/pyapp-grid.tlf.
+start of an app with a terminal; never twice in the same window, and not at all in GitHub Actions
+or when show_program_name_banner is False. The font is data/fonts/pyapp-grid.tlf.
 """
 
 from __future__ import annotations
 
 import os
+import sys
+import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Sequence
 
-from pyapp.DONT_CHANGE.pyapp_settings import BANNER_FONT_PATH
+from pyapp.DONT_CHANGE.pyapp_settings import BANNER_COLORS, BANNER_FONT_PATH
 from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings
+from pyapp.DONT_CHANGE.scripts.console_tools import ANSI_RESET, enable_ansi, use_color
 
 _shown = False
 # The console window that shows the banner already. Child processes inherit it: one in the same
 # window does not print it again, one in a new window (the app's terminal) does.
 SHOWN_IN_CONSOLE_ENV = "PYAPP_BANNER_CONSOLE"
+REVEAL_SECONDS = 0.3
+REVEAL_FRAMES = 18
 HARD_BLANK = "\x7f"  # how the font marks a space that belongs to a character
 
 
@@ -169,12 +174,52 @@ def version_label(version: str) -> str:
     return "v" + version if version[:1].isdigit() else version
 
 
-def print_banner(*, show_version: bool = True) -> None:
-    """Print the program name and optionally its version once per process and window."""
+def colored(row: str, colors: Sequence[str], width: int, start: int = 0) -> str:
+    """row with a left-to-right gradient through colors ("#rrggbb") over width columns; row begins in column start."""
+    stops = [tuple(int(color[i : i + 2], 16) for i in (1, 3, 5)) for color in colors]
+    result = []
+    for column, character in enumerate(row, start):
+        if character != " ":
+            position = column / max(width - 1, 1) * (len(stops) - 1)
+            index = min(int(position), max(len(stops) - 2, 0))
+            left, right = stops[index], stops[min(index + 1, len(stops) - 1)]
+            rgb = (round(a + (b - a) * (position - index)) for a, b in zip(left, right))
+            result.append("\x1b[38;2;" + ";".join(map(str, rgb)) + "m")
+        result.append(character)
+    return "".join(result) + ANSI_RESET
+
+
+def reveal(rows: List[str], colors: Sequence[str]) -> None:
+    """Draw the colored rows from left to right within REVEAL_SECONDS; the cursor ends below them."""
+    width = max(len(row) for row in rows)
+    up = f"\x1b[{len(rows)}A"
+    edges = [round(width * frame / REVEAL_FRAMES) for frame in range(REVEAL_FRAMES + 1)]
+    print("\x1b[?25l" + "\n" * len(rows), end="", flush=True)  # hidden cursor, and room for the rows
+    try:
+        for start, end in zip(edges, edges[1:]):
+            lines = (f"\x1b[{start + 1}G{colored(row[start:end], colors, width, start)}\n" for row in rows)
+            print(up + "".join(lines), end="", flush=True)
+            time.sleep(REVEAL_SECONDS / REVEAL_FRAMES)
+    finally:
+        print("\x1b[?25h", end="", flush=True)
+
+
+def print_banner(*, show_version: bool = True, animate: bool = False) -> None:
+    """Print the program name and optionally its version once per process and window.
+
+    Parameters
+    ----------
+    show_version
+        Whether the app's version follows below the name.
+    animate
+        Whether the name appears from left to right; only in a terminal with color.
+    """
     global _shown
     if _shown:
         return
     _shown = True
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        return  # only noise in a workflow's log
     try:
         console = _console_window()
         if console and os.environ.get(SHOWN_IN_CONSOLE_ENV) == console:
@@ -185,16 +230,24 @@ def print_banner(*, show_version: bool = True) -> None:
         rows = render(s.program_name)
         import shutil
 
-        columns = shutil.get_terminal_size((120, 30)).columns
+        columns, height = shutil.get_terminal_size((120, 30))
         plain = [s.program_name, "=" * len(s.program_name)]
         if not rows or max(len(row) for row in rows) >= columns:
             rows = plain  # too wide for the window
         elif not _can_show("".join({character for row in rows for character in row if ord(character) > 127})):
             rows = plain  # the window's font would show the block characters as boxes
         version = app_version_text(s) if show_version else ""
-        if version:
-            rows = [*rows, version_label(version)]
-        print("\n".join(rows) + "\n", flush=True)
+        below = version_label(version) + "\n" if version else ""
+        if use_color() and BANNER_COLORS:
+            enable_ansi()
+            if animate and sys.stdout.isatty() and len(rows) < height:
+                reveal(rows, BANNER_COLORS)
+            else:
+                width = max(len(row) for row in rows)
+                print("\n".join(colored(row, BANNER_COLORS, width) for row in rows), flush=True)
+            print(below, flush=True)
+        else:
+            print("\n".join(rows) + "\n" + below, flush=True)
         if console:
             os.environ[SHOWN_IN_CONSOLE_ENV] = console
     except Exception:

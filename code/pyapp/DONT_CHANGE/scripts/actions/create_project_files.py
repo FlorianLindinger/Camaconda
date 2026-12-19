@@ -40,6 +40,7 @@ ICON_FILES = (
     paths.CRASH_LOG_ICON_PATH,
     paths.OPEN_CODE_ICON_PATH,
     paths.FOLDER_ICON_PATH,
+    paths.HELP_ICON_PATH,
 )
 
 # Line-based rule files: an existing one is compared rule by rule, as missing rules matter (for
@@ -52,12 +53,17 @@ KEPT_IN_GIT = (
     "code/pyapp/generated/auto_generated_icons.json",
 )
 
+# The template's checker settings apply to everything in code/, so they would override an existing
+# app's own settings in the project folder.
+TOOL_SETTINGS = "code/pyproject.toml"
+OWN_TOOL_SETTINGS = ("pyproject.toml", "ruff.toml", ".ruff.toml", "pyrefly.toml")
+
 fail_message = "Creating the project files failed: {e}"
 
 
 class CreatedFiles(NamedTuple):
     created: List[str]  # paths relative to the project folder, e.g. "code/main.py"
-    skipped: List[str]  # already there, left unchanged
+    skipped: List[str]  # already there, left unchanged; TOOL_SETTINGS also for the app's own settings
     missing_rules: Dict[str, List[str]]  # skipped rule files: template rules they lack
 
 
@@ -68,6 +74,8 @@ class IgnoredFile(NamedTuple):
 
 def create_missing_files(source: Path, root: Path) -> CreatedFiles:
     """Copy each file below `source` to the same place below `root`, unless it exists there.
+
+    TOOL_SETTINGS is also skipped when `root` has its own (OWN_TOOL_SETTINGS).
 
     Parameters
     ----------
@@ -82,6 +90,7 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
         Names sorted the same way on every OS; for skipped .gitignore and .gitattributes files
         also the template's rules they lack.
     """
+    own_tool_settings = any((root / name).exists() for name in OWN_TOOL_SETTINGS)
     created: List[str] = []
     skipped: List[str] = []
     lacking: Dict[str, List[str]] = {}
@@ -94,6 +103,9 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
                 rules = missing_rules(path, target)
                 if rules:
                     lacking[name] = rules
+            continue
+        if name == TOOL_SETTINGS and own_tool_settings:
+            skipped.append(name)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         with path.open("rb") as original, target.open("xb") as copy:  # "x": never overwrite
@@ -164,6 +176,8 @@ def main() -> None:
                 print(f"           {rule}")
         elif Path(name).name in RULE_FILES:
             print(f"  kept     {name} (it has every rule of the template)")
+        elif name == TOOL_SETTINGS and not (PROJECT_ROOT / name).exists():
+            print_info(f"Skipped {name}: the project folder has its own checker settings.")
         else:
             print_warn(f"Skipped {name}: it already exists and was left unchanged.")
     print_success(f"{len(created)} created, {len(skipped)} skipped.")
@@ -176,8 +190,12 @@ def main() -> None:
 
         print_heading("Icons")
         gen_icons.main()
+    from pyapp.DONT_CHANGE.scripts.config import settings
+    from pyapp.DONT_CHANGE.scripts.hidden_caches import apply_root_visibility
+
+    apply_root_visibility(settings().hide_root_items)
     if created or missing_icons:
-        print_info('Next: run "Setup - run first and after moving folder.cmd" in the project folder.')
+        print_info("Next: run Setup (the Setup file in the project folder).")
 
 
 # --- Private helpers ---

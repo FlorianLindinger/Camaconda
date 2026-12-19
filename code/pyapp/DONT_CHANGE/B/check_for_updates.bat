@@ -8,5 +8,5 @@ if not defined PYAPP_TERMINAL_TITLE set "PYAPP_TERMINAL_TITLE=Check for updates"
 if not defined PYAPP_START_DIR set "PYAPP_START_DIR=%CD%"
 cd /d "%~dp0"
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\check_for_updates.py"
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 exit /b %ERRORLEVEL%

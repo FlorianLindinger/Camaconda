@@ -85,15 +85,20 @@ def show_console() -> None:
     foreground_terminal()
 
 
-def styled(msg: Any, style: str) -> str:
-    """Color supported terminals/CI logs; respect explicit color opt-in and opt-out."""
+def use_color() -> bool:
+    """Whether to color the output: terminals and CI logs; explicit color opt-in and opt-out win."""
     try:
         interactive = sys.stdout is not None and sys.stdout.isatty()
     except Exception:
         interactive = False
     forced = os.environ.get("FORCE_COLOR", "")
     color = interactive or forced not in ("", "0") or os.environ.get("GITHUB_ACTIONS") == "true"
-    if "NO_COLOR" in os.environ or forced == "0" or not color:
+    return color and "NO_COLOR" not in os.environ and forced != "0"
+
+
+def styled(msg: Any, style: str) -> str:
+    """msg in this style, or unchanged where use_color() says no."""
+    if not use_color():
         return str(msg)
     enable_ansi()
     return f"{style}{msg}{ANSI_RESET}"
@@ -397,7 +402,9 @@ def enable_unminimize_and_foreground_terminal_on_first_print() -> None:
 
         def isatty(self) -> bool:
             """Return whether the wrapped stream behaves like a terminal."""
-            return bool(getattr(self.stream, "isatty", lambda: False)())
+            # A replacement stdout or stderr may return a truthy value instead of a bool.
+            result: object = getattr(self.stream, "isatty", lambda: False)()
+            return bool(result)
 
         def writable(self) -> bool:
             """Return whether the wrapped stream accepts writes."""

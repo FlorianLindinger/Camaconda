@@ -1,0 +1,30 @@
+name: Report a problem
+description: Something does not work as it should, or the app crashed.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1.
+        2.
+        3.
+  - type: textarea
+    id: log
+    attributes:
+      label: Error report
+      description: The app's crash window fills this in. You can also drag the crash log file here.
+      render: text
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Of the app, and of Windows if you know it.

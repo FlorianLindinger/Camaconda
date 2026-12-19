@@ -1,6 +1,6 @@
 #!/bin/sh
 # Before a push: the leak check over the commits being pushed, the repository check, then
-# verify_launcher (Ruff and Pyrefly) and the launcher's regression tests. check_all exports
+# verify_launcher (Ruff and Pyrefly) and the launcher's tests (smoke for development branches). check_all exports
 # each submitted commit to an isolated checkout: all checks use its code and configuration.
 # Local working files and the index are untouched.
 # To use it in a clone: git config core.hooksPath code/pyapp/DONT_CHANGE/pyapp_tools/src/git_hooks

@@ -7,6 +7,7 @@ Standalone: copy this file anywhere. Standard library only (ctypes); Windows onl
 - descendants / process_tree: a process and everything it started, without reused-PID mistakes.
 - Job objects: put this process into a named job, so every process it starts belongs to it and
   can be ended with one call (create_own_job, terminate_job, job_process_ids, ...).
+- batch_command: a cmd.exe command line for a .bat file in any folder, also one named "R&D".
 - terminate_tree: the fallback without a job. exit_code_looks_like_interpreter_crash: NTSTATUS codes.
 """
 
@@ -15,10 +16,26 @@ from __future__ import annotations
 import contextlib
 import ctypes
 import os
+import subprocess
 from ctypes import wintypes
-from typing import Any, Callable, Dict, Generator, Iterable, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, Generator, Iterable, List, Optional, Sequence, Set, Tuple
 
 TH32CS_SNAPPROCESS = 0x00000002
+
+
+def batch_command(batch: str, arguments: Sequence[str] = ()) -> str:
+    """The command line that runs a .bat file with cmd.exe.
+
+    Parameters
+    ----------
+    batch
+        Path of the .bat file.
+    arguments
+        Its arguments, quoted like subprocess does. None by default.
+    """
+    # With /s, cmd.exe removes exactly the outer quotes. The path keeps its own, so an & or ^ in a folder
+    # name stays part of it; subprocess alone quotes only paths with spaces.
+    return f'cmd.exe /d /s /c ""{batch}" {subprocess.list2cmdline(arguments)}"'
 
 
 @contextlib.contextmanager

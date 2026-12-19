@@ -25,7 +25,7 @@ again"; closed input ends them.
 | --- | --- |
 | Launcher tests: all, or groups and files | `tests\run_all.bat [test_shortcuts.py ...]` (all: about 75 s) |
 | Ruff lint and format, strict Pyrefly (Python 3.8 target) | `checks\single\verify_launcher.bat [--fix]` |
-| Static checks and the tests, as the pre-push hook | `checks\check_quick.bat` |
+| Static checks and all regular tests (development pushes default to smoke) | `checks\check_quick.bat` |
 | Sync `data/project_files` with the files outside `DONT_CHANGE` | `maintain\update_project_files.bat [--check]` |
 | Regenerate the icons | `..\B\run.bat icons` |
 
@@ -36,6 +36,8 @@ again"; closed input ends them.
 - `.bat` and `.cmd` files use CRLF. Other files differ: check a file's line endings before editing
   it. Git Bash's `sed -i` and Python's `read_text()`/`write_text()` turn CRLF into LF without
   notice; edit with bytes (`read_bytes()`/`write_bytes()`) or an editor that keeps them.
+  The files `hide_root_items` hides (`AGENTS.md`, `.gitignore`, ...) refuse Python's "w" modes with
+  `PermissionError`; open them with `"r+b"` and truncate.
 - `scripts/config.py` is copied into snapshot tests with only the files of `copy_app_checker` in
   `pyapp_tools/tests/src/test_git_snapshots.py`. Import nothing else at its top.
 - Files outside `DONT_CHANGE` have a copy in `data/project_files`. After changing one, run
@@ -43,11 +45,9 @@ again"; closed input ends them.
 - `code/pyapp/developer_settings.py` and `data/developer_settings_default.py` must match in settings,
   values and comments; only the defaults file has type annotations.
 - Every launcher change needs an entry in `CHANGELOG.md`, under the newest dated heading.
+- Asked for release notes, follow [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
 - The `PROTECTED_*` lists in `pyapp_settings.py` are what existing projects rely on: add entries
   freely, but removing or renaming one needs a MAJOR version.
-- Until 0.0.1 is released, a removed protected entry may also be deleted from
-  `data/protected_baseline.json` by hand (nothing relies on it yet). Delete this rule after the
-  first release.
 
 ## Adding a setting
 
@@ -66,7 +66,7 @@ again"; closed input ends them.
 2. Remove it from `scripts/config.py` (the bool/list name tuples and `validate`) and from the code
    that reads it; search the launcher for its name.
 3. Take it off `PROTECTED_SETTING_NAMES` (a MAJOR version; see Rules for the baseline).
-4. Update the root `README.md` and `README_suggestion.md` tables, and the tests that name it.
+4. Update references in the root `README.md`, `code/pyapp/README.md` and the tests that name it.
 5. In `CHANGELOG.md`, say what projects do: e.g. "Delete the line from `developer_settings.py`".
    An unknown setting is ignored, so an old line does no harm, but it no longer does anything.
 
@@ -79,7 +79,7 @@ again"; closed input ends them.
    `scripts_outside`.
 3. Add a row to `shortcut_definitions` in `scripts/desktop/shortcuts.py`, the kind to
    `SHORTCUT_KINDS` and the name setting to `SHORTCUT_NAME_SETTINGS` in `scripts/config.py`.
-4. For an icon: the overlay PNG in `data/icons`, `*_ICON_PATH`, `SUB_ICONS`,
+4. For an icon: the overlay PNG in `data/icons` (no tile of its own, the generator adds it), `*_ICON_PATH`, `SUB_ICONS`,
    `ICON_GENERATION_SETTINGS` in `scripts/actions/gen_icons.py`, `ICON_FILES` in
    `scripts/actions/create_project_files.py`, `PROTECTED_PROJECT_FILES` and the table in
    `code/pyapp/icons/README.md`. Then regenerate the icons.

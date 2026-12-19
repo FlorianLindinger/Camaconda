@@ -11,9 +11,10 @@ from __future__ import annotations
 import json
 import linecache
 import os
-import reprlib
 import sys
+import time
 import traceback
+from itertools import islice
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -129,23 +130,95 @@ def _chain(
     return entries
 
 
+def process_outcome(code: int, report: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Build the small result.json record without copying traceback scopes or package lists."""
+    result: Dict[str, Any] = {"wrapper_exit_code": code}
+    if report:
+        result["kind"] = report["kind"]
+        result["system_exit_code"] = report["system_exit_code"]
+        chain = report.get("chain")
+        if chain:
+            result["summary"] = (chain[-1].get("exception_only") or [""])[-1].strip()[:500]
+    return result
+
+
+def exception_kind(error: BaseException) -> str:
+    """Wire discriminator independent of the application's exception class names."""
+    for cls in (SystemExit, KeyboardInterrupt, ModuleNotFoundError):
+        if isinstance(error, cls):
+            return cls.__name__
+    return "error"
+
+
+def snapshot_value(value: object, depth: int = 0, budget: int = 4096) -> str:
+    """Bound work before formatting. Never dispatch to an application's __repr__."""
+    if budget < 8:
+        return "..."
+    kind = type(value)
+    if value is None or kind is bool or kind is float or kind is complex:
+        return repr(value)
+    if kind is int and isinstance(value, int):
+        return repr(value) if value.bit_length() <= 2048 else f"<integer, {value.bit_length()} bits>"
+    if (kind is str or kind is bytes) and isinstance(value, (str, bytes)):
+        preview = repr(value[:budget])
+        return preview if len(value) <= budget and len(preview) <= budget else preview[:budget] + "..."
+    if not (kind is list or kind is tuple or kind is dict or kind is set or kind is frozenset):
+        label = kind.__name__ if type(kind) is type else "object"
+        return f"<unrepresentable {label}: custom repr skipped>"
+    if depth >= 4:
+        return "..."
+    if not isinstance(value, (list, tuple, dict, set, frozenset)):
+        return "..."
+    left, right = ("[", "]") if kind is list else ("(", ")") if kind is tuple else ("{", "}")
+    if not value and (kind is set or kind is frozenset):
+        return "set()" if kind is set else "frozenset()"
+    parts: List[str] = []
+    items = value.items() if isinstance(value, dict) else value
+    for item in islice(items, 40):
+        if kind is dict:
+            key, child = item
+            piece = snapshot_value(key, depth + 1, budget)
+            piece += ": " + snapshot_value(child, depth + 1, budget - len(piece))
+        else:
+            piece = snapshot_value(item, depth + 1, budget)
+        parts.append(piece)
+        budget -= len(piece) + 2
+        if budget < 8:
+            break
+    if len(parts) < len(value):
+        parts.append("...")
+    suffix = "," if kind is tuple and len(parts) == 1 else ""
+    text = left + ", ".join(parts) + suffix + right
+    return f"frozenset({text})" if kind is frozenset else text
+
+
 def capture_variables(error: BaseException) -> List[Dict[str, Any]]:
     """Snapshot traceback-frame scopes while they are alive; retain no frame/object references."""
-    formatter = reprlib.Repr()
-    formatter.maxstring = formatter.maxother = 4096
-    formatter.maxlist = formatter.maxtuple = formatter.maxdict = formatter.maxset = 40
+    deadline = time.monotonic() + 0.25
     snapshots: List[Dict[str, Any]] = []
     seen: Set[int] = set()
 
+    remaining = 8_000_000  # Shared budget for rendered names and values across all frames.
+    shared: Dict[int, str] = {}
+
     def values(scope: Dict[str, Any]) -> Dict[str, str]:
-        result = {}
-        # repr can execute application code; freeze the names before representing values.
-        for name, value in list(scope.items()):
+        nonlocal remaining
+        result: Dict[str, str] = {}
+        for name, value in list(islice(scope.items(), 20001)):
+            if type(name) is not str:
+                continue
+            if len(result) >= 20000 or remaining <= 0 or time.monotonic() >= deadline:
+                result["..."] = "<snapshot limit reached>"
+                break
             try:
-                result[name] = formatter.repr(value)
+                rendered = snapshot_value(value)[:4096]
             except BaseException:
-                # A broken __repr__ must not replace the original exception, even for SystemExit.
-                result[name] = f"<unrepresentable {type(value).__name__}>"
+                rendered = "<unrepresentable>"
+            remaining -= len(name) + len(rendered)
+            if remaining < 0:
+                result["..."] = "<snapshot limit reached>"
+                break
+            result[name] = rendered
         return result
 
     def visit(current: BaseException) -> None:
@@ -158,18 +231,30 @@ def capture_variables(error: BaseException) -> List[Dict[str, Any]]:
             visit(current.__context__)
         frames = []
         tb = strip_launcher_frames(current.__traceback__)
+        trace: List[TracebackType] = []
         while tb is not None:
+            trace.append(tb)
+            tb = tb.tb_next
+        # Spend the capture budget at the failing line first, then restore traceback order.
+        for tb in reversed(trace):
             frame = tb.tb_frame
+            local_values = values(frame.f_locals) if frame.f_locals is not frame.f_globals else {"...": "See globals"}
+            scope_id = id(frame.f_globals)
+            if scope_id in shared:
+                globals_snapshot = {"...": "See globals in " + shared[scope_id]}
+            else:
+                shared[scope_id] = f"{frame.f_code.co_filename}:{tb.tb_lineno}"
+                globals_snapshot = values(frame.f_globals)
             frames.append(
                 {
                     "filename": frame.f_code.co_filename,
                     "lineno": tb.tb_lineno,
                     "name": frame.f_code.co_name,
-                    "locals": values(frame.f_locals),
-                    "globals": values(frame.f_globals),
+                    "locals": local_values,
+                    "globals": globals_snapshot,
                 }
             )
-            tb = tb.tb_next
+        frames.reverse()
         if frames:
             snapshots.append({"exception_type": type(current).__name__, "frames": frames})
         children = getattr(current, "exceptions", ())
@@ -188,17 +273,17 @@ def variable_dump(report: Dict[str, Any]) -> str:
         "Traceback variable snapshot (values are NOT redacted)",
         "Locals/globals of captured traceback frames, not every live thread or a restorable memory dump.",
         "Large representations are shortened (up to 40 container items and 4096 string characters).",
-        "Custom representations may summarize values or fail; builtins and imported modules are not expanded fully.",
+        "Custom representations are skipped. Capture stops at the size or time limit.",
         "",
         report.get("plain", ""),
     ]
     for exception in report.get("variables", []):
-        lines += ["", "Exception: " + exception["exception_type"]]
-        for frame in exception["frames"]:
-            lines += ["", f"{frame['filename']}:{frame['lineno']} in {frame['name']}"]
+        lines += ["", "Exception: " + exception.get("exception_type", report.get("exception_type", "Exception"))]
+        for frame in exception.get("frames", []):
+            lines += ["", f"{frame.get('filename', '?')}:{frame.get('lineno', '?')} in {frame.get('name', '?')}"]
             for scope in ("locals", "globals"):
                 lines.append(scope.upper())
-                for name, value in sorted(frame[scope].items()):
+                for name, value in sorted(frame.get(scope, {}).items()):
                     lines.append(f"  {name} = " + str(value).replace("\n", "\n    "))
     return "\n".join(lines) + "\n"
 
@@ -250,6 +335,7 @@ def build_report(
         "python_version": sys.version.split()[0],
         "python_executable": sys.executable,
         "exception_type": type(error).__name__,
+        "kind": exception_kind(error),
         "missing_module": getattr(error, "name", None) if isinstance(error, ModuleNotFoundError) else None,
         "system_exit_code": exit_code,
         "plain": "".join(te.format()),
@@ -271,6 +357,14 @@ def save_report(
     report = build_report(error, script_path, app_root, context_lines)
     temporary = output_path + ".tmp"
     with Path(temporary).open("w", encoding="utf-8") as stream:
-        json.dump(report, stream)
+        try:
+            json.dump(report, stream)
+        except (TypeError, ValueError, RecursionError):
+            if not report["variables"]:
+                raise
+            stream.seek(0)
+            stream.truncate()
+            report["variables"].clear()
+            json.dump(report, stream)
     Path(temporary).replace(output_path)
     return report

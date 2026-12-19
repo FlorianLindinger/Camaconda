@@ -11,6 +11,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -195,6 +196,22 @@ def log_note(log_path: str, text: str) -> None:
         note_ignored("write a run note into the log")
 
 
+LOG_NOTE = re.compile(r"---- \d{4}-\d\d-\d\d \d\d:\d\d:\d\d  ")
+
+
+def remove_log_without_prints(log_path: str) -> bool:
+    """Delete the log if it holds nothing but the launcher's own notes (log_note); True if it did."""
+    try:
+        with Path(log_path).open(encoding="utf-8", errors="replace") as stream:
+            if not all(LOG_NOTE.match(line) for line in stream):
+                return False
+        Path(log_path).unlink()
+        return True
+    except OSError:
+        note_ignored("remove a log without prints")
+        return False
+
+
 def duration_text(seconds: float) -> str:
     """3.2 s, 2 min 10 s, 1 h 5 min."""
     if seconds < 60:
@@ -204,6 +221,24 @@ def duration_text(seconds: float) -> str:
         return f"{minutes} min {seconds} s"
     hours, minutes = divmod(minutes, 60)
     return f"{hours} h {minutes} min"
+
+
+def exit_summary(run_dir: Path, mode: int) -> Dict[str, Any]:
+    """Read the small outcome first, falling back for late background errors and old wrappers."""
+    with contextlib.suppress(OSError, ValueError):
+        result = json.loads((run_dir / "result.json").read_text(encoding="utf-8"))
+        if (
+            isinstance(result, dict)
+            and result.get("kind")
+            and EXIT_MODE_FOR_WRAPPER_EXIT.get(result.get("wrapper_exit_code", -1)) == mode
+        ):
+            return result
+    if mode != ExitMode.SUCCESS:
+        with contextlib.suppress(OSError, ValueError):
+            report = json.loads((run_dir / "traceback.json").read_text(encoding="utf-8"))
+            if isinstance(report, dict):
+                return report
+    return {}
 
 
 def end_note(mode: int, run_dir: Path, native: Optional[int], seconds: float, hard_exit: bool = False) -> str:
@@ -219,18 +254,21 @@ def end_note(mode: int, run_dir: Path, native: Optional[int], seconds: float, ha
     if mode == ExitMode.SUCCESS:
         if hard_exit:
             return f"Ended with exit code 0 {after} but without the launcher's report, e.g. os._exit(0): counted as a normal end."
+        outcome = exit_summary(run_dir, mode)
+        if outcome.get("kind") == "SystemExit":
+            return f"Ended with sys.exit({outcome.get('system_exit_code')!r}) {after}."
         return f"Ended normally {after} (exit code 0)."
     if mode == ExitMode.NO_REPORT:
         code = (native or 0) & 0xFFFFFFFF
         return f"Python ended without finishing its report {after}: exit code {code} ({code:#010x}), e.g. a hard crash, a forced end or os._exit()."
-    report: Dict[str, Any] = {}
-    with contextlib.suppress(OSError, ValueError):  # no report: described as a launcher problem below
-        report = json.loads((run_dir / "traceback.json").read_text(encoding="utf-8"))
-    kind = report.get("exception_type", "")
+    report = exit_summary(run_dir, mode)
+    kind = report.get("kind", report.get("exception_type", ""))
     if kind == "KeyboardInterrupt":
         return f"Stopped with Ctrl+C {after}."
     if kind == "SystemExit":
         return f"Ended with sys.exit({report.get('system_exit_code')!r}) {after}."
+    if report.get("summary"):
+        return f"Ended with an error {after}: {report['summary']}"
     if kind:
         chain = report.get("chain") or [{}]
         lines = [line for line in (chain[-1].get("exception_only") or []) if line.strip()]
@@ -488,11 +526,10 @@ def successful_application_exit(mode: int, run_dir: Path) -> bool:
     if mode == ExitMode.SUCCESS:
         return True
     if mode == ExitMode.APP_EXIT:
-        try:
-            report = json.loads((run_dir / "traceback.json").read_text(encoding="utf-8"))
-            return report.get("exception_type") == "SystemExit" and exit_code_is_success(report.get("system_exit_code"))
-        except (OSError, ValueError):
-            pass
+        report = exit_summary(run_dir, mode)
+        return report.get("kind", report.get("exception_type")) == "SystemExit" and exit_code_is_success(
+            report.get("system_exit_code")
+        )
     return False
 
 
@@ -593,7 +630,7 @@ def launch_crash_cleanup(
         return f'Interpreter-crash cleanup started (PID {child.pid}). Output: "{output}"'
     except (OSError, ValueError):
         note_ignored("launch interpreter-crash cleanup")
-        return f'Interpreter-crash cleanup could not start: "{script}". See tmp/diagnostics.log.'
+        return f'Interpreter-crash cleanup could not start: "{script}". See code/pyapp/DONT_CHANGE/tmp/diagnostics.log.'
 
 
 def handle_exit(
@@ -662,6 +699,9 @@ def register_with_policy(
     watchdog needs it to unregister); the check is then repeated under the lock.
     """
     policy = settings.instance_policy
+    # Removed here, so the app's own later starts (pyapp_api.restart) decide again.
+    if os.environ.pop(paths.INSTANCE_DECISION_ENV_VAR, "") == "start":
+        policy = "allow"
     for _ in range(5):
         with registry.lock():
             records, _ = registry.records()
@@ -673,7 +713,9 @@ def register_with_policy(
             if decision == "cancel":
                 acknowledge(run_dir, status="cancelled")
                 return False
-            policy = "replace"
+            policy = "replace" if decision == "replace" else "allow"
+        if policy == "allow":
+            continue
         _, _, errors = registry.stop(settings.stop_timeout_seconds, report=print)
         if errors:
             raise RuntimeError("Could not stop existing instances: " + "; ".join(errors))
@@ -686,6 +728,15 @@ def main() -> None:
     # the run folder in DONT_CHANGE\tmp\runs where the processes of this run exchange small files.
     if not wait_for_launcher(Path(os.environ["PYAPP_RUN_DIR"])):
         return  # the launcher cancelled the start, failed or ended before releasing this watchdog
+    profiling = bool(os.environ.get("PYAPP_STARTUP_PROFILE"))
+
+    def profile_stage(stage: str) -> None:
+        from pyapp.DONT_CHANGE.scripts.startup_profile import mark
+
+        mark(stage)
+
+    if profiling:
+        profile_stage("watchdog")
     wait_for_browser_console()
     app_id, launch_mode = sys.argv[1:3]
     os.environ.pop("CRASH_RECOVERY_NOTICE", None)
@@ -842,6 +893,8 @@ def main() -> None:
         # --- 5. Start the app: the app's Python runs script_wrapper.py, which runs main.py. With a
         # log, the app's output comes back here through a pipe and is copied to the window and the log.
         interpreter, venv_variables = venv_interpreter(app_python["exe"])
+        if profiling:
+            profile_stage("spawn")
         child = subprocess.Popen(  # noqa: S603
             [
                 interpreter,
@@ -881,13 +934,14 @@ def main() -> None:
                     lambda: (job_process_ids(job) or set(process_tree([app_process.pid]))) - {watchdog_pid},
                     lambda: app_process.poll() is None,
                     app_id=app_id,
-                    on_first_window=window_shown,
+                    on_first_window=(lambda: profile_stage("window")) if profiling else window_shown,
                 )
             finally:
                 if window_shown is not None:
                     window_shown()  # the app ended without a window: no splash in front of what follows
 
-        threading.Thread(target=follow_windows, daemon=True).start()
+        window_watcher = threading.Thread(target=follow_windows, daemon=True)
+        window_watcher.start()
         if log_path:
             output = child.stdout
             if not isinstance(output, io.BufferedReader):
@@ -924,6 +978,8 @@ def main() -> None:
                 child.wait(timeout=10)
                 raise TimeoutError("The application wrapper did not become ready")
             time.sleep(0.01)  # short: the launcher's start window closes only after the acknowledgement
+        if profiling and (run_dir / "ready").exists():
+            profile_stage("ready")
         acknowledge(
             run_dir,
             status="started" if (run_dir / "ready").exists() else "failed",
@@ -959,6 +1015,10 @@ def main() -> None:
                 except OSError:
                     note_ignored("release power request after application completion")
                 power_requested = False
+        if profiling:
+            profile_stage("exit")
+        # Give the window watcher time to save its last placement before Stop or restart can exit.
+        window_watcher.join(timeout=2)
         if pump:
             pump.join(timeout=5)
         save_early_output(raw_path, bytes(early_output))
@@ -975,6 +1035,16 @@ def main() -> None:
             mode = ExitMode.APP_EXIT
         log_note(log_path, end_note(mode, run_dir, native, time.monotonic() - started, hard_exit))
         keep_raw_output(raw_path, log_path, mode, run_dir)
+        if (
+            log_path
+            and not settings.keep_log_without_prints
+            and not settings.open_log_file_after_success
+            and not early_output  # also what bypassed Python's streams and may be missing in the log
+            and successful_application_exit(mode, run_dir)
+            and not (run_dir / paths.STOP_REQUEST_FILE_NAME).exists()
+            and remove_log_without_prints(log_path)
+        ):
+            log_path = ""  # nothing that follows may link to it
         from pyapp.DONT_CHANGE.scripts.hidden_caches import hide_cache_folders
 
         hide_cache_folders()  # the run may just have created code\__pycache__

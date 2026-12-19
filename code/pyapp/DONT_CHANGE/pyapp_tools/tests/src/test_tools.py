@@ -1,13 +1,21 @@
-"""pyapp_tools: test_fresh_clone, test_all_pythons and check_path_lengths, without a clone or a build."""
+"""Launcher development tools, including clean Windows checks without a VM."""
 
 from __future__ import annotations
 
 import ast
+import functools
+import hashlib
+import json
+import os
+import re
 import shutil
 import sys
 import tempfile
+import types
 import unittest
+import zipfile
 from pathlib import Path
+from typing import List, Set, Tuple
 from unittest import mock
 
 from project_location import DONT_CHANGE
@@ -18,7 +26,11 @@ with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *
     import check_path_lengths as paths_tool
     import ignore_local_environment_pins as pins_tool
     import test_all_pythons as python_tool
+    import test_clean_windows as windows_tool
     import test_fresh_clone as clone_tool
+    import test_linux as linux_tool
+    import test_new_app as new_app_tool
+    import test_update as update_tool
 
 
 def assigned_values(source: str):
@@ -74,7 +86,341 @@ class HideGeneratedPinsTests(unittest.TestCase):
             self.assertFalse(ignore.exists())
 
 
+class CleanWindowsTests(unittest.TestCase):
+    def test_only_the_disposable_clone_is_started_and_removed(self):
+        for case in (
+            "pass",
+            "wrong zip",
+            "timeout",
+            "existing share",
+            "clone failed",
+            "boot failed",
+            "network enabled",
+            "offline failed",
+            "desktop failed",
+            "wrong portable",
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                self.check_clone(case, Path(folder))
+
+    def test_the_windows_guest_downloads_the_full_template_with_the_tested_launcher(self):
+        with tempfile.TemporaryDirectory() as folder:
+            launcher, template = Path(folder, "launcher.zip"), Path(folder, "template.zip")
+            with zipfile.ZipFile(launcher, "w") as archive:
+                archive.writestr("DONT_CHANGE/B/run.bat", "tested")
+                archive.writestr("DONT_CHANGE/data/project_files/code/main.py", "print()")
+            windows_tool._write_template_zip(launcher, template)
+            with zipfile.ZipFile(template) as archive:
+                names = set(archive.namelist())
+                tested = archive.read("PyApp-Template-main/code/pyapp/DONT_CHANGE/B/run.bat")
+        self.assertEqual(tested, b"tested")
+        self.assertIn("PyApp-Template-main/code/main.py", names)
+        self.assertIn("PyApp-Template-main/code/pyapp/icons/icon.ico", names)
+
+    @unittest.skipUnless(sys.platform == "win32", "Guest desktop needs Windows")
+    def test_browser_waits_for_a_new_runs_input_event(self):
+        with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools/src"), *sys.path]):
+            import windows_desktop
+
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder)
+            old, new = runs / "old", runs / "new"
+            old.mkdir()
+            new.mkdir()
+            (old / "ui").write_bytes(b'{"input":true}\n')
+            stream = new / "ui"
+            stream.write_bytes(b'{"title":"probe"}\n{"input":')
+            self.assertFalse(windows_desktop.browser_waiting(runs, {old}, "ui"))
+            with stream.open("ab") as output:
+                output.write(b"true}\n")
+            self.assertTrue(windows_desktop.browser_waiting(runs, {old}, "ui"))
+            # A failed check keeps only the runs it started, as evidence.
+            evidence = Path(folder, "evidence")
+            windows_desktop._keep_runs(runs, {old}, evidence)
+            self.assertEqual([path.name for path in (evidence / "browser-runs").iterdir()], ["new"])
+            self.assertEqual((evidence / "browser-runs" / "new" / "ui").read_bytes(), stream.read_bytes())
+
+    @unittest.skipUnless(sys.platform == "win32", "Guest desktop needs Windows")
+    def test_edge_profile_is_isolated_and_other_browser_choices_are_kept(self):
+        import shlex
+        import winreg
+
+        with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools/src"), *sys.path]):
+            import windows_desktop
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            winreg, "OpenKey", side_effect=FileNotFoundError
+        ), mock.patch.dict(windows_desktop.os.environ, {"TEMP": folder, "ProgramFiles(x86)": folder}):
+            edge = Path(folder) / "Microsoft/Edge/Application/msedge.exe"
+            edge.parent.mkdir(parents=True)
+            edge.touch()
+            windows_desktop.os.environ.pop("BROWSER", None)
+            command = shlex.split(windows_desktop.guest_browser())
+            self.assertEqual(Path(command[0]), edge)
+            self.assertIn("--no-first-run", command)
+            self.assertIn(f"--user-data-dir={Path(folder).as_posix()}/PyApp test/Edge", command)
+            self.assertEqual(command[-2:], ["--app=%s", "&"])
+            windows_desktop.os.environ["BROWSER"] = "firefox"
+            self.assertEqual(windows_desktop.guest_browser(), "")
+
+    def test_virtualbox_is_found_outside_path_and_drive_c(self):
+        with tempfile.TemporaryDirectory() as folder:
+            binary = Path(folder) / "VBoxManage.exe"
+            binary.write_bytes(b"")
+            # A session started before the installation has neither PATH nor the variable: the registry.
+            with mock.patch.object(windows_tool.shutil, "which", return_value=None), mock.patch.dict(
+                windows_tool.os.environ, {"VBOX_MSI_INSTALL_PATH": ""}
+            ), mock.patch.object(windows_tool, "_registered_virtualbox_folder", return_value=folder + "\\"):
+                self.assertEqual(windows_tool.vboxmanage(), binary)
+            with mock.patch.object(windows_tool.shutil, "which", return_value=None), mock.patch.dict(
+                windows_tool.os.environ, {"VBOX_MSI_INSTALL_PATH": folder}
+            ), mock.patch.object(windows_tool, "_registered_virtualbox_folder", return_value=""):
+                self.assertEqual(windows_tool.vboxmanage(), binary)
+
+    def test_startup_baseline_has_noise_margin_and_absolute_limit(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("builtins.print"):
+            previous, current = Path(folder) / "old.json", Path(folder) / "new.json"
+            previous.write_text('{"median": 2}', encoding="utf-8")
+            current.write_text('{"median": 2.4}', encoding="utf-8")
+            windows_tool.compare_startup(current, str(previous))
+            current.write_text('{"median": 2.6}', encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                windows_tool.compare_startup(current, str(previous))
+            current.write_text('{"median": 31}', encoding="utf-8")
+            with self.assertRaises(RuntimeError):
+                windows_tool.compare_startup(current, None)
+
+    def test_a_guest_that_signed_in_but_never_reported_fails_early_with_the_reason(self):
+        for users, log, message in (
+            ("Jürgen Test", False, "windows_guest.bat did not report"),
+            ("", False, "nobody signed in"),
+            ("Jürgen Test", True, "Guest timed out. See"),  # the script runs: wait for the whole time limit
+        ):
+            with self.subTest(users=users, log=log), tempfile.TemporaryDirectory() as folder:
+                output = Path(folder)
+                if log:
+                    (output / "bootstrap.log").write_text("probe", encoding="utf-8")
+                clock = iter(range(0, 10_000, 60))
+                with mock.patch.object(windows_tool.time, "monotonic", side_effect=clock), mock.patch.object(
+                    windows_tool.time, "sleep"
+                ), self.assertRaisesRegex(RuntimeError, message):
+                    windows_tool._wait_for_guest(output, "digest", 1800, lambda users=users: users)
+                # The script's five minutes end long before the 30 minutes of the whole test.
+                if users and not log:
+                    self.assertLess(next(clock), 1800)
+
+    def test_a_guest_whose_screen_stops_changing_counts_as_frozen_and_gets_one_more_try(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder, "online")
+            output.mkdir()
+            (output / "bootstrap.log").write_text("probe", encoding="utf-8")
+            pictures = iter([b"boot", b"desktop 1:40", b"desktop 1:41", *[b"desktop 1:41"] * 10])
+            clock = iter(range(0, 10_000, 60))
+            with mock.patch.object(windows_tool.time, "monotonic", side_effect=clock), mock.patch.object(
+                windows_tool.time, "sleep"
+            ), self.assertRaisesRegex(windows_tool.GuestFrozen, "has not changed for 3 minutes"):
+                windows_tool._wait_for_guest(output, "digest", 1800, lambda: "Jürgen Test", lambda: next(pictures))
+            # Found after three unchanged minutes, not at the end of the 30-minute limit.
+            self.assertLess(next(clock), 600)
+
+            def boot(*args: object) -> None:
+                if not Path(folder, "online-froze").exists():
+                    (output / "VBox.log").write_text("frozen", encoding="utf-8")
+                    raise windows_tool.GuestFrozen("The guest froze.")
+
+            with mock.patch.object(windows_tool, "_boot", side_effect=boot) as booted, mock.patch("builtins.print"):
+                windows_tool._boot_again_after_freeze(Path("VBoxManage.exe"), "VM", Path("x.zip"), output, 1800)
+            self.assertEqual(booted.call_count, 2)
+            self.assertEqual(Path(folder, "online-froze", "VBox.log").read_text(encoding="utf-8"), "frozen")
+            self.assertEqual(list(output.iterdir()), [])  # the second guest starts with an empty folder
+
+    def check_clone(self, case: str, root: Path) -> None:
+        package = root / "launch test.zip"
+        with zipfile.ZipFile(package, "w") as archive:
+            archive.writestr("DONT_CHANGE/Create missing project files.cmd", "")
+            archive.writestr("DONT_CHANGE/pyapp_tools/src/test_fresh_clone.py", "")
+        calls: List[Tuple[str, ...]] = []
+        output = root / "online"
+        disabled: Set[str] = set()
+        clock = iter(range(0, 100, 3))
+
+        def fake_vbox(command: List[str], **kwargs: object):
+            nonlocal output
+            _, op, *args = command
+            if op == "modifyvm":
+                disabled.add(args[1])
+            if op == "sharedfolder" and "PyAppOutput" in args:
+                self.assertEqual(args[-3:], ["--automount", "--auto-mount-point", "Z:"])
+                output = Path(args[args.index("--hostpath") + 1])
+            calls.append((op, *args))
+            if op == "clonevm" and case == "clone failed":
+                return mock.Mock(returncode=1, stderr="no snapshot")
+            if op == "sharedfolder" and "PyAppInput" in args:
+                share = Path(args[args.index("--hostpath") + 1])
+                self.assertEqual(args[-4:], ["--readonly", "--automount", "--auto-mount-point", "Y:"])
+                for script in ("windows_desktop.py", "windows_ui.ps1", "windows_probe.py"):
+                    self.assertTrue((share / script).is_file())
+                offline = (share / "offline.txt").exists()
+                self.assertEqual((share / "template.zip").exists(), not offline)
+                self.assertEqual((share / "launcher.zip").read_bytes(), b"offline" if offline else package.read_bytes())
+            if op == "startvm" and case == "boot failed":
+                return mock.Mock(returncode=1, stderr="host platform error")
+            if op == "showvminfo" and "--log" in args:
+                return mock.Mock(returncode=0, stdout="reason for failed boot")
+            if op == "startvm" and case != "timeout":
+                if output.name == "online":
+                    (output / "offline.zip").write_bytes(b"offline")
+                    (output / "startup.json").write_text('{"median": 2}', encoding="ascii")
+                    digest = hashlib.sha256(package.read_bytes()).hexdigest()
+                else:
+                    self.assertEqual(disabled, {"--nic1", "--nic3"})
+                    digest = hashlib.sha256(b"offline").hexdigest()
+                if case == "wrong zip" or (case == "offline failed" and output.name == "offline"):
+                    digest = "wrong"
+                (output / "passed.txt").write_text(digest, encoding="ascii")
+                if output.name == "online" and case in ("desktop failed", "wrong portable"):
+                    portable = hashlib.sha256(b"offline").hexdigest() if case == "desktop failed" else "wrong"
+                    (output / "portable.txt").write_text(f"{digest} {portable}", encoding="ascii")
+                    (output / "done").write_text("1", encoding="ascii")
+                else:
+                    (output / "done").write_text("0", encoding="ascii")
+            info = 'VMState="poweroff"\nnic1="nat"\nnic2="none"\nnic3="bridged"'
+            if disabled and case != "network enabled":
+                info = info.replace("nat", "none").replace("bridged", "none")
+            if case == "existing share":
+                info += '\nSharedFolderPathMachineMapping1="private"'
+            return mock.Mock(returncode=0, stdout=info)
+
+        with mock.patch.object(windows_tool, "vboxmanage", return_value=Path("VBoxManage.exe")), mock.patch.object(
+            windows_tool.subprocess, "run", side_effect=fake_vbox
+        ), mock.patch.object(windows_tool, "tempfile", wraps=tempfile) as temp, mock.patch.object(
+            temp, "mkdtemp", return_value=str(root)
+        ), mock.patch.object(windows_tool.time, "monotonic", side_effect=lambda: next(clock)), mock.patch(
+            "builtins.print"
+        ):
+            if case == "pass":
+                windows_tool.check_zip(package, "Source VM", timeout=1)
+            else:
+                with self.assertRaises(RuntimeError):
+                    windows_tool.check_zip(package, "Source VM", timeout=1)
+        self.assertEqual(calls[0][:4], ("clonevm", "Source VM", "--snapshot", "Automated-Testing"))
+        clone = calls[0][calls[0].index("--uuid") + 1]
+        clones = [call[call.index("--uuid") + 1] for call in calls if call[0] == "clonevm"]
+        if case == "wrong portable":
+            self.assertEqual(len(clones), 1)
+        if case in ("pass", "network enabled", "offline failed", "desktop failed"):
+            self.assertEqual(len(set(clones)), 2)
+            self.assertIn(("unregistervm", clone, "--delete"), calls)
+            clone = clones[-1]
+        for call in calls[1:]:
+            if call[0] == "clonevm":
+                continue
+            self.assertTrue(any(value in call for value in clones))
+            self.assertNotIn("Source VM", call)
+        if case == "clone failed":
+            self.assertEqual(len(calls), 1)
+        elif case == "boot failed":
+            self.assertIn("--basefolder", calls[0])
+            self.assertEqual((output / "VBox.log").read_text(encoding="utf-8"), "reason for failed boot")
+            self.assertEqual(calls[-1], ("unregistervm", clone, "--delete"))
+        elif case == "network enabled":
+            self.assertNotIn(("startvm", clone, "--type", "headless"), calls)
+            self.assertEqual(calls[-1], ("unregistervm", clone, "--delete"))
+        elif case == "existing share":
+            self.assertEqual([call[0] for call in calls], ["clonevm", "showvminfo", "unregistervm"])
+        else:
+            self.assertEqual(calls[-2:], [("controlvm", clone, "poweroff"), ("unregistervm", clone, "--delete")])
+            self.assertTrue(any(call[:3] == ("controlvm", clone, "screenshotpng") for call in calls))
+
+
+class LinuxTests(unittest.TestCase):
+    def test_a_missing_wsl_fails_with_the_command_that_fixes_it(self):
+        failed = RuntimeError("WSL is missing.")
+        with mock.patch.object(linux_tool, "_wsl", side_effect=failed), mock.patch.object(
+            _ui, "error"
+        ) as error, mock.patch("builtins.print"):
+            self.assertEqual(linux_tool.main(["--no-build"]), 1)
+        self.assertIn("wsl --install -d Ubuntu", error.call_args.args[0])
+
+    def test_linux_itself_runs_the_commands_without_wsl(self):
+        done = mock.Mock(returncode=0, stdout="out\n", stderr="")
+        with mock.patch.object(linux_tool, "_on_linux", return_value=True), mock.patch.object(
+            linux_tool.subprocess, "run", return_value=done
+        ) as run:
+            self.assertEqual(linux_tool._wsl("Ubuntu", ["which", "gcc"]), "out")
+            self.assertEqual(linux_tool._linux_path("Ubuntu", DONT_CHANGE), str(DONT_CHANGE.resolve()))
+        self.assertEqual([call.args[0] for call in run.call_args_list], [["which", "gcc"]])
+
+    def test_missing_skipped_or_failed_shell_tests_fail_even_without_a_build(self):
+        for result in ("Ran 0 tests in 0s", "Ran 8 tests in 1s\nOK (skipped=1)", RuntimeError("failed")):
+            with self.subTest(result=result), mock.patch.object(
+                linux_tool, "_wsl", side_effect=["", "/home/user/work", "/mnt/d/test_fallback.py", result, ""]
+            ) as wsl, mock.patch("builtins.print"):
+                self.assertEqual(linux_tool.main(["--distribution", "Debian", "--no-build"]), 1)
+                distribution, command = wsl.call_args_list[-2].args
+                self.assertEqual(distribution, "Debian")
+                self.assertIn("/mnt/d/test_fallback.py", command)
+
+    def test_the_fallback_start_must_pass_settings_and_arguments_to_the_app(self):
+        linux_temp = "/home/user/work"
+        project = linux_temp + "/my app"
+        for reported, passes in ((["one two", "ä", "extra"], True), (["one two", "extra"], False)):
+            calls: List[List[str]] = []
+            probe = {"platform": "linux", "args": reported, "program": "Linux probe", "cwd": project + "/code"}
+
+            fake = functools.partial(_fake_wsl, calls=calls, line="header\nPROBE " + json.dumps(probe))
+            with self.subTest(passes=passes), mock.patch.object(linux_tool, "_wsl", fake), mock.patch("builtins.print"):
+                if passes:
+                    linux_tool.check_fallback_start("Ubuntu", linux_temp)
+                else:
+                    with self.assertRaises(RuntimeError):
+                        linux_tool.check_fallback_start("Ubuntu", linux_temp)
+            # Started the way the README tells Linux users, with an argument of its own.
+            self.assertEqual(
+                calls[-1], ["sh", project + "/code/pyapp/fallback_start/" + linux_tool.SHELL_FILE, "extra"]
+            )
+
+
+class NewAppTests(unittest.TestCase):
+    def test_every_command_of_the_app_workflows_is_read(self):
+        for path in sorted((DONT_CHANGE / "data" / "workflows").glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            steps = new_app_tool.workflow_steps(text)
+            with self.subTest(workflow=path.name):
+                self.assertEqual(len(steps), len(re.findall(r"(?m)^ {6}(?:- |  )run:", text)))
+                self.assertTrue(all(step.run.strip() for step in steps))
+                if path.name in ("checks.yml", "leaks.yml"):  # the ones test_new_app runs
+                    # A new condition needs a decision whether it holds in a first run.
+                    self.assertLessEqual({step.condition for step in steps}, set(new_app_tool.CONDITIONS))
+
+    def test_a_step_keeps_its_shell_environment_and_lines(self):
+        text = (
+            "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v1\n      - name: Two lines\n"
+            '        shell: cmd\n        env:\n          A: "1"\n        run: |\n          first\n            second\n'
+        )
+        self.assertEqual(
+            new_app_tool.workflow_steps(text),
+            [new_app_tool.Step("Two lines", "", "cmd", {"A": "1"}, "first\n  second\n")],
+        )
+
+
+class UpdateTests(unittest.TestCase):
+    def test_the_last_release_is_the_highest_version_not_the_last_name(self):
+        tags = ["v1.9.0", "v1.10.0", "v2.0.0-rc1", "v0.0.1", "other"]
+        self.assertEqual(update_tool.last_release(tags), "v1.10.0")
+        self.assertEqual(update_tool.last_release(["v0.0.1"]), "")
+
+
 class FreshCloneTests(unittest.TestCase):
+    def test_the_network_start_uses_the_administrative_share_when_it_opens(self):
+        folder = Path(r"D:\Temp\fresh clone\Moved")
+        with mock.patch.object(Path, "is_dir", return_value=True):
+            self.assertEqual(clone_tool.network_path(folder), Path(r"\\localhost\D$\Temp\fresh clone\Moved"))
+        # An account without administrator rights cannot open the share: not tested instead of failed.
+        with mock.patch.object(Path, "is_dir", side_effect=PermissionError):
+            self.assertIsNone(clone_tool.network_path(folder))
+        self.assertIsNone(clone_tool.network_path(Path(r"\\server\share\app")))
+
     def test_setup_in_the_clone_cannot_touch_the_real_shortcuts(self):
         values = assigned_values(
             "start_menu_shortcuts = True\ndesktop_shortcuts = ['terminal']\n" + clone_tool.TEST_SETTINGS
@@ -190,6 +536,68 @@ class AllPythonsTests(unittest.TestCase):
         self.assertEqual(python_tool.summary_of(output), ("130", "OK (skipped=2)"))
         self.assertEqual(python_tool.summary_of("crashed"), ("?", "no result"))
 
+    def test_colored_results_are_read_as_plain_text(self):
+        colored = types.SimpleNamespace(returncode=0, stdout=b"Ran 3 tests in 1.0s\n\n\x1b[32mOK\x1b[0m\n")
+        with mock.patch.object(python_tool.subprocess, "run", return_value=colored):
+            passed, output = python_tool.run_tests("python", None)
+        self.assertTrue(passed)
+        self.assertEqual(python_tool.summary_of(output), ("3", "OK"))
+
+    def test_the_github_summary_lists_each_python_and_failed_test(self):
+        equals, dashes = "=" * 70, "-" * 70
+        output = (
+            f"noise\n{equals}\nERROR: test_hints (test_python38.Hints) (member='_run')\nWhat it checks.\n{dashes}\n"
+            'Traceback (most recent call last):\n  File "x.py", line 1, in x\nKeyError: 1\n\n'
+            "During handling of the above exception, another exception occurred:\n\n"
+            'Traceback (most recent call last):\n  File "x.py", line 2, in x\nTypeError: a | <b>\n- detail\n\n'
+            f"{dashes}\nRan 5 tests in 2.1s\n\nFAILED (errors=1)\n"
+        )
+        newer = output.replace("(test_python38.Hints)", "(test_python38.Hints.test_hints)")
+        rows = [
+            ("3.8", "5", "2 s", "FAILED (errors=1)"),
+            ("3.14", "5", "2 s", "OK"),
+            ("3.15", "-", "1 s", "setup failed"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder, "summary.md")
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(page)}):
+                python_tool._github_summary.write(
+                    python_tool.summary_markdown(
+                        rows, [("3.8", output), ("3.13", newer), ("3.15", "uv failed:\nno internet")]
+                    )
+                )
+            text = page.read_text(encoding="utf-8")
+        self.assertIn("**Launcher tests: failed**", text)
+        self.assertIn("| 3.14 | 5 | 2 s | <code>OK</code> |", text)
+        self.assertIn(
+            "| 3.8, 3.13 | <code>test_hints (test_python38.Hints) (member=&#x27;_run&#x27;)</code> "
+            "| <code>TypeError: a &#124; &lt;b&gt;</code> |",
+            text,
+        )
+        self.assertIn("| 3.15 |  | <code>no internet</code> |", text)
+
+    def test_a_failed_tool_names_itself_on_the_github_summary_once(self):
+        def broken() -> int:
+            raise RuntimeError("no uv")
+
+        def reported() -> int:
+            python_tool._github_summary.write("own report")
+            return 1
+
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder, "summary.md")
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(page)}), mock.patch.object(
+                sys, "argv", ["test_update.py"]
+            ), mock.patch("builtins.print"):
+                for main in (broken, reported, lambda: 1, lambda: 0):
+                    _ui.run(main)
+            text = page.read_text(encoding="utf-8")
+        self.assertEqual(
+            text,
+            "**test_update: failed.** <code>no uv</code>\n\nown report\n\n"
+            "**test_update: failed.** The step's log has the details.\n\n",
+        )
+
     def test_failure_details_skip_the_noise_before_the_reports(self):
         output = "printed while running\n=====\nFAIL: x\n"
         self.assertEqual(python_tool.failure_details(output), ["=====", "FAIL: x"])
@@ -221,6 +629,36 @@ class AllPythonsTests(unittest.TestCase):
                 settings.write_text('python_version = ""\n', encoding="utf-8")
                 self.assertEqual(python_tool.configured_python_request(), "newest")
 
+    def test_broken_managed_python_is_repaired_only_in_the_test_cache(self):
+        with mock.patch.object(
+            python_tool, "uv_output", side_effect=[RuntimeError("missing python.exe"), "", "tool python.exe"]
+        ) as uv, mock.patch("builtins.print"):
+            self.assertEqual(python_tool.python_for("uv", "3.8"), "tool python.exe")
+        self.assertEqual(uv.call_args_list[1], mock.call("uv", ["python", "install", "--reinstall", "3.8"]))
+        env = python_tool.uv_environment()
+        self.assertEqual(env["UV_PYTHON_INSTALL_DIR"], str(python_tool.PYTHONS_DIR))
+        self.assertEqual((env["UV_PYTHON_INSTALL_BIN"], env["UV_PYTHON_INSTALL_REGISTRY"]), ("0", "0"))
+
+    def test_unavailable_python_does_not_prevent_testing_other_versions(self):
+        with mock.patch.object(sys, "argv", ["tool", "3.8", "3.14", "newest"]), mock.patch.object(
+            python_tool, "find_uv", return_value="uv"
+        ), mock.patch.object(
+            python_tool,
+            "uv_output",
+            side_effect=[
+                RuntimeError("listing failed"),
+                RuntimeError("missing"),
+                RuntimeError("download failed"),
+                "python314",
+            ],
+        ), mock.patch.object(python_tool, "run_tests", return_value=(True, "OK")) as run, mock.patch.object(
+            _ui, "info"
+        ) as info, mock.patch("builtins.print"):
+            self.assertEqual(python_tool.main(), 1)
+        run.assert_called_once_with("python314", None)
+        info.assert_any_call("listing failed")
+        info.assert_any_call("download failed")
+
     def test_duplicates_are_dropped(self):
         with mock.patch.object(python_tool, "uv_output", return_value="[]"):
             self.assertEqual(python_tool.resolve_requests("uv", ["3.8", "3.8", "3.12"]), ["3.8", "3.12"])
@@ -251,6 +689,23 @@ class PathLengthTests(unittest.TestCase):
         self.assertEqual(sources, {"update", "update backup"})
         self.assertFalse(any(path.endswith("cache.txt") for path in later))
         self.assertIn("run folder", later.values())
+
+
+# --- Private helpers ---
+
+
+def _fake_wsl(
+    distribution: str,
+    arguments: List[str],
+    timeout: float = 120,
+    check: bool = True,
+    *,
+    calls: List[List[str]],
+    line: str,
+) -> str:
+    # The probe's line for the start, a Linux path for everything else.
+    calls.append(arguments)
+    return line if arguments[0] == "sh" else "/mnt/c/x"
 
 
 if __name__ == "__main__":

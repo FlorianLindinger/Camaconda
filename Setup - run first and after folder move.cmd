@@ -16,13 +16,17 @@ set "setup_exit_code=%ERRORLEVEL%"
 :: setup.py prints the success message itself; a failure may happen before Python runs.
 rem Get the ESC character into the variable esc; ESC sequences such as [1;37;41m color the text.
 for /f %%e in ('echo prompt $E^| cmd /d') do set "esc=%%e"
+rem 92 is green, 91 red: the color of the last line.
+set "prompt_color=92"
 if not "%setup_exit_code%"=="0" (
+    set "prompt_color=91"
     echo.
     echo %esc%[1;37;41m ERROR %esc%[0m Setup failed. Exit code: %setup_exit_code%
     echo Review the messages above before trying again.
+    title Setup failed
 )
 echo.
-echo %esc%[90mPress any key to close this setup window.%esc%[0m
+echo %esc%[%prompt_color%mPress any key to close this setup window.%esc%[0m
 rem pause waits for a key; "> nul" hides its "Press any key" text, which is printed above instead.
 pause > nul
 exit /b %setup_exit_code%

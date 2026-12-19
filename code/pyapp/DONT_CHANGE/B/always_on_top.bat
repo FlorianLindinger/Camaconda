@@ -10,5 +10,5 @@ cd /d "%~dp0"
 rem Nobody can see a "Press Enter" prompt in a hidden console.
 set "PYAPP_ENTRYPOINT_NO_PAUSE=1"
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\always_on_top.py"
-call "%~dp0..\scripts\bootstrap\run.bat" %*
+call "%%~dp0..\scripts\bootstrap\run.bat" %%*
 exit /b %ERRORLEVEL%

@@ -12,13 +12,13 @@ from __future__ import annotations
 import ctypes
 import uuid
 from ctypes import wintypes
-from typing import Dict, Protocol, Tuple
+from typing import Dict, Mapping, Protocol, Tuple, Union
 
 HRESULT = ctypes.c_long
 # COM method pointer type (stdcall); CFUNCTYPE only so the module imports on non-Windows tools.
 METHOD = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
 UNUSED_METHOD = ctypes.c_void_p  # vtable slot that is never called
-VT_LPWSTR = 31
+VT_BOOL, VT_LPWSTR = 11, 31
 RPC_E_CHANGED_MODE = 0x80010106
 
 
@@ -42,7 +42,7 @@ class PROPERTYKEY(ctypes.Structure):
 
 
 class PROPVARIANT(ctypes.Structure):
-    """String-valued PROPVARIANT (VT_LPWSTR), the only kind used here."""
+    """PROPVARIANT declared for a string (VT_LPWSTR); set_properties writes a bool into the same place."""
 
     _fields_ = (
         ("vt", ctypes.c_ushort),
@@ -92,6 +92,8 @@ PKEY_APP_USER_MODEL_ID = PROPERTYKEY(guid(_APP_USER_MODEL), 5)
 PKEY_RELAUNCH_COMMAND = PROPERTYKEY(guid(_APP_USER_MODEL), 2)
 PKEY_RELAUNCH_ICON = PROPERTYKEY(guid(_APP_USER_MODEL), 3)
 PKEY_RELAUNCH_DISPLAY_NAME = PROPERTYKEY(guid(_APP_USER_MODEL), 4)
+# True: the Start menu does not promote the shortcut as newly added.
+PKEY_EXCLUDE_FROM_SHOW_IN_NEW_INSTALL = PROPERTYKEY(guid(_APP_USER_MODEL), 8)
 
 
 def check_hresult(result: int, action: str) -> None:
@@ -122,18 +124,18 @@ def co_uninitialize(needed: bool) -> None:
         ctypes.WinDLL("ole32", use_last_error=True).CoUninitialize()
 
 
-def set_app_user_model_id(store: PropertyStoreReference, app_id: str) -> None:
-    """Write System.AppUserModel.ID into a property store, commit it and release the store."""
-    set_strings(store, {"System.AppUserModel.ID": (PKEY_APP_USER_MODEL_ID, app_id)})
-
-
-def set_strings(store: PropertyStoreReference, values: Dict[str, Tuple[PROPERTYKEY, str]]) -> None:
-    """Write string properties ({name for errors: (key, value)}), commit them and release the store."""
+def set_properties(store: PropertyStoreReference, values: Mapping[str, Tuple[PROPERTYKEY, Union[str, bool]]]) -> None:
+    """Write properties ({name for errors: (key, value)}), commit them and release the store."""
     try:
-        for name, (key, text) in values.items():
+        for name, (key, content) in values.items():
             value = PROPVARIANT()
-            value.vt = VT_LPWSTR
-            value.string_value = text
+            if isinstance(content, bool):
+                value.vt = VT_BOOL
+                # VARIANT_BOOL: 16 bits, -1 for true, where the string pointer would be.
+                ctypes.c_short.from_buffer(value, PROPVARIANT.string_value.offset).value = -1 if content else 0
+            else:
+                value.vt = VT_LPWSTR
+                value.string_value = content
             check_hresult(
                 store.contents.vtable.contents.SetValue(store, ctypes.byref(key), ctypes.byref(value)),
                 f"SetValue({name})",
@@ -164,7 +166,7 @@ def set_window_strings(hwnd: int, values: Dict[str, Tuple[PROPERTYKEY, str]]) ->
             ),
             f"SHGetPropertyStoreForWindow for hwnd 0x{hwnd:016X}",
         )
-        set_strings(store, values)
+        set_properties(store, values)
     finally:
         co_uninitialize(should_uninitialize)
     # SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED

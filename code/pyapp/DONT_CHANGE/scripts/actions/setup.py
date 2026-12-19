@@ -1,13 +1,14 @@
 """Setup: prepare uv, Python and the packages, then create the shortcuts and remove stale ones.
 
-Run by "Setup - run first and after moving folder.cmd".
+Run by "Setup - run first and after folder move.cmd".
 """
 
 from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Dict, List
+from types import ModuleType, SimpleNamespace
+from typing import Dict, List, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import (
     DEV_SETTINGS_PATH,
@@ -25,6 +26,8 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_info,
     print_success,
     print_warn,
+    set_terminal_icon,
+    set_terminal_title,
     styled,
 )
 from pyapp.DONT_CHANGE.scripts.desktop.download_mark import remove_download_marks
@@ -32,9 +35,11 @@ from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import (
     CSIDL_DESKTOPDIRECTORY,
     CSIDL_PROGRAMS,
     HEADLESS_KINDS,
+    ZERO_WIDTH_SPACE,
     create_windows_startup_shortcut,
     generate_shortcut,
     leftover_shortcuts,
+    main_start_kind,
     project_app_id,
     read_created_shortcuts,
     read_start_link,
@@ -43,13 +48,14 @@ from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import (
     shortcut_filename,
     shortcut_targets,
     special_folder,
+    start_menu_name,
     sync_jump_lists,
     write_created_shortcuts,
 )
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 from pyapp.DONT_CHANGE.scripts.github.app_hooks import HOOKS_PATH, sync_git_hooks
 from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
-from pyapp.DONT_CHANGE.scripts.github.template_workflows import remove_template_workflows
+from pyapp.DONT_CHANGE.scripts.github.template_workflows import remove_template_contributing, remove_template_workflows
 from pyapp.DONT_CHANGE.scripts.launcher_ui import delete_finished_run_folders
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import make_abs_path_relative_to_file, sanitize_filename
 
@@ -70,6 +76,15 @@ def _short_name(name: str, program_name: str) -> str:
     if rest.startswith("(") and rest.endswith(")"):
         return rest[1:-1].strip() or name
     return name
+
+
+def sync_workflows(s: Union[ModuleType, SimpleNamespace]) -> Tuple[List[str], List[str]]:
+    """The app's GitHub workflows as the settings say: (added or updated, removed)."""
+    try:
+        return sync_app_workflows(wanted_workflows(s))
+    except OSError as error:  # e.g. a read-only file; the app and its shortcuts work without them
+        print_warn(f"Could not update the GitHub workflows: {error}")
+        return [], []
 
 
 def sync_start_link(s: object, app_id: str) -> str:
@@ -95,11 +110,21 @@ def sync_start_link(s: object, app_id: str) -> str:
     return current
 
 
+def start_hint(name: str, in_start_menu: bool) -> str:
+    """How to start the app after Setup, or "" without a shortcut (its name) that starts it."""
+    if not name:
+        return ""
+    places = "the Start Menu or the project folder" if in_start_menu else "the project folder"
+    return f'Start your app: open "{name}" in {places}.'
+
+
 def main() -> None:
     """Optionally prepare the environment, then create the enabled shortcuts and remove stale ones."""
     s = settings()
     validate(s)
-    print_banner(show_version=False)
+    set_terminal_title(f"Setup - {s.program_name}")  # Windows Terminal's narrow tabs cut off the end
+    set_terminal_icon(ICON_PATH)
+    print_banner(show_version=False, animate=True)
     app_version = app_version_text(s)
     if app_version:
         print(f"App {version_label(app_version)}")
@@ -116,7 +141,7 @@ def main() -> None:
 
         print_heading("Environment")
         app = ensure_environment(interactive=True)
-        where = "pyapp\\generated\\.venv"
+        where = "code\\pyapp\\generated\\.venv"
         print(
             f"  {styled('ready', ANSI_GOOD)}  Python {version_text(interpreter_version(app.exe))}  {styled(where, ANSI_DIM)}"
         )
@@ -129,6 +154,9 @@ def main() -> None:
                 "Change user_settings_path in developer_settings.py, or make sure the file exists at this path. "
                 'Set user_settings_path = "" to disable the Settings shortcut.'
             )
+    from pyapp.DONT_CHANGE.scripts.desktop.splash import warn_about_long_messages
+
+    warn_about_long_messages(s)
     # Unzipped from a browser download: Windows would warn before every script of the folder.
     unblocked = remove_download_marks(Path(SHORTCUT_OUTPUT_DIR))
     if unblocked:
@@ -137,19 +165,19 @@ def main() -> None:
         if targets_by_kind[kind]:
             Path(targets_by_kind[kind]).mkdir(parents=True, exist_ok=True)  # so the shortcut can open it right away
 
-    removed_template_workflows: List[str] = []
+    template_files_removed = 0
     try:
         # Before the app's own workflows are added, which would count as "something else".
-        removed_template_workflows = remove_template_workflows()
+        template_files_removed = len(remove_template_workflows())
+        template_files_removed += remove_template_contributing()
     except Exception:
         note_ignored("remove_template_workflows")  # tidying only; the files do nothing in an app
-    added, removed_workflows = sync_app_workflows(wanted_workflows(s))
-    if added or removed_workflows or removed_template_workflows:
+    if template_files_removed:
+        files = "1 file" if template_files_removed == 1 else f"{template_files_removed} files"
+        print_info(f"Removed {files} from .github that only PyApp-Template itself needs.")
+    added, removed_workflows = sync_workflows(s)
+    if added or removed_workflows:
         print_heading("GitHub Actions")
-        for name in removed_template_workflows:
-            print(
-                f"  {styled('-', ANSI_DIM)} {styled('removed ' + name + ' (tests of the template itself)', ANSI_DIM)}"
-            )
         for name in added:
             print(f"  {styled('+', ANSI_GOOD)} {name}")
         for name in removed_workflows:
@@ -180,16 +208,18 @@ def main() -> None:
     print_heading("Shortcuts")
     created: List[str] = []
     previous = read_created_shortcuts()
+    names_by_kind = {d[0]: d[1] for d in definitions}
+    main_kind = main_start_kind(names_by_kind, s.program_name)
     names_by_places: Dict[str, List[str]] = {}  # one line per set of places, not per shortcut
     try:
         for kind, name, icon, launcher, args, shortcut_app_id, description in definitions:
             places = list(folders_by_label)
             if desktop and kind in s.desktop_shortcuts:
                 places.append(("Desktop", desktop))
-            for _, folder in places:
+            for label, folder in places:
                 created.append(
                     generate_shortcut(
-                        name,
+                        start_menu_name(kind, name, s.program_name) if label == "Start Menu" else name,
                         icon,
                         launcher,
                         args=args,
@@ -198,6 +228,8 @@ def main() -> None:
                         start_minimized=kind != "stop",  # Stop shows a short countdown
                         output_dir=folder,
                         headless=kind in HEADLESS_KINDS,
+                        # The Start menu recommends one new shortcut; not e.g. STOP.
+                        promote=kind == main_kind,
                     )
                 )
             names_by_places.setdefault(", ".join(label for label, _ in places), []).append(
@@ -234,8 +266,10 @@ def main() -> None:
     batches = sync(s, app_id, Path(SHORTCUT_OUTPUT_DIR))
     if batches:
         print_success(f"Created {len(batches)} batch entry points in batch_shortcuts.")
-    for path in removed:
-        print(f"  {styled('-', ANSI_DIM)} {styled('removed ' + _short(path), ANSI_DIM)}")
+    if removed:
+        stems = [Path(path).stem.replace(ZERO_WIDTH_SPACE, "") for path in removed]
+        names = list(dict.fromkeys(_short_name(stem, s.program_name) for stem in stems))
+        print(f"  {styled(f'- {len(removed)} old removed  ' + ', '.join(names), ANSI_DIM)}")
     if s.browser_terminal_shortcut_name:
         from pyapp.DONT_CHANGE.scripts.browser_links import page_url
 
@@ -264,4 +298,8 @@ def main() -> None:
     except Exception:
         note_ignored("run_first_migration_check")
     print()
+    set_terminal_title(f"Setup completed - {s.program_name}")
     print_success(" Setup completed. ")
+    hint = start_hint(names_by_kind.get(main_kind, ""), s.start_menu_shortcuts)
+    if hint:
+        print_info(hint)

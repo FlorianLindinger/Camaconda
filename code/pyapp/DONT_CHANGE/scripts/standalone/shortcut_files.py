@@ -16,7 +16,7 @@ import time
 import uuid
 from ctypes import wintypes
 from pathlib import Path
-from typing import Optional
+from typing import Dict, Optional, Tuple, Union
 
 from . import com_tools as com
 
@@ -31,12 +31,14 @@ def create_shortcut(
     description: str = "",
     show_minimized: bool = False,
     app_id: Optional[str] = None,
+    promote: bool = True,
 ) -> str:
     """Write the shortcut ``path`` (a .lnk file) that runs ``target`` with ``arguments``.
 
     An existing file is replaced only by a complete new one (saved under a temporary name first).
     An empty ``working_dir`` leaves "Start in" empty, so Windows picks the folder. ``app_id`` sets
-    the AppUserModelID. Returns the absolute path.
+    the AppUserModelID. ``promote=False`` keeps the Start menu from showing it as newly added.
+    Returns the absolute path.
     """
     _hresult = com.HRESULT
     _method = com.METHOD
@@ -191,7 +193,13 @@ def create_shortcut(
                     interface.SetIconLocation(shell_link, icon_path, 0),
                     f'SetIconLocation("{icon_path}")',
                 )
+            properties: Dict[str, Tuple[com.PROPERTYKEY, Union[str, bool]]] = {}
             if app_id is not None:
+                properties["System.AppUserModel.ID"] = (com.PKEY_APP_USER_MODEL_ID, app_id)
+            if not promote:
+                name = "System.AppUserModel.ExcludeFromShowInNewInstall"
+                properties[name] = (com.PKEY_EXCLUDE_FROM_SHOW_IN_NEW_INSTALL, True)
+            if properties:
                 property_store_pointer = ctypes.c_void_p()
                 result = interface.QueryInterface(
                     shell_link,
@@ -199,7 +207,7 @@ def create_shortcut(
                     ctypes.byref(property_store_pointer),
                 )
                 _check_hresult(result, "QueryInterface(IPropertyStore)")
-                com.set_app_user_model_id(ctypes.cast(property_store_pointer, com.PropertyStorePointer), app_id)
+                com.set_properties(ctypes.cast(property_store_pointer, com.PropertyStorePointer), properties)
             persist_file_pointer = ctypes.c_void_p()
             result = interface.QueryInterface(
                 shell_link,

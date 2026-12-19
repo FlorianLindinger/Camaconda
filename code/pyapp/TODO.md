@@ -2,81 +2,59 @@
 
 
 
+do: DOI (through Zenodo): the most valuable for a scientific tool, because people can cite an exact version in papers. It needs a first release.
 
+Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
 
+## Release and sharing
 
+- [ ] Verify interactive Windows Setup, desktop integration and the remaining native dialogs.
+- [ ] Send to KL.
+- [ ] Add an Among Us beam profile example to the README.
 
+## Measurement integrity
 
+- [ ] Keep each measurement linked to its source frame and capture time as it passes between threads. Include ROI, exposure, gain, calibration and processing settings so a later settings change cannot alter the recorded context.
 
+## Manual validation
 
+- [ ] Test adding a camera manually and review the camera implementations.
+- [ ] Fill in the [device test record](../cameras/README.md#device-test-record) for each camera.
+- [ ] Test disconnect and reconnect on Boson, WinCam and Point Grey. Check the warning, the first resumed frame and the interruption count on each device.
+- [ ] Check how to switch between low and high gain.
+- [ ] Verify dead-pixel correction on real images.
+- [ ] Test camera performance on a slow PC and in battery-saving mode.
+- [ ] Test video encoder failures on target PCs. Verify that existing files survive, the error is clear and recording works with an alternative format.
+- [ ] Run an overnight recording and test sustained disk pressure.
+- [ ] Reset the GUI and check every tab, setting and default in a typical session.
+- [ ] Inspect an annotated snapshot and check the annotation numbers in Settings.
 
-think about if the zoomed in warning is good how ot is ontop as banner
+## Interface and defaults
 
-should i rememerb fit params for camera?  problab not? per intefcae i guess but offset and so on is quite per cam?
+- [ ] Compare Full Image and 100% manually. Check whether the zoom warning works well as a top banner.
+- [ ] Check bar sizing at half a laptop screen. Choose default readouts and which Metrics buttons should stay visible first.
+- [ ] Decide whether to default to numbering or date and time when a filename is taken.
+- [ ] Decide whether Check for Updates belongs in the jump list when automatic checks are opt-in.
+- [ ] Review right-click and double-click actions, especially in Metrics and Full Image.
+- [ ] Check scrolling, zooming and tooltip placement on the desktop.
+- [ ] Review sidebar order and grouping. Move frequently used settings into tab headers where practical.
 
-is full iomage or 100$ btter test maually
+## Automated tests and maintainability
 
-check all tabs and settings.
+- [ ] Extend offscreen tooltip tests to normal and narrow layouts, dynamically created controls, disabled settings and collapsed menu actions. Check that labels explain how to enable disabled settings.
+- [ ] Define measurement keys, labels, units, help text and required calculations together. Reuse the definitions in the sidebar, plots, readouts and CSV exports.
+- [ ] Describe each save format's files, metadata and TIFF plane layout in one place. Test that Offline and Diff can read the snapshots Camaconda writes.
+- [ ] Separate camera connection, frame processing, capture requests and analysis workers in `acquisition.py` as those areas change.
+- [ ] Separate camera controls, capture management and window lifecycle in `main_window.py`. Group selectors, persistence and responsive layouts in `qt_widgets.py` by responsibility.
+- [ ] Separate plot rendering from dashboard layout and statistics in `plots.py`. Move the M², Long-term and 3D panels in `panels.py` into their own modules.
+- [ ] Test coordinate conversion independently of gestures in `image_view.py` and numerical processing independently of overlay drawing in `processing.py`.
 
-look at anntoated photo
+## Optional improvements
 
-make it use bar space fully on half laptop screen. maybe larer?
-
-
-update it uptodate with template
-
-check right click options
-
-6.3 for finding problems and improving performance
-release
-
-check if snapshot annotation number are good in settings
-
-think about what buttons i want in metrics if not enoug . and generally. space. it doesnt progessively move out buttons if enpough space. ask AI to improve
-
-what is currently: make everywhere add date and time as default for if name taken. prompt to replace? auto add i guess which is good eungth. hmmm maybe i defualt alesxd add datre and time? kind of in creation date anyways but better than some with and soem wihtout that? i guess differnet setting or it should parse?. how to offer? maybe a system with {num}{date}{time}. thingk of a better system
-
-make defualt exactly how i want to use actually 
-
-## Next
-  
-- [ ] i forgot if i want check for updates in jumplist in camaconda and also generally since it check if opt in
-- [ ] find bugs, problems and performance improvements. Suggest feature ideas and ways to improve the app
-- [ ] ask AI again for improvemetns....
-- [ ] test adding a camera manually
-- [ ] test with reset gui
-- [ ] test wincam
-- [ ] optimite important settings
-- [ ] test on slow pc
-- [ ] think aobut default bar values
-- [ ] review sideclikc options in metrix and full image and general
-- [ ] is it ready for PR to main and first release?
-- [ ] commit with appropriate commit message and merge with pr to main
-- [ ] does disconnecting the Boson work?
-- [ ] test Boson
-- [ ] test WinCam
-- [ ] test Point Grey
-- [ ] test and validate every tab and setting
-- [ ] check default values
-- [ ] test dead pixels functionality
-- [ ] how to switch between low gain and high gain mode
-- [ ] think about what I want as default
-- [ ] test camera performance on battery low-power mode
-- [ ] look at the camera implementation code
-
-## Later
-
-### Medium: release and sharing
-
-- [ ] check if I can upload to Git
-- [ ] make README
-- [ ] send to KL
-- [ ] have a beam profile from among us as example image in README
-
-### Low: usability polish
-
-- [ ] think about sidebar ordering and subgrouping
-- [ ] move sidebar settings around
-- [ ] put as many settings as possible in the tab titles and remove them from the sidebar if possible
-- [ ] check if right-click and double-click menus are useful
-- [ ] check that scrolling/zooming is nowhere annoying
+- [ ] Add named camera settings profiles.
+- [ ] Decide which fit parameters, such as offset, to remember per camera or interface.
+- [ ] Reopen unfinished CSVs, summarize valid samples and flag incomplete rows.
+- [ ] Select a timestamp in a measurement and open the matching recording frame in Offline.
+- [ ] Add balanced, maximum FPS and low-power presets alongside Reduce analysis load.
+- [ ] Extend contextual help.
+- [ ] Revisit bugs and performance with 6.3.

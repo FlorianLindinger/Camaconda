@@ -4,7 +4,7 @@ This repository may contain components governed by different licenses. The secti
 
 ## 1. Main project files
 
-Except for the paths listed in Sections 2 and 3, all files in this repository are governed by the MIT License:
+Except for the files described in Sections 2 and 3, all files in this repository are governed by the MIT License:
 
 ```text
 MIT License
@@ -42,9 +42,11 @@ Copyright (c) 2017 Eavise Research Group
 
 Camera SDKs and their Python bindings (for example FLIR's Spinnaker SDK and PySpin, or Basler's pypylon) are not part of this repository and not covered by this license. They remain under their manufacturers' license terms; users install them themselves, and packages installed into the app's environment fall under Section 3.
 
-## 2. PyApp-Template backend
+## 2. PyApp-Template files
 
 The files in **`code/pyapp/DONT_CHANGE`** are provided by [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template). The backend is licensed under the MIT License; its text is in **`code/pyapp/DONT_CHANGE/LICENSE.md`**, which also names the bundled third-party files (xterm.js, MIT as well).
+
+The other files that come with PyApp-Template, such as Setup, `developer_settings.py` and the launcher's documentation, are provided by PyApp-Template under the same MIT License.
 
 ## 3. Python distributions and third-party packages
 

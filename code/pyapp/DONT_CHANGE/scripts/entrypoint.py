@@ -23,6 +23,11 @@ if __name__ == "__main__":
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled, NeedsVisibleConsole, SettingsError, SetupError
 
+if __name__ == "__main__" and os.environ.get("PYAPP_STARTUP_PROFILE"):
+    from pyapp.DONT_CHANGE.scripts.startup_profile import mark
+
+    mark("python")
+
 
 def normalize_exit_code(value: object) -> int:
     """Convert a return or SystemExit value to a process code, printing nonnumeric errors."""
@@ -125,7 +130,9 @@ def settings_file_problem(error: BaseException) -> Optional[str]:
     Catches syntax errors and mistakes such as `Ture` (NameError) or `"a" + 1` (TypeError).
     """
     if isinstance(error, SyntaxError):
-        filename = str(getattr(error, "filename", "") or "")
+        # A manually raised SyntaxError can carry a Path or another non-string filename.
+        raw_filename: object = getattr(error, "filename", None)
+        filename = str(raw_filename or "")
         if not filename.endswith(SETTINGS_FILE_NAME):
             return None
         return f'{SETTINGS_FILE_NAME} has a syntax error in line {error.lineno}: {error.msg}\n  "{filename}"'

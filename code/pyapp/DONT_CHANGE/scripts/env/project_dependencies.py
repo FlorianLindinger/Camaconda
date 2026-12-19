@@ -61,6 +61,29 @@ def dependencies(text: str, selected: List[str]) -> List[str]:
     return list(dict.fromkeys(result))
 
 
+def legacy_array(text: str, start: int) -> List[object]:
+    """Read an array of quoted TOML strings or include-group entries on older Python versions."""
+    string = r""""(?:[^"\\\n]|\\.)*"|'[^'\n]*'"""
+    token = re.compile(rf"""(?:\s|#[^\n]*)*(?:({string})|\{{\s*include-group\s*=\s*({string})\s*\}}|([,\]]))""")
+    if text[start : start + 1] != "[":
+        raise ValueError("Expected a TOML dependency array.")
+    result: List[object] = []
+    pos = start + 1
+    comma = False
+    while True:
+        match = token.match(text, pos)
+        if not match or (match[3] != "]" and (match[3] == ",") != comma):
+            raise ValueError("Invalid or unsupported TOML dependency array. Use quoted requirement strings.")
+        if match[3] == "]":
+            return result
+        if not comma:
+            raw = match[1] or match[2]
+            value = json.loads(raw) if raw.startswith('"') else raw[1:-1]
+            result.append({"include-group": value} if match[2] else value)
+        comma = not comma
+        pos = match.end()
+
+
 # --- Private helpers ---
 
 
@@ -110,28 +133,6 @@ def _legacy_tables(text: str) -> Dict[str, object]:
                 continue
             if key in table:
                 raise ValueError(f"Duplicate key {key!r}.")
-            table[key] = _legacy_array(body, field.end())
+            table[key] = legacy_array(body, field.end())
     project["optional-dependencies"] = extras
     return {"project": project, "dependency-groups": groups}
-
-
-def _legacy_array(text: str, start: int) -> List[object]:
-    string = r""""(?:[^"\\\n]|\\.)*"|'[^'\n]*'"""
-    token = re.compile(rf"""(?:\s|#[^\n]*)*(?:({string})|\{{\s*include-group\s*=\s*({string})\s*\}}|([,\]]))""")
-    if text[start : start + 1] != "[":
-        raise ValueError("Expected a TOML dependency array.")
-    result: List[object] = []
-    pos = start + 1
-    comma = False
-    while True:
-        match = token.match(text, pos)
-        if not match or (match[3] != "]" and (match[3] == ",") != comma):
-            raise ValueError("Invalid or unsupported TOML dependency array. Use quoted requirement strings.")
-        if match[3] == "]":
-            return result
-        if not comma:
-            raw = match[1] or match[2]
-            value = json.loads(raw) if raw.startswith('"') else raw[1:-1]
-            result.append({"include-group": value} if match[2] else value)
-        comma = not comma
-        pos = match.end()

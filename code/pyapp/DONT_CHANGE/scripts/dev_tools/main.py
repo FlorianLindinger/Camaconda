@@ -24,14 +24,20 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     wait_for_enter,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_checks import cmd_check_pyrefly, cmd_check_ruff, cmd_check_ruff_pyrefly
-from pyapp.DONT_CHANGE.scripts.dev_tools.app_tests import cmd_run_tests
+from pyapp.DONT_CHANGE.scripts.dev_tools.app_tests import cmd_run_tests, cmd_test_preview
 from pyapp.DONT_CHANGE.scripts.dev_tools.compilation import (
     cmd_clean_compilation,
     cmd_compilation_presets,
     cmd_compile_app,
     cmd_validate_syntax,
 )
-from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import cmd_clean, cmd_remove_shortcuts, cmd_status, cmd_test
+from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
+    cmd_clean,
+    cmd_remove_shortcuts,
+    cmd_settings_diff,
+    cmd_status,
+    cmd_test,
+)
 from pyapp.DONT_CHANGE.scripts.dev_tools.linux_build import (
     cmd_compile_linux,
     cmd_setup_linux,
@@ -53,6 +59,7 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.packages import (
     cmd_upgrade,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.python_versions import cmd_change_python, cmd_update_python
+from pyapp.DONT_CHANGE.scripts.dev_tools.release_app import cmd_release_app
 from pyapp.DONT_CHANGE.scripts.dev_tools.self_contained import cmd_make_self_contained
 from pyapp.DONT_CHANGE.scripts.dev_tools.update_launcher import cmd_update_launcher
 from pyapp.DONT_CHANGE.scripts.entrypoint import expected_problem
@@ -71,6 +78,13 @@ class _SettingsMenuEntry(NamedTuple):
     label: str
     description: str
     path: Path
+
+
+def cmd_startup_profile(arguments: List[str]) -> None:
+    """Launch the app once in terminal mode and measure startup."""
+    from pyapp.DONT_CHANGE.scripts.startup_profile import cmd_startup_profile as profile
+
+    profile(arguments)
 
 
 def cmd_compilation_menu(_arguments: List[str]) -> None:
@@ -138,16 +152,20 @@ COMMANDS = {
     "clean": cmd_clean,
     "remove-shortcuts": cmd_remove_shortcuts,
     "status": cmd_status,
+    "startup-profile": cmd_startup_profile,
+    "settings-diff": cmd_settings_diff,
     "check-ruff": cmd_check_ruff,
     "check-pyrefly": cmd_check_pyrefly,
     "check-ruff-pyrefly": cmd_check_ruff_pyrefly,
     "run-tests": cmd_run_tests,
+    "test-preview": cmd_test_preview,
     "check-migration": cmd_check_migration,
     "test": cmd_test,
     "update-launcher": cmd_update_launcher,
     "report-problem": cmd_report_problem,
     "request-feature": cmd_request_feature,
     "check-for-updates": cmd_check_for_updates,
+    "release-app": cmd_release_app,
 }
 
 
@@ -177,15 +195,18 @@ MENU_GROUPS = (
         "Project",
         (
             "run-tests",
+            "test-preview",
             "check-migration",
             "status",
+            "startup-profile",
+            "settings-diff",
             "clean",
             "remove-shortcuts",
             "make-self-contained",
             "update-launcher",
         ),
     ),
-    ("GitHub", ("report-problem", "request-feature", "check-for-updates")),
+    ("GitHub", ("report-problem", "request-feature", "check-for-updates", "release-app")),
 )
 # Template development, not the app's: run by DONT_CHANGE/pyapp_tools/tests/run_all.bat.
 COMMAND_LINE_ONLY = ("test",)

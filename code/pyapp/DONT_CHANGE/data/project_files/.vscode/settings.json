@@ -24,6 +24,10 @@
         "**/.pytest_cache": true,
         "**/.mypy_cache": true
     },
+    // Copies of the app's files for the launcher: shown as plain text, so nothing checks them.
+    "files.associations": {
+        "**/DONT_CHANGE/data/project_files/**/*.py": "plaintext"
+    },
     // Large folders that are rebuilt by the launcher or the compilation tools.
     "search.exclude": {
         "**/code/pyapp/generated": true,
