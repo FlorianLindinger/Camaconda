@@ -30,7 +30,7 @@ The launcher is [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Templ
 (`code/pyapp`, described in [its README](pyapp/README.md)). The Python version and packages are
 defined in [developer_settings.py](pyapp/developer_settings.py) and locked in
 `code/pyapp/generated/uv.lock`. Ruff, Pyrefly and pytest are configured in
-[pyproject.toml](../pyproject.toml). Packages that only one camera type needs are declared in
+[pyproject.toml](pyproject.toml). Packages that only one camera type needs are declared in
 its `camera.py`, see [cameras/README.md](cameras/README.md#python-packages-of-a-camera-type).
 
 ## Tests

@@ -42,7 +42,7 @@ pinned Python and the locked packages, runs the app and writes logs and crash re
 | `code/main.py` and other modules in `code/` | The app. `main_script_path` in `developer_settings.py` names the main file. |
 | `code/settings.py` | Optional settings for the people using the app, read with `import settings`. Not for the app's own configuration. |
 | `code/pyapp/developer_settings.py` | The app's name, Python version, packages and behavior. Each setting is documented in the file. |
-| `pyproject.toml` | Ruff, Pyrefly and pytest settings only; name, version and packages are in `developer_settings.py`. |
+| `code/pyproject.toml` | Ruff, Pyrefly and pytest settings only; name, version and packages are in `developer_settings.py`. |
 | `code/tests/` | The app's tests (`test_*.py`, pytest or unittest). |
 | `code/pyapp/icons/icon.png` | The source image for every icon. |
 | `code/pyapp/compilation/` | Optional `.exe` builds: `settings.json` (data files, hidden imports, plugins) and `presets.json`. |
