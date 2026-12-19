@@ -1,0 +1,179 @@
+"""release-app: the version, the changelog entry, and the commit and tag in a real Git repository."""
+
+import contextlib
+import datetime
+import io
+import shutil
+import subprocess
+import tempfile
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import project_location  # noqa: F401  # makes this checkout's code importable
+from pyapp.DONT_CHANGE.scripts import config
+from pyapp.DONT_CHANGE.scripts.dev_tools import release_app
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
+
+EXAMPLE = "# App changelog\r\n\r\n<!-- Example:\r\n\r\n## 1.2.0 - YYYY-MM-DD\r\n\r\n- Describe.\r\n-->\r\n"
+
+
+class VersionTest(unittest.TestCase):
+    def test_requests(self):
+        for current, request, expected in (
+            ("1.2.3", "patch", "1.2.4"),
+            ("1.2.3", "minor", "1.3.0"),
+            ("1.2", "major", "2.0.0"),
+            ("", "v1.0.0", "1.0.0"),
+            ("1.0.0", "1.0.0", "1.0.0"),
+        ):
+            with self.subTest(current=current, request=request):
+                self.assertEqual(release_app.next_version(current, request), expected)
+        for current, request in (("1.2.3", "1.2.2"), ("", "patch"), ("1.0.0", "next"), ("1.0.0", "1.1.0; x")):
+            with self.subTest(current=current, request=request), self.assertRaises(SetupError):
+                release_app.next_version(current, request)
+
+
+class EntryTest(unittest.TestCase):
+    def test_only_the_newest_section_for_this_version_counts(self):
+        for heading in (
+            "## unreleased",
+            "## Unreleased",
+            "## 1.2.0",
+            "## 1.2.0 - unreleased",
+            "## v1.2.0 - 2026-01-02",
+        ):
+            text = EXAMPLE + heading + "\r\n\r\n- New\r\n\r\n## 1.1.0 - 2026-01-01\r\n\r\n- Old\r\n"
+            with self.subTest(heading=heading):
+                entry = release_app.find_entry(text, "1.2.0")
+                if entry is None:
+                    self.fail("entry not found")
+                self.assertEqual(entry.notes, "- New")
+                self.assertEqual(text[entry.start : entry.end], heading)
+
+    def test_example_empty_and_other_sections_are_no_entry(self):
+        for rest in ("", "## unreleased\r\n\r\n## 1.1.0\r\n\r\n- Old\r\n", "## 1.2.10\r\n\r\n- Other\r\n"):
+            with self.subTest(rest=rest):
+                self.assertIsNone(release_app.find_entry(EXAMPLE + rest, "1.2.0"))
+
+    def test_release_page_leaves_out_a_text_too_long_for_an_address(self):
+        short = release_app.release_page("me/app", "v1.2.0", "- A & B")
+        self.assertEqual(short, "https://github.com/me/app/releases/new?tag=v1.2.0&title=v1.2.0&body=-%20A%20%26%20B")
+        self.assertNotIn("body", release_app.release_page("me/app", "v1.2.0", "x" * 9000))
+
+
+@unittest.skipUnless(shutil.which("git"), "needs Git")
+class ReleaseTest(unittest.TestCase):
+    def setUp(self) -> None:  # pyrefly: ignore[missing-override-decorator]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.settings_file = self.root / release_app.SETTINGS_FILE
+        self.settings_file.parent.mkdir(parents=True)
+        self.settings_file.write_bytes(b'app_version = None  # version\r\ngithub_repository = ""\r\n')
+        self.changelog = self.root / "CHANGELOG.md"
+        self.changelog.write_bytes(EXAMPLE.encode())
+        self.git("init", "-q")
+        for name, value in (("user.name", "Test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false")):
+            self.git("config", name, value)
+        self.git("config", "core.autocrlf", "false")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "First feature")
+        self.app = types.SimpleNamespace(
+            app_version=None, program_name="App", github_repository="me/app", github_actions=[]
+        )
+        for target, name, value in (
+            (release_app.paths, "SHORTCUT_OUTPUT_DIR", str(self.root)),
+            (release_app.paths, "DEV_SETTINGS_PATH", str(self.settings_file)),
+            (config, "DEV_SETTINGS_PATH", str(self.settings_file)),
+            (release_app, "settings", lambda: self.app),
+        ):
+            patch = mock.patch.object(target, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def git(self, *arguments: str) -> str:
+        # Fixed Git commands in this test's temporary repository.
+        return subprocess.run(  # noqa: S603
+            ["git", "-C", str(self.root), *arguments],  # noqa: S607
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+
+    def release(self, *answers: bool, version: str = "1.0.0") -> str:
+        output = io.StringIO()
+        with mock.patch.object(release_app, "confirm", side_effect=answers), contextlib.redirect_stdout(output):
+            release_app.cmd_release_app([version])
+        return output.getvalue()
+
+    def add_entry(self) -> None:
+        self.changelog.write_bytes(EXAMPLE.encode() + "\r\n## unreleased\r\n\r\n- Größer\r\n".encode())
+
+    def test_commits_both_files_and_tags_without_pushing(self):
+        self.add_entry()
+        with mock.patch.object(release_app.os, "startfile", create=True) as browser:
+            output = self.release(True, True)
+        today = datetime.date.today().isoformat()
+        self.assertTrue(self.changelog.read_bytes().endswith(f"## 1.0.0 - {today}\r\n\r\n- Größer\r\n".encode()))
+        self.assertEqual(
+            self.settings_file.read_bytes(), b'app_version = "1.0.0"  # version\r\ngithub_repository = ""\r\n'
+        )
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertEqual(self.git("rev-parse", "v1.0.0"), self.git("rev-parse", "HEAD"))
+        self.assertEqual(self.git("log", "-1", "--format=%s"), "Release 1.0.0")
+        self.assertIn("git push origin HEAD v1.0.0", output)
+        self.assertIn("/me/app/releases/new?tag=v1.0.0", browser.call_args.args[0])
+        with self.assertRaisesRegex(SetupError, "already exists"):
+            self.release()
+
+    def test_an_empty_repository_setting_is_filled_from_the_git_remote(self):
+        self.app.github_repository = ""
+        self.git("remote", "add", "origin", "https://github.com/me/app.git")
+        self.add_entry()
+        self.assertIn("github_repository", self.release(True, False))
+        self.assertIn(b'github_repository = "me/app"', self.settings_file.read_bytes())
+        self.assertEqual(self.git("status", "--porcelain"), "")
+
+    def test_refuses_uncommitted_files_and_a_missing_entry(self):
+        with self.assertRaisesRegex(SetupError, "(?s)no entry for 1.0.0.*First feature"):
+            self.release()
+        self.add_entry()
+        (self.root / "new.py").write_text("", encoding="utf-8")
+        with self.assertRaisesRegex(SetupError, "new.py"):
+            self.release()
+
+    def test_declining_changes_nothing(self):
+        self.add_entry()
+        before = self.changelog.read_bytes()
+        self.release(False)
+        self.assertEqual(self.changelog.read_bytes(), before)
+        self.assertEqual(self.git("tag"), "")
+
+    def test_a_refused_commit_restores_the_files(self):
+        self.add_entry()
+        before = self.changelog.read_bytes()
+        hook = self.root / ".git" / "hooks" / "pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_bytes(b"#!/bin/sh\necho blocked >&2\nexit 1\n")
+        hook.chmod(0o755)
+        with self.assertRaisesRegex(SetupError, "blocked"):
+            self.release(True)
+        self.assertEqual(self.changelog.read_bytes(), before)
+        self.assertIn(b"None", self.settings_file.read_bytes())
+        self.assertEqual(self.git("tag"), "")
+
+    def test_the_template_itself_is_refused(self):
+        self.git("remote", "add", "origin", f"https://github.com/{release_app.paths.TEMPLATE_REPOSITORY}.git")
+        with self.assertRaisesRegex(SetupError, "release.bat"):
+            self.release()
+
+    def test_a_compiled_app_is_released_by_its_workflow(self):
+        self.add_entry()
+        self.app.github_actions = ["compile-all"]
+        self.assertIn("GitHub builds the app", self.release(True))
+
+
+if __name__ == "__main__":
+    unittest.main()

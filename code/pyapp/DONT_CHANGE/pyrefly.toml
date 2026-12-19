@@ -1,6 +1,6 @@
 # Pyrefly settings for the launcher (this DONT_CHANGE folder only). Pyrefly uses the closest
-# configuration file, so the app's own code keeps the developer's settings. Needs Pyrefly 1.4.0
-# or newer (MINIMUM_VERSIONS in pyapp_tools/src/verify_launcher.py).
+# configuration file, so the app's own code keeps the developer's settings. Needs Pyrefly 1.5.0
+# or newer (LAUNCHER_PYREFLY_MINIMUM in pyapp_tools/src/verify_launcher.py).
 
 preset = "strict"
 project-includes = ["**/*.py"]

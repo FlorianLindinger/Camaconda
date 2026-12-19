@@ -28,7 +28,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "0.0.1"
+LAUNCHER_VERSION = "1.1.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -93,6 +93,7 @@ PROTECTED_PATHS = [
     "B\\C.bat",
     "B\\M.bat",
     "B\\F.bat",
+    "B\\H.bat",
     # The .cmd entry points Setup writes into batch_shortcuts\ (outside DONT_CHANGE) call it.
     "B\\batch_shortcut.bat",
     # The jump list's entries keep pointing at these until Setup runs again; the .cmd files in
@@ -126,6 +127,7 @@ PROTECTED_PROJECT_FILES = [
     "icons\\crash_log.ico",
     "icons\\open_code.ico",
     "icons\\folder.ico",
+    "icons\\help.ico",
 ]
 # The commands the .cmd files outside DONT_CHANGE pass to B\run.bat ...
 PROTECTED_RUN_COMMANDS = ["setup", "icons", "icons-help", "dev"]
@@ -143,6 +145,7 @@ PROTECTED_DEV_TOOL_COMMANDS = [
     "menu",
     "list-packages",
     "run-tests",
+    "test-preview",
     "check-ruff",
     "check-pyrefly",
     "check-ruff-pyrefly",
@@ -161,6 +164,8 @@ PROTECTED_DEV_TOOL_COMMANDS = [
     "export",
     "clean",
     "remove-shortcuts",
+    "settings-diff",
+    "startup-profile",
     "status",
 ]
 # What main.py can use from "import pyapp_api" (DONT_CHANGE/app_api.py): apps call these by name.
@@ -240,9 +245,15 @@ PROTECTED_SETTING_NAMES = [
     "hide_root_items",
     "open_folder_path",
     "open_folder_shortcut_name",
+    "open_help_shortcut_name",
+    "help_url_or_path",
+    "icon_symbol_size",
+    "icon_symbol_tile",
+    "icon_symbol_tile_fill",
     "enable_crash_log",
     "enable_log_for_no_terminal_start",
     "enable_log_for_terminal_start",
+    "keep_log_without_prints",
     "main_environment",
     "github_actions",
     "test_runs",
@@ -385,6 +396,8 @@ STOP_REQUEST_FILE_NAME = "stop-requested"
 SHUTDOWN_CLEANUP_SECONDS = 30
 # Named event a watchdog waits on for the jump list's "Minimize to tray" (format with its PID).
 TRAY_REQUEST_EVENT_NAME = "Local\\PyAppTrayRequest-{pid}"
+# "start" when someone chose "Open another one" (instance_policy "ask"), so the watchdog does not ask again.
+INSTANCE_DECISION_ENV_VAR = "PYAPP_INSTANCE_DECISION"
 # Written into a run's folder by the watchdog when execution_timeout_seconds ended the run.
 TIMEOUT_FILE_NAME = "timed-out"
 # Written into a run's folder by the watchdog of a no-terminal start once the app's first window
@@ -448,6 +461,7 @@ LAUNCHER_OPEN_LOG_DIR = ENTRY_BATCHES_DIR + "\\L.bat"
 LAUNCHER_OPEN_CRASH_LOG_DIR = ENTRY_BATCHES_DIR + "\\C.bat"
 LAUNCHER_OPEN_CODE = ENTRY_BATCHES_DIR + "\\M.bat"
 LAUNCHER_OPEN_FOLDER = ENTRY_BATCHES_DIR + "\\F.bat"
+LAUNCHER_OPEN_HELP = ENTRY_BATCHES_DIR + "\\H.bat"
 # Machine-specific list of every generated .lnk, used to remove stale shortcuts.
 CREATED_SHORTCUTS_LIST_PATH = GENERATED_DIR + "\\shortcuts_created_by_setup.json"
 # Setup runs the dev tool check-migration once per project folder; this file records that it did.
@@ -469,11 +483,12 @@ INSTALL_ENVIRONMENT_WHEN_GENERATING_SHORTCUTS = True
 ICON_DIR = BACKEND_DIR + "\\icons"
 ICON_PATH = ICON_DIR + "\\icon.ico"
 ICON_PNG_PATH = ICON_DIR + "\\icon.png"            # the source image, also the notification icon
-# Identifies the shipped placeholder icon.png ("Replace to change base icon"): while it is unchanged,
-# the bundled data/icons/default_icon.png is used instead. Update it only with a new placeholder.
-ICON_PLACEHOLDER_ID = "512x512:34babea5"
-# SHA-256 of the shipped placeholder file's bytes: a quick check that needs no PNG decoding (splash screen).
-ICON_PLACEHOLDER_SHA256 = "a16f76de2551655c8c7ebabeb329f7f821cef2910c7470c2cf890b6513162cfc"
+# The starter icon.png: while it is unchanged, the bundled default picture is used.
+ICON_PLACEHOLDER_IDS = ("384x384:7c6aa5d2",)
+# The splash can recognize a starter without decoding the PNG.
+ICON_PLACEHOLDER_HASHES = (
+    "50d026d533859ffcc95fdf9def6ba8a563a65205d4d58dccf01925fbe7769350",
+)
 SETTINGS_ICON_PATH = ICON_DIR + "\\settings.ico"
 STOP_ICON_PATH = ICON_DIR + "\\stop.ico"
 LOG_ICON_PATH = ICON_DIR + "\\log.ico"
@@ -482,10 +497,13 @@ FAILURE_ICON_PATH = ICON_DIR + "\\failure.ico"
 CRASH_LOG_ICON_PATH = ICON_DIR + "\\crash_log.ico"
 OPEN_CODE_ICON_PATH = ICON_DIR + "\\open_code.ico"
 FOLDER_ICON_PATH = ICON_DIR + "\\folder.ico"
+HELP_ICON_PATH = ICON_DIR + "\\help.ico"
 DEFAULT_ICON_DIR = DATA_DIR + "\\icons"  # bundled placeholder PNGs, used when the project's own are missing or unchanged
-# Map each jump list ICO to its source PNG relative to the bundled icon directory.
+# Map each jump list ICO to its source PNG relative to the bundled icon directory. The shortcuts' icons
+# show the same pictures on a tile (symbol_tile.png, gen_icons.py).
 JUMP_LIST_ICON_SOURCES = {
     "check_for_updates": "check_for_updates.png",
+    "help": "help.png",
     "crash_logs": "crash_logs.png",
     "folder": "folder.png",
     "logs": "logs.png",
@@ -500,18 +518,18 @@ JUMP_LIST_ICON_SOURCES = {
 }
 # Hashes of the icons the generator made; any other .ico was placed by hand and needs a question.
 GENERATED_ICONS_RECORD_PATH = GENERATED_DIR + "\\auto_generated_icons.json"
-# Overlay of each generated icon, by icon file name: (fraction of the base icon area it covers,
-# greater than 0 and at most 1; position such as "bottom right", "top" or "center left").
-# Use None instead of the pair to generate that icon without its overlay.
+# Where each generated icon gets its symbol, by icon file name: a position such as "bottom right", "top"
+# or "center left"; None for that icon without its symbol. Size and tile: icon_symbol_... in developer_settings.py.
 SUB_ICONS = {
-    "settings": (0.35, "bottom right"),
-    "stop": (0.35, "bottom right"),
-    "log": (0.35, "bottom right"),
-    "success": (0.35, "bottom right"),
-    "failure": (0.35, "bottom right"),
-    "crash_log": (0.35, "bottom right"),
-    "open_code": (0.35, "bottom right"),
-    "folder": (0.35, "bottom right"),
+    "settings": "bottom right",
+    "stop": "bottom right",
+    "log": "bottom right",
+    "success": "bottom right",
+    "failure": "bottom right",
+    "crash_log": "bottom right",
+    "open_code": "bottom right",
+    "folder": "bottom right",
+    "help": "bottom right",
 }
 
 # ------------------------
@@ -520,6 +538,9 @@ SUB_ICONS = {
 EXPORTED_REQUIREMENTS_PATH = BACKEND_DIR + "\\requirements.txt"
 IMPORT_MAPPING_PATH = DATA_DIR + "\\import_to_package.txt"
 BANNER_FONT_PATH = DATA_DIR + "\\fonts\\pyapp-grid.tlf"  # Pixel banner font (scripts/banner.py)
+# The banner's colors from left to right as "#rrggbb", here those of the default icon: one for a single
+# color, several for a gradient. () for the terminal's text color.
+BANNER_COLORS = ("#ffd83d", "#4be08a")
 # GitHub Actions an app can switch on (github_actions in developer_settings.py); Setup copies them:
 APP_WORKFLOW_SOURCE_DIR = DATA_DIR + "\\workflows"
 APP_WORKFLOW_TARGET_DIR = SHORTCUT_OUTPUT_DIR + "\\.github\\workflows"

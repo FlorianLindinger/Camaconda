@@ -346,7 +346,8 @@ class MinimizeToTray:
                     self._menu()
                 return 0
             if message == WM_CLOSE:
-                self.user.DestroyWindow(hwnd)
+                # Let the message loop remove the tray icon before destroying its window.
+                self.user.PostQuitMessage(0)
                 return 0
             if message == WM_DESTROY:
                 self.user.PostQuitMessage(0)

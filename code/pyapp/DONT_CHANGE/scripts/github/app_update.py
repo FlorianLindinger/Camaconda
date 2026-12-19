@@ -15,14 +15,18 @@ starts without waiting for GitHub:
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.github.update_check import CHECK_INTERVAL_SECONDS, fetch_latest, version_key
+from pyapp.DONT_CHANGE.scripts.standalone.file_tools import FileLock, atomic_json
 
+_announcement_lock = threading.Lock()
 STATE_PATH = Path(paths.TEMPORARY_DIR) / "app_update_check.json"
 
 
@@ -36,8 +40,7 @@ def read_state() -> Dict[str, Any]:
 
 def write_state(state: Dict[str, Any]) -> None:
     try:
-        STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        STATE_PATH.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        atomic_json(STATE_PATH, state)
     except OSError:
         from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 
@@ -81,16 +84,20 @@ def mark_announced(version: str) -> None:
 def announce(repository: str, current_version: str, program_name: str) -> None:
     """Show a notification for a newer release, if there is one. Never raises."""
     try:
-        release = release_to_announce(repository, current_version)
-        if release is None:
-            return
-        from pyapp.DONT_CHANGE import app_api
+        # Windows releases the file lock if the app dies before notification completes.
+        with _announcement_lock, (
+            FileLock(STATE_PATH.with_suffix(".lock"), timeout=15) if os.name == "nt" else nullcontext()
+        ):
+            release = release_to_announce(repository, current_version)
+            if release is None:
+                return
+            from pyapp.DONT_CHANGE import app_api
 
-        title = f"{program_name} {release['version']} is available"
-        message = f"You have version {current_version.lstrip('v')}. Click to open the release page."
-        print(f"{title}: {release['url']}")
-        if app_api.notify(title, message, open_path=release["url"]):
-            mark_announced(release["version"])
+            title = f"{program_name} {release['version']} is available"
+            message = f"You have version {current_version.lstrip('v')}. Click to open the release page."
+            print(f"{title}: {release['url']}")
+            if app_api.notify(title, message, open_path=release["url"]):
+                mark_announced(release["version"])
     except Exception:
         from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 

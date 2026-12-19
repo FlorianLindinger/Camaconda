@@ -12,8 +12,9 @@ import os
 import socket
 from typing import Tuple
 
-# The server's queue of not yet accepted connections (socketserver's default).
-REQUEST_QUEUE_SIZE = 5
+# Connections that wait until the server accepts them. A page opens about ten at once, and Windows
+# refuses what does not fit: a refused script leaves the page blank.
+REQUEST_QUEUE_SIZE = 128
 
 
 def listen(port: int) -> socket.socket:

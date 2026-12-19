@@ -3,7 +3,9 @@
 import ast
 import re
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from typing import Dict, Set
 
 from project_location import CODE, DONT_CHANGE, PROJECT_ROOT
@@ -12,9 +14,14 @@ from project_location import CODE, DONT_CHANGE, PROJECT_ROOT
 PROJECT_FILES_COPY = DONT_CHANGE / "data" / "project_files"
 
 
-def batch_files():
-    files = list(PROJECT_ROOT.glob("*.cmd")) + list(CODE.glob("pyapp/**/*.cmd")) + list(CODE.glob("pyapp/**/*.bat"))
-    return [f for f in files if ".venv" not in f.parts and PROJECT_FILES_COPY not in f.parents]
+def batch_files(root: Path = PROJECT_ROOT):
+    app = root / "code" / "pyapp"
+    files = list(root.glob("*.cmd")) + list(app.rglob("*.cmd")) + list(app.rglob("*.bat"))
+    return [
+        f
+        for f in files
+        if not {".venv", "tmp"}.intersection(f.relative_to(root).parts) and PROJECT_FILES_COPY not in f.parents
+    ]
 
 
 class LauncherFileTests(unittest.TestCase):
@@ -26,7 +33,7 @@ class LauncherFileTests(unittest.TestCase):
             self.assertEqual(raw.count(b"\n"), raw.count(b"\r\n"), f"{path.name} must use CRLF line endings")
 
     def test_referenced_scripts_exist(self):
-        pattern = re.compile(r'(?:PYAPP_ENTRY_SCRIPT=|call ")%~dp0([^"%]+?\.(?:py|bat|cmd))', re.IGNORECASE)
+        pattern = re.compile(r'(?:PYAPP_ENTRY_SCRIPT=|call ")%{1,2}~dp0([^"%]+?\.(?:py|bat|cmd))', re.IGNORECASE)
         checked = 0
         for path in batch_files():
             for relative in pattern.findall(path.read_text(encoding="utf-8", errors="replace")):
@@ -131,11 +138,11 @@ SKIPPED_PARTS = {".git", ".venv", "node_modules", "tmp", "__pycache__", ".ruff_c
 MARKDOWN_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 
 
-def readme_files():
+def readme_files(root: Path = PROJECT_ROOT):
     return [
         path
-        for path in PROJECT_ROOT.rglob("README.md")
-        if not SKIPPED_PARTS.intersection(path.parts) and PROJECT_FILES_COPY not in path.parents
+        for path in root.rglob("README.md")
+        if not SKIPPED_PARTS.intersection(path.relative_to(root).parts) and PROJECT_FILES_COPY not in path.parents
     ]
 
 
@@ -194,6 +201,19 @@ class StandaloneTests(unittest.TestCase):
 
 
 class ReadmeLinkTests(unittest.TestCase):
+    def test_only_tmp_inside_the_checkout_is_ignored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder) / "tmp" / "project"
+            (root / "tmp").mkdir(parents=True)
+            (root / "README.md").touch()
+            (root / "tmp" / "README.md").touch()
+            self.assertEqual(readme_files(root), [root / "README.md"])
+            app = root / "code" / "pyapp"
+            (app / "tmp").mkdir(parents=True)
+            (app / "run.cmd").touch()
+            (app / "tmp" / "scratch.cmd").touch()
+            self.assertEqual(batch_files(root), [app / "run.cmd"])
+
     def test_links_in_the_readmes_point_to_existing_files_and_headings(self):
         import urllib.parse
 

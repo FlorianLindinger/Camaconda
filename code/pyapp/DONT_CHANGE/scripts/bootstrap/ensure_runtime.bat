@@ -76,11 +76,12 @@ exit /b 0
 
 rem ---- Slow path: something changed or this is the first start.
 :resolve
+if defined PYAPP_STARTUP_PROFILE set "PYAPP_LOOKUP_RESOLVED=1"
 rem A hidden start (see run.bat) could not show this slower work or its errors: it fails here, and
 rem run.bat starts again in a visible window.
 if "%PYAPP_HIDDEN_START%"=="1" exit /b 1
 rem The stamp goes over as PYAPP_STAMP, not as an argument: "call" would expand a "%" or "^" in it again.
-call "%~dp0resolve_runtime.bat"
+call "%%~dp0resolve_runtime.bat"
 if errorlevel 1 exit /b 1
 set "PYAPP_CACHED_STAMP="
 call :load_cache
@@ -99,14 +100,14 @@ set "PYAPP_CACHE_HEAD="
 set /p PYAPP_CACHE_HEAD=<"%~dp0..\..\tmp\runtime.cmd"
 if "%PYAPP_CACHE_HEAD%"=="rem ascii" (
     set "PYAPP_CACHE_HEAD="
-    call "%~dp0..\..\tmp\runtime.cmd"
+    call "%%~dp0..\..\tmp\runtime.cmd"
     exit /b 0
 )
 set "PYAPP_CACHE_HEAD="
 set "PYAPP_OLD_CP="
 for /f "tokens=2 delims=:." %%C in ('chcp') do set "PYAPP_OLD_CP=%%C"
 chcp 65001 >nul
-call "%~dp0..\..\tmp\runtime.cmd"
+call "%%~dp0..\..\tmp\runtime.cmd"
 if defined PYAPP_OLD_CP chcp %PYAPP_OLD_CP% >nul
 set "PYAPP_OLD_CP="
 exit /b 0

@@ -3,23 +3,40 @@
 import ast
 import importlib
 import inspect
+import os
 import re
 import sys
+import tempfile
 import typing
 import unittest
+from pathlib import Path
+from typing import List
 from unittest import mock
 
 from project_location import DONT_CHANGE
 
-# A copy of the app's files outside DONT_CHANGE, which run on the app's Python, not on 3.8.
-PROJECT_FILES_COPY = DONT_CHANGE / "data" / "project_files"
 
-
-def launcher_python_files():
-    return [path for path in DONT_CHANGE.rglob("*.py") if PROJECT_FILES_COPY not in path.parents]
+def launcher_python_files(root: Path = DONT_CHANGE) -> List[Path]:
+    # Skip temporary work before descending into it. The app copy runs on the app's own Python.
+    excluded = {root / "tmp", root / "data" / "project_files"}
+    sources = []
+    for folder, directories, files in os.walk(root):
+        path = Path(folder)
+        directories[:] = [name for name in directories if path / name not in excluded]
+        sources.extend(path / name for name in files if name.lower().endswith(".py"))
+    return sources
 
 
 class SourceTests(unittest.TestCase):
+    def test_source_scan_skips_temporary_files_and_the_app_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name in ("app_api.py", "scripts/tool.py", "tmp/run/probe.py", "data/project_files/code/main.py"):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            self.assertCountEqual(launcher_python_files(root), [root / "app_api.py", root / "scripts/tool.py"])
+
     def test_lint_configs_target_python_3_8(self):
         # Ruff and Pyrefly only report newer syntax and library calls when they check against 3.8.
         self.assertIn('target-version = "py38"', (DONT_CHANGE / "ruff.toml").read_text(encoding="utf-8"))

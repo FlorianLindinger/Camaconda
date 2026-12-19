@@ -23,20 +23,49 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.3.3
+      # The checks are skipped if they already passed with the same files. Documentation (.md, .rst)
+      # does not count. The week and the runner image do, so newer tools are tried at least weekly.
+      - name: Fingerprint of everything the checks depend on
+        id: files
+        shell: bash
+        run: |
+          git ls-tree -r HEAD | grep -viE '\.(md|rst)$' > "$RUNNER_TEMP/pyapp-checks-passed"
+          echo "$ImageOS $ImageVersion $(date -u +%G-%V)" >> "$RUNNER_TEMP/pyapp-checks-passed"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            echo "by hand: $GITHUB_RUN_ID" >> "$RUNNER_TEMP/pyapp-checks-passed"  # always runs
+          fi
+          echo "fingerprint=$(sha256sum < "$RUNNER_TEMP/pyapp-checks-passed" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      # Saves the fingerprint at the end, only if every step passed.
+      - name: Look for a passed run with this fingerprint
+        id: passed
+        uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/pyapp-checks-passed
+          key: pyapp-checks-passed-${{ steps.files.outputs.fingerprint }}
+          lookup-only: true
+      - name: Say why the checks are skipped
+        if: steps.passed.outputs.cache-hit == 'true'
+        shell: bash
+        run: |
+          echo "Skipped: the checks already passed with the same files. Run the workflow by hand to repeat them." >> "$GITHUB_STEP_SUMMARY"
+      - uses: astral-sh/setup-uv@v10.4.2
+        if: steps.passed.outputs.cache-hit != 'true'
         with:
           enable-cache: false
       - name: Sync the app environment
+        if: steps.passed.outputs.cache-hit != 'true'
         shell: cmd
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
         run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
       - name: Ruff lint, Ruff format and Pyrefly
+        if: steps.passed.outputs.cache-hit != 'true'
         shell: cmd
         run: |
           set "APP_PYTHON=%CD%\code\pyapp\generated\.venv\Scripts\python.exe"
           "%APP_PYTHON%" -B code/pyapp/DONT_CHANGE/pyapp_tools/src/check_app.py "%APP_PYTHON%" True project --ci
       - name: App tests (code/tests)
+        if: steps.passed.outputs.cache-hit != 'true'
         shell: cmd
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"

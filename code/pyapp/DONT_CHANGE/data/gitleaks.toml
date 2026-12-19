@@ -1,0 +1,15 @@
+# Gitleaks settings of the leak check workflow (data/workflows/leaks.yml): all of its own rules.
+# These launcher files hold made-up keys for tests and a minified library, which look like secrets.
+# PyApp's own check (pyapp_tools/src/check_git_leaks.py) still scans them.
+# An app's own .gitleaks.toml in the project folder replaces this file; copy the allowlist into it.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Sample keys in the launcher's tests and the xterm.js library"
+paths = [
+    '''^code/pyapp/DONT_CHANGE/browser_terminal/tests/test_host\.py$''',
+    '''^code/pyapp/DONT_CHANGE/browser_terminal/web/xterm\.js$''',
+    '''^code/pyapp/DONT_CHANGE/pyapp_tools/tests/src/test_git_leaks\.py$''',
+]

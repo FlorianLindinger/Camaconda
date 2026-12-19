@@ -17,6 +17,7 @@ from project_location import DONT_CHANGE
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools/src"), *sys.path]):
     import _git
     import git_snapshot as snapshots
+    import run_app_hooks
 
 
 @unittest.skipUnless(shutil.which("git"), "Git required")
@@ -58,6 +59,7 @@ class GitSnapshotTests(unittest.TestCase):
             "pyapp_tools/src/verify_launcher.py",
             "pyapp_tools/src/_paths.py",
             "pyapp_tools/src/_ui.py",
+            "pyapp_tools/src/_github_summary.py",
             "pyapp_settings.py",
             "data/developer_settings_default.py",
             "scripts/config.py",
@@ -86,6 +88,26 @@ class GitSnapshotTests(unittest.TestCase):
         with self.assertRaises(RuntimeError) as raised:
             _git.output(self.root, "check-ignore", "value.txt")
         self.assertIn('"git check-ignore value.txt" failed with exit code 1', str(raised.exception))
+
+    @unittest.skipUnless(os.name == "nt", "Windows app batch launcher")
+    def test_app_tests_see_staged_and_pushed_files_instead_of_local_edits(self):
+        self.prepare()
+        self.write(
+            "code/pyapp/DONT_CHANGE/B/run.bat", "@echo off\nfindstr /x %3 value.txt >nul\nexit /b %errorlevel%\n"
+        )
+        self.git("add", ".")
+        first = self.commit()
+        self.write("value.txt", "later\n")
+        self.git("add", ".")
+        self.commit()
+        self.write("value.txt", "staged\n")
+        self.git("add", ".")
+        self.write("value.txt", "local\n")
+        for revision, expected in ((None, "staged"), (first, "committed")):
+            command = [*run_app_hooks.TEST_COMMAND, expected]
+            self.assertEqual(run_app_hooks.run_submitted(self.root, revision, command, ""), 0)
+        self.assertEqual((self.root / "value.txt").read_text(encoding="utf-8").strip(), "local")
+        self.assertEqual(self.git("show", ":value.txt").strip(), b"staged")
 
     def test_index_snapshot_includes_staged_code_config_and_attributes_only(self):
         self.prepare()
@@ -191,8 +213,6 @@ class GitSnapshotTests(unittest.TestCase):
             self.assertEqual(snapshots.commit_checks(self.root), 17)
 
     def test_optional_app_gate_on_main_uses_staged_code_and_app_configuration(self):
-        if not (shutil.which("ruff") and shutil.which("pyrefly")):
-            self.skipTest("Ruff and Pyrefly required for app gate integration check")
         self.prepare()
         self.git("checkout", "-q", "-B", "main")
         self.copy_app_checker()
@@ -237,8 +257,6 @@ class GitSnapshotTests(unittest.TestCase):
         self.assertEqual(snapshots.commit_checks(self.root), 0)
 
     def test_app_gate_overrides_the_staged_pyrefly_preset(self):
-        if not shutil.which("pyrefly"):
-            self.skipTest("Pyrefly required for preset integration check")
         self.prepare()
         self.git("checkout", "-q", "-B", "main")
         self.copy_app_checker()
@@ -254,8 +272,6 @@ class GitSnapshotTests(unittest.TestCase):
             self.assertIn("Commit blocked on main: app checks failed (Pyrefly)", output.getvalue())
 
     def test_app_checks_report_warnings_and_fail_only_on_errors_by_default(self):
-        if not shutil.which("pyrefly"):
-            self.skipTest("Pyrefly required for app checker integration test")
         self.prepare()
         self.copy_app_checker()
         self.write("code/main.py", "value: str = 123\n")
@@ -300,13 +316,6 @@ class GitSnapshotTests(unittest.TestCase):
                 self.assertIn("ERROR", result.stderr)
 
     def test_app_folder_excludes_add_to_pyrefly_config_and_use_staged_settings(self):
-        ruff, pyrefly = shutil.which("ruff"), shutil.which("pyrefly")
-        if not (ruff and pyrefly):
-            self.skipTest("Ruff and Pyrefly required for app gate integration check")
-        help_text = subprocess.check_output([pyrefly, "check", "--help"])  # noqa: S603
-        if b"--extend-project-excludes" not in help_text:
-            self.skipTest("Pyrefly 1.5 required for additive exclusions")
-
         self.prepare()
         self.git("checkout", "-q", "-B", "main")
         self.copy_app_checker()

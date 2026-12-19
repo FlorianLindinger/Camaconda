@@ -26,6 +26,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_success,
     styled,
 )
+from pyapp.DONT_CHANGE.scripts.dev_tools import build_jump_list
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import normalized, prepare
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
@@ -142,6 +143,7 @@ class BuildOptions(NamedTuple):
     variant: str
     extra_args: List[str]
     backend: str = "nuitka"
+    jump_list: bool = False  # give the program a taskbar menu (Windows)
 
 
 def _object(path: Path) -> Dict[str, object]:
@@ -184,6 +186,7 @@ def load_options(
         "include_package_data",
         "include_data_files",
         "include_data_dirs",
+        "jump_list",
     }
     unknown = set(data) - known
     if unknown:
@@ -235,10 +238,15 @@ def load_options(
         raise SetupError(
             f"Extra arguments must be {name} options; mode, console, name, icon and output paths are reserved."
         )
+    jump_list = data.get("jump_list", True)
+    if not isinstance(jump_list, bool):
+        raise SetupError("Compilation jump_list must be true or false.")
     # Preset names also form an output-directory component.
     if not selected or any(character not in "abcdefghijklmnopqrstuvwxyz0123456789-_" for character in selected):
         raise SetupError("Preset names must use lowercase letters, numbers, hyphens or underscores.")
-    return BuildOptions(selected, chosen_mode, chosen_variant, extra, str(backend))
+    # Nuitka's single file runs from a temporary folder: Windows would keep a new, useless menu for each start.
+    jump_list = jump_list and not (backend == "nuitka" and chosen_mode == "onefile")
+    return BuildOptions(selected, chosen_mode, chosen_variant, extra, str(backend), jump_list)
 
 
 def _presets() -> Dict[str, Dict[str, object]]:
@@ -444,15 +452,19 @@ def cmd_compile_app(arguments: List[str]) -> None:
     else:
         python = prepare(s).exe
     target = output_folder(build, keep=options.keep)
-    command = build_command(
-        python,
-        Path(main_script_path(s)),
-        build.mode,
-        build.variant == "terminal",
-        build.extra_args,
-        target,
-        build.backend,
-    )
+
+    def command_with(extra: List[str]) -> List[str]:
+        return build_command(
+            python,
+            Path(main_script_path(s)),
+            build.mode,
+            build.variant == "terminal",
+            [*build.extra_args, *extra],
+            target,
+            build.backend,
+        )
+
+    menu = build_jump_list.menu_entries(s) if build.jump_list else []
     compiler = BACKENDS[build.backend][1]
     print_heading("Compile app")
     print_fields(
@@ -461,20 +473,24 @@ def cmd_compile_app(arguments: List[str]) -> None:
             ("Compiler", compiler),
             ("Build", "one folder (copy all of it)" if build.mode == "standalone" else "a single .exe file"),
             ("Console", _console_text(build.variant)),
+            ("Taskbar menu", ", ".join(title for title, *_ in menu if title) or "none"),
             ("Main script", main_script_path(s)),
             ("Output", target),
             ("Replaces", "nothing (dated copy)" if options.keep else "the previous build of this preset"),
         ]
     )
-    print(styled("  " + subprocess.list2cmdline(command), ANSI_DIM))
+    print(styled("  " + subprocess.list2cmdline(command_with([])), ANSI_DIM))
     print()
     if options.dry_run:
         return
     validate_sources(python, app_sources(Path(paths.PYTHON_SCRIPTS_DIR)))
     reserve_output(target)
-    with temporary_compiler(python, build.backend) as env:
+    with temporary_compiler(python, build.backend) as env, tempfile.TemporaryDirectory(
+        prefix="pyapp_jump_list_"
+    ) as folder:
+        extra = build_jump_list.add_to_build(menu, Path(folder), build.backend, build.mode, env) if menu else []
         result = subprocess.run(  # noqa: S603 - configured compiler, no shell
-            command, cwd=paths.PYTHON_SCRIPTS_DIR, env=env, check=False
+            command_with(extra), cwd=paths.PYTHON_SCRIPTS_DIR, env=env, check=False
         )
         if result.returncode:
             raise SetupError(f"{compiler} compilation failed; see the compiler output above.")

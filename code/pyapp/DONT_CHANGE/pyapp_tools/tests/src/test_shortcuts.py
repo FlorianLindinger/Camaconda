@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import io
 import os
+import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 from unittest import mock
 from urllib.parse import unquote
 
@@ -19,7 +21,8 @@ from project_location import CODE  # noqa: F401 - makes "pyapp" importable
 # isort: split
 
 from pyapp.DONT_CHANGE import pyapp_settings
-from pyapp.DONT_CHANGE.scripts.desktop import shortcuts
+from pyapp.DONT_CHANGE.scripts import config
+from pyapp.DONT_CHANGE.scripts.desktop import shortcuts, win_notifications
 from pyapp.DONT_CHANGE.scripts.dev_tools import housekeeping
 
 
@@ -52,12 +55,13 @@ class ShortcutTests(unittest.TestCase):
             ("logs", "App (Logs)", "log.ico", "L.bat", "", None, ""),
             ("stop", "App (STOP)", "stop.ico", "Q.bat", "", None, ""),
         ]
-        # settings: no shortcut, left out; "terminal" listed again must not appear twice; a separator
+        # A button leaves out its own start; settings has no shortcut and is left out; a separator
         # never comes first, last or twice in a row.
-        entries = ["START_MODES", "SEPARATOR", "stop", "logs", "settings", "terminal"]
-        # The lower-case spelling of older settings files still counts as a separator.
+        starts = {"terminal": "auto", "no_terminal": "auto", "browser_terminal": "auto"}
+        entries = {**starts, "SEPARATOR_1": "auto", "stop": "auto", "logs": "auto", "settings": "auto"}
         s = SimpleNamespace(
-            taskbar_jump_list=[*entries, "SEPARATOR", "separator", "project_folder", "SEPARATOR"], program_name="App"
+            taskbar_jump_list={**entries, "SEPARATOR_2": "auto", "SEPARATOR_3": "auto", "project_folder": "on"},
+            program_name="App",
         )
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
@@ -85,12 +89,12 @@ class ShortcutTests(unittest.TestCase):
         self.assertTrue(folder.program.lower().endswith("explorer.exe"))
         self.assertEqual(folder.arguments, f'"{shortcuts.SHORTCUT_OUTPUT_DIR}"')
         # The only start mode enabled: no other start modes, so no separator in front of the rest.
-        s.taskbar_jump_list = ["start_modes", "SEPARATOR", "logs"]  # the lower-case spelling of older files
+        s.taskbar_jump_list = {**starts, "SEPARATOR_1": "auto", "logs": "auto"}
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=[rows[0], rows[3]]), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
             self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), ["Logs"])
-        s.taskbar_jump_list = []
+        s.taskbar_jump_list = {}
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
@@ -146,7 +150,9 @@ class ShortcutTests(unittest.TestCase):
 
         rows = [("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", "")]
         s = SimpleNamespace(
-            taskbar_jump_list=["report_problem", "request_feature"], github_repository="you/app", program_name="App"
+            taskbar_jump_list={"report_problem": "on", "request_feature": "on"},
+            github_repository="you/app",
+            program_name="App",
         )
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
@@ -167,6 +173,41 @@ class ShortcutTests(unittest.TestCase):
             self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), ["Request a feature"])
             s.feature_requests = False
             self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), [])
+
+    def test_the_help_entry_opens_a_web_address_or_an_existing_file(self):
+        from pyapp.DONT_CHANGE.scripts import config
+        from pyapp.DONT_CHANGE.scripts.standalone import jump_list
+
+        rows: List[Tuple[str, str, str, str, str, Optional[str], str]] = [
+            ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", "")
+        ]
+        s = SimpleNamespace(taskbar_jump_list={"help": "on"}, jump_list_labels={}, help_url_or_path="")
+        help_row = ("help", "App (Help)", "help.ico", "H.bat", "", None, "")
+
+        def menu() -> List[Tuple[str, str]]:
+            with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
+                jump_list, "set_tasks"
+            ) as set_tasks:
+                shortcuts.sync_jump_lists(s, "app.1")
+            return [(task.title, task.arguments) for task in set_tasks.call_args.args[1]]
+
+        self.assertEqual(menu(), [])  # no help_url_or_path: no entry
+        rows.append(help_row)
+        s.help_url_or_path = "https://example.com/help"
+        self.assertEqual(menu(), [("Help", '"https://example.com/help"')])
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            config, "DEV_SETTINGS_PATH", str(Path(folder, "pyapp", "developer_settings.py"))
+        ):
+            s.help_url_or_path = "..\\HELP.md"
+            self.assertEqual(menu(), [])  # the file is missing
+            Path(folder, "HELP.md").write_text("# Help", encoding="utf-8")
+            self.assertEqual(menu(), [("Help", f'"{Path(folder, "HELP.md")}"')])
+            s.help_url_or_path = str(Path(folder, "HELP.md"))  # an absolute path, with its drive letter
+            self.assertEqual(menu(), [("Help", f'"{Path(folder, "HELP.md")}"')])
+            s.taskbar_jump_list = {"help": "auto"}  # follows the Help shortcut
+            self.assertEqual(len(menu()), 1)
+            rows.pop()
+            self.assertEqual(menu(), [])
 
     def test_the_report_action_fills_in_the_versions_and_reports_to_the_template_without_settings(self):
         from pyapp.DONT_CHANGE.scripts import config
@@ -194,7 +235,7 @@ class ShortcutTests(unittest.TestCase):
             ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", ""),
             ("browser_terminal", "App (Browser)", "app.ico", "B.bat", "app.1", "app.1B", ""),
         ]
-        s = SimpleNamespace(taskbar_jump_list=["minimize_to_tray"])
+        s = SimpleNamespace(taskbar_jump_list={"minimize_to_tray": "on"})
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
@@ -212,7 +253,7 @@ class ShortcutTests(unittest.TestCase):
         from pyapp.DONT_CHANGE.scripts.github import issues
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list
 
-        shortcut_entries = ["settings", "logs", "crash_logs", "stop", "open_code", "folder"]
+        shortcut_entries = ["settings", "logs", "crash_logs", "stop", "open_code", "folder", "help"]
         rows = [
             ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", ""),
             *((kind, kind, "composite.ico", "Q.bat", "", None, "") for kind in shortcut_entries),
@@ -227,11 +268,12 @@ class ShortcutTests(unittest.TestCase):
             "check_for_updates",
         ]
         s = SimpleNamespace(
-            taskbar_jump_list=entries,
+            taskbar_jump_list=dict.fromkeys(entries, "on"),
             github_repository="you/app",
             check_for_app_updates=True,
             app_version="1.0",
             program_name="App",
+            help_url_or_path="https://example.com/help",
         )
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
@@ -248,9 +290,12 @@ class ShortcutTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(shortcuts, "GENERATED_DIR", folder):
             ico = Path(folder, "folder.ico")
-            bundled = shortcuts._task_icon("folder", str(ico))
+            bundled = shortcuts.jump_list_icon("folder", str(ico))
             self.assertEqual(Path(bundled).parent, Path(shortcuts.DEFAULT_ICON_DIR))  # no own symbol yet
             symbol = Path(folder, "folder_symbol.png")
+            starter = Path(shortcuts.DEFAULT_ICON_DIR).parent / "project_files/code/pyapp/icons/folder_symbol.png"
+            symbol.write_bytes(starter.read_bytes())
+            self.assertEqual(shortcuts.jump_list_icon("folder", str(ico)), bundled)
             symbol.write_bytes(b"camera")
 
             def build(output: str, base: str) -> str:
@@ -258,15 +303,39 @@ class ShortcutTests(unittest.TestCase):
                 return output
 
             with mock.patch.object(image_tools, "generate_ico_from_png", side_effect=build) as generate:
-                first = shortcuts._task_icon("folder", str(ico))
-                self.assertEqual(shortcuts._task_icon("folder", str(ico)), first)  # built once
+                first = shortcuts.jump_list_icon("folder", str(ico))
+                self.assertEqual(shortcuts.jump_list_icon("folder", str(ico)), first)  # built once
                 symbol.write_bytes(b"new camera")
-                second = shortcuts._task_icon("folder", str(ico))
+                second = shortcuts.jump_list_icon("folder", str(ico))
             self.assertEqual(generate.call_count, 2)
             # A new picture gets a new path (Windows caches icons by path); the old one is removed.
             self.assertNotEqual(first, second)
             self.assertFalse(Path(first).exists())
             self.assertEqual(Path(second).read_bytes(), b"new camera")
+
+    def test_every_entry_takes_its_own_symbol_png(self):
+        from pyapp.DONT_CHANGE.scripts.standalone import image_tools
+
+        explorer = "C:\\Windows\\explorer.exe"
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            shortcuts, "GENERATED_DIR", folder
+        ), mock.patch.object(shortcuts, "ICON_DIR", folder), mock.patch.object(shortcuts, "print_warn"):
+            self.assertEqual(shortcuts.jump_list_icon("project_folder", explorer), explorer)
+            self.assertEqual(shortcuts.jump_list_icon("no_terminal"), shortcuts.ICON_PATH)
+            bundled = shortcuts.jump_list_icon("restart")
+            for entry, fallback in (
+                ("project_folder", explorer),
+                ("no_terminal", shortcuts.ICON_PATH),
+                ("restart", shortcuts.ICON_PATH),
+            ):
+                with self.subTest(entry=entry):
+                    Path(folder, f"{entry}_symbol.png").write_bytes(b"picture")
+                    with mock.patch.object(image_tools, "generate_ico_from_png") as generate:
+                        icon = Path(shortcuts.jump_list_icon(entry, fallback))
+                    generate.assert_called_once_with(str(icon), str(Path(folder, f"{entry}_symbol.png")))
+                    self.assertEqual(icon.parent, Path(folder, "jump_list_icons"))
+            # A file that is not a picture keeps the bundled icon.
+            self.assertEqual(shortcuts.jump_list_icon("restart"), bundled)
 
     def test_jump_list_labels_replace_any_title(self):
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list
@@ -279,7 +348,15 @@ class ShortcutTests(unittest.TestCase):
             ("folder", "App (Captures)", "folder.ico", "F.bat", "", None, ""),
         ]
         s = SimpleNamespace(
-            taskbar_jump_list=["settings", "logs", "folder", "restart", "START_MODES"],
+            taskbar_jump_list={
+                "settings": "auto",
+                "logs": "auto",
+                "folder": "auto",
+                "restart": "on",
+                "terminal": "auto",
+                "no_terminal": "auto",
+                "browser_terminal": "auto",
+            },
             program_name="App",
             open_folder_path="..\\..\\captures",
             jump_list_labels={
@@ -303,7 +380,7 @@ class ShortcutTests(unittest.TestCase):
             ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", ""),
             ("browser_terminal", "App (Browser)", "app.ico", "B.bat", "app.1", "app.1B", ""),
         ]
-        s = SimpleNamespace(taskbar_jump_list=["always_on_top"], program_name="App")
+        s = SimpleNamespace(taskbar_jump_list={"always_on_top": "on"}, program_name="App")
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
@@ -357,7 +434,7 @@ class ShortcutTests(unittest.TestCase):
             ("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", ""),
             ("no_terminal", "App (No-Terminal)", "app.ico", "N.bat", "app.1", "app.1W", ""),
         ]
-        s = SimpleNamespace(taskbar_jump_list=["restart"])
+        s = SimpleNamespace(taskbar_jump_list={"restart": "on"})
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
@@ -412,7 +489,7 @@ class ShortcutTests(unittest.TestCase):
 
         rows = [("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", "")]
         s = SimpleNamespace(
-            taskbar_jump_list=["check_for_updates"],
+            taskbar_jump_list={"check_for_updates": "on"},
             github_repository="you/app",
             check_for_app_updates=True,
             app_version="1.0",
@@ -535,6 +612,27 @@ class ShortcutTests(unittest.TestCase):
             self.assertTrue(shortcuts.is_generated_shortcut(shortcut))
 
     @unittest.skipUnless(os.name == "nt", "Windows shell links")
+    def test_windows_reads_the_mark_that_keeps_a_shortcut_out_of_the_recommendations(self):
+        command = (
+            "$f = (New-Object -ComObject Shell.Application).NameSpace($env:PYAPP_TEST_FOLDER); $f.Items() |"
+            " ForEach-Object { $_.ExtendedProperty('System.AppUserModel.ExcludeFromShowInNewInstall') -eq $true }"
+        )
+        for promote, excluded in ((True, "False"), (False, "True")):
+            with self.subTest(promote=promote), tempfile.TemporaryDirectory() as folder:
+                shortcuts.generate_shortcut(
+                    "Probe", None, str(Path(folder, "x.cmd")), app_id="app.1", output_dir=folder, promote=promote
+                )
+                # A fixed command of Windows PowerShell; the folder is passed as an environment variable.
+                shown = subprocess.run(  # noqa: S603
+                    [pyapp_settings.POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-Command", command],
+                    env={**os.environ, "PYAPP_TEST_FOLDER": os.path.realpath(folder)},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(shown.stdout.strip(), excluded, shown.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "Windows shell links")
     def test_explicit_shortcut_start_folder_is_preserved(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder, "shortcut location")
@@ -577,9 +675,14 @@ class ShortcutTests(unittest.TestCase):
             "open_crash_log_folder_shortcut_name",
             "open_code_shortcut_name",
             "open_folder_shortcut_name",
+            "open_help_shortcut_name",
         )
         s = SimpleNamespace(
-            program_name="App", user_settings_path="settings.py", open_folder_path="captures", **{n: n for n in names}
+            program_name="App",
+            user_settings_path="settings.py",
+            open_folder_path="captures",
+            help_url_or_path="https://example.com/help",
+            **{n: n for n in names},
         )
         kinds = [d[0] for d in shortcuts.shortcut_definitions(s, "app")]
         expected = [
@@ -592,13 +695,51 @@ class ShortcutTests(unittest.TestCase):
             "crash_logs",
             "open_code",
             "folder",
+            "help",
         ]
         self.assertEqual(kinds, expected)
-        # Without a settings file or folder there is no settings or folder shortcut, whatever its name.
+        # Without their settings there is no settings, folder or help shortcut, whatever its name.
         s.user_settings_path = ""
         s.open_folder_path = ""
+        s.help_url_or_path = ""
         kinds = [d[0] for d in shortcuts.shortcut_definitions(s, "app")]
-        self.assertEqual(kinds, [k for k in expected if k not in ("settings", "folder")])
+        self.assertEqual(kinds, [k for k in expected if k not in ("settings", "folder", "help")])
+
+
+class StartMenuOrderTests(unittest.TestCase):
+    def test_names_look_the_same_and_the_start_menu_order_covers_every_kind(self):
+        self.assertEqual(set(shortcuts.START_MENU_ORDER), set(config.SHORTCUT_KINDS))
+        name = shortcuts.start_menu_name("logs", "App (Logs)", "App")
+        self.assertNotEqual(name, "App (Logs)")
+        self.assertEqual(name.replace(shortcuts.ZERO_WIDTH_SPACE, ""), "App (Logs)")
+        for unchanged in ("App", "My logs"):
+            self.assertEqual(shortcuts.start_menu_name("logs", unchanged, "App"), unchanged)
+
+    def test_the_shortcut_named_like_the_app_is_the_main_one(self):
+        names = {"stop": "App (STOP)", "terminal": "App (Debug)", "no_terminal": "App"}
+        self.assertEqual(shortcuts.main_start_kind(names, "App"), "no_terminal")
+        self.assertEqual(shortcuts.main_start_kind({"browser_terminal": "B", "no_terminal": "N"}, "App"), "no_terminal")
+        self.assertEqual(shortcuts.main_start_kind({"stop": "App (STOP)"}, "App"), "")
+
+    @unittest.skipUnless(os.name == "nt", "Windows' own sorting")
+    def test_windows_sorts_the_names_in_the_wanted_order(self):
+        compare = ctypes.WinDLL("shlwapi").StrCmpLogicalW
+        compare.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p]
+        # Labels in reverse alphabetical order, so only the invisible characters can sort them.
+        labels = ["App", *(f"App ({letter})" for letter in "ZYXWVUTSR")]
+        names = [shortcuts.start_menu_name(*row, "App") for row in zip(shortcuts.START_MENU_ORDER, labels)]
+        self.assertTrue(all(compare(first, second) < 0 for first, second in zip(names, names[1:])))
+
+
+class StartHintTests(unittest.TestCase):
+    def test_setup_names_the_shortcut_that_starts_the_app_and_its_place(self):
+        from pyapp.DONT_CHANGE.scripts.actions.setup import start_hint
+
+        self.assertEqual(start_hint("App", True), 'Start your app: open "App" in the Start Menu or the project folder.')
+        self.assertEqual(
+            start_hint("App (Browser)", False), 'Start your app: open "App (Browser)" in the project folder.'
+        )
+        self.assertEqual(start_hint("", True), "")
 
 
 class RemoveShortcutsTests(unittest.TestCase):
@@ -612,6 +753,8 @@ class RemoveShortcutsTests(unittest.TestCase):
             shortcuts, "remove_shortcuts", return_value=["a.lnk"]
         ), mock.patch.object(shortcuts, "is_generated_shortcut", return_value=True), mock.patch.object(
             shortcuts, "write_created_shortcuts", side_effect=record
+        ), mock.patch.object(shortcuts, "read_start_link", return_value=""), mock.patch.object(
+            win_notifications, "unregister_recorded_app_ids", return_value=[]
         ), contextlib.redirect_stdout(io.StringIO()):
             housekeeping.cmd_remove_shortcuts([])
         self.assertEqual(written, [["b.lnk"]])

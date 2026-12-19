@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
+import subprocess
 import tempfile
+import textwrap
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,6 +35,16 @@ class SyncTests(unittest.TestCase):
 
     def sync(self, wanted: List[str]):
         return sync_app_workflows(wanted, str(self.source), str(self.target))
+
+    def test_setup_goes_on_when_a_workflow_cannot_be_written(self):
+        from pyapp.DONT_CHANGE.scripts.actions import setup
+
+        app = SimpleNamespace(program_name="App", github_actions=["leaks-main"], test_runs={})
+        with mock.patch.object(
+            setup, "sync_app_workflows", side_effect=PermissionError("read-only")
+        ), mock.patch.object(setup, "print_warn") as warn:
+            self.assertEqual(setup.sync_workflows(app), ([], []))
+        self.assertIn("read-only", warn.call_args.args[0])
 
     def test_scheduled_tests_are_opt_in_and_manual_is_never_automatic(self):
         app = SimpleNamespace(program_name="App", github_actions=["checks-all"], test_runs={"scheduled": "slow"})
@@ -82,6 +96,9 @@ class SettingTests(unittest.TestCase):
                     sync_app_workflows([name], str(source), str(target))
                     workflow = name.split("-")[0]
                     self.assertTrue((target / f"pyapp-app-{workflow}.yml").is_file())
+                    # ": " in an unquoted one-line command is invalid YAML, and GitHub rejects the file.
+                    text = (target / f"pyapp-app-{workflow}.yml").read_text(encoding="utf-8")
+                    self.assertNotRegex(text, r"(?m)^\s*(- )?run: [^|>\"'].*: ")
 
     def test_scopes_update_the_existing_workflows_in_place(self):
         source = DONT_CHANGE / "data/workflows"
@@ -103,6 +120,59 @@ class SettingTests(unittest.TestCase):
                     self.assertEqual(sync_app_workflows([main_only], str(source), str(target)), ([main_only], []))
                     self.assertEqual(path.read_text(encoding="utf-8"), original)
 
+    def test_app_checks_are_skipped_only_after_a_pass_with_the_same_files(self):
+        text = (DONT_CHANGE / "data/workflows/checks.yml").read_text(encoding="utf-8")
+        setup, checks = text.split("      - uses: astral-sh/setup-uv", 1)
+        self.assertIn("lookup-only: true", setup)
+        # Every later step has the condition, and the cache is saved only when all steps passed.
+        self.assertEqual(checks.count("if: steps.passed.outputs.cache-hit != 'true'"), checks.count("- name:") + 1)
+        self.assertNotIn("continue-on-error", text)
+
+        git_exe = shutil.which("git")
+        bash = Path(git_exe).parents[1] / "bin" / "bash.exe" if git_exe else None
+        if git_exe is None or bash is None or not bash.is_file():
+            self.skipTest("needs Git Bash")
+        git_command = [git_exe, "-c", "user.name=x", "-c", "user.email=x@example.invalid", "-c", "core.hooksPath="]
+        lines = setup.split("        run: |\n", 1)[1].split("      # Saves", 1)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            repo = Path(folder, "repo")
+            repo.mkdir()
+            output = Path(folder, "output")
+
+            # A Git hook that runs these tests points Git at its own repository.
+            clean = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+            def fingerprint(event: str = "push", **files: str) -> str:
+                for name, content in files.items():
+                    (repo / name.replace("_", ".")).write_text(content, encoding="utf-8")
+                for command in (["add", "-A"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+                    git(*command)
+                output.unlink(missing_ok=True)
+                environment = {
+                    **clean,
+                    "RUNNER_TEMP": folder,
+                    "GITHUB_OUTPUT": str(output),
+                    "GITHUB_EVENT_NAME": event,
+                    "GITHUB_RUN_ID": "7",
+                }
+                subprocess.run(  # noqa: S603
+                    [str(bash), "-eo", "pipefail", "-c", textwrap.dedent(lines)], cwd=repo, env=environment, check=True
+                )
+                return output.read_text(encoding="utf-8")
+
+            def git(*arguments: str) -> None:
+                subprocess.run(  # noqa: S603
+                    [*git_command, *arguments], cwd=repo, env=clean, check=True, capture_output=True
+                )
+
+            git("init", "-q")
+            first = fingerprint(main_py="1", README_md="1", data_txt="1")
+            self.assertRegex(first, r"^fingerprint=[0-9a-f]{64}\n$")
+            self.assertEqual(fingerprint(README_md="2", TODO_rst="new"), first)
+            self.assertNotEqual(fingerprint(data_txt="2"), first)
+            self.assertEqual(fingerprint(data_txt="1"), first)
+            self.assertNotEqual(fingerprint("workflow_dispatch"), first, "a manual run always checks")
+
     def test_compile_main_checks_tag_ancestry_before_building(self):
         source = DONT_CHANGE / "data/workflows"
         with tempfile.TemporaryDirectory() as folder:
@@ -118,6 +188,20 @@ class SettingTests(unittest.TestCase):
             self.assertIn('tags: ["v*"]', text)
             sync_app_workflows(["compile-all"], str(source), str(target))
             self.assertEqual(path.read_bytes(), (source / "compile.yml").read_bytes())
+
+    def test_the_leak_check_skips_only_existing_launcher_files_with_sample_keys(self):
+        # Without this allowlist, the first push of every new app fails on the launcher's own files.
+        workflow = (DONT_CHANGE / "data/workflows/leaks.yml").read_text(encoding="utf-8")
+        self.assertIn("--config=code/pyapp/DONT_CHANGE/data/gitleaks.toml", workflow)
+        text = (DONT_CHANGE / "data/gitleaks.toml").read_text(encoding="utf-8")
+        self.assertIn("useDefault = true", text)
+        patterns = re.findall(r"^    '''(.+)''',$", text, flags=re.MULTILINE)
+        self.assertEqual(len(patterns), 3)
+        for pattern in patterns:
+            with self.subTest(pattern=pattern):
+                self.assertRegex(pattern, r"^\^code/pyapp/DONT_CHANGE/[\w/\\.]+\$$")
+                path = pattern[1:-1].replace("\\.", ".")
+                self.assertTrue((DONT_CHANGE.parents[2] / path).is_file(), path)
 
     def test_app_checks_can_be_enabled_alongside_leaks(self):
         def enable_both(text: str):

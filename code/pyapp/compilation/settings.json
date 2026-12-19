@@ -9,5 +9,6 @@
   "include_package_data": [],
   "include_data_files": [],
   "include_data_dirs": [],
+  "jump_list": true,
   "extra_args": []
 }

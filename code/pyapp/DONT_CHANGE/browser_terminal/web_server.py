@@ -242,6 +242,7 @@ def make_handler(session: Session, token: str, hosts: Set[str]) -> type:
 
 class Server(http.server.ThreadingHTTPServer):
     daemon_threads = True
+    request_queue_size = 128  # for a socket of its own; see REQUEST_QUEUE_SIZE in opener.py
     # Never share the port with another process (SO_REUSEADDR would allow that on Windows).
     allow_reuse_address = False
 

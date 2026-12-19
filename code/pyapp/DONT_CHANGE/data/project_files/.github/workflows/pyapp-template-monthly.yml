@@ -18,11 +18,14 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: latest
           enable-cache: false
+      - name: Latest Ruff and Pyrefly
+        run: uv run --no-project --python 3.14 python code/pyapp/DONT_CHANGE/pyapp_tools/src/verify_launcher.py --latest
       - name: Tests on Python 3.8 and the newest Python
+        if: success() || failure()
         run: uv run --no-project --python 3.14 python code/pyapp/DONT_CHANGE/pyapp_tools/src/test_all_pythons.py
 
   fresh-clone:
@@ -33,7 +36,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.3.3
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: latest
           enable-cache: false

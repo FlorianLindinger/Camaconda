@@ -28,13 +28,15 @@ parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.R
 parser.add_argument("names", nargs="*", metavar="group|pattern", help="groups or test file patterns (default: all)")
 parser.add_argument("-q", "--quiet", action="store_true", help="one dot per test instead of one line")
 parser.add_argument("-j", "--jobs", type=int, default=1, help="test files run at once (0: one per CPU)")
+parser.add_argument("--timings", action="store_true", help="show elapsed time per test file in parallel runs")
+parser.add_argument("--smoke", action="store_true", help="run a short list of startup, wrapper and settings checks")
 parser.add_argument("--list", action="store_true", help="show the groups and their files, then stop")
 parser.add_argument("--folder", help=argparse.SUPPRESS)  # the folder of one file, for -j
 args = parser.parse_args()
 sys.path.insert(0, str(TESTS))
 from groups import FOLDERS, GROUPS, all_test_files, group_files
 from project_location import PROJECT_ROOT
-from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
+from pyapp.DONT_CHANGE.pyapp_tools.src import _durations, _ui
 
 
 def selected_files() -> List[Path]:
@@ -54,8 +56,9 @@ def selected_files() -> List[Path]:
     return list(chosen)
 
 
-def run_file(path: Path) -> Tuple[Path, int, str]:
-    """One test file in its own process: (file, exit code, output)."""
+def run_file(path: Path) -> Tuple[Path, int, str, float]:
+    """One test file in its own process: (file, exit code, output, seconds)."""
+    started = time.monotonic()
     # The test runner itself, with the same interpreter, on one of its own test files.
     completed = subprocess.run(  # noqa: S603
         [sys.executable, "-B", str(Path(__file__)), path.name, "-q", "--folder", str(path.parent)],
@@ -67,7 +70,7 @@ def run_file(path: Path) -> Tuple[Path, int, str]:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         check=False,
     )
-    return path, completed.returncode, completed.stdout + completed.stderr
+    return path, completed.returncode, completed.stdout + completed.stderr, time.monotonic() - started
 
 
 def run_in_parallel(files: List[Path], jobs: int) -> bool:
@@ -76,7 +79,9 @@ def run_in_parallel(files: List[Path], jobs: int) -> bool:
         results = list(pool.map(run_file, files))
     tests = 0
     failed: List[Path] = []
-    for path, code, output in results:
+    for path, code, output, elapsed in results:
+        if args.timings:
+            print(f"{elapsed:6.2f}s  {path.name}")
         counted = re.search(r"^Ran (\d+) tests?", output, re.MULTILINE)
         tests += int(counted.group(1)) if counted else 0
         if code:
@@ -94,14 +99,39 @@ if args.list:
     for group, names in GROUPS.items():
         print(f"{group:<10}{', '.join(names)}")
     raise SystemExit(0)
-files = selected_files()
+if args.smoke and args.names:
+    parser.error("--smoke selects its own tests")
+files: List[Path] = [] if args.smoke else selected_files()
 print(
     _ui.styled(f"Testing the launcher of {PROJECT_ROOT} with Python {sys.version.split()[0]}", _ui.HEADING), flush=True
 )
+if not args.folder and (args.smoke or not args.names or args.names == ["slow"]):
+    note = _durations.announcement(sys.argv)
+    if note:
+        print(
+            _ui.styled(
+                note + (" With -j 0 it is faster." if not (args.names or args.smoke or args.jobs != 1) else ""), _ui.DIM
+            ),
+            flush=True,
+        )
 if args.jobs != 1 and len(files) > 1:
     raise SystemExit(not run_in_parallel(files, args.jobs or os.cpu_count() or 1))
 # One discovery per file: a selection may mix files of both folders. A new loader each time:
 # before Python 3.9, a loader keeps the first top-level folder and refuses the other folder.
-suite = unittest.TestSuite(unittest.TestLoader().discover(str(path.parent), pattern=path.name) for path in files)
-result = unittest.TextTestRunner(verbosity=1 if args.quiet else 2).run(suite)
+if args.smoke:
+    # Explicit names make a removed or renamed check fail instead of silently disappearing.
+    suite = unittest.TestLoader().loadTestsFromNames(
+        [
+            "test_entrypoint.RunFileTests.test_exit_codes",
+            "test_settings.DefaultsTests.test_defaults_file_is_complete_and_valid",
+            "test_settings.DefaultsTests.test_defaults_file_is_identical_to_the_shipped_settings",
+            "test_project_files.CreateMissingFilesTests.test_missing_files_are_created_and_existing_ones_are_kept",
+            "test_wrapper.WrapperTests.test_success_writes_result_and_ready",
+            "test_wrapper.WrapperTests.test_exception_report_has_app_frames_and_context",
+            "test_wrapper.WrapperTests.test_successful_exit_skips_inspection_and_reports_explicit_exit",
+        ]
+    )
+else:
+    suite = unittest.TestSuite(unittest.TestLoader().discover(str(path.parent), pattern=path.name) for path in files)
+result = unittest.TextTestRunner(verbosity=1 if args.quiet and not args.smoke else 2, buffer=args.smoke).run(suite)
 raise SystemExit(not result.wasSuccessful())

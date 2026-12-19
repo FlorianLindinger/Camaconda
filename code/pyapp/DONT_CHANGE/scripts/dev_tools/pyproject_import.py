@@ -188,9 +188,8 @@ def with_sources(entries: Sequence[str], sources: Dict[str, Dict[str, str]]) -> 
         elif source.get("url"):
             result.append(f"{name}{extras} @ {source['url']}" + (" " + marker if marker else ""))
         else:
-            result.append(entry)
             where = source.get("path") or "a workspace member"
-            notes.append(f"{name}: comes from {where} in the old project; it is installed from PyPI instead.")
+            notes.append(f"{name}: comes from {where} in the old project; skipped. Add its original source explicitly.")
     return result, notes
 
 
@@ -273,6 +272,7 @@ def version_tuple(text: Optional[str]) -> Optional[Tuple[int, ...]]:
 
 
 class Offer(NamedTuple):
+    key: str
     question: str
     apply: Callable[[], None]
 
@@ -299,19 +299,26 @@ def settings_offers(details: ProjectDetails, s: object, known_packages: Sequence
 
         now = f" (now {'.'.join(map(str, current))})" if current else ""
         offers.append(
-            Offer(f'Set python_version to "{details.requires_python}" as requires-python says{now}?', change_python)
+            Offer(
+                "python_version",
+                f'requires-python -> python_version: "{details.requires_python}"{now}.',
+                change_python,
+            )
         )
-    if details.name and getattr(s, "program_name", "") == "PyApp-Template":
+    name = getattr(s, "program_name", "")
+    if details.name and name == "PyApp-Template":
         offers.append(
             Offer(
-                f'Set program_name to "{details.name}" (run Setup again for the shortcuts)?',
+                "program_name",
+                f'name -> program_name: "{name}" -> "{details.name}". Run Setup again for the shortcuts.',
                 lambda: print("\n".join(edit_settings({"program_name": details.name}))),
             )
         )
     if details.version and not getattr(s, "app_version", None):
         offers.append(
             Offer(
-                f'Set app_version to "{details.version}"?',
+                "app_version",
+                f'version -> app_version: "{details.version}".',
                 lambda: print("\n".join(edit_settings({"app_version": details.version}))),
             )
         )
@@ -332,8 +339,8 @@ def settings_offers(details: ProjectDetails, s: object, known_packages: Sequence
                 prepare()
                 add_packages(missing)
 
-            shown = ", ".join(missing[:4]) + (", ..." if len(missing) > 4 else "")
-            offers.append(Offer(f'Add the "{group}" group ({shown}) to packages?', add))
+            shown = ", ".join(missing)
+            offers.append(Offer(f"group:{group}", f'"{group}" group ({shown}) -> packages.', add))
     return offers
 
 

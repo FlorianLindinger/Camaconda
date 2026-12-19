@@ -24,6 +24,43 @@ from pyapp.DONT_CHANGE.scripts.standalone import python_request
 
 @mock.patch.dict(os.environ, {"NO_COLOR": "1"})
 class LocalPackagesTests(unittest.TestCase):
+    def test_swap_retries_a_transient_windows_lock_on_the_staged_environment(self):
+        with tempfile.TemporaryDirectory() as work:
+            active = Path(work) / ".venv"
+            staging = Path(work) / ".venv.staging-1234abcd"
+            active.mkdir()
+            staging.mkdir()
+            (active / "old").touch()
+            (staging / "new").touch()
+            rename = Path.rename
+            attempts = 0
+
+            def briefly_locked(source: Path, target: Path) -> Path:
+                nonlocal attempts
+                if source == staging:
+                    attempts += 1
+                    if attempts == 1:
+                        raise OSError(13, "temporary sharing violation", str(source), 32)
+                return rename(source, target)
+
+            with mock.patch.object(venv, "VENV_DIR", str(active)), mock.patch.object(Path, "rename", briefly_locked):
+                venv.swap_in_venv(str(staging))
+            self.assertEqual(attempts, 2)
+            self.assertTrue((active / "new").is_file())
+            self.assertFalse((active / "old").exists())
+            self.assertEqual(list(Path(work).iterdir()), [active])
+
+    def test_swap_restores_the_original_environment_on_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            active = Path(work) / ".venv"
+            active.mkdir()
+            (active / "old").touch()
+            missing = Path(work) / ".venv.staging-missing"
+            with mock.patch.object(venv, "VENV_DIR", str(active)), self.assertRaises(FileNotFoundError):
+                venv.swap_in_venv(str(missing))
+            self.assertTrue((active / "old").is_file())
+            self.assertEqual(list(Path(work).iterdir()), [active])
+
     def test_exact_sync_restores_into_staging_with_transitive_constraints_despite_missing_wheel(self):
         with tempfile.TemporaryDirectory() as folder:
             manifest = Path(folder) / "local.json"

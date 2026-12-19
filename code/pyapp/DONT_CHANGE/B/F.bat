@@ -9,5 +9,5 @@ cd /d "%~dp0"
 rem The shortcut runs this with "conhost.exe --headless"; run.bat shows a window only when needed.
 set "PYAPP_MAY_START_HIDDEN=1"
 set "PYAPP_ENTRY_SCRIPT=%~dp0..\scripts\actions\open_folder.py"
-call "%~dp0..\scripts\bootstrap\run.bat" folder
+call "%%~dp0..\scripts\bootstrap\run.bat" folder
 exit /b %ERRORLEVEL%

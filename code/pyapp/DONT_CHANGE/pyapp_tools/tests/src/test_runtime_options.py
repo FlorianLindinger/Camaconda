@@ -13,10 +13,11 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Dict, List, Optional
+from typing import ClassVar, Dict, List, Optional, Set, Tuple
 from unittest import mock
 
 from project_location import DONT_CHANGE
@@ -25,12 +26,12 @@ from project_location import DONT_CHANGE
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
-from pyapp.DONT_CHANGE.scripts import config, console_tools
+from pyapp.DONT_CHANGE.scripts import config, console_tools, instance_policy
 from pyapp.DONT_CHANGE.scripts.desktop import batch_shortcuts, splash, terminal_window, windows_focus
-from pyapp.DONT_CHANGE.scripts.dev_tools import compilation, linux_build, linux_worker
+from pyapp.DONT_CHANGE.scripts.dev_tools import build_jump_list, compilation, linux_build, linux_worker
 from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog
 from pyapp.DONT_CHANGE.scripts.runtime._pyapp import ExitMode
-from pyapp.DONT_CHANGE.scripts.standalone import power, processes
+from pyapp.DONT_CHANGE.scripts.standalone import app_jump_list, jump_list, power, processes
 
 
 class LinuxCompilation(unittest.TestCase):
@@ -141,8 +142,87 @@ class RuntimeOptions(unittest.TestCase):
             user.IsWindow.return_value = True
             user.IsIconic.return_value = False
             user.IsWindowVisible.return_value = False
-            self.assertTrue(windows_focus.focus_window(123))
-            user.ShowWindow.assert_called_once_with(123, 9)
+            for maximized, command in ((False, 9), (True, 5)):  # SW_RESTORE would shrink a maximized window
+                user.ShowWindow.reset_mock()
+                user.IsZoomed.return_value = maximized
+                self.assertTrue(windows_focus.focus_window(123))
+                user.ShowWindow.assert_called_once_with(123, command)
+
+    def test_an_instance_is_represented_by_its_visible_then_its_hidden_window(self):
+        areas = {7: 200, 8: 90_000}
+        cases: List[Tuple[List[int], List[int], int]] = [([5], [8], 5), ([], [7, 8], 8), ([], [], 0)]
+        for visible, hidden, expected in cases:
+
+            def windows(pids: Set[int], hidden: bool = False, found: Tuple[List[int], ...] = (visible, hidden)):
+                self.assertEqual(pids, {42})
+                return found[hidden]
+
+            with self.subTest(visible=visible, hidden=hidden), mock.patch.object(
+                windows_focus, "process_tree", return_value={42}
+            ), mock.patch.object(windows_focus, "app_windows", side_effect=windows), mock.patch.object(
+                windows_focus, "_normal_area", side_effect=areas.get
+            ):
+                self.assertEqual(windows_focus.instance_window({"pid": 42, "console_hwnd": 0}), expected)
+
+    @unittest.skipUnless(os.name == "nt", "Windows windows")
+    def test_only_windows_that_were_shown_before_count_as_hidden(self):
+        user = ctypes.WinDLL("user32", use_last_error=True)
+        user.CreateWindowExW.restype = ctypes.c_void_p
+        user.DestroyWindow.argtypes = [ctypes.c_void_p]
+        hwnd = user.CreateWindowExW(0, "Static", "hidden helper", 0, 0, 0, 10, 10, None, None, None, None)
+        try:
+            self.assertNotIn(hwnd, windows_focus.app_windows({os.getpid()}, hidden=True))
+            windows_focus.mark_shown(hwnd)
+            self.assertIn(hwnd, windows_focus.app_windows({os.getpid()}, hidden=True))
+            self.assertNotIn(hwnd, windows_focus.app_windows({os.getpid()}))
+        finally:
+            user.DestroyWindow(hwnd)
+
+    def test_the_instance_dialog_offers_what_the_policy_allows(self):
+        cases: List[Tuple[str, bool, List[str]]] = [
+            ("ask", True, ["show", "start", "replace"]),
+            ("ask", False, ["start", "replace"]),
+            ("prevent", True, ["show"]),
+            ("prevent", False, []),
+            ("focus", False, ["replace"]),
+        ]
+        for policy, window, offered in cases:
+            for answer in [*offered, "cancel"]:
+                with self.subTest(policy=policy, window=window, answer=answer), mock.patch.object(
+                    instance_policy, "_has_window", return_value=window
+                ), mock.patch.object(instance_policy, "_show_running", return_value=False) as show, mock.patch.object(
+                    instance_policy, "choose", return_value=answer
+                ) as choose:
+                    decision = instance_policy.decide(policy, [{}], "App")
+                    self.assertEqual([choice.result for choice in choose.call_args.args[2]], offered)
+                    self.assertEqual(decision, "cancel" if answer == "show" else answer)
+                    self.assertEqual(show.call_count, (policy == "focus") + (answer == "show"))
+
+    def test_the_instance_dialog_falls_back_to_yes_no_questions(self):
+        choices = [instance_policy.Choice("show", "Show", "note"), instance_policy.Choice("start", "Open", "note")]
+        for answers, expected in (([6], "show"), ([7, 6], "start"), ([7, 7], "cancel")):
+            with self.subTest(answers=answers), mock.patch.object(
+                instance_policy, "_task_dialog", side_effect=AttributeError
+            ), mock.patch.object(instance_policy, "note_ignored"), mock.patch.object(
+                instance_policy, "message_box", side_effect=answers
+            ):
+                self.assertEqual(instance_policy.choose("Running", "", choices, "App"), expected)
+
+    def test_open_another_is_not_asked_again_by_the_watchdog(self):
+        registry = mock.MagicMock()
+        records: List[Dict[str, object]] = [{}]
+        registry.records.return_value = (records, records[1:])
+        settings = SimpleNamespace(instance_policy="ask", program_name="App", stop_timeout_seconds=1)
+        with mock.patch.dict(os.environ, {paths.INSTANCE_DECISION_ENV_VAR: "start"}), mock.patch.object(
+            bg_watchdog, "decide"
+        ) as decide:
+            self.assertTrue(bg_watchdog.register_with_policy(settings, registry, Path()))
+            self.assertNotIn(paths.INSTANCE_DECISION_ENV_VAR, os.environ)
+            decide.assert_not_called()
+        with mock.patch.object(bg_watchdog, "decide", return_value="start") as decide:
+            self.assertTrue(bg_watchdog.register_with_policy(settings, registry, Path()))
+            decide.assert_called_once()
+        registry.stop.assert_not_called()
 
     def test_color_support_and_explicit_opt_out(self):
         with mock.patch.object(_ui, "_interactive", return_value=False), mock.patch.object(_ui, "_prepare_console"):
@@ -710,6 +790,7 @@ class PrestartedWatchdog(unittest.TestCase):
             registry.return_value.records.return_value = ((), ())
             stack.enter_context(mock.patch.object(start_program, "delete_finished_run_folders"))
             stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.hidden_caches.hide_cache_folders"))
+            hide = stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.hidden_caches.apply_root_visibility"))
             stack.enter_context(
                 mock.patch.object(start_program, "startup_splash", return_value=contextlib.nullcontext(False))
             )
@@ -725,6 +806,7 @@ class PrestartedWatchdog(unittest.TestCase):
             self.assertEqual(start_program.launch(prestarted), 0)
             popen.assert_not_called()
             ensure.assert_called_once_with(interactive=True, fast_only=True)
+            hide.assert_called_once_with(settings.hide_root_items)
             env = prestarted.release.call_args.args[0]
             self.assertFalse({"PYAPP_HIDDEN_START", "PYAPP_VISIBLE_RESTART"} & set(env))
             self.assertEqual(env["PYAPP_RUN_DIR"], folder)
@@ -738,7 +820,143 @@ class PrestartedWatchdog(unittest.TestCase):
             prestarted.cancel.assert_called_once()
 
 
+class CompiledJumpList(unittest.TestCase):
+    MENU: ClassVar[Dict[str, str]] = {
+        "settings": "auto",
+        "SEPARATOR_1": "auto",
+        "project_folder": "on",
+        "SEPARATOR_2": "auto",
+        "stop": "auto",
+        "SEPARATOR_3": "auto",
+        "report_problem": "on",
+        "request_feature": "off",
+        "check_for_updates": "on",
+        "SEPARATOR_4": "auto",
+    }
+
+    def entries(self, **changes: object) -> List[Tuple[str, str, str, str]]:
+        values: Dict[str, object] = {
+            "program_name": "App",
+            "app_version": "1.0",
+            "github_repository": "me/app",
+            "check_for_app_updates": True,
+            "taskbar_jump_list": self.MENU,
+            "jump_list_labels": {"report_problem": "Tell us"},
+        }
+        return build_jump_list.menu_entries(SimpleNamespace(**{**values, **changes}))
+
+    def wait_for(self, thread: Optional[threading.Thread]) -> None:
+        if thread is None:
+            self.fail("no thread was started")
+        thread.join(10)
+
+    def test_only_entries_that_work_without_the_launcher_are_built_in(self):
+        entries = self.entries()
+        self.assertEqual([kind for _, kind, _, _ in entries], ["folder", "separator", "url", "url"])
+        self.assertEqual(entries[2][0], "Tell us")
+        self.assertIn("github.com/me/app/issues/new", entries[2][2])
+        self.assertEqual(entries[3][2], "https://github.com/me/app/releases/latest")
+
+    def test_only_a_web_address_for_help_is_built_in(self):
+        menu = {"help": "on"}
+        entries = self.entries(taskbar_jump_list=menu, help_url_or_path="https://example.com/help")
+        self.assertEqual(entries, [("Help", "url", "https://example.com/help", "help")])
+        # A file of the project is not part of the build.
+        self.assertEqual(self.entries(taskbar_jump_list=menu, help_url_or_path=str(Path(__file__))), [])
+
+    def test_a_repository_from_the_git_remote_is_not_built_in(self):
+        from pyapp.DONT_CHANGE.scripts.github import issues
+
+        with mock.patch.object(issues, "detected_repository", return_value="me/private"):
+            entries = self.entries(github_repository="")
+        self.assertEqual([kind for _, kind, _, _ in entries], ["folder"])
+
+    def test_the_package_and_compiler_options(self):
+        entries = self.entries()
+        for backend, mode in (("nuitka", "standalone"), ("pyinstaller", "standalone"), ("pyinstaller", "onefile")):
+            with self.subTest(backend=backend, mode=mode), tempfile.TemporaryDirectory() as folder:
+                env = {"PYTHONPATH": "compiler"}
+                options = build_jump_list.add_to_build(entries, Path(folder), backend, mode, env)
+                self.assertEqual(env["PYTHONPATH"], folder + os.pathsep + "compiler")
+                self.assertEqual(any("report_problem.ico" in option for option in options), mode == "standalone")
+                # What the build imports: the package starts without the launcher.
+                code = "import pyapp_jump_list as p; p._start = lambda *a: print(len(a[0])); p.start()"
+                # Fixed code in this interpreter.
+                shown = subprocess.run(  # noqa: S603
+                    [sys.executable, "-c", code], env={**os.environ, **env}, capture_output=True, text=True, check=True
+                )
+                self.assertEqual(shown.stdout.strip(), str(len(entries)))
+
+    def test_the_apps_own_pictures_are_built_in(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import shortcuts
+
+        with tempfile.TemporaryDirectory() as folder:
+            own = Path(folder, "made_from_own_picture.ico")
+            own.write_bytes(b"own")
+            with mock.patch.object(shortcuts, "jump_list_icon", return_value=str(own)):
+                options = build_jump_list.add_to_build(self.entries(), Path(folder), "pyinstaller", "standalone", {})
+            for name in ("project_folder", "report_problem", "check_for_updates"):
+                self.assertEqual(Path(folder, f"{name}.ico").read_bytes(), b"own")
+                self.assertTrue(any(f"{name}.ico" in option for option in options), name)
+
+    @unittest.skipUnless(os.name == "nt", "Windows jump lists")
+    def test_the_program_writes_its_menu_and_survives_every_problem(self):
+        entries = self.entries()
+        with mock.patch.object(jump_list, "set_tasks") as write:
+            self.wait_for(app_jump_list.start(entries, delay=0))
+            app_id, tasks = write.call_args.args
+            self.assertEqual((app_id, [task.title for task in tasks]), ("", [title for title, *_ in entries]))
+            write.side_effect = OSError("Explorer is not running")
+            self.wait_for(app_jump_list.start(entries, delay=0))
+        self.assertIsNone(app_jump_list.start([]))
+        with mock.patch.object(sys, "argv", ["app.exe", "--multiprocessing-fork"]):
+            self.assertIsNone(app_jump_list.start(entries))
+
+    def test_the_setting_is_on_by_default_and_off_for_nuitkas_single_file(self):
+        with tempfile.TemporaryDirectory() as folder:
+            config_file = Path(folder) / "settings.json"
+            for preset, content, expected in (
+                ("gui", "{}", True),
+                ("gui", '{"jump_list": false}', False),
+                ("onefile", "{}", False),
+                ("pyinstaller-onefile-gui", "{}", True),
+            ):
+                config_file.write_text(content, encoding="utf-8")
+                with self.subTest(preset=preset, content=content):
+                    self.assertIs(compilation.load_options(preset, None, None, config_file).jump_list, expected)
+            config_file.write_text('{"jump_list": "yes"}', encoding="utf-8")
+            with self.assertRaisesRegex(compilation.SetupError, "jump_list"):
+                compilation.load_options("gui", None, None, config_file)
+
+
 class StartupSplash(unittest.TestCase):
+    def test_messages_wrap_into_up_to_three_similar_lines(self):
+        def wrap(message: str):
+            return splash.wrap_message(message, len, 20)
+
+        self.assertEqual(wrap(""), ([], True))
+        self.assertEqual(wrap("Short  message"), (["Short message"], True))
+        self.assertEqual(wrap("Loading the camera settings"), (["Loading the", "camera settings"], True))
+        lines, fits = wrap("one two three four five six seven eight nine ten eleven")
+        self.assertTrue(fits)
+        self.assertEqual(len(lines), 3)
+        lines, fits = wrap("word " * 40)
+        self.assertEqual((len(lines), fits), (3, False))
+        self.assertTrue(lines[-1].endswith("\u2026") and all(len(line) <= 20 for line in lines))
+        self.assertEqual(wrap("x" * 30)[1], False)  # one word wider than a line
+
+    @unittest.skipUnless(os.name == "nt", "measured with GDI")
+    def test_only_messages_that_need_a_fourth_line_are_reported(self):
+        fitting = ["Built with PyApp-Template launcher", "Loading the measurement history and the camera"]
+        too_long = "A much longer explanation " * 8
+        settings = SimpleNamespace(
+            show_splash_screen_for_no_terminal_start=True, splash_screen_messages=[*fitting, too_long]
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(splash.warn_about_long_messages(settings), [too_long])
+        self.assertIn("splash_screen_messages", output.getvalue())
+        self.assertEqual(splash.warn_about_long_messages(config.settings()), [])
+
     def test_environment_failure_closes_the_splash_in_the_real_startup_flow(self):
         from pyapp.DONT_CHANGE.scripts.actions import start_program
 
@@ -751,6 +969,7 @@ class StartupSplash(unittest.TestCase):
             registry = stack.enter_context(mock.patch.object(start_program, "ProcessRegistry"))
             stack.enter_context(mock.patch.object(start_program, "delete_finished_run_folders"))
             stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.hidden_caches.hide_cache_folders"))
+            stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.hidden_caches.apply_root_visibility"))
             spawn = stack.enter_context(mock.patch.object(splash.subprocess, "Popen"))
             thread = stack.enter_context(mock.patch.object(splash.threading, "Thread"))
 
@@ -793,8 +1012,14 @@ class StartupSplash(unittest.TestCase):
             watchdog = mock.Mock()
             watchdog.poll.return_value = None
             sleeps: List[float] = []
+            real_sleep = time.sleep
+            test_thread = threading.get_ident()
 
             def sleep(seconds: float) -> None:
+                # time.sleep is patched for the whole process: threads left by other tests also sleep.
+                if threading.get_ident() != test_thread:
+                    real_sleep(seconds)
+                    return
                 sleeps.append(seconds)
                 if len(sleeps) == 3:  # the watchdog saw the window after a few polls
                     (run_dir / paths.APP_WINDOW_SHOWN_FILE_NAME).touch()
@@ -810,9 +1035,10 @@ class StartupSplash(unittest.TestCase):
             # An app that ends without a window, or a watchdog that ends: no wait for the time limit.
             (run_dir / paths.APP_WINDOW_SHOWN_FILE_NAME).unlink()
             watchdog.poll.return_value = 1
-            with mock.patch.object(start_program.time, "sleep") as no_sleep:
+            sleeps.clear()
+            with mock.patch.object(start_program.time, "sleep", sleep):
                 start_program.wait_for_watchdog(watchdog, run_dir, "no_terminal", until_window=True)
-                no_sleep.assert_not_called()
+            self.assertEqual(sleeps, [])
 
     def test_terminal_and_browser_modes_do_not_spawn(self):
         for mode in ("conhost", "wt", "browser", "terminal", ""):

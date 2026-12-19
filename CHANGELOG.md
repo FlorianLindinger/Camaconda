@@ -1,5 +1,18 @@
 # App changelog
 
+## unreleased
+
+## 1.0.0 - 2026-12-19
+
+First public release. The entries below, sorted by date, list what changed during development.
+
+- PyApp-Template launcher 1.1.0: clearer Setup messages, colored symbols in the taskbar menu, a
+  sharper icon on the start screen, and shortcut icons that share one style.
+- A log file is deleted after a successful run that printed nothing. Logs of runs that failed or
+  were stopped are always kept.
+- The camera on the Captures icon is centered in the folder.
+- Problem reports and feature requests open their own form on GitHub, with the report filled in.
+
 ## 2026-12-18
 
 - Check Conditions shows the pixel size alongside the camera or file reference

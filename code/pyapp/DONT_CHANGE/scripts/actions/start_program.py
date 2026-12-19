@@ -281,7 +281,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
     set_terminal_appearance_once(app_id)
 
     # --- 2. Is the app running already? Each running copy has a small record file in
-    # DONT_CHANGE\tmp\running. instance_policy decides: start another, focus the old one, refuse,
+    # DONT_CHANGE\tmp\running. instance_policy decides: start another, show the old one, refuse,
     # replace it, or ask.
     # Quick check before any environment work; the watchdog repeats it under the registry lock.
     registry = ProcessRegistry(paths.PROCESS_REGISTRY_DIR)
@@ -306,10 +306,19 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         # --- 3. Housekeeping, then the environment: ensure_environment() creates code/pyapp/generated/.venv
         # and installs the packages from uv.lock when something changed; usually it only checks and returns.
         delete_finished_run_folders()
-        from pyapp.DONT_CHANGE.scripts.hidden_caches import hide_cache_folders
+        from pyapp.DONT_CHANGE.scripts.hidden_caches import apply_root_visibility, hide_cache_folders
 
         hide_cache_folders()  # e.g. code\__pycache__ from the previous run
+        apply_root_visibility(s.hide_root_items)  # files created or replaced since Setup, e.g. by Git
+        if os.environ.get("PYAPP_STARTUP_PROFILE"):
+            from pyapp.DONT_CHANGE.scripts.startup_profile import mark
+
+            mark("environment")
         app = ensure_environment(interactive=True, fast_only=hidden)
+        if os.environ.get("PYAPP_STARTUP_PROFILE"):
+            from pyapp.DONT_CHANGE.scripts.startup_profile import mark
+
+            mark("prepared")
 
         # --- 4. A folder for this run (DONT_CHANGE\tmp\runs\<random name>): the processes of this run
         # exchange files there, such as the startup status and the crash report.
@@ -321,6 +330,9 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         env = os.environ.copy()
         env["PYAPP_RUN_DIR"] = str(run_dir)
         env["PYAPP_START_DIR"] = env.get("PYAPP_START_DIR", str(Path.cwd()))
+        env.pop(paths.INSTANCE_DECISION_ENV_VAR, None)
+        if records and decision == "start":
+            env[paths.INSTANCE_DECISION_ENV_VAR] = "start"
         env["PYAPP_APP_PYTHON"] = json.dumps({"exe": app.exe, "flags": list(app.flags)})
         # Shortcut argument 1 is the app ID. Batch launchers use the same protocol and append
         # application arguments; JSON preserves empty strings and quoted spaces across hosts.

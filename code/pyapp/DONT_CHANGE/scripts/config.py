@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import codecs
 import contextlib
 import importlib
 import math
@@ -56,9 +57,8 @@ SHORTCUT_KINDS = (
     "crash_logs",
     "open_code",
     "folder",
+    "help",
 )
-# Special jump list entries accepted in list-style settings from older projects.
-LEGACY_JUMP_LIST_ENTRIES = ("START_MODES", "start_modes", "SEPARATOR", "separator")
 JUMP_LIST_EXTRAS = (
     "project_folder",
     "minimize_to_tray",
@@ -97,6 +97,7 @@ BOOLEANS = (
     "start_maximized",
     "prevent_sleep",
     "keep_display_awake",
+    "icon_symbol_tile",
     "generate_batch_shortcuts_for_args_launch",
     "start_with_windows",
     "wrap_terminal_output",
@@ -120,6 +121,7 @@ BOOLEANS = (
     "bring_to_front_on_first_print",
     "use_classic_terminal",
     "enable_log_for_terminal_start",
+    "keep_log_without_prints",
     "enable_log_for_no_terminal_start",
     "enable_crash_log",
     "open_crash_log_after_failure",
@@ -147,6 +149,7 @@ SHORTCUT_NAME_SETTINGS = (
     "open_crash_log_folder_shortcut_name",
     "open_code_shortcut_name",
     "open_folder_shortcut_name",
+    "open_help_shortcut_name",
 )
 
 
@@ -172,6 +175,21 @@ REQUIREMENT_START = re.compile(r"\s*[A-Za-z0-9][A-Za-z0-9._-]*\s*($|[\[(<>=!~;@ 
 def main_script_path(s: Optional[Union[ModuleType, SimpleNamespace]] = None) -> str:
     """Absolute path of the file the launcher runs (main_script_path in developer_settings.py)."""
     return _resolve_main_script((s or settings()).main_script_path)
+
+
+def help_target(s: Union[ModuleType, SimpleNamespace]) -> str:
+    """What the Help shortcut and the jump list's help entry open: help_url_or_path as given for a web address, else its file's path.
+
+    Returns "" without help_url_or_path or when its file does not exist. Relative paths start at developer_settings.py.
+    """
+    value = getattr(s, "help_url_or_path", "")
+    if not isinstance(value, str) or not value.strip():
+        return ""
+    if re.match(r"[A-Za-z][A-Za-z0-9+.-]+:", value):  # a scheme such as https: (a drive letter has one letter)
+        return value
+    # Keep os.path.isabs: rooted Windows paths have different pathlib semantics on Python 3.8-3.12.
+    path = value if os.path.isabs(value) else os.path.normpath(str(Path(DEV_SETTINGS_PATH).parent / value))  # noqa: PTH117
+    return path if Path(path).is_file() else ""
 
 
 def _resolve_main_script(value: str) -> str:
@@ -392,7 +410,7 @@ def _bootstrap_literal_problems() -> List[str]:
     defined twice, indented (e.g. inside an "if") or not a one-line literal could differ between the two.
     """
     problems = []
-    with Path(DEV_SETTINGS_PATH).open(encoding="utf-8") as stream:
+    with Path(DEV_SETTINGS_PATH).open(encoding="utf-8-sig") as stream:
         tree = ast.parse(stream.read(), DEV_SETTINGS_PATH)
     top_level = {id(node) for node in tree.body}
     definitions: Dict[str, List[Union[ast.Assign, ast.AnnAssign]]] = {}
@@ -460,7 +478,7 @@ def _note_defaults_once(module: Union[ModuleType, SimpleNamespace]) -> None:
     values = ", ".join(f"{name} = {getattr(module, name)!r}" for name in names)
     print_info(
         f"Not in developer_settings.py, using the defaults: {values}. To change them, copy the lines"
-        " from pyapp/DONT_CHANGE/data/developer_settings_default.py."
+        " from code/pyapp/DONT_CHANGE/data/developer_settings_default.py."
     )
 
 
@@ -481,8 +499,17 @@ def terminal_color_code(bg: object, text: object) -> str:
 
 
 def is_jump_list_separator(entry: str) -> bool:
-    """Recognize separator keys, including the original unnumbered spellings."""
-    return entry in ("SEPARATOR", "separator") or re.fullmatch(r"SEPARATOR_[1-9][0-9]*", entry) is not None
+    """Recognize separator keys: SEPARATOR_1, SEPARATOR_2, ..."""
+    return re.fullmatch(r"SEPARATOR_[1-9][0-9]*", entry) is not None
+
+
+def event_suite(runs: Mapping[str, Optional[str]], event: str) -> Optional[str]:
+    """Resolve main-branch overrides and the default GitHub checks suite."""
+    if event in ("commit_main", "push_main"):
+        return runs.get(event, runs.get(event.partition("_")[0]))
+    if event == "github_actions" and event not in runs:
+        return "all" if runs else "discovery"
+    return runs.get(event)
 
 
 def valid_test_runs(value: object) -> bool:
@@ -515,6 +542,16 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "terminal_opacity",
         lambda v: v is None or (_number(v) and math.isfinite(v) and 0 < v <= 1),
         "use None for the host default or a finite number greater than 0 and at most 1 (opaque)",
+    )
+    need(
+        "icon_symbol_size",
+        lambda v: _number(v) and math.isfinite(v) and 0 < v <= 1,
+        "use the share of the icon's width the symbol takes, greater than 0 and at most 1, e.g. 0.6",
+    )
+    need(
+        "icon_symbol_tile_fill",
+        lambda v: _number(v) and math.isfinite(v) and 0 < v <= 1,
+        "use the share of the tile's width or height the symbol fills, greater than 0 and at most 1, e.g. 0.9",
     )
     need("program_name", lambda v: isinstance(v, str) and v.strip(), "use a non-empty text")
     need(
@@ -556,18 +593,16 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         'use root file and folder names with True or False, e.g. {".github": True, "AGENTS.md": False}',
     )
     jump_list_entries = (*SHORTCUT_KINDS, *JUMP_LIST_EXTRAS)
-    legacy_jump_list_entries = (*jump_list_entries, *LEGACY_JUMP_LIST_ENTRIES)
     need(
         "taskbar_jump_list",
         lambda v: (
-            all(
+            isinstance(v, dict)
+            and all(
                 isinstance(k, str)
                 and (k in jump_list_entries or is_jump_list_separator(k))
                 and (mode in ("on", "off") or (mode == "auto" and k not in JUMP_LIST_EXTRAS))
                 for k, mode in v.items()
             )
-            if isinstance(v, dict)
-            else isinstance(v, (list, tuple)) and all(k in legacy_jump_list_entries for k in v)
         ),
         'use "on" or "off" for menu entries; "auto" is also available for shortcut entries and separators',
     )
@@ -575,9 +610,7 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "jump_list_labels",
         lambda v: (
             isinstance(v, dict)
-            and all(
-                k in legacy_jump_list_entries and isinstance(t, str) and (t == "" or t.strip()) for k, t in v.items()
-            )
+            and all(k in jump_list_entries and isinstance(t, str) and (t == "" or t.strip()) for k, t in v.items())
         ),
         'use {entry: "title"} with entries such as "terminal", "settings" or "restart"; "" uses the default',
     )
@@ -602,6 +635,11 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "test_runs",
         valid_test_runs,
         f"use a dictionary with keys {', '.join(TEST_EVENTS)} and values {', '.join(AUTO_SUITES)} or None",
+    )
+    need(
+        "app_test_workers",
+        lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 1,
+        "use a whole number from 1 (one test after another), such as 4",
     )
     need(
         "package_indexes",
@@ -652,6 +690,7 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "working_directory",
         "after_interpreter_crash_script",
         "open_folder_path",
+        "help_url_or_path",
     ):
         need(name, lambda v: isinstance(v, str), 'use a path text or "" to disable')
     for name in ("terminal_bg_color", "terminal_text_color"):
@@ -854,7 +893,7 @@ def _replace_setting_value(
     make_value(newline, node) returns the new value's source text (node: the current assignment or
     None). The file's line endings are kept.
     """
-    with Path(DEV_SETTINGS_PATH).open(encoding="utf-8", newline="") as stream:
+    with Path(DEV_SETTINGS_PATH).open(encoding="utf-8-sig", newline="") as stream:
         source = stream.read()
     newline = "\r\n" if "\r\n" in source else "\n"
     # Split exactly where ast counts lines (str.splitlines also splits at e.g. U+2028).
@@ -933,7 +972,9 @@ def _write_settings_source(source: str) -> None:
         raise SettingsError(
             f"The edit would make developer_settings.py invalid ({error.msg}); nothing was changed."
         ) from error
-    with Path(DEV_SETTINGS_PATH).open("w", encoding="utf-8", newline="") as stream:
+    # Some editors mark UTF-8 files with a byte order mark, which ast does not accept: keep it out of source.
+    marked = Path(DEV_SETTINGS_PATH).read_bytes().startswith(codecs.BOM_UTF8)
+    with Path(DEV_SETTINGS_PATH).open("w", encoding="utf-8-sig" if marked else "utf-8", newline="") as stream:
         stream.write(source)
     _forget_settings_bytecode()
 

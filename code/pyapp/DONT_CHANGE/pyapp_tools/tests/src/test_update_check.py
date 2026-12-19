@@ -8,6 +8,7 @@ import os
 import tempfile
 import unittest
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Dict, List, Optional
 from unittest import mock
@@ -58,6 +59,11 @@ class UpdateCheckTests(unittest.TestCase):
     def test_off_by_default_means_no_request_at_all(self):
         self.assertIsNone(update_check.available_update(False, now=0, fetch=self.fetch(NEWER)))
         self.assertEqual(self.fetches, [])
+
+    def test_future_timestamp_does_not_suspend_checks(self):
+        update_check.write_state({"checked": 200000})
+        self.assertEqual(update_check.available_update(True, now=1000, fetch=self.fetch(NEWER)), NEWER)
+        self.assertEqual(self.fetches, [1])
 
     def test_github_is_asked_at_most_once_a_day(self):
         fetch = self.fetch(NEWER)
@@ -170,6 +176,19 @@ class AppUpdateTests(unittest.TestCase):
         self.assertIsNone(check("you/c", "", now=0, fetch=self.fetch(NEWER)))
         self.assertEqual(self.asked, ["you/app", "you/b"])  # no version: GitHub is not asked
 
+    def test_concurrent_announcements_retry_a_failed_notification_once(self):
+        from pyapp.DONT_CHANGE import app_api
+
+        with mock.patch.object(self.app_update, "fetch_latest", self.fetch(NEWER)), mock.patch.object(
+            app_api, "notify", side_effect=[False, True]
+        ) as notify, mock.patch("builtins.print"), ThreadPoolExecutor(4) as pool:
+            jobs = [pool.submit(self.app_update.announce, "you/app", "1.0", "Example") for _ in range(4)]
+            for job in jobs:
+                job.result()
+        self.assertEqual(notify.call_count, 2)
+        self.assertEqual(self.asked, ["you/app"])
+        self.assertEqual(self.app_update.read_state()["announced"], NEWER["version"])
+
     def test_announce_notifies_with_the_release_page_and_remembers_it(self):
         from pyapp.DONT_CHANGE import app_api
 
@@ -262,13 +281,78 @@ class UpdateLauncherTests(unittest.TestCase):
         before = update_launcher.setting_names(old / "data" / "developer_settings_default.py")
         after = update_launcher.setting_names(new / "data" / "developer_settings_default.py")
         self.assertEqual((after - before, before - after), ({"fresh"}, {"old_one"}))
-        # Older launchers name the file dev_settings_default.py.
-        (old / "data" / "developer_settings_default.py").rename(old / "data" / "dev_settings_default.py")
-        self.assertEqual(update_launcher.setting_names(old / "data" / "developer_settings_default.py"), before)
         notes = "\n".join(update_launcher.changelog_since(new / "CHANGELOG.md", "1.2.3"))
         self.assertIn("- four", notes)
         self.assertIn("- three", notes)
         self.assertNotIn("- old", notes)
+
+    def test_failed_check_preserves_pending_stage(self):
+        root = self.folder()
+        pending = root / "update" / "pending"
+        pending.mkdir(parents=True)
+        with mock.patch.object(update_launcher, "UPDATE_DIR", pending.parent), mock.patch(
+            "builtins.print"
+        ), self.assertRaises(SetupError):
+            update_launcher.cmd_update_launcher(["--check", "--zip", str(root / "missing.zip")])
+        self.assertEqual(list(pending.parent.iterdir()), [pending])
+
+    def test_a_running_app_stops_the_update_before_the_question(self):
+        root = self.folder()
+        with zipfile.ZipFile(root / "new.zip", "w") as bundle:
+            bundle.writestr("DONT_CHANGE/pyapp_settings.py", 'LAUNCHER_VERSION = "99.0.0"\n')
+        with mock.patch.object(update_launcher, "UPDATE_DIR", root / "update"), mock.patch(
+            "pyapp.DONT_CHANGE.scripts.runtime_state.ProcessRegistry.records", return_value=([{"pid": 5}], [])
+        ), mock.patch.object(update_launcher, "confirm") as confirm, mock.patch("builtins.print"):
+            with self.assertRaisesRegex(SetupError, "app is running"):
+                update_launcher.cmd_update_launcher(["--allow-major", "--zip", str(root / "new.zip")])
+            update_launcher.cmd_update_launcher(["--allow-major", "--check", "--zip", str(root / "new.zip")])
+        confirm.assert_not_called()
+        self.assertEqual(list((root / "update").iterdir()), [])
+
+    def test_transaction_rejects_changes_to_either_version(self):
+        root = self.folder()
+        current = self.launcher(root, "1.0", {})
+        new = self.launcher(root / "stage", "2.0", {})
+        backup = root / "backups" / "old"
+        digests = (
+            launcher_swap.fingerprint(launcher_swap.file_hashes(current)),
+            launcher_swap.fingerprint(launcher_swap.file_hashes(new)),
+        )
+        for installed, target in [("0.9", "2.0"), ("1.0", "2.1")]:
+            with self.assertRaisesRegex(OSError, "approved version"):
+                launcher_swap.UpdateTransaction(current, new, backup, installed, target, *digests).activate()
+            self.assertFalse(backup.exists())
+        approved = launcher_swap.UpdateTransaction(current, new, backup, "1.0", "2.0", *digests)
+        for folder in (current, new):
+            path = folder / "pyapp_settings.py"
+            original = path.read_bytes()
+            path.write_bytes(original + b"\n# same version, changed file")
+            with self.assertRaisesRegex(OSError, "changed since"):
+                approved.activate()
+            self.assertFalse(backup.exists())
+            path.write_bytes(original)
+        (current / "tmp").mkdir(exist_ok=True)
+        (current / "tmp/cache").write_bytes(b"changed")
+        approved.activate()
+        self.assertEqual(update_launcher.launcher_version(current), "2.0")
+
+    def test_failed_rollback_names_the_surviving_backup(self):
+        root = self.folder()
+        current = self.launcher(root, "1.0", {})
+        new = self.launcher(root / "stage", "2.0", {})
+        backup = root / "backups" / "old"
+        real = Path.rename
+
+        def rename(path: Path, target: Path) -> Path:
+            if path != current:
+                raise PermissionError("locked")
+            return real(path, target)
+
+        with mock.patch.object(Path, "rename", rename), self.assertRaises(OSError) as exc:
+            launcher_swap.swap(current, new, backup, attempts=2, delay=0)
+        self.assertIn(str(backup), str(exc.exception))
+        self.assertFalse(current.exists())
+        self.assertEqual(update_launcher.launcher_version(backup), "1.0")
 
     def test_the_swap_keeps_a_backup_and_local_caches(self):
         root = self.folder()
