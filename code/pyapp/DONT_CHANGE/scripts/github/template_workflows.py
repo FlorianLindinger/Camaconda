@@ -31,18 +31,34 @@ from pyapp.DONT_CHANGE.pyapp_settings import SHORTCUT_OUTPUT_DIR
 # Each version listed has "if: endsWith(github.repository, '/PyApp-Template')" in every job.
 # After changing a workflow, add the hash that pyapp_tools/tests/src/test_template_workflows.py names.
 KNOWN_TEMPLATE_WORKFLOWS: Dict[str, FrozenSet[str]] = {
-    "pyapp-template-fresh-clone.yml": frozenset({"c3b666298677ba0fe3c8d0db1aa146c9515b5c329f238480f60855a05b6b6e1c"}),
+    "pyapp-template-fresh-clone.yml": frozenset(
+        {
+            "c3b666298677ba0fe3c8d0db1aa146c9515b5c329f238480f60855a05b6b6e1c",
+            "aa4672d2f525b7727bfa730431056672b3f0e6d78dd4749a5da69e87d5bb1810",
+        }
+    ),
     "pyapp-template-launcher-tests.yml": frozenset(
         {
             "eaa87bbe6d8bd9d189e76f98c6dab0d108112b1f6a3d8ea778f0132a0bf87b66",
             "d8b91c10b34bc8b2af3afb66c55ec31b5f97b87be4371f539abd3142caed6c51",
+            "f28b40140d1a088acb4cc6af523d9a000297b089b2bd4897ac510f2a5054e0fd",
         }
     ),
-    "pyapp-template-monthly.yml": frozenset({"77ba8fbe239e18a5c4462fd7d50a83df26703573526dc20ebb11697bef032058"}),
+    "pyapp-template-monthly.yml": frozenset(
+        {
+            "77ba8fbe239e18a5c4462fd7d50a83df26703573526dc20ebb11697bef032058",
+            "f6dfcd31729259e7c7aebed4a62c4afa0f4d8168f068d511bb9269524defe72a",
+        }
+    ),
 }
 # The same for .github/CONTRIBUTING.md: after changing it, add the new hash.
 CONTRIBUTING = "CONTRIBUTING.md"
-KNOWN_CONTRIBUTING = frozenset({"cc2b1f6428a0b3428821223c8f19a0d98bfd00055abb2531db8f4fd1049bd9e0"})
+KNOWN_CONTRIBUTING = frozenset(
+    {
+        "cc2b1f6428a0b3428821223c8f19a0d98bfd00055abb2531db8f4fd1049bd9e0",
+        "fe9bd6e6a1d9bb2764a18e0afe34c5b16bdb86790a7022984ebfb35be6721533",
+    }
+)
 # What the template itself has in .github; anything else there is the app's.
 TEMPLATE_GITHUB_ENTRIES = frozenset({"workflows", "ISSUE_TEMPLATE", CONTRIBUTING})
 # The same test as the workflows' own condition, but ignoring case and a ".git" ending.

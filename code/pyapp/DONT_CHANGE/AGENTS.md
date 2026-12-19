@@ -79,7 +79,7 @@ again"; closed input ends them.
    `scripts_outside`.
 3. Add a row to `shortcut_definitions` in `scripts/desktop/shortcuts.py`, the kind to
    `SHORTCUT_KINDS` and the name setting to `SHORTCUT_NAME_SETTINGS` in `scripts/config.py`.
-4. For an icon: the overlay PNG in `data/icons`, `*_ICON_PATH`, `SUB_ICONS`,
+4. For an icon: the overlay PNG in `data/icons` (no tile of its own, the generator adds it), `*_ICON_PATH`, `SUB_ICONS`,
    `ICON_GENERATION_SETTINGS` in `scripts/actions/gen_icons.py`, `ICON_FILES` in
    `scripts/actions/create_project_files.py`, `PROTECTED_PROJECT_FILES` and the table in
    `code/pyapp/icons/README.md`. Then regenerate the icons.

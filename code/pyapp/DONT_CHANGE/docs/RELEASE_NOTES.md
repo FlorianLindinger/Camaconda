@@ -17,12 +17,17 @@ too, so it has to make sense as plain text.
 
 ## PyApp-Template release
 
-Tag `vX.Y.Z`, title `PyApp-Template X.Y.Z`. Attach both files:
+Tag `vX.Y.Z`, title `PyApp-Template X.Y.Z`. Attach both files and `SHA256SUMS.txt`. GitHub shows the label
+instead of the file name:
 
-| File | For |
-| --- | --- |
-| `PyApp-Template-launcher-X.Y.Z.zip` | Updating an existing app: only the `DONT_CHANGE` folder. `release.bat` builds it. |
-| `PyApp-Template-X.Y.Z.zip` | A new app: the whole template. GitHub's "Source code (zip)" has the same files. Make it from the release commit: `git archive --format=zip --prefix=PyApp-Template/ -o PyApp-Template-X.Y.Z.zip vX.Y.Z` |
+| File | Label | For |
+| --- | --- | --- |
+| `PyApp-Template-launcher-X.Y.Z.zip` | Update an existing app: only the DONT_CHANGE folder | Updating an existing app: only the `DONT_CHANGE` folder. `release.bat` builds it. |
+| `PyApp-Template-X.Y.Z.zip` | New app: whole template | A new app: the whole template. GitHub's "Source code (zip)" has the same files. Make it from the release commit: `git archive --format=zip --prefix=PyApp-Template/ -o PyApp-Template-X.Y.Z.zip vX.Y.Z` |
+| `SHA256SUMS.txt` | Checksums of both files | Checking a download. |
+
+Put the release text into `pyapp_tools/maintain/zip_releases/RELEASE_NOTES-X.Y.Z.md`. `release.bat` ends with the
+commands that make the draft with these files and labels, and the one that publishes it.
 
 `update-launcher` accepts either file. Keep the block "Update an existing app" in **every** release, also
 when nothing special has to be done: people often open just the newest release.
@@ -35,7 +40,7 @@ when nothing special has to be done: people often open just the newest release.
 1. Close the app and commit or back up your project.
 2. Run `update-launcher` in `code/pyapp/Open Developer Tools Menu.cmd`. Without internet, pass the
    downloaded file: `update-launcher --zip PATH`.
-3. Run `Setup - run first and after moving folder.cmd`.
+3. Run `Setup - run first and after folder move.cmd`.
 
 Your code, settings, packages and icons stay. The previous launcher is kept in
 `code/pyapp/generated/backups`.
@@ -62,7 +67,7 @@ Your code, settings, packages and icons stay. The previous launcher is kept in
 ## New app
 
 Download `PyApp-Template-X.Y.Z.zip`, extract it and run
-`Setup - run first and after moving folder.cmd`.
+`Setup - run first and after folder move.cmd`.
 ```
 
 ## Release of an app

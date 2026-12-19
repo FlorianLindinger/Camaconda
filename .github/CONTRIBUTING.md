@@ -22,7 +22,7 @@ reports, logs and screenshots before sharing them.
 ## Set up on Windows
 
 1. Fork the repository, clone your fork and create a branch for your change.
-2. Run `Setup - run first and after moving folder.cmd` from the repository root.
+2. Run `Setup - run first and after folder move.cmd` from the repository root.
    Setup enables the Git hooks. The launcher uses Python 3.12 for camera SDK compatibility.
 3. Start Camaconda and enable **Advanced → Debug → Debug: Simulated beam**.
 

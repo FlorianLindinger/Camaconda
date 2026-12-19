@@ -97,6 +97,27 @@ class ZipTests(unittest.TestCase):
                     release.verify_zip(candidate, "1.0.0", names)
 
 
+class PublishTests(unittest.TestCase):
+    def test_the_printed_commands_label_the_files_that_the_tool_and_git_archive_make(self):
+        import shlex
+
+        commands = release.publish_commands("1.2.3")
+        create = shlex.split(next(command for command in commands if command.startswith("gh release create")))
+        files = dict(argument.split("#") for argument in create if "#" in argument)
+        self.assertEqual(
+            files,
+            {
+                "PyApp-Template-1.2.3.zip": "New app: whole template",
+                "PyApp-Template-launcher-1.2.3.zip": "Update an existing app: only the DONT_CHANGE folder",
+                "SHA256SUMS.txt": "Checksums of both files",
+            },
+        )
+        notes = (DONT_CHANGE / "docs/RELEASE_NOTES.md").read_text(encoding="utf-8")
+        for label in files.values():
+            self.assertIn(f"| {label} |", notes)
+        self.assertIn("--draft", create)
+
+
 class FailedReleaseTests(unittest.TestCase):
     def release_in(self, folder: str, build_zip: mock.Mock) -> Path:
         """release.main(["patch"]) on fake files in folder; returns the protected baseline path."""

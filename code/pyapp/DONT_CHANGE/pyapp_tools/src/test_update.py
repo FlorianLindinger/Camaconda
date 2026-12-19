@@ -74,8 +74,9 @@ def check_update(app: Path, root: Path, marker: Path) -> None:
         if not fresh.wait_until(lambda: fresh.no_instance_left(app), 60):
             raise RuntimeError(f"The app did not end {name}.")
 
+    setup = next(app.glob("Setup*.cmd"))  # the app keeps its file, whatever this version calls it
     _ui.step("Running the old version's Setup ...")
-    if not fresh.run_quietly(fresh.batch_command(app / fresh.SETUP_FILE), env, app, log, STEP_TIMEOUT_SECONDS):
+    if not fresh.run_quietly(fresh.batch_command(setup), env, app, log, STEP_TIMEOUT_SECONDS):
         raise RuntimeError("The old version's Setup failed.\n" + _tail(log))
     start("before the update")
     before = _hashes(app)
@@ -120,7 +121,7 @@ def check_update(app: Path, root: Path, marker: Path) -> None:
     if changed:
         raise RuntimeError(f"The update changed the user's files: {', '.join(changed)}")
     _ui.step("Running the new version's Setup ...")
-    if not fresh.run_quietly(fresh.batch_command(app / fresh.SETUP_FILE), env, app, log, STEP_TIMEOUT_SECONDS):
+    if not fresh.run_quietly(fresh.batch_command(setup), env, app, log, STEP_TIMEOUT_SECONDS):
         raise RuntimeError("The new version's Setup failed.\n" + _tail(log))
     if not any(app.glob("*.lnk")):
         raise RuntimeError("The app has no shortcuts after the update.")

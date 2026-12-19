@@ -5,9 +5,9 @@ The generator uses `icon.png` as the base for every `.ico` here.
 
 **Change the icons:** replace `icon.png` with your picture (keep the name; best square and at
 least 256 × 256 pixels; a picture that is not square keeps its proportions), double-click `regenerate icons.cmd`, then run Setup again
-(`Setup - run first and after moving folder.cmd` in the project folder) so the shortcuts show
+(`Setup - run first and after folder move.cmd` in the project folder) so the shortcuts show
 the new icons. Commit the `.ico` files together with `../generated/auto_generated_icons.json`
-(it exists for icons made with your own base image or symbol).
+(it exists for icons made with your own base image, symbol or tile).
 
 | File | Where it is shown |
 | --- | --- |
@@ -22,22 +22,38 @@ the new icons. Commit the `.ico` files together with `../generated/auto_generate
 | `open_code.ico` | The Edit-Code shortcut. |
 | `folder.ico` | The Folder shortcut (`open_folder_path`). |
 | `help.ico` | The Help shortcut (`help_url_or_path`). |
-| `regenerate icons.cmd` | Builds the `.ico` files from `icon.png` and the overlay symbols. |
+| `symbol_tile.png` | The tile behind the symbols of all icons but `icon.ico`. |
+| `regenerate icons.cmd` | Builds the `.ico` files from `icon.png`, the overlay symbols and the tile. |
 
 ## Overlays
 
 Every icon but `icon.ico` is your picture with a small symbol on top (sliders, a stop sign, a
-check mark, ...), so the shortcuts can be told apart. Settings, Stop, Logs, Crash-Logs, Edit-Code, Folder
-and Help show the same pictures as their jump list entries, most of them here on a dark tile.
+check mark, ...), so the shortcuts can be told apart. The symbol sits on a dark tile, which the
+generator adds. Settings, Stop, Logs, Crash-Logs, Edit-Code, Folder and Help show the same symbols
+in the jump list, there without the tile.
 
 To change one symbol, replace its `*_symbol.png` in this folder with a PNG with a transparent
 background. Keep the file name. For example, replace `folder_symbol.png` with a camera
 symbol for a captures folder. Run `regenerate icons.cmd`, then run Setup to refresh the
 shortcuts and jump list. The jump list shows the replacement symbol on its own.
 
+**Keep the style of the other symbols:** the generator does the layout, so any size works: it cuts
+off the transparent border, then centers and scales the symbol on the tile. You only draw the symbol:
+
+- No tile or background of your own: it would end up on the tile.
+- One simple shape, square or nearly so, about 256 × 256 pixels. It has to be clear at 16 pixels.
+- One or two bright, flat colors, such as yellow `#F8D060`, blue `#70C8F8`, green `#84F48C` or orange
+  `#FC9838`. Dark colors disappear on the dark tile.
+- A dark outline (`#18243A`, about 10 of 256 pixels), so the symbol also stands out in a light jump list.
+
+**Change the tile:** replace `symbol_tile.png` (square, transparent outside the tile) and regenerate. All
+icons then use yours. Delete it to get the bundled tile back. `icon_symbol_tile = False` in
+`developer_settings.py` shows the symbols without a tile; `icon_symbol_tile_fill` (0.9 by default) is
+how much of the tile's width or height the symbol fills.
+
 An untouched starter PNG or a missing file uses PyApp's bundled symbol. Delete your replacement
 and regenerate to restore that symbol. The symbol's size is `icon_symbol_size` in
-`developer_settings.py` (the share of the icon's area it covers, 0.4 by default). Its position is in
+`developer_settings.py` (the share of the icon's width and height, 0.6 by default). Its position is in
 `SUB_ICONS` in `../DONT_CHANGE/pyapp_settings.py`, for example `"settings": "bottom right"`
 (`"top"`, `"center"`, `"center left"`, ...); `None` makes that icon without a symbol.
 

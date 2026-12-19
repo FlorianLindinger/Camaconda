@@ -97,6 +97,7 @@ BOOLEANS = (
     "start_maximized",
     "prevent_sleep",
     "keep_display_awake",
+    "icon_symbol_tile",
     "generate_batch_shortcuts_for_args_launch",
     "start_with_windows",
     "wrap_terminal_output",
@@ -545,7 +546,12 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
     need(
         "icon_symbol_size",
         lambda v: _number(v) and math.isfinite(v) and 0 < v <= 1,
-        "use the share of the icon's area the symbol covers, greater than 0 and at most 1, e.g. 0.4",
+        "use the share of the icon's width the symbol takes, greater than 0 and at most 1, e.g. 0.6",
+    )
+    need(
+        "icon_symbol_tile_fill",
+        lambda v: _number(v) and math.isfinite(v) and 0 < v <= 1,
+        "use the share of the tile's width or height the symbol fills, greater than 0 and at most 1, e.g. 0.9",
     )
     need("program_name", lambda v: isinstance(v, str) and v.strip(), "use a non-empty text")
     need(

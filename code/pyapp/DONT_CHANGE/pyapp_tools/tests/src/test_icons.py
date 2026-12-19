@@ -27,24 +27,29 @@ class GenIconsTests(unittest.TestCase):
         answers: Iterable[Union[str, BaseException]] = (),
         content: bytes = b"generated",
         base: str = "base.png",
-        size: float = 0.4,
+        size: float = 0.6,
+        tile: bool = True,
+        fill: float = 0.9,
     ):
         """Run the generator for two icons with a stand-in that writes content; return (overlays, questions)."""
         overlays = []
+        self.tiles = set()  # of the installed icons, not of the ones built to recognize the template's
 
         def fake(
             output: str,
             base: str,
             overlay: Optional[str],
-            sub_icon_area_scale_factor: float,
+            sub_icon_size: float,
             sub_icon_alignment: str,
+            tile_png_path: Optional[str],
+            tile_fill: float,
         ):
             overlays.append(overlay)
+            if not Path(output).name.startswith("shipped_"):
+                self.tiles.add(tile_png_path)
             default_base = Path(base).name == "default_icon.png"
             app_symbol = overlay is not None and Path(overlay).parent == Path(folder)
-            shipped = (
-                b"shipped" if sub_icon_area_scale_factor == 0.4 else f"shipped {sub_icon_area_scale_factor}".encode()
-            )
+            shipped = b"shipped" if sub_icon_size == 0.6 else f"shipped {sub_icon_size}".encode()
             Path(output).write_bytes(shipped if default_base and not app_symbol else content)
             return output
 
@@ -57,7 +62,9 @@ class GenIconsTests(unittest.TestCase):
         ), mock.patch.object(gen_icons, "generate_ico_from_png", fake), mock.patch.object(
             gen_icons, "_pick_png", return_value=base
         ), mock.patch.object(gen_icons, "validate"), mock.patch.object(
-            gen_icons, "load_settings", return_value=SimpleNamespace(icon_symbol_size=size)
+            gen_icons,
+            "load_settings",
+            return_value=SimpleNamespace(icon_symbol_size=size, icon_symbol_tile=tile, icon_symbol_tile_fill=fill),
         ), mock.patch.object(gen_icons, "ask", side_effect=list(answers)) as ask, mock.patch("builtins.print"):
             gen_icons.main()
         return overlays, ask.call_count
@@ -133,13 +140,53 @@ class GenIconsTests(unittest.TestCase):
             ("crash_log", "crash_logs"),
             ("open_code", "open_code"),
             ("folder", "folder"),
+            ("help", "help"),
         ):
             with self.subTest(shortcut=shortcut):
-                # The same picture: on a dark tile over the app's icon, without it in the jump list.
+                # The same picture: on a tile over the app's icon, by itself in the jump list.
                 self.assertEqual(overlays[shortcut], f"{task}.png")
-                self.assertEqual(JUMP_LIST_ICON_SOURCES[task], f"{task}_plain.png")
-        # The help badge has its own dark edge, so it needs no tile.
-        self.assertEqual((overlays["help"], JUMP_LIST_ICON_SOURCES["help"]), ("help.png", "help.png"))
+                self.assertEqual(JUMP_LIST_ICON_SOURCES[task], f"{task}.png")
+
+    def test_the_apps_own_tile_replaces_the_bundled_one(self):
+        bundled = DONT_CHANGE / "data/icons/symbol_tile.png"
+        default = str(DONT_CHANGE / "data/icons/default_icon.png")
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(gen_icons, "ICON_PNG_DIR", folder):
+            record, own = Path(folder, "record/icons.json"), Path(folder, "symbol_tile.png")
+            self.regenerate(folder, base=default)
+            self.assertEqual(self.tiles, {str(bundled)})
+            own.write_bytes(bundled.read_bytes())  # as the template ships it
+            self.regenerate(folder, base=default)
+            self.assertEqual(self.tiles, {str(bundled)})
+            self.assertFalse(record.exists())
+            own.write_bytes(b"my tile")
+            self.regenerate(folder, base=default)
+            self.assertEqual(self.tiles, {str(own)})
+            self.assertTrue(record.is_file(), "not the template's icons: the generator remembers them")
+
+    def test_another_tile_fill_is_remembered_as_not_the_templates(self):
+        default = str(DONT_CHANGE / "data/icons/default_icon.png")
+        with tempfile.TemporaryDirectory() as folder:
+            record = Path(folder, "record/icons.json")
+            self.regenerate(folder, base=default)
+            self.assertFalse(record.exists())
+            self.regenerate(folder, base=default, fill=0.7)
+            self.assertTrue(record.is_file())
+
+    def test_the_tile_can_be_switched_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            self.regenerate(folder, tile=False)
+            self.assertEqual(self.tiles, {None})
+
+    def test_icons_of_an_earlier_template_are_replaced_without_a_question(self):
+        default = str(DONT_CHANGE / "data/icons/default_icon.png")
+        with tempfile.TemporaryDirectory() as folder:
+            failure = Path(folder, "failure.ico")
+            failure.write_bytes(b"shipped earlier")
+            self.assertEqual(self.regenerate(folder, ["n"], base=default)[1], 1)
+            earlier = {gen_icons._file_hash(str(failure))}
+            with mock.patch.object(gen_icons, "EARLIER_TEMPLATE_ICO_HASHES", earlier):
+                self.assertEqual(self.regenerate(folder, base=default)[1], 0)
+            self.assertEqual(failure.read_bytes(), b"shipped")
 
     def test_generated_icons_update_without_a_question(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -265,6 +312,44 @@ class IcoSizeTests(unittest.TestCase):
             entry = struct.unpack_from("<BBBBHHII", data, 6 + index * 16)
             self.assertEqual(entry[:2], (size % 256, size % 256))
             self.assertEqual(struct.unpack_from(">II", data, entry[-1] + 16), (size, size))
+
+    def test_a_symbol_is_centered_on_the_tile_whatever_its_empty_border(self):
+        import zlib
+
+        from pyapp.DONT_CHANGE.scripts.standalone.image_tools import _png_rgba, generate_ico_from_png
+
+        red, clear = (1.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0, 0.0)
+        results = []
+        with tempfile.TemporaryDirectory() as folder:
+            for name, size, start in (("middle", 128, 32), ("corner", 200, 0)):
+                square = range(start, start + 64)
+                pixels = [
+                    red if row in square and column in square else clear
+                    for row in range(size)
+                    for column in range(size)
+                ]
+                symbol, output = Path(folder, f"{name}.png"), Path(folder, f"{name}.ico")
+                symbol.write_bytes(_png_rgba(size, pixels))
+                icons = DONT_CHANGE / "data/icons"
+                generate_ico_from_png(
+                    str(output),
+                    str(icons / "default_icon.png"),
+                    str(symbol),
+                    sub_icon_size=0.63,
+                    tile_png_path=str(icons / "symbol_tile.png"),
+                    tile_fill=0.9,
+                )
+                # The 32 px image is written without PNG filters, so its rows are the plain RGBA values.
+                data = output.read_bytes()
+                png = struct.unpack_from("<I", data, 6 + 4 * 16 + 12)[0]
+                length = struct.unpack_from(">I", data, png + 33)[0]
+                rows = zlib.decompress(data[png + 41 : png + 41 + length])
+                offsets = {(row, column): row * 129 + 1 + column * 4 for row in range(32) for column in range(32)}
+                results.append({place for place, at in offsets.items() if rows[at] > 200 and rows[at + 1] < 40})
+        self.assertEqual(results[0], results[1])
+        columns = [column for _, column in results[0]]
+        # The tile's visible part spans columns 13 to 30: the symbol fills most of it, in its middle.
+        self.assertEqual((min(columns), max(columns)), (14, 29))
 
     def test_an_unreadable_picture_makes_no_icon(self):
         from pyapp.DONT_CHANGE.scripts.standalone.image_tools import generate_ico_from_png

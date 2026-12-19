@@ -131,6 +131,15 @@ Afterwards delete the folder and the "Release Test" entries in the Start Menu.
 
 ## 4. Build and verify the release artifact
 
+- [ ] Compare the GitHub Actions in the workflows with their newest releases and update old ones, after reading
+  what changed in a new major version. Apps get them with the launcher, so they need no Dependabot. In Git Bash:
+
+  ```bash
+  git grep -h "uses:" -- "*.yml" | sed "s/.*uses: *//" | sort -u | while read -r action; do
+    echo "$action  newest: $(gh api "repos/${action%@*}/releases/latest" --jq .tag_name)"
+  done
+  ```
+
 - [ ] Run `& $releasePython "$releaseTools\release.py" patch` (or the intended `minor`, `major`,
   or explicit version). Use the full checks; `--quick` is for iteration. The tool changes the
   version, changelog and protected baseline, creates a ZIP, and does not commit or publish.
@@ -146,7 +155,7 @@ Afterwards delete the folder and the "Release Test" entries in the Start Menu.
   Security, App & browser control; it can only be turned on in a new installation). The Windows
   VM test covers the same steps in Edge without it, from a local server. Download the ZIP from
   GitHub with a browser, extract it with Explorer and record what Windows shows for
-  `Setup - run first and after moving folder.cmd` (SmartScreen, a security warning, or blocked).
+  `Setup - run first and after folder move.cmd` (SmartScreen, a security warning, or blocked).
   After Setup, `code/pyapp/Open Developer Tools Menu.cmd`, `code/pyapp/icons/regenerate icons.cmd`
   and `code/pyapp/fallback_start/Start without launcher.cmd` must open without a warning (Setup
   removed the download mark), and every shortcut must start. See
@@ -165,7 +174,7 @@ Smart App Control may block downloaded `.cmd` files completely, and Setup is one
 2. Upload the ZIP as a GitHub pre-release such as `v1.0.0-rc1`. Everyone can see it, so call it a test.
 3. Download it with Edge and extract it with Explorer. Git, shared folders and other unpackers may lose
    the download mark that Windows checks.
-4. Double-click `Setup - run first and after moving folder.cmd` and take a screenshot.
+4. Double-click `Setup - run first and after folder move.cmd` and take a screenshot.
 5. If Setup runs, open the files named above and every shortcut.
 
 | What Windows does | What to do |

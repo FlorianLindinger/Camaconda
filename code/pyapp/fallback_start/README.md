@@ -53,7 +53,7 @@ The app itself must support Linux; the Windows `.ico` is not passed to it there.
 
 No setup, no package installation, no log, no crash log, no Stop shortcut, no taskbar icon or
 name, and `pyapp_api` features do nothing (`pyapp_api.launched()` is `False`). On Windows, run
-Setup (`Setup - run first and after moving folder.cmd` in the project folder) to repair the
+Setup (`Setup - run first and after folder move.cmd` in the project folder) to repair the
 launcher and get these back.
 
 Keep `.cmd` files with CRLF and the `.sh` file with LF line endings (`.gitattributes` keeps

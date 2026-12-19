@@ -28,7 +28,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "1.0.0"
+LAUNCHER_VERSION = "1.1.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -248,6 +248,8 @@ PROTECTED_SETTING_NAMES = [
     "open_help_shortcut_name",
     "help_url_or_path",
     "icon_symbol_size",
+    "icon_symbol_tile",
+    "icon_symbol_tile_fill",
     "enable_crash_log",
     "enable_log_for_no_terminal_start",
     "enable_log_for_terminal_start",
@@ -497,27 +499,27 @@ OPEN_CODE_ICON_PATH = ICON_DIR + "\\open_code.ico"
 FOLDER_ICON_PATH = ICON_DIR + "\\folder.ico"
 HELP_ICON_PATH = ICON_DIR + "\\help.ico"
 DEFAULT_ICON_DIR = DATA_DIR + "\\icons"  # bundled placeholder PNGs, used when the project's own are missing or unchanged
-# Map each jump list ICO to its source PNG relative to the bundled icon directory. "_plain" is the art
-# without the dark tile that the shortcut overlays (gen_icons.py) need to stand out on the app's icon.
+# Map each jump list ICO to its source PNG relative to the bundled icon directory. The shortcuts' icons
+# show the same pictures on a tile (symbol_tile.png, gen_icons.py).
 JUMP_LIST_ICON_SOURCES = {
     "check_for_updates": "check_for_updates.png",
     "help": "help.png",
-    "crash_logs": "crash_logs_plain.png",
-    "folder": "folder_plain.png",
-    "logs": "logs_plain.png",
+    "crash_logs": "crash_logs.png",
+    "folder": "folder.png",
+    "logs": "logs.png",
     "minimize_to_tray": "minimize_to_tray.png",
-    "open_code": "open_code_plain.png",
+    "open_code": "open_code.png",
     "report_problem": "report_problem.png",
     "request_feature": "request_feature.png",
     "restart": "restart.png",
     "always_on_top": "always_on_top.png",
-    "settings": "settings_plain.png",
-    "stop": "stop_plain.png",
+    "settings": "settings.png",
+    "stop": "stop.png",
 }
 # Hashes of the icons the generator made; any other .ico was placed by hand and needs a question.
 GENERATED_ICONS_RECORD_PATH = GENERATED_DIR + "\\auto_generated_icons.json"
 # Where each generated icon gets its symbol, by icon file name: a position such as "bottom right", "top"
-# or "center left"; None for that icon without its symbol. Its size is icon_symbol_size in developer_settings.py.
+# or "center left"; None for that icon without its symbol. Size and tile: icon_symbol_... in developer_settings.py.
 SUB_ICONS = {
     "settings": "bottom right",
     "stop": "bottom right",

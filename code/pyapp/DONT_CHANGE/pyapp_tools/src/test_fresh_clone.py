@@ -35,7 +35,7 @@ import _ui
 from _paths import PROJECT_ROOT
 
 WORK_DIR = Path(tempfile.gettempdir()) / "pyapp_fresh_clone"
-SETUP_FILE = "Setup - run first and after moving folder.cmd"
+SETUP_FILE = "Setup - run first and after folder move.cmd"
 START_TIMEOUT_SECONDS = 180
 SHOWN_LOG_LINES = 40
 SHOWN_NEW_FILES = 15

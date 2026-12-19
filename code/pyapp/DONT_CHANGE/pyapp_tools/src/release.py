@@ -12,7 +12,8 @@ data/protected_baseline.json: until the next MAJOR version, the tests refuse to 
 The notes come from the "## unreleased" section of CHANGELOG.md, which becomes "## <version> - <date>";
 a new empty section is added above it. The zip holds the files of DONT_CHANGE that Git tracks, in a
 top-level DONT_CHANGE folder, and is written to DONT_CHANGE/pyapp_tools/maintain/zip_releases (Git keeps only its
-.gitkeep, so the zips stay on this PC). Nothing is committed or tagged: review the result, then commit it.
+.gitkeep, so the zips stay on this PC). Nothing is committed, tagged or uploaded: review the result, commit it
+and publish it with the commands this tool prints at the end (docs/RELEASE_NOTES.md explains them).
 """
 
 from __future__ import annotations
@@ -176,6 +177,26 @@ def build_zip(
     return target
 
 
+def publish_commands(version: str) -> List[str]:
+    """The Git Bash commands that make a draft release of `version` on GitHub, each file with its label."""
+    folder = LAUNCHER_FOLDER + RELEASES_FOLDER
+    full, launcher, sums = f"PyApp-Template-{version}.zip", f"PyApp-Template-launcher-{version}.zip", "SHA256SUMS.txt"
+    create = (
+        f"gh release create v{version} --draft --target $(git rev-parse origin/main)"
+        f' --title "PyApp-Template {version}" --notes-file RELEASE_NOTES-{version}.md'
+        f' "{full}#New app: whole template"'
+        f' "{launcher}#Update an existing app: only the DONT_CHANGE folder"'
+        f' "{sums}#Checksums of both files"'
+    )
+    return [
+        "git fetch origin",
+        f"git archive --format=zip --prefix=PyApp-Template/ -o {folder}/{full} origin/main",
+        f"cd {folder} && sha256sum {full} {launcher} > {sums}",
+        create,
+        f"gh release edit v{version} --draft=false --latest  # publishes it, after a look at the draft",
+    ]
+
+
 def protected_baseline(version: str) -> str:
     """The PROTECTED_* lists of pyapp_settings.py as JSON, recorded for the release `version`.
 
@@ -313,6 +334,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     _ui.blank_line()
     if test_candidate:
         _ui.success(f"Launcher {new} is ready. Review the changes, then commit them.")
+        _ui.info("After the release commit is merged and its checks passed, run in Git Bash in the project folder:")
+        print("\n".join(publish_commands(new)))
     else:
         _ui.warn(f"Built {new} with partial checks. This ZIP has not passed release validation.")
     return 0

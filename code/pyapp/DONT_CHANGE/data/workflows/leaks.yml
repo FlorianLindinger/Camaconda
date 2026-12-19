@@ -57,7 +57,7 @@ jobs:
           "$RUNNER_TEMP/gitleaks" "${args[@]}"
       - name: Upload Gitleaks SARIF
         if: ${{ !cancelled() && (steps.gitleaks.outcome == 'success' || steps.gitleaks.outcome == 'failure') }}
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: gitleaks-results
           path: ${{ runner.temp }}/gitleaks.sarif
