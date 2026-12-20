@@ -5226,8 +5226,10 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
     qapp: QApplication,
 ):
     clicks = []
+    tooltips = {"A": "Show the first view", "B": "Show the second view"}
     group = ButtonsOrMenu(
-        "View", ((name, partial(clicks.append, name), "") for name in ("A", "B"))
+        "View",
+        ((name, partial(clicks.append, name), text) for name, text in tooltips.items()),
     )
     row = ScrollingRow()
     row.addWidget(group)
@@ -5235,11 +5237,15 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
     row.show()
     run_events_for(0.05)
     assert group.is_expanded() and not group.buttons["A"].isHidden()
+    assert {
+        name: button.toolTip() for name, button in group.buttons.items()
+    } == tooltips
     row.resize(present(group.menu_button.sizeHint()).width() + 2, 40)
     run_events_for(0.05)
     assert not group.is_expanded() and not group.menu_button.isHidden()
     assert present(group.menu_button.menu()).toolTipsVisible()
     for action in present(group.menu_button.menu()).actions():
+        assert action.toolTip() == tooltips[action.text()]
         action.trigger()
     assert clicks == ["A", "B"]
     row.close()
@@ -5287,6 +5293,7 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     clicks = []
     shown = Checkbox(label="Show")
     frames = IntSelector(start_value=3, max_int=50, label="Frames")
+    frames.setToolTip("Enable averaging to choose how many frames to combine.")
     mode = Dropdown(["Signed", "Absolute"], label="Mode")
     button = Button(partial(clicks.append, "open"), "Open")
     row = ScrollingRow()
@@ -5311,6 +5318,14 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     assert hidden_counts == sorted(hidden_counts) and hidden_counts[-1] == 4
 
     menu = present(more.menu())
+    frames.setEnabled(False)
+    menu.aboutToShow.emit()
+    disabled_frames = next(
+        action for action in menu.actions() if action.text().startswith("Frames:")
+    )
+    assert menu.toolTipsVisible() and not disabled_frames.isEnabled()
+    assert disabled_frames.toolTip() == frames.toolTip()
+    frames.setEnabled(True)
     menu.aboutToShow.emit()
     actions = {action.text(): action for action in menu.actions()}
     assert list(actions) == ["Show", "Frames: 3…", "Mode", "Open"]
@@ -5318,6 +5333,7 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     actions["Open"].trigger()
     assert shown.get() and clicks == ["open"]
     monkeypatch.setattr(QInputDialog, "getInt", returns((7, True)))
+    assert actions["Frames: 3…"].isEnabled()
     actions["Frames: 3…"].trigger()
     assert frames.get() == 7
     choices = actions["Mode"].menu()
@@ -6724,6 +6740,19 @@ def test_m2_copy_preserves_path_missing_calibration_and_empty_session(
     assert m2.load_csv(copy)[0] == []
     assert original.read_bytes() == b"untouched"
     assert (tmp_path / "m2_copy_plot.png").exists()
+
+
+def test_disabled_camera_controls_explain_how_to_enable_them(window: "MainWindow"):
+    window._load_camera_settings(None)
+    controls = window.camera_controls
+    for control, requirement in (
+        (controls.pixel_size_selector, "open a TIFF in Offline"),
+        (controls.exposure_selector, "driver supports exposure control"),
+        (controls.gain_selector, "driver supports gain control"),
+        (controls.max_fps_selector, "Connect a live camera"),
+    ):
+        assert not control.isEnabled()
+        assert requirement in control.toolTip()
 
 
 def test_review_controls_have_hover_help(window: "MainWindow"):

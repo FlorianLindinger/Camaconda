@@ -29,6 +29,7 @@ fit.*
 ## Contents
 
 - [Features](#features)
+- [Demos](#demos)
 - [Installation](#installation)
 - [Supported cameras](#supported-cameras)
 - [User guide](#user-guide)
@@ -55,6 +56,25 @@ Camera power in Camaconda is always a percentage of the configured camera range,
 `100 × (counts − zero) / (full scale − zero)`. It depends on exposure, gain, detector
 response and beam area. It is not optical power in watts and does not establish a safe
 exposure limit.
+
+## Demos
+
+Both recordings use Camaconda's simulated camera.
+
+### Moving beam and live Metrics
+
+![Moving simulated beam beside the live Metrics plots as the image zooms and camera gain changes](code/src/docs/camaconda_live_demo.webp)
+
+The beam drifts across the image as the **Metrics** tab tracks its horizontal and vertical
+position and width. Zoom changes the part of the image being analyzed. Increasing camera gain
+raises the peak on both the power bar and the Peak power plot.
+
+### 3D surface and beam profiles
+
+![Rotating 3D beam surface beside horizontal and vertical peak profiles in Camaconda](code/src/docs/camaconda_3d_demo.webp)
+
+Rotate the 3D surface to see the main beam and its weaker reflection. **Profile Max** shows
+the peak signal along both axes beside the surface.
 
 ## Installation
 
@@ -147,11 +167,15 @@ and print a warning on connection. Reports are welcome.
 
 ### Installing camera support
 
-When a supported camera is connected over USB and its Python package is missing, the camera
-list offers **Install support: ...**, which installs the package into Camaconda's
-environment. Cameras that need vendor software offer **Set up ...**, which explains the steps
-and opens the download page. Network cameras cannot be detected this way; use
-**Advanced → Camera list → List installs for all camera types**.
+Open the source dropdown in the **Camera** sidebar. When Camaconda detects a matching USB
+vendor ID, it offers **Install support: ...** if a Python package is missing or **Set up ...**
+if the package check passes but vendor software is missing. **Set up ...** opens the
+instructions and offers **Open Download Page** when a link is available.
+
+For network cameras or to see the available setup entries before connecting a camera,
+enable **Advanced → Camera list → List installs for all camera types**, then reopen the
+source dropdown. Entries appear only for software Camaconda reports as missing.
+[Vendor SDKs and drivers](#vendor-sdks-and-drivers) lists the manual steps.
 
 ### Vendor SDKs and drivers
 
@@ -416,6 +440,19 @@ and M² measurements. The folder also gets `session.json` with the cameras and t
 
 ### Snapshots
 
+| Snapshot format | Files and image data | Metadata |
+| --- | --- | --- |
+| TIFF — color + raw data | `.tif` pages in order: RGB preview, raw camera values, background-subtracted values if available | First TIFF page |
+| TIFF + PNG | Same TIFF pages, plus the RGB preview as a separate `.png` | First TIFF page |
+| TIFF — raw data only | `.tif` pages in order: raw camera values, background-subtracted values if available | First TIFF page |
+| PNG — color image only | `.png` with the RGB preview | `.png.json` |
+| NumPy — raw data | `.npz` with `raw` and, if available, `raw_minus_background` | `.npz.json` |
+| CSV — data as analyzed | `.csv` with the 2D numeric image used for analysis, including any background subtraction and two-photon correction | `.csv.json` |
+
+TIFF descriptions and JSON sidecars use the `camaconda_snapshot` key for capture details.
+New TIFFs also list page names under `planes`. **Offline** and **Diff** use the numeric TIFF
+pages. The RGB preview is for viewing.
+
 ```python
 import json
 import tifffile
@@ -431,7 +468,7 @@ with tifffile.TiffFile("captures/snapshots/snapshot.tif") as tif:
 pixel_um = info["pixel_size_um"]  # None if unset
 x, y, w, h = info["roi_rect"] or (0, 0, raw.shape[1], raw.shape[0])
 percent = (
-    (raw - info["power_zero_level"])
+    (raw.astype(float) - info["power_zero_level"])
     / (info["power_full_scale"] - info["power_zero_level"])
     * 100
 )
@@ -445,11 +482,21 @@ An Offline re-export retains `original_capture` separately from the export setti
 Images are stored rotated and mirrored as displayed (`rotation_deg`, `mirror`). Array
 indices count rows from the top; Camaconda's displayed y coordinate is
 `height − 1 − row`. The fit, D4σ and D80 stored or written on an image are measured on that
-image. PNG, NumPy and CSV snapshots store the metadata in a file beside them, such as
-`snapshot.png.json`. CSV snapshots contain the values used for analysis, after any background
-subtraction and two-photon correction.
+image.
 
 ### Raw recordings
+
+| Recording format | Files |
+| --- | --- |
+| Raw TIFF + color MP4 | `.tif`, `.mp4`, `.tif.frames.csv` |
+| Raw TIFF | `.tif`, `.tif.frames.csv` |
+| Color MP4 | `.mp4`, `.mp4.frames.csv` |
+| Color AVI | `.avi`, `.avi.frames.csv` |
+
+Raw recordings store one original-depth frame per BigTIFF page. The first page carries
+`camaconda_video` metadata with the signal scale, saved frame rate and, when available,
+the settings at the start. All recording formats write a timing CSV with
+`saved_frame`, `camera_frame`, `elapsed_s` and `dropped_total`.
 
 ```python
 with tifffile.TiffFile("captures/recordings/recording.tif") as tif:

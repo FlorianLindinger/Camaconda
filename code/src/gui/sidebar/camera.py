@@ -61,7 +61,8 @@ class CameraControls:
         self.pixel_size_selector.setEnabled(False)
         self.pixel_size_selector.restore_closed_state = False  # remembered per camera
         self.pixel_size_selector.setToolTip(
-            "Pixel pitch of this camera. Enter 0 to unset it. Remembered per camera unit."
+            "Connect a camera or open a TIFF in Offline to set its pixel pitch. "
+            "Enter 0 to unset it. Remembered per camera unit."
         )
         self.exposure_selector = FloatSelector(
             window._on_exposure_change, start_value=0.0,
@@ -72,8 +73,9 @@ class CameraControls:
         self.exposure_selector.restore_closed_state = False  # remembered per camera
         self.exposure_selector.setObjectName("camera_exposure")  # for its copies
         self.exposure_selector.setToolTip(
-            "Camera exposure in milliseconds when the driver reports an exposure time; only for "
-            "cameras that support it. Remembered per camera unit. A typed value is "
+            "Connect a camera whose driver supports exposure control to edit this value. "
+            "Exposure is shown in time units when the driver reports an exposure time. "
+            "Remembered per camera unit. A typed value is "
             "applied with Enter or when leaving the field; the slider (logarithmic, over "
             "the camera's range) and the arrow keys apply at once."
         )
@@ -86,7 +88,8 @@ class CameraControls:
         self.gain_selector.restore_closed_state = False  # remembered per camera
         self.gain_selector.setObjectName("camera_gain")  # for its copies
         self.gain_selector.setToolTip(
-            "The camera's real gain in its own unit; remembered per camera unit"
+            "Connect a camera whose driver supports gain control to edit this value. "
+            "Shown in the camera's own unit and remembered per camera unit."
         )
         # sliders over the camera's range (shown once a camera tells its limits)
         for selector in (self.exposure_selector, self.gain_selector):
@@ -121,7 +124,7 @@ class CameraControls:
         self.max_fps_selector.setObjectName("camera_max_fps")
         self.max_fps_selector.widget.setSpecialValueText("Unlimited")
         self.max_fps_selector.setToolTip(
-            "Limit how many frames per second Camaconda reads from this camera. "
+            "Connect a live camera to limit how many frames per second Camaconda reads. "
             "Saved per camera. Enter 0 for unlimited. Exposure and hardware rate stay "
             "unchanged. Measurements, recordings and power warnings sample fewer frames."
         )

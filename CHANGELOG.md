@@ -1,5 +1,10 @@
 # App changelog
 
+## unreleased
+
+- Camera controls explain when pixel size, exposure, gain and the frame-rate limit can be edited.
+- The README explains where camera setup appears and lists the files and metadata for each snapshot and recording format.
+
 ## 1.1.0 - 2026-12-20
 
 - Windows **Camera diagnostics** checks Point Grey USB drivers and FlyCapture2 detection

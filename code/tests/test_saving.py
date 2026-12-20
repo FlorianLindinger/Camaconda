@@ -587,7 +587,9 @@ def test_paired_recording_keeps_the_same_decimated_averages(
         assert [page.asarray()[0, 0] for page in tif.pages] == [10, 30, 80]
 
 
-@pytest.mark.parametrize("fmt", [SnapshotFormat.TIFF, SnapshotFormat.RAW_TIFF])
+@pytest.mark.parametrize(
+    "fmt", [SnapshotFormat.TIFF, SnapshotFormat.TIFF_PNG, SnapshotFormat.RAW_TIFF]
+)
 @pytest.mark.parametrize("background", [False, True])
 @pytest.mark.parametrize("legacy", [False, True])
 def test_snapshot_planes_round_trip(
