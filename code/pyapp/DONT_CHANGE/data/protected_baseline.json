@@ -1,5 +1,5 @@
 {
-  "launcher_version": "1.1.0",
+  "launcher_version": "1.2.0",
   "note": "Written by pyapp_tools/release: what was protected at that release. Do not edit by hand.",
   "PROTECTED_PATHS": [
     "B\\run.bat",
@@ -53,6 +53,8 @@
   "PROTECTED_DEV_TOOL_COMMANDS": [
     "compilation",
     "compilation-presets",
+    "compilation-rebuild",
+    "compilation-edit",
     "compile-app",
     "setup-linux",
     "test-linux",
@@ -78,6 +80,7 @@
     "change-python",
     "update-python",
     "make-self-contained",
+    "undo-self-contained",
     "export",
     "clean",
     "remove-shortcuts",
@@ -113,6 +116,9 @@
     "hide_maximize_button",
     "always_on_top",
     "main_args",
+    "on_success",
+    "on_failure",
+    "on_ctrl_c",
     "close_after_failure",
     "close_after_keyboard_interrupt",
     "close_after_success",
@@ -133,6 +139,7 @@
     "keep_log_without_prints",
     "main_environment",
     "github_actions",
+    "github_compilation_preset",
     "test_runs",
     "input_postfix",
     "input_prefix",
@@ -239,6 +246,13 @@
     "on_new_start",
     "reset_window_placement",
     "add_packages",
-    "remove_packages"
+    "remove_packages",
+    "added_packages_size",
+    "can_add_packages",
+    "delete_added_packages",
+    "can_uninstall",
+    "open_github_page",
+    "open_help",
+    "uninstall"
   ]
 }

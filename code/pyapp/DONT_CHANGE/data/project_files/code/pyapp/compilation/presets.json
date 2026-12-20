@@ -1,93 +1,112 @@
 {
-  "development": {
-    "description": "For trying out the build: a folder with a console that shows prints at once.",
-    "mode": "standalone",
-    "variant": "terminal",
-    "unbuffered": true,
+  "all-windows-builds": {
+    "preset": "pyinstaller-exe",
+    "mode": null,
+    "variant": null,
+    "jobs": null,
+    "unbuffered": null,
+    "plugins": [],
+    "include_packages": [],
+    "include_package_data": [],
+    "include_data_files": [],
+    "include_data_dirs": [],
+    "jump_list": true,
+    "logs": true,
+    "also_folder": false,
+    "start_test": true,
     "extra_args": []
   },
-  "standalone": {
-    "description": "Recommended for sharing: a folder; copy all of it (the .dist folder).",
-    "mode": "standalone",
-    "variant": "terminal",
+  "all-linux-builds": {
+    "preset": "nuitka-folder-console",
+    "mode": null,
+    "variant": null,
+    "jobs": null,
+    "unbuffered": null,
+    "plugins": [],
+    "include_packages": [],
+    "include_package_data": [],
+    "include_data_files": [],
+    "include_data_dirs": [],
+    "extra_args": []
+  },
+  "pyinstaller-exe": {
+    "description": "Slowest start, fastest compile",
+    "backend": "pyinstaller",
+    "mode": "onefile",
+    "variant": "no_terminal",
     "unbuffered": false,
     "extra_args": []
   },
-  "onefile": {
-    "description": "One .exe that unpacks itself on every start (slower start). Try standalone first.",
+  "pyinstaller-exe-console": {
+    "description": "Slowest start, fastest compile",
+    "backend": "pyinstaller",
     "mode": "onefile",
     "variant": "terminal",
     "unbuffered": false,
     "extra_args": []
   },
-  "gui": {
-    "description": "Like standalone, without a console window: for GUI apps (show your own errors).",
+  "pyinstaller-folder": {
+    "description": "Fast start, fastest compile, smallest folder",
+    "backend": "pyinstaller",
     "mode": "standalone",
     "variant": "no_terminal",
     "unbuffered": false,
     "extra_args": []
   },
-  "onefile-gui": {
-    "description": "One .exe without a console window: the usual way to hand over a GUI app.",
+  "pyinstaller-folder-console": {
+    "description": "Fast start, fastest compile, smallest folder",
+    "backend": "pyinstaller",
+    "mode": "standalone",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "nuitka-exe": {
+    "description": "Slow start, slow compile, smallest exe",
     "mode": "onefile",
     "variant": "no_terminal",
     "unbuffered": false,
     "extra_args": []
   },
-  "small": {
-    "description": "A smaller folder: no docstrings or asserts, test and packaging tools left out.",
-    "mode": "standalone",
+  "nuitka-exe-console": {
+    "description": "Slow start, slow compile, smallest exe",
+    "mode": "onefile",
     "variant": "terminal",
     "unbuffered": false,
-    "extra_args": [
-      "--python-flag=no_docstrings",
-      "--python-flag=no_asserts",
-      "--noinclude-pytest-mode=nofollow",
-      "--noinclude-setuptools-mode=nofollow"
-    ]
+    "extra_args": []
   },
-  "release": {
-    "description": "The build you ship: slower to build, smaller and faster, without development checks.",
-    "mode": "standalone",
-    "variant": "terminal",
+  "nuitka-exe-optimized": {
+    "description": "Slow start, slowest compile, fastest code",
+    "mode": "onefile",
+    "variant": "no_terminal",
     "unbuffered": false,
     "extra_args": [
       "--deployment",
-      "--lto=auto"
+      "--lto=yes"
     ]
   },
-  "release-gui": {
-    "description": "Like release, without a console window: the build you ship for a GUI app.",
+  "nuitka-folder": {
+    "description": "Fastest start, slow compile",
     "mode": "standalone",
     "variant": "no_terminal",
     "unbuffered": false,
-    "extra_args": [
-      "--deployment",
-      "--lto=auto"
-    ]
+    "extra_args": []
   },
-  "pyinstaller": {
-    "description": "PyInstaller instead of Nuitka: builds in seconds, no C compiler; code is bundled, not compiled.",
-    "backend": "pyinstaller",
+  "nuitka-folder-console": {
+    "description": "Fastest start, slow compile",
     "mode": "standalone",
     "variant": "terminal",
     "unbuffered": false,
     "extra_args": []
   },
-  "pyinstaller-gui": {
-    "description": "PyInstaller, a folder without a console window: fewer antivirus false alarms than one .exe.",
-    "backend": "pyinstaller",
+  "nuitka-folder-optimized": {
+    "description": "Fastest start, slowest compile, fastest code",
     "mode": "standalone",
     "variant": "no_terminal",
     "unbuffered": false,
-    "extra_args": []
-  },
-  "pyinstaller-onefile-gui": {
-    "description": "PyInstaller, one .exe without a console window (antivirus may flag single-file builds).",
-    "backend": "pyinstaller",
-    "mode": "onefile",
-    "variant": "no_terminal",
-    "unbuffered": false,
-    "extra_args": []
+    "extra_args": [
+      "--deployment",
+      "--lto=yes"
+    ]
   }
 }

@@ -8,7 +8,13 @@ import sys
 import threading
 
 import pyapp_api
-from PySide6.QtCore import QObject, QProcess, Signal
+from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from src import config
+
+COMPILED_INSTALL_TEXT = (
+    "The single .exe cannot install packages. Use the normal Camaconda for this camera: "
+    "https://github.com/FlorianLindinger/Camaconda/releases"
+)
 
 
 def install_command(packages: tuple[str, ...]) -> list[str]:
@@ -58,6 +64,10 @@ class PackageInstaller(QObject):
         if self.running or not packages:
             return False
         self._packages = tuple(packages)
+        if config.COMPILED:
+            # sys.executable is Camaconda here, not a Python that could run pip
+            QTimer.singleShot(0, lambda: self._finish(False, COMPILED_INSTALL_TEXT))
+            return True
         if pyapp_api.launched():
             self._launcher_install = True
             # add_packages waits for uv: never on the GUI thread

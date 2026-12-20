@@ -53,6 +53,7 @@ from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import (
     write_created_shortcuts,
 )
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+from pyapp.DONT_CHANGE.scripts.errors import git_missing
 from pyapp.DONT_CHANGE.scripts.github.app_hooks import HOOKS_PATH, sync_git_hooks
 from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
 from pyapp.DONT_CHANGE.scripts.github.template_workflows import remove_template_contributing, remove_template_workflows
@@ -195,6 +196,13 @@ def main() -> None:
         print_info(f"Git hooks on ({', '.join(hook_checks) or 'code/git_hooks'}): core.hooksPath = {HOOKS_PATH}")
     elif hooks == "off":
         print_info("Git hooks off: removed core.hooksPath, as git_hooks is empty.")
+    elif hooks == "no git":
+        print_warn(
+            git_missing(
+                "git_hooks: without it, the checks before commits do not run",
+                "Then run Setup again. The Git inside GitHub Desktop is not found by other programs.",
+            )
+        )
     elif hooks.startswith("other:"):
         print_info(
             f"git_hooks is not active: this repository's core.hooksPath is {hooks[6:]!r}, set by something else."

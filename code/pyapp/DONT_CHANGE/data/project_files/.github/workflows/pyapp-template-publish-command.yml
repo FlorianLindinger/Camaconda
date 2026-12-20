@@ -1,0 +1,57 @@
+name: Publish the command pyapp-template on PyPI
+
+# Run by hand after raising the version in code/pyapp/DONT_CHANGE/pyapp_tools/cli/pyproject.toml.
+# PyPI trusts this file (trusted publishing), so no password or token is needed. Its settings on PyPI name
+# this file and the environment "pypi": changing either here needs the same change there.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Runs in the template and its forks. Apps made from the template have another repository name, so they skip it.
+    if: endsWith(github.repository, '/PyApp-Template')
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Build
+        run: uv build code/pyapp/DONT_CHANGE/pyapp_tools/cli --out-dir dist
+      - name: Create an app with the built package
+        shell: bash
+        run: |
+          uvx --from dist/*.whl pyapp-template new "Test App" --no-setup
+          test -f "Test App/code/pyapp/DONT_CHANGE/B/run.bat"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: endsWith(github.repository, '/PyApp-Template')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write  # signs in to PyPI
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist/
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Upload to PyPI
+        # On another branch, everything but the upload runs.
+        if: github.ref == 'refs/heads/main'
+        run: uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz

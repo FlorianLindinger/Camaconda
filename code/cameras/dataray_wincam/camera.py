@@ -17,6 +17,15 @@ DATARAY_KEY = "dataray"
 class DataRayCamera(Camera):
     type_name = "DataRay WinCam"
     tested_on_hardware = False
+    setup_url = "https://dataray.com/"
+    setup_steps = (
+        "1. Install DataRay's software as administrator, before plugging in the camera. It "
+        "brings the driver and the ActiveX control.\n"
+        "2. Camaconda needs the 64-bit control. If only the 32-bit one is installed, ask "
+        "DataRay support for the 64-bit OCX.\n"
+        "3. Close DataRay's software before connecting: only one program can use the "
+        "control."
+    )
     read_ahead = False  # ActiveX control: only its own thread may call it
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
@@ -31,6 +40,12 @@ class DataRayCamera(Camera):
         self._events = _FrameEvents()
         self._events_read = 0  # count at the last frame
         self._event_connection: object = None  # disconnects once it is dropped
+
+    @classmethod
+    def missing_software(cls) -> str | None:
+        if sys.platform != "win32" or _PYTHON_BITS in control_bitness():
+            return None
+        return f"DataRay's software with its {_PYTHON_BITS}-bit ActiveX control"
 
     @classmethod
     def list_sources(cls) -> list[Source]:
@@ -50,7 +65,7 @@ class DataRayCamera(Camera):
             raise ConnectionError(
                 f"only the {min(bits)}-bit DataRay control is installed, this Python is "
                 f"{_PYTHON_BITS}-bit. Ask DataRay for the {_PYTHON_BITS}-bit OCX (see the "
-                "README, 'SDKs and drivers')."
+                "README, 'Vendor SDKs and drivers')."
             )
         import comtypes
         import comtypes.client

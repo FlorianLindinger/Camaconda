@@ -128,10 +128,10 @@ class CrashLogTests(unittest.TestCase):
                     self.assertIsNone(saved)
                     self.assertEqual(output.getvalue(), "TRACEBACK\n")
 
-    def test_windows_terminal_link_encodes_spaces_but_displays_the_actual_path(self):
+    def test_windows_terminal_link_encodes_spaces_but_no_umlauts_and_displays_the_actual_path(self):
         output = mock.Mock()
         output.isatty.return_value = True
-        path = Path("crash logs", "crash report_unique.txt").absolute()
+        path = Path("crash logs ü中😀", "crash report_unique.txt").absolute()
         with mock.patch.dict(os.environ, {"WT_SESSION": "test"}), mock.patch.object(
             sys, "stdout", output
         ), mock.patch.object(process_exit, "enable_ansi"), mock.patch.object(
@@ -139,8 +139,9 @@ class CrashLogTests(unittest.TestCase):
         ):
             process_exit.print_crash_log_path(str(path))
         text = "".join(call.args[0] for call in output.write.call_args_list)
-        self.assertIn(f"\x1b]8;;{path.as_uri()}\x1b\\{path}\x1b]8;;\x1b\\", text)
-        self.assertIn("%20", text)
+        self.assertIn(f"\x1b\\{path}\x1b]8;;\x1b\\", text)
+        # Windows does not find the file behind %C3%BC.
+        self.assertIn("/crash%20logs%20ü中😀/crash%20report_unique.txt\x1b", text)
 
     def write(self, folder: str, log_path: str):
         with mock.patch.object(process_exit, "settings", return_value=SETTINGS), mock.patch.object(

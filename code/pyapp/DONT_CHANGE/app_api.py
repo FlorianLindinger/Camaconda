@@ -54,6 +54,15 @@ Function overview (see each function's docstring for details)
                                             Open a prefilled bug report or feature request.
         check_for_update(repository, current_version)
                                             Return the GitHub release if newer, otherwise None.
+        open_help()                         Open the app's help (help_url_or_path).
+        open_github_page()                  Open the app's GitHub page, e.g. for an "Open source" button.
+
+    Compiled apps (made with compile-app)
+        can_add_packages()                  Check whether add_packages can work here.
+        added_packages_size()               Get the bytes used by packages added later.
+        delete_added_packages()             Delete the packages added later.
+        can_uninstall()                     Check whether uninstall can work here.
+        uninstall(also=())                  Ask, then delete the program and its files.
 
 Example:
 
@@ -84,19 +93,23 @@ import threading
 import traceback
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, Generator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Generator, List, Optional, Sequence, Tuple, Union
 
 from pyapp.DONT_CHANGE.scripts import app_api_support as support
 
 __all__ = [
     "RuntimeInfo",
     "add_packages",
+    "added_packages_size",
     "ask_yes_no",
     "bring_to_front",
+    "can_add_packages",
+    "can_uninstall",
     "check_for_update",
     "close_behavior",
     "close_to_tray",
     "confirm_close",
+    "delete_added_packages",
     "flash",
     "highlight",
     "install_packages",
@@ -112,6 +125,8 @@ __all__ = [
     "on_shutdown_requested",
     "on_stop",
     "open_crash_logs",
+    "open_github_page",
+    "open_help",
     "open_log",
     "remove_packages",
     "report_error",
@@ -124,6 +139,7 @@ __all__ = [
     "set_shutdown_status",
     "set_title",
     "shutdown_complete",
+    "uninstall",
 ]
 
 
@@ -147,6 +163,7 @@ class RuntimeInfo:
     started_at: Optional[str]
     launched: bool
     packages: Optional[Dict[str, str]]
+    build: Optional[str] = None  # how compile-app built the program, e.g. "PyInstaller, single file, no console"
 
     def as_dict(self) -> Dict[str, object]:
         """Return an independent JSON-serializable copy, including the package map."""
@@ -172,8 +189,11 @@ def runtime_info(*, include_packages: bool = False) -> RuntimeInfo:
     from pyapp.DONT_CHANGE import pyapp_settings
 
     launch = _launch if _launched else {}
+    compiled = _compiled_program()
     if _launched:
         name, version = launch.get("app_name"), launch.get("app_version")
+    elif compiled is not None:
+        name, version = compiled.NAME, compiled.INFO["version"]
     else:
         name, version = support.direct_app_identity()
     app_dir = Path(launch.get("app_root") or pyapp_settings.PYTHON_SCRIPTS_DIR)
@@ -194,6 +214,7 @@ def runtime_info(*, include_packages: bool = False) -> RuntimeInfo:
         started_at=launch.get("started_at"),
         launched=_launched,
         packages=support.installed_packages() if include_packages else None,
+        build=None if compiled is None else compiled.INFO["build"],
     )
 
 
@@ -495,6 +516,24 @@ def open_crash_logs() -> bool:
         return support.show_in_explorer(os.environ.get("CRASH_LOG_DIR", ""))
     except Exception:
         return False
+
+
+def open_help() -> bool:
+    """Open the app's help: help_url_or_path of developer_settings.py, like the Help shortcut.
+
+    Works with and without the launcher and in compiled apps. False without a help; in a compiled
+    app also when it is a file, because only a web address is built in.
+    """
+    return _open_page("help")
+
+
+def open_github_page() -> bool:
+    """Open the app's page on GitHub in the browser, e.g. behind an "Open source" button.
+
+    It shows the source code, the README and the license. Works with and without the launcher and in
+    compiled apps. False when github_repository names none; a compiled app ignores the git remote.
+    """
+    return _open_page("github")
 
 
 def report_issue(
@@ -811,8 +850,73 @@ def add_packages(*names: str, permanent: bool = True, scope: Optional[str] = Non
 
     Runs uv, which can take a while and downloads from the package index: call it from a
     background thread in a GUI. uv's messages go to the log. Without the launcher: False.
+
+    A program made with compile-app installs into %LOCALAPPDATA%\\<program_name>\\packages instead,
+    whatever ``permanent`` and ``scope`` say, until delete_added_packages().
     """
     return _change_packages(names, add=True, scope=_package_scope(permanent, scope))
+
+
+def can_add_packages() -> bool:
+    """Whether add_packages() can work: under the launcher and in a program made with compile-app."""
+    compiled = _compiled_packages()
+    return _launched or (compiled is not None and compiled.available())
+
+
+def added_packages_size() -> int:
+    """Bytes used by the packages that a compiled program installed. Otherwise 0.
+
+    For the text of a button that calls delete_added_packages().
+    """
+    compiled = _compiled_packages()
+    return 0 if compiled is None else compiled.size()
+
+
+def delete_added_packages() -> str:
+    """Delete every package that a compiled program installed with add_packages().
+
+    Returns
+    -------
+    str
+        "deleted", or "next_start" when some are in use: the next start deletes them.
+        "" when there are none, and always outside a compiled program.
+    """
+    compiled = _compiled_packages()
+    return "" if compiled is None else compiled.delete()
+
+
+def can_uninstall() -> bool:
+    """Whether uninstall() can work: only in a Windows program made with compile-app."""
+    return os.name == "nt" and _compiled_program() is not None
+
+
+def uninstall(also: Sequence[Union[str, Path]] = ()) -> bool:
+    """Ask whether to delete this compiled program, with a list of everything that goes.
+
+    Parameters
+    ----------
+    also
+        Files and folders of the app's own, such as its settings. Leave out what people created:
+        only the launcher's files (packages, logs, licenses) are known to it.
+
+    Returns
+    -------
+    bool
+        True when the user agreed: close the app now. The files are deleted after it has ended.
+
+    Raises
+    ------
+    ValueError
+        When ``also`` names a folder that other programs use, such as Documents.
+
+    Notes
+    -----
+    Everything goes to the Recycle Bin. A program in a folder stays: the user gets it shown.
+    """
+    compiled = _compiled_program()
+    if compiled is None or os.name != "nt":
+        return False
+    return bool(compiled.uninstall([Path(place) for place in also]))
 
 
 def remove_packages(*names: str, permanent: bool = True, scope: Optional[str] = None) -> bool:
@@ -892,7 +996,13 @@ def _change_packages(names: Tuple[str, ...], *, add: bool, scope: str) -> bool:
     if any(name.strip().startswith("-") for name in names):
         raise ValueError("package names cannot start with '-' (uv options are not accepted)")
     if not _launched:
-        return False
+        compiled = _compiled_packages()
+        if compiled is None or not add:
+            return False
+        result = compiled.install([name.strip() for name in names])
+        if result.output:
+            print(result.output)
+        return result.ok
     try:
         done = support.change_packages([name.strip() for name in names], add, scope)
     except Exception as error:
@@ -902,6 +1012,36 @@ def _change_packages(names: Tuple[str, ...], *, add: bool, scope: str) -> bool:
 
     importlib.invalidate_caches()  # new packages can be imported right away
     return done
+
+
+def _compiled_packages() -> Any:  # the module app_packages of this program's build
+    """What installs packages in a program made with compile-app; None anywhere else."""
+    if _compiled_program() is None:
+        return None
+    import importlib
+
+    return importlib.import_module("pyapp_build.app_packages")
+
+
+def _compiled_program() -> Any:  # the package of this program's build
+    """The launcher's part of a program made with compile-app (build_parts.py); None anywhere else."""
+    if _launched or not (getattr(sys, "frozen", False) or "__compiled__" in globals()):
+        return None
+    import importlib
+
+    try:
+        # By name: only a compiled program has this package.
+        return importlib.import_module("pyapp_build")
+    except ImportError:
+        return None
+
+
+def _open_page(page: str) -> bool:
+    compiled = _compiled_program()
+    try:
+        return support.open_page(page) if compiled is None else support.open_address(compiled.INFO[page])
+    except Exception:
+        return False
 
 
 def _run_stop_callbacks() -> None:

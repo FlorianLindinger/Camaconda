@@ -104,14 +104,19 @@ def run_file(path: Union[str, Path], arguments: Sequence[str] = ()) -> int:
             return 1
         _show_console()
         description = namespace.get("fail_message", "Tool failed: {e}")
-        print(file=sys.stderr)
-        _print_error(description.format(e=error))
-        import traceback
-
-        traceback.print_exc()
-        _print_template_report_link(error)
+        report_unexpected_problem(error, description)
         acknowledge_failure()
         return 1
+
+
+def report_unexpected_problem(error: Exception, description: str) -> None:
+    """Show an unexpected tool failure with its traceback and report link."""
+    import traceback
+
+    print(file=sys.stderr)
+    _print_error(description.format(e=error))
+    traceback.print_exception(type(error), error, error.__traceback__)
+    _print_template_report_link(error)
 
 
 def expected_problem(error: BaseException) -> Optional[str]:

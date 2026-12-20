@@ -243,7 +243,7 @@ def backend_class() -> type[SpinnakerBackend]:
     raise ImportError(
         "Neither PySpin nor FlyCapture2 is installed. Install FLIR's Spinnaker SDK and its "
         "PySpin wheel (newer cameras), or FlyCapture2 (older SDK, many PointGrey cameras); "
-        "see the README, 'SDKs and drivers'."
+        "see the README, 'Vendor SDKs and drivers'."
     )
 
 

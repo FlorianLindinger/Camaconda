@@ -24,6 +24,12 @@ class GenICamCamera(SdkCamera):
     sdk_module = "harvesters"
     pip_requirements = (("harvesters", "harvesters"),)
     install_hint = "pip install harvesters + a GenTL producer (.cti)"
+    setup_steps = (
+        "Install the software of the camera's manufacturer: it brings the driver and a "
+        "GenTL producer (a .cti file), e.g. Basler pylon, IDS peak or Vimba X. If the "
+        "camera still isn't found, add the .cti file to CTI_FILES in this camera's "
+        "settings.py."
+    )
     key_prefix = GENICAM_PREFIX
     finds_other_types = True
     pixel_size_um = settings.PIXEL_SIZE_UM

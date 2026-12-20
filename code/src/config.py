@@ -4,6 +4,7 @@ Change values here and restart. Everything you set in the GUI (widgets, pixel si
 ...) is remembered on its own and doesn't need to be set here.
 """
 
+import sys
 from pathlib import Path
 
 APP_NAME = "Camaconda"
@@ -33,10 +34,24 @@ CAMERA_RECONNECT_AFTER_READ_ERRORS_S = 2.0
 SRC_DIR = Path(__file__).resolve().parent
 CODE_DIR = SRC_DIR.parent
 
+COMPILED: bool = getattr(sys, "frozen", False) or "__compiled__" in globals()
 CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 
 # This computer's GUI state and camera calibration (ignored by Git).
 LOCAL_DATA_DIR = SRC_DIR / "local_data"
+
+if COMPILED:
+    # The single .exe unpacks its code into a temporary folder that is deleted at the end. These
+    # folders also stay the same when the .exe is moved or replaced by a newer one.
+    from PySide6.QtCore import QStandardPaths
+
+    _location = QStandardPaths.StandardLocation
+    _documents = QStandardPaths.writableLocation(_location.DocumentsLocation)
+    _user_data = QStandardPaths.writableLocation(_location.GenericDataLocation)
+    # also finds a Documents folder in OneDrive
+    CAPTURES_DIR = Path(_documents) / APP_NAME
+    LOCAL_DATA_DIR = Path(_user_data) / APP_NAME  # %LOCALAPPDATA%
+
 GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
 CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
 

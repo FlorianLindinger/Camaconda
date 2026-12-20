@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
-Entry = Tuple[str, str, str, str]  # title, kind ("folder", "url" or "separator"), address of a "url", icon name
+Entry = Tuple[str, str, str, str]  # title, kind ("folder", "url" or "separator"), address, icon name
 
 # An app may set its own AppUserModelID at its start; the menu has to be written for that one.
 DELAY_SECONDS = 3.0
@@ -29,7 +29,8 @@ def start(entries: Sequence[Entry], icon_folder: str = "", delay: float = DELAY_
     Parameters
     ----------
     entries
-        The menu from top to bottom. "folder" opens the folder of the program's .exe file.
+        The menu from top to bottom. "folder" opens the folder or file in its address; without
+        one, the folder of the program's .exe file.
     icon_folder
         Folder with <icon name>.ico files that stays on the PC. A missing icon becomes the program's own
         (Explorer's for the folder).
@@ -62,7 +63,8 @@ def _write(entries: List[Entry], icon_folder: str, delay: float) -> None:
                 tasks.append(SEPARATOR)
             elif kind == "folder":
                 explorer = str(system / "explorer.exe")
-                tasks.append(Task(title, explorer, f'"{Path(program).parent}"', own or explorer))
+                target = address or str(Path(program).parent)
+                tasks.append(Task(title, explorer, f'"{target}"', own or explorer))
             else:
                 # Opens the default browser; unlike explorer.exe it takes any address.
                 tasks.append(

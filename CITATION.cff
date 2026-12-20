@@ -1,0 +1,14 @@
+cff-version: "1.2.0"
+title: Camaconda
+message: "If you use Camaconda in research, cite the release used for your measurements."
+type: software
+authors:
+  - given-names: Florian
+    family-names: Lindinger
+abstract: "A Windows application for live laser beam profiling, measurement, and recording."
+repository-code: "https://github.com/FlorianLindinger/Camaconda"
+license: MIT
+keywords:
+  - laser beam profiling
+  - beam measurements
+  - scientific software

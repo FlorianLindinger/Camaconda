@@ -1,0 +1,143 @@
+{
+  "all-windows-builds": {
+    "preset": "custom-pyinstaller-exe",
+    "mode": null,
+    "variant": null,
+    "jobs": null,
+    "unbuffered": null,
+    "plugins": [],
+    "include_packages": [
+      "cameras"
+    ],
+    "include_package_data": [],
+    "include_data_files": [
+      "pyapp/icons/icon.ico=icon.ico",
+      "../LICENSE.md=LICENSE.md",
+      "cameras/aravis/aravis-win64.zip=cameras/aravis/aravis-win64.zip"
+    ],
+    "include_data_dirs": [
+      "src/licenses=src/licenses"
+    ],
+    "jump_list": true,
+    "extra_args": []
+  },
+  "all-linux-builds": {
+    "preset": "nuitka-folder-console",
+    "mode": null,
+    "variant": null,
+    "jobs": null,
+    "unbuffered": null,
+    "plugins": [],
+    "include_packages": [],
+    "include_package_data": [],
+    "include_data_files": [],
+    "include_data_dirs": [],
+    "extra_args": []
+  },
+  "custom-pyinstaller-exe": {
+    "description": "Slowest start, fastest compile",
+    "backend": "pyinstaller",
+    "mode": "onefile",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": [
+      "--hidden-import=src.analysis.fitting",
+      "--recursive-copy-metadata=PySide6-Essentials",
+      "--recursive-copy-metadata=pyqtgraph",
+      "--recursive-copy-metadata=PyOpenGL",
+      "--recursive-copy-metadata=numpy",
+      "--recursive-copy-metadata=scipy",
+      "--recursive-copy-metadata=numba",
+      "--recursive-copy-metadata=opencv-python",
+      "--recursive-copy-metadata=matplotlib",
+      "--recursive-copy-metadata=tifffile",
+      "--recursive-copy-metadata=pyserial",
+      "--recursive-copy-metadata=comtypes"
+    ]
+  },
+  "custom-pyinstaller-exe-console": {
+    "description": "Slowest start, fastest compile",
+    "backend": "pyinstaller",
+    "mode": "onefile",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-pyinstaller-folder": {
+    "description": "Fast start, fastest compile, smallest folder",
+    "backend": "pyinstaller",
+    "mode": "standalone",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-pyinstaller-folder-console": {
+    "description": "Fast start, fastest compile, smallest folder",
+    "backend": "pyinstaller",
+    "mode": "standalone",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-exe": {
+    "description": "Slow start, slow compile, smallest exe",
+    "mode": "onefile",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-exe-console": {
+    "description": "Slow start, slow compile, smallest exe",
+    "mode": "onefile",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": [
+      "--enable-plugin=pyside6",
+      "--include-distribution-metadata=PySide6-Essentials",
+      "--include-distribution-metadata=pyqtgraph",
+      "--include-distribution-metadata=PyOpenGL",
+      "--include-distribution-metadata=numpy",
+      "--include-distribution-metadata=scipy",
+      "--include-distribution-metadata=numba",
+      "--include-distribution-metadata=opencv-python",
+      "--include-distribution-metadata=matplotlib",
+      "--include-distribution-metadata=tifffile",
+      "--include-distribution-metadata=pyserial",
+      "--include-distribution-metadata=comtypes"
+    ]
+  },
+  "custom-nuitka-exe-optimized": {
+    "description": "Slow start, slowest compile, fastest code",
+    "mode": "onefile",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": [
+      "--deployment",
+      "--lto=yes"
+    ]
+  },
+  "custom-nuitka-folder": {
+    "description": "Fastest start, slow compile",
+    "mode": "standalone",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-folder-console": {
+    "description": "Fastest start, slow compile",
+    "mode": "standalone",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-folder-optimized": {
+    "description": "Fastest start, slowest compile, fastest code",
+    "mode": "standalone",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": [
+      "--deployment",
+      "--lto=yes"
+    ]
+  }
+}

@@ -74,7 +74,13 @@ def style(text: str, code: str) -> str:
 def link(path: Path) -> str:
     """The path as text, clickable where the terminal supports it."""
     text = str(path)
-    return f"\x1b]8;;{path.as_uri()}\x1b\\{text}\x1b]8;;\x1b\\" if USE_LINKS and path.is_absolute() else text
+    if not USE_LINKS or not path.is_absolute():
+        return text
+    # Characters such as "ü" must not be percent-encoded: Windows does not find the file then.
+    uri = re.sub(
+        r"(?:%[89A-F][0-9A-F])+", lambda part: os.fsdecode(bytes.fromhex(part[0].replace("%", ""))), path.as_uri()
+    )
+    return f"\x1b]8;;{uri}\x1b\\{text}\x1b]8;;\x1b\\"
 
 
 def row(label: str, value: str, note: str = "") -> None:

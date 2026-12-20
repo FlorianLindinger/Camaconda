@@ -132,6 +132,15 @@ def helper_command(
     return [*command, "preview"] if preview else command
 
 
+def picture_command(settings: Union[ModuleType, SimpleNamespace], path: str, flat: bool) -> List[str]:
+    """The command that saves the splash as a PNG for a compiled app, with the first message."""
+    messages = [m for m in getattr(settings, "splash_screen_messages", ()) if isinstance(m, str) and m.strip()]
+    command = helper_command(settings, preview=True)
+    command[6] = messages[0] if messages else ""
+    command[-1:] = ["flat-picture" if flat else "picture", path]
+    return command
+
+
 @contextlib.contextmanager
 def startup_splash(settings: Union[ModuleType, SimpleNamespace], mode: str = "") -> Generator[bool, None, None]:
     """Show during startup; no-terminal minimum visibility runs independently of handoff.

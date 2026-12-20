@@ -64,9 +64,8 @@ About 45 minutes. The table lists what must be checked, the steps below it how. 
 
    ```python
    program_name = "Release Test"
-   close_after_success = False
-   highlight_on_success = highlight_on_failure = True
-   windows_notification_on_success = windows_notification_on_failure = True
+   on_success = ["highlight", "notify"]
+   on_failure = ["sound", "to_front", "highlight", "notify"]
    use_classic_terminal = True  # False for the second round
    ```
 
@@ -98,12 +97,12 @@ open another Windows Terminal window with two tabs: nothing below may change it.
 | Maximize the window and repeat. | It returns maximized. |
 | Type `e`. Start again and type `x`. Start again and press Ctrl+C. | The window stays open. Title, icon and taskbar color show success (green) or failure (red), with a notification. Ctrl+C gives neither. |
 | Type `de`, then minimize to the tray within 10 seconds. | A notification; the window stays hidden and the tray icon brings it back. |
-| The same with `dx`. | The window comes back by itself (`bring_to_front_after_failure`). Windows may refuse the foreground, above all for Windows Terminal; then the tray icon or taskbar must still reach it. |
+| The same with `dx`. | The window comes back by itself (`"to_front"` in `on_failure`). Windows may refuse the foreground, above all for Windows Terminal; then the tray icon or taskbar must still reach it. |
 | Minimize to the tray. In Task Manager, right-click **Windows Explorer**, **Restart**. | The window comes back by itself, without a leftover tray icon. |
 | Put `import not_installed_xyz` at the top of `main.py` and start. Remove it afterwards. | The launcher names the missing package and offers what to do. |
 | Set `start_minimized = True` and start. | The window starts minimized and opens normally from the taskbar. |
 | Set `terminal_opacity = 0.8` and `always_on_top = True` and start. | The window is slightly transparent and stays above other windows. |
-| Set `close_after_success = True`, start and type `e`. | The window closes by itself; the notification still appears. |
+| Add `"close"` to `on_success`, start and type `e`. | The window closes by itself; the notification still appears. |
 
 Remove the settings of the last three rows before going on.
 

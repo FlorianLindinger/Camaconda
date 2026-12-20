@@ -101,6 +101,13 @@ class Uc480Camera(PylablibCamera):
     type_name = "Thorlabs DCx / IDS uEye"
     install_hint = "pip install pylablib + ThorCam or the IDS uEye driver"
     usb_vendor_ids = (0x1409,)  # DCx cameras are IDS uEye inside
+    setup_url = "https://www.thorlabs.com/software-pages/ThorCam"
+    setup_steps = (
+        "Thorlabs DCx (DCC1545M, DCC1645C, ...): install ThorCam, it brings the driver.\n"
+        "IDS uEye: install IDS Software Suite (not IDS peak) from "
+        'https://en.ids-imaging.com/download-ueye.html and set UC480_BACKEND = "ueye" in '
+        "this camera's settings.py."
+    )
     key_prefix = "uc480:"
     family = "uc480"
 
@@ -173,6 +180,11 @@ class PcoCamera(PylablibCamera):
 
     type_name = "PCO"
     install_hint = "pip install pylablib + pco.sdk"
+    setup_url = "https://www.excelitas.com/product/pco-software-development-kits"
+    setup_steps = (
+        "Install pco.sdk and the driver for the camera's interface (USB, Camera Link, ...): "
+        "https://www.excelitas.com/product/pco-interface-drivers"
+    )
     key_prefix = "pco:"
     family = "pco"
 
@@ -194,6 +206,11 @@ class AndorCamera(PylablibCamera):
 
     type_name = "Andor (SDK3)"
     install_hint = "pip install pylablib + Andor SDK3"
+    setup_url = "https://andor.oxinst.com/downloads/"
+    setup_steps = (
+        "Install Andor SDK3 (for sCMOS cameras; SDK2 is for CCD and EMCCD) or Andor Solis "
+        "for sCMOS. The downloads need a free account."
+    )
     key_prefix = "andor3:"
     family = "andor3"
 

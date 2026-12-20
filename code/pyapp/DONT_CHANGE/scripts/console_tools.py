@@ -22,6 +22,7 @@ ANSI_ERROR = "\x1b[1;37;41m"  # white on red
 ANSI_SUCCESS = "\x1b[1;37;42m"  # white on green
 ANSI_WARNING = "\x1b[1;30;43m"  # black on yellow
 ANSI_HEADING = "\x1b[1;36m"  # bold cyan
+ANSI_CAUTION = "\x1b[1;38;2;255;165;0m"  # bold orange
 ANSI_GOOD = "\x1b[32m"  # green
 ANSI_DIM = "\x1b[90m"  # grey
 ANSI_BOLD = "\x1b[1m"
@@ -104,10 +105,10 @@ def styled(msg: Any, style: str) -> str:
     return f"{style}{msg}{ANSI_RESET}"
 
 
-def print_heading(title: str, width: int = 72) -> None:
+def print_heading(title: str, width: int = 72, *, style: str = ANSI_HEADING) -> None:
     """Print a section heading: a blank line, then "── title ───..."."""
     print()
-    print(styled(f"── {title} " + "─" * max(3, width - len(title) - 4), ANSI_HEADING))
+    print(styled(f"── {title} " + "─" * max(3, width - len(title) - 4), style))
 
 
 def _badge_lines(label: str, style: str, msg: Any) -> str:
@@ -174,10 +175,10 @@ def print_fields(rows: Iterable[Union[Tuple[str, object], Tuple[str, object, boo
         )
 
 
-def print_choices(options: Iterable[object], start: int = 1) -> None:
+def print_choices(options: Iterable[object], start: int = 1, *, style: str = ANSI_HEADING) -> None:
     """A numbered list: "  1  first option"."""
     for index, option in enumerate(options, start):
-        print(f"  {styled(str(index).rjust(2), ANSI_HEADING)}  {option}")
+        print(f"  {styled(str(index).rjust(2), style)}  {option}")
 
 
 def print_settings_diff(lines: Iterable[str]) -> None:

@@ -26,7 +26,7 @@ ver
 rem A new directory prevents a previous run from supplying the environment or the marker.
 mkdir "%work%" || exit /b 1
 cd /d "%work%" || exit /b 1
-powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; if ([int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -lt 22000) {throw 'Expected Windows 11'}; $tools = Get-Command python.exe,python3.exe,uv.exe,git.exe -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\Microsoft\WindowsApps\*' }; if ($tools) { $tools | Format-Table Name,Source; throw 'Expected no Python, uv or Git on PATH' }; Expand-Archive -LiteralPath ($env:input + '\launcher.zip') -DestinationPath $env:project"
+powershell.exe -NoProfile -NonInteractive -Command "$ErrorActionPreference='Stop'; if ([int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').CurrentBuildNumber -lt 17763) {throw 'Expected Windows 10 1809 or newer'}; $tools = Get-Command python.exe,python3.exe,uv.exe,git.exe -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike '*\Microsoft\WindowsApps\*' }; if ($tools) { $tools | Format-Table Name,Source; throw 'Expected no Python, uv or Git on PATH' }; Expand-Archive -LiteralPath ($env:input + '\launcher.zip') -DestinationPath $env:project"
 if errorlevel 1 exit /b 1
 if exist "%input%\offline.txt" goto offline
 call "%project%\DONT_CHANGE\Create missing project files.cmd"

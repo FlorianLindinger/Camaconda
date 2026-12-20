@@ -1,5 +1,5 @@
 # Managed by Setup when a compile workflow is selected in github_actions.
-# Builds the app with the preset in code/pyapp/compilation/settings.json on GitHub's Windows runner
+# Builds the app with github_compilation_preset from developer_settings.py on GitHub's Windows runner
 # and signs a build provenance attestation: anyone can check that a downloaded file was built from
 # this repository's commit by this workflow, with
 #   gh attestation verify <file> --repo <owner>/<repository>
@@ -22,7 +22,7 @@ jobs:
   compile:
     name: PyApp compile
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -35,40 +35,56 @@ jobs:
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
         run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
-      - name: Compile with the preset in compilation/settings.json
+      # The release build honors "start_test" and "also_folder" from the Windows build settings.
+      - name: Compile the Windows app presets
         shell: cmd
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
-        run: call code\pyapp\DONT_CHANGE\B\run.bat dev compile-app < NUL
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev compile-app --github < NUL
       - name: Package the build
+        id: package
         shell: pwsh
         run: |
-          $build = @(Get-ChildItem code/pyapp/compilation/output/windows -Directory)
-          if ($build.Count -ne 1) { throw "Expected one build folder, found $($build.Count)." }
-          $stage = Join-Path $env:RUNNER_TEMP "app"
-          Copy-Item $build[0].FullName $stage -Recurse
-          # The compilers' work files and the build's bookkeeping are not part of the program.
-          Get-ChildItem $stage -Directory | Where-Object { $_.Name -eq "build" -or $_.Name -like "*.build" } | Remove-Item -Recurse -Force
-          Get-ChildItem $stage -File | Where-Object { $_.Name -like "*.spec" -or $_.Name -in "compilation-report.xml", ".pyapp-compilation" } | Remove-Item -Force
+          $output = "code/pyapp/compilation/output/github-windows"
+          if (-not (Test-Path -LiteralPath $output)) { return }
+          $presets = @(Get-ChildItem -LiteralPath $output -Directory)
+          if ($presets.Count -eq 0) { throw "No preset build folder found." }
           $name = "$($env:GITHUB_REPOSITORY.Split('/')[1])-$($env:GITHUB_REF_NAME)-windows" -replace '[^\w.-]', '-'
           New-Item -ItemType Directory dist | Out-Null
-          $top = @(Get-ChildItem $stage)
-          if ($top.Count -eq 1 -and $top[0].Extension -eq ".exe") {
-            Copy-Item $top[0].FullName "dist/$name.exe"  # a single-file build
-          } else {
-            Compress-Archive -Path "$stage/*" -DestinationPath "dist/$name.zip"
+          foreach ($preset in $presets) {
+            $artifact = if ($presets.Count -gt 1) { "$name-$($preset.Name)" } else { $name }
+            $onefile = Join-Path $preset.FullName onefile
+            $standalone = Join-Path $preset.FullName standalone
+            if (Test-Path -LiteralPath $onefile) {
+              # A single-file build; Nuitka leaves its large work folders beside it.
+              $single = @(Get-ChildItem -LiteralPath $onefile -File -Filter *.exe)
+              if ($single.Count -ne 1) { throw "Expected one executable in $onefile." }
+              Copy-Item -LiteralPath $single[0].FullName "dist/$artifact.exe"
+            }
+            if (Test-Path -LiteralPath $standalone) {
+              $stage = Join-Path $env:RUNNER_TEMP "app-$($preset.Name)"
+              New-Item -ItemType Directory $stage | Out-Null
+              # The compilers' work files and the build's bookkeeping are not part of the program.
+              Get-ChildItem -LiteralPath $standalone | Where-Object {
+                $_.Name -notin "build", "compilation-report.xml", ".pyapp-compilation" -and $_.Name -notlike "*.build" -and $_.Name -notlike "*.spec"
+              } | Copy-Item -Destination $stage -Recurse
+              Compress-Archive -Path "$stage/*" -DestinationPath "dist/$artifact.zip"
+            }
           }
           Get-ChildItem dist | ForEach-Object { "$($_.Name)  $((Get-FileHash $_.FullName).Hash)" }
+          "built=true" >> $env:GITHUB_OUTPUT
       - name: Attest build provenance
+        if: steps.package.outputs.built == 'true'
         uses: actions/attest-build-provenance@v4
         with:
           subject-path: dist/*
       - uses: actions/upload-artifact@v7
+        if: steps.package.outputs.built == 'true'
         with:
           name: windows-build
           path: dist/
       - name: Publish on the tag's release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: steps.package.outputs.built == 'true' && startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

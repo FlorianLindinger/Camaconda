@@ -1,0 +1,34 @@
+name: Compilation presets
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  FORCE_COLOR: "1"
+
+permissions:
+  contents: read
+
+jobs:
+  compile:
+    # Runs in the template and its forks. Apps made from the template have another repository name, so they skip it.
+    if: endsWith(github.repository, '/PyApp-Template')
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Sync the app environment
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
+      - name: Build every preset and start the result
+        shell: cmd
+        run: call code\pyapp\DONT_CHANGE\pyapp_tools\checks\single\test_compilation_presets.bat < NUL

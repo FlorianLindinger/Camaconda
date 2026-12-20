@@ -29,11 +29,13 @@ fit.*
 ## Contents
 
 - [Features](#features)
+- [Demos](#demos)
 - [Installation](#installation)
 - [Supported cameras](#supported-cameras)
 - [User guide](#user-guide)
 - [Saved data](#saved-data)
 - [Development](#development)
+- [Citing Camaconda](#citing-camaconda)
 - [License](#license)
 
 ## Features
@@ -55,6 +57,25 @@ Camera power in Camaconda is always a percentage of the configured camera range,
 response and beam area. It is not optical power in watts and does not establish a safe
 exposure limit.
 
+## Demos
+
+Both recordings use Camaconda's simulated camera.
+
+### Moving beam and live Metrics
+
+![Moving simulated beam beside the live Metrics plots as the image zooms and camera gain changes](code/src/docs/camaconda_live_demo.webp)
+
+The beam drifts across the image as the **Metrics** tab tracks its horizontal and vertical
+position and width. Zoom changes the part of the image being analyzed. Increasing camera gain
+raises the peak on both the power bar and the Peak power plot.
+
+### 3D surface and beam profiles
+
+![Rotating 3D beam surface beside horizontal and vertical peak profiles in Camaconda](code/src/docs/camaconda_3d_demo.webp)
+
+Rotate the 3D surface to see the main beam and its weaker reflection. **Profile Max** shows
+the peak signal along both axes beside the surface.
+
 ## Installation
 
 ### Launcher (recommended, no installation required)
@@ -69,6 +90,27 @@ exposure limit.
 
 The first start installs uv, Python 3.12 and the required packages for the current Windows
 user without administrator rights. Run Setup again after moving the folder.
+
+### Single .exe (quick try without Setup)
+
+When available as a release asset, `Camaconda-<version>-windows.exe` is an optional download
+that runs without Setup. We attach it after testing that build with a real camera. The ZIP above
+is the recommended download. The executable takes about 10 seconds to start because it unpacks
+itself each time. Windows may warn about it
+because it is not signed. Captures go to `Documents\Camaconda`, settings and camera calibration to
+`%LOCALAPPDATA%\Camaconda`, so you can move the `.exe` or replace it with a newer one.
+
+It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
+Grey cameras. Cameras that need an extra Python package work only with the launcher version above,
+which also writes logs and crash reports.
+
+#### Uninstall the single .exe
+
+Close Camaconda and delete:
+
+1. the `.exe`
+2. `%LOCALAPPDATA%\Camaconda`: settings and camera calibrations (**Advanced → Open Data Folder**)
+3. `Documents\Camaconda`: your captures, only if you no longer need them
 
 ### Existing Python environment
 
@@ -125,11 +167,15 @@ and print a warning on connection. Reports are welcome.
 
 ### Installing camera support
 
-When a supported camera is connected over USB and its Python package is missing, the camera
-list offers **Install support: ...**, which installs the package into Camaconda's
-environment. Cameras that need vendor software offer **Set up ...**, which explains the steps
-and opens the download page. Network cameras cannot be detected this way; use
-**Advanced → Camera list → List installs for all camera types**.
+Open the source dropdown in the **Camera** sidebar. When Camaconda detects a matching USB
+vendor ID, it offers **Install support: ...** if a Python package is missing or **Set up ...**
+if the package check passes but vendor software is missing. **Set up ...** opens the
+instructions and offers **Open Download Page** when a link is available.
+
+For network cameras or to see the available setup entries before connecting a camera,
+enable **Advanced → Camera list → List installs for all camera types**, then reopen the
+source dropdown. Entries appear only for software Camaconda reports as missing.
+[Vendor SDKs and drivers](#vendor-sdks-and-drivers) lists the manual steps.
 
 ### Vendor SDKs and drivers
 
@@ -143,7 +189,10 @@ redistribution.
 `code/cameras/flir_pointgrey/settings.py` selects it (`"auto"` prefers PySpin).
 
 - *FlyCapture2* (older cameras such as Blackfly, Flea3, Grasshopper3, Chameleon3): install
-  FlyCapture2 2.x with its driver. Camaconda calls the C library directly.
+  FlyCapture2 2.x (64-bit) with its driver from
+  [Teledyne](https://www.teledynevisionsolutions.com/products/flycapture-sdk/) (needs a free
+  account). It also works with the single `.exe`. For USB cameras, follow the
+  [FlyCapture2 setup and checks](#flycapture2-usb-on-windows) below.
 - *Spinnaker with PySpin* (newer cameras such as Blackfly S):
   1. Install Spinnaker from
      [Teledyne](https://www.teledynevisionsolutions.com/products/spinnaker-sdk/).
@@ -160,8 +209,66 @@ Each SDK installs its own driver; use only one per camera.
 [Zadig](https://zadig.akeo.ie/) (**Options → List All Devices**, USB ID 289D:0011) to install
 the WinUSB driver.
 
-**DataRay WinCam.** Install DataRay's software. The ActiveX control must match the bitness
+**Thorlabs DCx / IDS uEye.** For Thorlabs DCx cameras install
+[ThorCam](https://www.thorlabs.com/software-pages/ThorCam). For IDS uEye cameras install
+[IDS Software Suite](https://en.ids-imaging.com/download-ueye.html) (not IDS peak) and set
+`UC480_BACKEND = "ueye"` in `code/cameras/pylablib_scientific/settings.py`.
+
+**PCO.** Install [pco.sdk](https://www.excelitas.com/product/pco-software-development-kits) and
+the [driver for the camera's interface](https://www.excelitas.com/product/pco-interface-drivers).
+
+**Andor sCMOS (Zyla, Neo, ...).** Install SDK3 from
+[Andor](https://andor.oxinst.com/downloads/) (needs a free account).
+
+**Aravis (GigE Vision and USB3 Vision).** The Windows release includes the runtime.
+Enable **Show Aravis cameras** under **Advanced → Camera list**, then select the camera
+entry marked **Aravis**. For USB3 Vision, the camera needs a compatible
+Windows USB driver binding, such as WinUSB. A camera already bound to the FlyCapture2 or
+Spinnaker driver may require a separate driver change. The Windows runtime, its license
+notices and matching package sources are documented in
+[Aravis runtime notices](code/src/licenses/Aravis-runtime.txt).
+
+**Other GenICam cameras.** Install the manufacturer's software; it brings the driver and a GenTL
+producer (`.cti` file). If the camera isn't found, add that file to `CTI_FILES` in
+`code/cameras/genicam_gentl/settings.py`.
+
+**DataRay WinCam.** Install [DataRay's](https://dataray.com/) software as administrator before
+plugging in the camera, and close it before connecting in Camaconda. The ActiveX control must match the bitness
 of Python (normally 64-bit); request the 64-bit control from DataRay if necessary.
+
+### FlyCapture2 USB on Windows
+
+For older Point Grey USB models using FlyCapture2, including supported Blackfly,
+Grasshopper3 and Flea3 cameras. Spinnaker and Aravis use different drivers.
+
+1. **Install FlyCapture2 x64** with its tools and runtime prerequisites. Camaconda loads
+   `FlyCapture2_C_v100.dll`, which requires the **Visual C++ 2010 x64 runtime**.
+   If `MSVCR100.dll` or `MSVCP100.dll` is missing, repair the SDK installation or install
+   [Microsoft's Visual C++ 2010 SP1 Redistributable](https://www.microsoft.com/en-us/download/details.aspx?id=26999)
+   (`vcredist_x64.exe`). A newer v14 runtime does not replace this dependency.
+2. **Choose the USB camera driver (PGRUSBCam)** if prompted. Keep the existing USB
+   host controller driver. Leave **PGRxHCI (USBPro)** unchecked on a shared controller.
+   It can prevent other USB devices on that bus from working.
+   [Teledyne explains the two USB configurations](https://www.teledynevisionsolutions.com/support/support-center/system-requirements/iis/how-does-my-usb-3.1-camera-appear-in-device-manager).
+3. **Check Device Manager** with the camera plugged in. Identify the camera by unplugging
+   and reconnecting it if needed. Under **Properties → General**, check for a problem
+   code. Under **Details → Service**, look for `PGRUSBCam` on the camera itself.
+4. **Test acquisition in Point Grey FlyCap2.** Close Camaconda and other camera apps.
+   Select the correct serial number, start live acquisition and confirm the image updates
+   when the scene changes. Stop acquisition and exit FlyCap2 before opening Camaconda.
+5. **Check Camaconda.** Open **Advanced → Debug → Camera diagnostics**, even if the
+   camera list is empty. The Windows check runs when the panel opens. Click
+   **Refresh USB** after reconnecting a device. Compare USB entries with the
+   serials reported by FlyCapture2 across all interfaces. This check does not try to open
+   cameras or change drivers. Review device IDs and serial numbers before sharing a report.
+
+| Symptom | Next step |
+| --- | --- |
+| No matching Windows USB entry | Check the cable, power and USB port. A dedicated PGRxHCI controller can hide individual camera entries. |
+| SDK missing or cannot load | Install or repair FlyCapture2 x64 and its runtime, then restart Camaconda. Windows can detect a USB device without the SDK. |
+| [Device Manager Code 28](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/cm-prob-failed-install) or wrong camera driver | Close all camera apps. In **FlyCapture2 SDK → Utilities → Driver Control GUI** (`DriverControlGUI.exe`), select the camera, check its current driver and choose PGRUSBCam for FlyCapture2 if offered. Leave the host controller alone. Reconnect and verify in Device Manager. |
+| Windows lists the device but the SDK does not | Check the driver binding and model support. Try FlyCap2. A camera set up for another backend may need its own driver. |
+| SDK lists the serial but Camaconda cannot open it | Read the connection error. Close other camera applications, retry and test in FlyCap2. If PySpin is also installed, check which backend Camaconda selected. |
 
 ### Adding a camera type
 
@@ -199,6 +306,11 @@ shared settings such as the background, fit limits and image colors.
 - **Full**: the whole image.
 
 Coordinates are counted from the bottom-left corner of the image, with y increasing upward.
+
+**Camera → Max framerate** limits how many frames per second Camaconda reads from each live
+camera. The limit is saved per camera. Enter 0 for unlimited (the default). Exposure and the
+camera's hardware rate stay unchanged. At lower rates, measurements, recordings and power
+warnings can miss short peaks. Saved TIFFs have their own playback speed.
 
 ### Background and corrections
 
@@ -319,13 +431,27 @@ and M² measurements. The folder also gets `session.json` with the cameras and t
 ### Troubleshooting
 
 - **Advanced → Debug → Camera diagnostics** reports the received format, value range, timing and
-  whether the camera or the processing limits the frame rate.
+  whether the camera or the processing limits the frame rate. On Windows it also checks
+  [Point Grey USB drivers and FlyCapture2](#flycapture2-usb-on-windows) without a live image.
 - **Advanced → Report a Problem or Request a Feature** opens a prefilled GitHub issue. Review
   it for private information before submitting.
 
 ## Saved data
 
 ### Snapshots
+
+| Snapshot format | Files and image data | Metadata |
+| --- | --- | --- |
+| TIFF — color + raw data | `.tif` pages in order: RGB preview, raw camera values, background-subtracted values if available | First TIFF page |
+| TIFF + PNG | Same TIFF pages, plus the RGB preview as a separate `.png` | First TIFF page |
+| TIFF — raw data only | `.tif` pages in order: raw camera values, background-subtracted values if available | First TIFF page |
+| PNG — color image only | `.png` with the RGB preview | `.png.json` |
+| NumPy — raw data | `.npz` with `raw` and, if available, `raw_minus_background` | `.npz.json` |
+| CSV — data as analyzed | `.csv` with the 2D numeric image used for analysis, including any background subtraction and two-photon correction | `.csv.json` |
+
+TIFF descriptions and JSON sidecars use the `camaconda_snapshot` key for capture details.
+New TIFFs also list page names under `planes`. **Offline** and **Diff** use the numeric TIFF
+pages. The RGB preview is for viewing.
 
 ```python
 import json
@@ -342,7 +468,7 @@ with tifffile.TiffFile("captures/snapshots/snapshot.tif") as tif:
 pixel_um = info["pixel_size_um"]  # None if unset
 x, y, w, h = info["roi_rect"] or (0, 0, raw.shape[1], raw.shape[0])
 percent = (
-    (raw - info["power_zero_level"])
+    (raw.astype(float) - info["power_zero_level"])
     / (info["power_full_scale"] - info["power_zero_level"])
     * 100
 )
@@ -356,11 +482,21 @@ An Offline re-export retains `original_capture` separately from the export setti
 Images are stored rotated and mirrored as displayed (`rotation_deg`, `mirror`). Array
 indices count rows from the top; Camaconda's displayed y coordinate is
 `height − 1 − row`. The fit, D4σ and D80 stored or written on an image are measured on that
-image. PNG, NumPy and CSV snapshots store the metadata in a file beside them, such as
-`snapshot.png.json`. CSV snapshots contain the values used for analysis, after any background
-subtraction and two-photon correction.
+image.
 
 ### Raw recordings
+
+| Recording format | Files |
+| --- | --- |
+| Raw TIFF + color MP4 | `.tif`, `.mp4`, `.tif.frames.csv` |
+| Raw TIFF | `.tif`, `.tif.frames.csv` |
+| Color MP4 | `.mp4`, `.mp4.frames.csv` |
+| Color AVI | `.avi`, `.avi.frames.csv` |
+
+Raw recordings store one original-depth frame per BigTIFF page. The first page carries
+`camaconda_video` metadata with the signal scale, saved frame rate and, when available,
+the settings at the start. All recording formats write a timing CSV with
+`saved_frame`, `camera_frame`, `elapsed_s` and `dropped_total`.
 
 ```python
 with tifffile.TiffFile("captures/recordings/recording.tif") as tif:
@@ -419,10 +555,16 @@ See [Contributing to Camaconda](.github/CONTRIBUTING.md) to report a problem, te
 or submit a pull request. The [development guide](code/README.md) covers the code layout,
 packages and tests. To add a camera, follow [Adding a camera type](#adding-a-camera-type).
 
+## Citing Camaconda
+
+Cite the release used to produce your measurements and include its version number.
+See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
+
 ## License
 
 Camaconda is released under the MIT License; see [LICENSE.md](LICENSE.md), which also
-contains the libseek-thermal notice. The launcher in `code/pyapp/DONT_CHANGE` is
+contains the libseek-thermal notice. **Advanced → Licenses…** shows it with the license texts of
+Qt, Python and all packages. The launcher in `code/pyapp/DONT_CHANGE` is
 PyApp-Template's, under the MIT License in `code/pyapp/DONT_CHANGE/LICENSE.md`. FLIR
 Spinnaker/PySpin and DataRay software are installed separately under their manufacturers'
 licenses.

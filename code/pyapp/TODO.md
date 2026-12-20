@@ -1,12 +1,24 @@
 # App TODO
 
 
+i wnat videos to be default cmap
 
-do: DOI (through Zenodo): the most valuable for a scientific tool, because people can cite an exact version in papers. It needs a first release.
+SignPath
+This is for Camaconda, because the template has no .exe to sign.
+Publish an unsigned .exe first. SignPath requires a release "in the form that should be signed", and Camaconda 1.0.0 only has a ZIP.
+Turn on two-factor login for GitHub, and later for SignPath.
+Add a "Code signing policy" section to the README and release page. It needs their credit line, who reviews and approves, and a privacy statement. Uninstall instructions are also required; the README already has them.
+Apply at signpath.org/apply. I couldn't read the form, so I don't know what it asks. They check reputation without giving a minimum, and Camaconda is two days old with 0 stars, so I'd wait until it has some users.
+If accepted, install their GitHub App and add the API token as a GitHub secret. The build workflow then needs a signing step, which I can add.
+Approve each release by hand in SignPath.
 
 Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
 
 ## Release and sharing
+
+- [ ] Run the exact Windows executable from the build artifact with a real camera. Verify that it
+  opens the camera, shows a live image, and captures a frame. Attach the tested executable as an
+  optional release asset and keep the ZIP as the recommended download.
 
 - [ ] Verify interactive Windows Setup, desktop integration and the remaining native dialogs.
 - [ ] Send to KL.
@@ -18,6 +30,8 @@ Update github title "Live beam profiler for FLIR Boson, PointGrey and other came
 
 ## Manual validation
 
+- [ ] Test Aravis with a physical GigE Vision or USB3 Vision camera. The Windows probe received
+  60/60 simulated frames with the bundled runtime. No physical device was discovered here.
 - [ ] Test adding a camera manually and review the camera implementations.
 - [ ] Fill in the [device test record](../cameras/README.md#device-test-record) for each camera.
 - [ ] Test disconnect and reconnect on Boson, WinCam and Point Grey. Check the warning, the first resumed frame and the interruption count on each device.
@@ -41,9 +55,8 @@ Update github title "Live beam profiler for FLIR Boson, PointGrey and other came
 
 ## Automated tests and maintainability
 
-- [ ] Extend offscreen tooltip tests to normal and narrow layouts, dynamically created controls, disabled settings and collapsed menu actions. Check that labels explain how to enable disabled settings.
+- [ ] Extend tooltip coverage to controls created after selecting a camera or opening a dialog.
 - [ ] Define measurement keys, labels, units, help text and required calculations together. Reuse the definitions in the sidebar, plots, readouts and CSV exports.
-- [ ] Describe each save format's files, metadata and TIFF plane layout in one place. Test that Offline and Diff can read the snapshots Camaconda writes.
 - [ ] Separate camera connection, frame processing, capture requests and analysis workers in `acquisition.py` as those areas change.
 - [ ] Separate camera controls, capture management and window lifecycle in `main_window.py`. Group selectors, persistence and responsive layouts in `qt_widgets.py` by responsibility.
 - [ ] Separate plot rendering from dashboard layout and statistics in `plots.py`. Move the M², Long-term and 3D panels in `panels.py` into their own modules.

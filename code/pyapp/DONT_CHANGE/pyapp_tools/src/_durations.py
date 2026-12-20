@@ -34,9 +34,11 @@ USUAL: Dict[str, Seconds] = {
     "check-ruff-pyrefly": (2, 5),
     "check_candidate.py": (2, 5),
     "check_examples.py": (3, 15),
-    "test_clean_windows.py": (600, 1800),
+    "test_clean_windows.py": (1200, 3000),
+    "test_company_windows.py": (240, 600),
     "test_linux.py": (30, 120),
     "test_compilation_presets.py": (300, 2100),
+    "test_compiled_app.py": (120, 600),
 }
 
 

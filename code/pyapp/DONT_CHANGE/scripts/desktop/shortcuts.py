@@ -13,7 +13,7 @@ import re
 import unicodedata
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Any, Container, Dict, Iterable, List, Mapping, Optional, Protocol, Tuple, Union
+from typing import Any, Container, Dict, Iterable, List, Mapping, Optional, Protocol, Set, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import (
     BROWSER_APP_ID_SUFFIX,
@@ -94,7 +94,9 @@ def generate_shortcut(
         launcher_args.append(_quote(args))
     icon = os.path.normpath(str(Path(os.fspath(icon_path)).absolute())) if icon_path else None
     if icon and not Path(icon).exists():
-        print_warn(f'Icon not found at "{icon}"')
+        if not _missing_icons:  # usually all are missing, and Setup makes many shortcuts
+            print_warn(f'Icon not found at "{icon}". Run "regenerate icons.cmd" in that folder, then Setup again.')
+        _missing_icons.add(icon)
         icon = None
     return create_shortcut(
         output_path,
@@ -109,6 +111,7 @@ def generate_shortcut(
     )
 
 
+_missing_icons: Set[str] = set()  # only the first one is reported
 # The shortcut kinds that start the app; each has its own taskbar identity.
 START_KINDS = ("terminal", "no_terminal", "browser_terminal")
 # The order of the shortcuts in the Start Menu folder (start_menu_name).

@@ -22,6 +22,7 @@ import argparse
 import ast
 import contextlib
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -65,12 +66,12 @@ TEST_SETTINGS = """
 # Added by test_fresh_clone: no shortcuts outside the clone, and no window that waits for someone.
 start_menu_shortcuts = False
 desktop_shortcuts = []
-close_after_success = True
-close_after_failure = True
-open_log_file_after_failure = False
-open_crash_log_after_failure = False
-play_sound_after_failure = False
+on_success = ["close"]
+on_failure = ["close"]
 """
+# The same for settings files with one setting per action; test_update starts with the last release's file.
+CLOSE_LISTS = 'on_success = ["close"]\non_failure = ["close"]\n'
+CLOSE_SWITCHES = "close_after_success = True\nclose_after_failure = True\n"
 
 
 def clean_environment() -> Dict[str, str]:
@@ -155,7 +156,10 @@ def prepare_clone(clone: Path, marker: Path, project: Path = PROJECT_ROOT) -> No
     script.write_text(PROBE.format(marker=str(marker), mode=str(mode_file(marker))), encoding="utf-8")
     # The clone must run its probe, also when the setting is an absolute path into the original project.
     relative = os.path.relpath(str(script), str(settings.parent.resolve()))
-    settings.write_text(text + TEST_SETTINGS + f"main_script_path = {relative!r}\n", encoding="utf-8")
+    added = TEST_SETTINGS
+    if not re.search(r"(?m)^on_success\b", text):
+        added = added.replace(CLOSE_LISTS, CLOSE_SWITCHES)
+    settings.write_text(text + added + f"main_script_path = {relative!r}\n", encoding="utf-8")
 
 
 def mode_file(marker: Path) -> Path:

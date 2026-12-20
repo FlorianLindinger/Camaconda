@@ -1,4 +1,4 @@
-"""Settings remembered per camera unit: pixel size, exposure, gain and the view."""
+"""Settings remembered per camera unit: acquisition, calibration and view."""
 
 import logging
 from math import isfinite

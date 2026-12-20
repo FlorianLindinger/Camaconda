@@ -1,7 +1,7 @@
-"""Build and launch the example for gui and pyinstaller-gui and a probe for the other presets.
+"""Build and launch the example for nuitka-folder and pyinstaller-folder and a probe for the other presets.
 
     test_compilation_presets.bat                    every preset of compilation/presets.json
-    test_compilation_presets.bat standalone gui     only these presets
+    test_compilation_presets.bat nuitka-exe         only these presets
     test_compilation_presets.bat --keep             keep the builds (code/pyapp/compilation/output/windows/preset-test)
 
 Each build uses the preset's own options (not settings.json) with the app's Python and the preset's
@@ -51,12 +51,7 @@ def prepare_gui(work: Path) -> Path:
     source = (template / "main.py").read_text(encoding="utf-8")
     if source.count("    root.mainloop()") != 1:
         raise RuntimeError("Update the GUI smoke test for the example's new event loop.")
-    shutil.copyfile(template / "pyapp_api.py", gui / "pyapp_api.py")
-    launcher = CODE_DIR / "pyapp/DONT_CHANGE"
-    target = gui / "pyapp/DONT_CHANGE"
-    shutil.copytree(launcher / "scripts", target / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
-    for name in ("app_api.py", "pyapp_settings.py"):
-        shutil.copyfile(launcher / name, target / name)
+    copy_launcher(gui)
     probe = gui / "probe.py"
     probe.write_text(
         source.replace(
@@ -76,12 +71,21 @@ def prepare_gui(work: Path) -> Path:
     return probe
 
 
+def copy_launcher(app: Path) -> None:
+    """Put pyapp_api and the parts of the launcher it needs into the code folder ``app``."""
+    launcher, target = CODE_DIR / "pyapp/DONT_CHANGE", app / "pyapp/DONT_CHANGE"
+    shutil.copytree(launcher / "scripts", target / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+    for name in ("app_api.py", "pyapp_settings.py"):
+        shutil.copyfile(launcher / name, target / name)
+    shutil.copyfile(launcher / "data/project_files/code/pyapp_api.py", app / "pyapp_api.py")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("presets", nargs="*", help="preset names (default: all)")
     parser.add_argument("--keep", action="store_true", help="keep the builds")
     arguments = parser.parse_args(argv)
-    presets = arguments.presets or list(compilation._presets())
+    presets = arguments.presets or list(compilation._base_presets())
     _ui.heading("Test the compilation presets")
     _ui.fields([("Presets", ", ".join(presets)), ("Python", VENV_PYTHON)])
     if not VENV_PYTHON.is_file():
@@ -96,7 +100,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             compilation.reserve_output(saved)
         probe = work / "probe.py"
         probe.write_text(PROBE, encoding="utf-8")
-        gui_presets = ("gui", "pyinstaller-gui")
+        gui_presets = ("nuitka-folder", "pyinstaller-folder")
         gui = prepare_gui(work) if any(name in gui_presets for name in presets) else probe
         # Only preset defaults: a missing settings file.
         no_settings = work / "no_settings.json"
@@ -162,8 +166,9 @@ def _test_preset(
     if build.backend == "nuitka" and not any(arg.startswith(("--jobs", "-j")) for arg in extra):
         # Each concurrent C compiler can allocate hundreds of MB, especially for the GUI.
         extra.append("--jobs=2")
-    if name == "gui":
+    if name == "nuitka-folder":
         extra = [*extra, "--enable-plugin=tk-inter"]
+    extra, env = compilation.lto_options(str(VENV_PYTHON), extra, env)
     command = compilation.build_command(
         str(VENV_PYTHON), probe, build.mode, build.variant == "terminal", extra, output, build.backend
     )

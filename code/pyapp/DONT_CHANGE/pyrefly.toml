@@ -11,7 +11,7 @@ project-excludes = ["**/node_modules", "**/__pycache__", "**/venv/**", "**/.[!/.
 # runtime: script_wrapper.py imports "_pyapp" from its own folder; bootstrap: resolve_runtime.py,
 # which its tests import by plain name; pyapp_tools/tests/src and pyapp_tools/src: their shared helper modules;
 # browser_terminal: its modules import each other by plain name when the folder runs on its own.
-search-path = ["../..", "scripts/bootstrap", "scripts/runtime", "pyapp_tools/tests/src", "pyapp_tools/src", "browser_terminal"]
+search-path = ["../..", "scripts/bootstrap", "scripts/runtime", "pyapp_tools/tests/src", "pyapp_tools/src", "pyapp_tools/cli", "browser_terminal"]
 # It runs on every Python uv can install on Windows, from 3.8 on, with the standard library only
 # (no packages of the app's environment), so check against 3.8 without querying an interpreter.
 python-version = "3.8"

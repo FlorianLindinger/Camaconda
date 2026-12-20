@@ -28,7 +28,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "1.1.0"
+LAUNCHER_VERSION = "1.2.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -136,6 +136,8 @@ PROTECTED_RUN_COMMANDS = ["setup", "icons", "icons-help", "dev"]
 PROTECTED_DEV_TOOL_COMMANDS = [
     "compilation",
     "compilation-presets",
+    "compilation-rebuild",
+    "compilation-edit",
     "compile-app",
     "setup-linux",
     "test-linux",
@@ -161,6 +163,7 @@ PROTECTED_DEV_TOOL_COMMANDS = [
     "change-python",
     "update-python",
     "make-self-contained",
+    "undo-self-contained",
     "export",
     "clean",
     "remove-shortcuts",
@@ -205,6 +208,13 @@ PROTECTED_APP_API_NAMES = [
     "reset_window_placement",
     "add_packages",
     "remove_packages",
+    "added_packages_size",
+    "can_add_packages",
+    "delete_added_packages",
+    "can_uninstall",
+    "open_github_page",
+    "open_help",
+    "uninstall",
 ]
 # Settings of developer_settings.py: a renamed or removed one silently stops working in existing
 # files (a new setting may be added: older files get its default from data/developer_settings_default.py).
@@ -236,6 +246,9 @@ PROTECTED_SETTING_NAMES = [
     "hide_maximize_button",
     "always_on_top",
     "main_args",
+    "on_success",
+    "on_failure",
+    "on_ctrl_c",
     "close_after_failure",
     "close_after_keyboard_interrupt",
     "close_after_success",
@@ -256,6 +269,7 @@ PROTECTED_SETTING_NAMES = [
     "keep_log_without_prints",
     "main_environment",
     "github_actions",
+    "github_compilation_preset",
     "test_runs",
     "input_postfix",
     "input_prefix",
@@ -367,6 +381,7 @@ LOCAL_UV_EXE = LOCAL_UV_DIR + "\\uv.exe"
 # Per-user uv, not on PATH: fetched when the usual uv is too old for a Python. UPDATE scripts/bootstrap/resolve_runtime.* too.
 SHARED_UV_EXE = (os.environ.get("LOCALAPPDATA") or str(Path("~\\AppData\\Local").expanduser())) + "\\PyApp-Template\\uv\\uv.exe"
 LOCAL_PYTHONS_DIR = GENERATED_DIR + "\\pythons"       # uv-managed Pythons when python_source = "local"
+SELF_CONTAINED_UNDO_PATH = GENERATED_DIR + "\\self_contained_undo.json"  # settings before make-self-contained
 LOCAL_UV_CACHE_DIR = GENERATED_DIR + "\\uv-cache"     # only used when uv_cache = "local"
 # pyproject.toml is generated from developer_settings.py (packages, python_version);
 # uv.lock and .python-version are committed; .venv is the app environment.

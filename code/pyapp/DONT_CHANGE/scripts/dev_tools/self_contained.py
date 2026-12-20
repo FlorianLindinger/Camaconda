@@ -2,20 +2,22 @@
 
 Such a folder runs on another PC without internet and without installing anything. uv and Python
 are copied or installed into pyapp/generated (the shared ones stay where they are, other projects
-use them); the environment is then rebuilt on the local Python.
+use them); the environment is then rebuilt on the local Python. undo-self-contained goes back.
 """
 
 from __future__ import annotations
 
+import ast
+import json
 import os
 import shutil
 import types
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import List, Union
+from typing import Dict, List, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import display_path, edit_settings, settings
+from pyapp.DONT_CHANGE.scripts.config import CHOICES, default_setting_expressions, display_path, edit_settings, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_fields,
     print_heading,
@@ -44,6 +46,7 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
     sync,
 )
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.standalone.file_tools import atomic_json
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import recorded_request
 
 
@@ -140,6 +143,10 @@ def cmd_make_self_contained(_arguments: List[str]) -> None:
 
     # 4. settings (accepted above)
     if changes:
+        # The current values, merged into what an earlier, interrupted run saved.
+        atomic_json(
+            paths.SELF_CONTAINED_UNDO_PATH, {**_saved_settings(), **{name: getattr(s, name) for name in changes}}
+        )
         print_settings_diff(edit_settings(changes))
     print()
     print_success("The project is self-contained: uv, Python and all packages are inside this folder.")
@@ -148,5 +155,51 @@ def cmd_make_self_contained(_arguments: List[str]) -> None:
     print_info("     the copies in code/pyapp/generated (uv, pythons, .venv).")
     print_info("  2. On the other PC, run Setup (the Setup file in the project folder) once. It makes the")
     print_info("     shortcuts for the new location and needs no internet.")
-    print_info("To go back to the shared uv and Python, change the settings above back; the local copies in")
-    print_info("code/pyapp/generated can then be deleted.")
+    print_info("To go back to the shared uv and Python, run undo-self-contained.")
+
+
+def cmd_undo_self_contained(_arguments: List[str]) -> None:
+    """Go back to the settings from before make-self-contained, with the uv and Python of this PC."""
+    s = settings()
+    print_heading("Undo self-contained")
+    changes = {name: value for name, value in _settings_before().items() if getattr(s, name) != value}
+    if not changes:
+        print_info("This project is not self-contained: its settings do not use the copies in this folder.")
+        return
+    print_info("The app then uses the uv and Python of this PC again, instead of the copies in this folder:")
+    print_fields([(name, f'"{getattr(s, name)}"  ->  "{value}"') for name, value in changes.items()])
+    print_info("The next Setup rebuilds the environment for them with the same package versions. It needs")
+    print_info("internet if something is missing on this PC. Your code, packages and other settings stay.")
+    if not confirm("Continue?"):
+        print_info("Nothing was changed.")
+        return
+    refuse_mutation_while_running()
+    print_settings_diff(edit_settings(changes))
+    invalidate_runtime_cache()
+    Path(paths.SELF_CONTAINED_UNDO_PATH).unlink(missing_ok=True)
+    print()
+    print_success("The settings are back. Now run Setup (the Setup file in the project folder).")
+    # This tool may itself run on the local Python, so the copies cannot be deleted here.
+    copies = [display_path(path) for path in (paths.LOCAL_UV_DIR, paths.LOCAL_PYTHONS_DIR) if Path(path).is_dir()]
+    if copies:
+        print_info(f"After that, the copies are no longer used and can be deleted: {', '.join(copies)}")
+
+
+# --- Private helpers ---
+
+
+def _saved_settings() -> Dict[str, str]:
+    """The settings saved by make-self-contained that are still valid; {} without a usable file."""
+    try:
+        saved = json.loads(Path(paths.SELF_CONTAINED_UNDO_PATH).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    return {name: saved[name] for name in SELF_CONTAINED_SETTINGS if saved.get(name) in CHOICES[name]}
+
+
+def _settings_before() -> Dict[str, str]:
+    """The saved settings. Without any (made by an older launcher), the template's defaults."""
+    defaults = default_setting_expressions()
+    return _saved_settings() or {name: ast.literal_eval(defaults[name]) for name in SELF_CONTAINED_SETTINGS}

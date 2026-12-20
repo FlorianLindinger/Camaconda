@@ -2,6 +2,7 @@
 
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, TypeVar
 
@@ -116,6 +117,42 @@ def has_present_usb_device(*name_parts: str) -> bool:
     return False
 
 
+@dataclass(frozen=True)
+class UsbDriver:
+    """Present Windows device, driver service and Device Manager problem code."""
+
+    instance: str
+    service: str | None
+    problem: int | None
+
+
+def windows_usb_drivers(vendor_ids: tuple[int, ...]) -> list[UsbDriver]:
+    """Read present USB devices for these vendors without opening them."""
+    from ctypes import WinDLL, byref, c_ulong, create_unicode_buffer, sizeof
+
+    cfg = WinDLL("cfgmgr32")
+    drivers = []
+    for instance, vendor in _windows_usb_instances():
+        if vendor not in vendor_ids:
+            continue
+        node = c_ulong()
+        if cfg.CM_Locate_DevNodeW(byref(node), instance, 0) != 0:
+            continue  # unplugged since enumeration
+        name = create_unicode_buffer(512)
+        length = c_ulong(sizeof(name))
+        # CM_DRP_SERVICE identifies the driver even on localized Windows.
+        result = cfg.CM_Get_DevNode_Registry_PropertyW(
+            node, 5, None, name, byref(length), 0
+        )
+        service = name.value if result == 0 else None
+        status, code = c_ulong(), c_ulong()
+        problem = None
+        if cfg.CM_Get_DevNode_Status(byref(status), byref(code), node, 0) == 0:
+            problem = code.value if status.value & 0x400 else 0  # DN_HAS_PROBLEM
+        drivers.append(UsbDriver(instance, service, problem))
+    return drivers
+
+
 def connected_usb_vendor_ids() -> set[int]:
     """USB vendor IDs of the connected devices (Windows and Linux; else empty)."""
     if sys.platform == "win32":
@@ -147,24 +184,28 @@ def delivers_16_bit_video(device_idx: int) -> bool:
 
 
 def _windows_usb_vendor_ids() -> set[int]:
+    return {vendor for _, vendor in _windows_usb_instances()}
+
+
+def _windows_usb_instances() -> list[tuple[str, int]]:
     from ctypes import WinDLL, byref, c_ulong, create_unicode_buffer
 
     cfg = WinDLL("cfgmgr32")
     flags = 0x1 | 0x100  # CM_GETIDLIST_FILTER_ENUMERATOR | CM_GETIDLIST_FILTER_PRESENT
     size = c_ulong()
     if cfg.CM_Get_Device_ID_List_SizeW(byref(size), "USB", flags) != 0:
-        return set()
+        raise OSError("Windows could not count the USB devices.")
     ids = create_unicode_buffer(size.value)
     if cfg.CM_Get_Device_ID_ListW("USB", ids, size, flags) != 0:
-        return set()
-    vendors = set()
+        raise OSError("Windows could not list the USB devices. Refresh to retry.")
+    devices: list[tuple[str, int]] = []
     for instance in "".join(ids).split("\0"):  # e.g. USB\VID_2676&PID_BA02\40012345
         hardware = instance.upper().split("\\")
         if len(hardware) > 1 and hardware[1].startswith("VID_"):
             vendor = _try(lambda text=hardware[1][4:8]: int(text, 16))
             if vendor is not None:
-                vendors.add(vendor)
-    return vendors
+                devices.append((instance, vendor))
+    return devices
 
 
 def _directshow_video_devices() -> list[tuple[str, str]]:

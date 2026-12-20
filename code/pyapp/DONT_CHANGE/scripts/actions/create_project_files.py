@@ -56,6 +56,10 @@ KEPT_IN_GIT = (
 # The template's checker settings apply to everything in code/, so they would override an existing
 # app's own settings in the project folder.
 TOOL_SETTINGS = "code/pyproject.toml"
+# The build settings, and the file launchers before 1.2.0 had them in. It is used as long as it exists, so
+# settings in a new file beside it would have no effect.
+BUILD_SETTINGS = "code/pyapp/compilation/modifiable_presets.json"
+OLD_BUILD_SETTINGS = "code/pyapp/compilation/settings.json"
 OWN_TOOL_SETTINGS = ("pyproject.toml", "ruff.toml", ".ruff.toml", "pyrefly.toml")
 
 fail_message = "Creating the project files failed: {e}"
@@ -75,7 +79,8 @@ class IgnoredFile(NamedTuple):
 def create_missing_files(source: Path, root: Path) -> CreatedFiles:
     """Copy each file below `source` to the same place below `root`, unless it exists there.
 
-    TOOL_SETTINGS is also skipped when `root` has its own (OWN_TOOL_SETTINGS).
+    TOOL_SETTINGS is also skipped when `root` has its own (OWN_TOOL_SETTINGS), and BUILD_SETTINGS
+    when `root` has OLD_BUILD_SETTINGS.
 
     Parameters
     ----------
@@ -104,7 +109,9 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
                 if rules:
                     lacking[name] = rules
             continue
-        if name == TOOL_SETTINGS and own_tool_settings:
+        if (name == TOOL_SETTINGS and own_tool_settings) or (
+            name == BUILD_SETTINGS and (root / OLD_BUILD_SETTINGS).is_file()
+        ):
             skipped.append(name)
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -178,6 +185,8 @@ def main() -> None:
             print(f"  kept     {name} (it has every rule of the template)")
         elif name == TOOL_SETTINGS and not (PROJECT_ROOT / name).exists():
             print_info(f"Skipped {name}: the project folder has its own checker settings.")
+        elif name == BUILD_SETTINGS and not (PROJECT_ROOT / name).exists():
+            print_info(f"Kept {OLD_BUILD_SETTINGS} as the build settings.")
         else:
             print_warn(f"Skipped {name}: it already exists and was left unchanged.")
     print_success(f"{len(created)} created, {len(skipped)} skipped.")
@@ -189,7 +198,11 @@ def main() -> None:
         from pyapp.DONT_CHANGE.scripts.actions import gen_icons
 
         print_heading("Icons")
-        gen_icons.main()
+        try:
+            gen_icons.main()
+        except SetupError as error:
+            # Everything else works without them; the shortcuts show a plain Windows icon.
+            print_warn(str(error))
     from pyapp.DONT_CHANGE.scripts.config import settings
     from pyapp.DONT_CHANGE.scripts.hidden_caches import apply_root_visibility
 

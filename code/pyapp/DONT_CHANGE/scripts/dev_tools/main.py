@@ -7,8 +7,9 @@ Command handlers live alongside this module.
 from __future__ import annotations
 
 import sys
+from functools import partial
 from pathlib import Path
-from typing import List, NamedTuple, Optional, Sequence, Tuple
+from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 from pyapp.DONT_CHANGE.scripts.banner import print_banner
 from pyapp.DONT_CHANGE.scripts.console_tools import (
@@ -25,11 +26,17 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_checks import cmd_check_pyrefly, cmd_check_ruff, cmd_check_ruff_pyrefly
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_tests import cmd_run_tests, cmd_test_preview
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import run_menu_action
 from pyapp.DONT_CHANGE.scripts.dev_tools.compilation import (
     cmd_clean_compilation,
+    cmd_compilation_edit,
+    cmd_compilation_help,
     cmd_compilation_presets,
+    cmd_compilation_rebuild,
     cmd_compile_app,
     cmd_validate_syntax,
+    configured_preset,
+    preset_menu_groups,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
     cmd_clean,
@@ -60,9 +67,8 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.packages import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.python_versions import cmd_change_python, cmd_update_python
 from pyapp.DONT_CHANGE.scripts.dev_tools.release_app import cmd_release_app
-from pyapp.DONT_CHANGE.scripts.dev_tools.self_contained import cmd_make_self_contained
+from pyapp.DONT_CHANGE.scripts.dev_tools.self_contained import cmd_make_self_contained, cmd_undo_self_contained
 from pyapp.DONT_CHANGE.scripts.dev_tools.update_launcher import cmd_update_launcher
-from pyapp.DONT_CHANGE.scripts.entrypoint import expected_problem
 
 # The shared entrypoint reads these from the executed module.
 fail_message = "Dev tool failed: {e}"
@@ -73,11 +79,23 @@ NO_PAUSE = {"menu", "terminal", "compilation"}
 
 
 class _SettingsMenuEntry(NamedTuple):
-    """A file or folder opened by choosing 0 in a menu."""
+    """A file opened by choosing 0 in a menu."""
 
     label: str
     description: str
     path: Path
+
+
+class _MenuEntry(NamedTuple):
+    """One numbered line of a menu and the command it runs."""
+
+    command: str
+    line: str
+    arguments: Sequence[str] = ()
+    default_name: str = ""  # set for the entry that Enter runs: its name in the question
+
+
+_MenuGroup = Tuple[str, List[_MenuEntry]]  # title, entries
 
 
 def cmd_startup_profile(arguments: List[str]) -> None:
@@ -88,15 +106,29 @@ def cmd_startup_profile(arguments: List[str]) -> None:
 
 
 def cmd_compilation_menu(_arguments: List[str]) -> None:
-    """Build a standalone .exe (or a Linux version) of the app: presets, build, clean up."""
-    from pyapp.DONT_CHANGE.scripts.dev_tools.compilation import FOLDER
+    """Build an .exe or a Linux version of the app, and change the build settings."""
 
-    _command_menu(
-        SUBMENU_GROUPS["compilation"],
-        settings_entry=_SettingsMenuEntry(
-            "compilation/", "Open the folder with the build settings (settings.json, presets.json)", FOLDER
-        ),
-    )
+    def groups() -> List[_MenuGroup]:
+        options = ["--on-existing", "prompt", "--preset"]
+        default = configured_preset()
+        about = f"Build local preset {default} with release options (start_test, also_folder)."
+        release = "release-build".ljust(22) + styled(about, ANSI_DIM)
+        return [
+            ("Local release build", [_MenuEntry("compile-app", release, ("--on-existing", "prompt", "--release"))]),
+            *(
+                (
+                    title,
+                    [
+                        _MenuEntry("compile-app", line, [*options, preset], preset if preset == default else "")
+                        for preset, line in presets
+                    ],
+                )
+                for title, presets in preset_menu_groups()
+            ),
+            *_command_groups(COMPILATION_GROUPS),
+        ]
+
+    _run_menu(groups)
 
 
 def cmd_report_problem(_arguments: List[str]) -> None:
@@ -128,6 +160,9 @@ def cmd_check_for_updates(_arguments: List[str]) -> None:
 COMMANDS = {
     "compilation": cmd_compilation_menu,
     "compilation-presets": cmd_compilation_presets,
+    "compilation-rebuild": cmd_compilation_rebuild,
+    "compilation-edit": cmd_compilation_edit,
+    "compilation-help": cmd_compilation_help,
     "compile-app": cmd_compile_app,
     "compile-linux": cmd_compile_linux,
     "setup-linux": cmd_setup_linux,
@@ -148,6 +183,7 @@ COMMANDS = {
     "change-python": cmd_change_python,
     "update-python": cmd_update_python,
     "make-self-contained": cmd_make_self_contained,
+    "undo-self-contained": cmd_undo_self_contained,
     "export": cmd_export,
     "clean": cmd_clean,
     "remove-shortcuts": cmd_remove_shortcuts,
@@ -169,7 +205,12 @@ COMMANDS = {
 }
 
 
-# Every command except COMMAND_LINE_ONLY, in the order and groups of the menu.
+# The compilation menu, below the presets.
+COMPILATION_GROUPS = (
+    ("Build for Linux (in WSL)", ("setup-linux", "compile-linux", "test-linux")),
+    ("Build settings and help", ("compilation-edit", "compilation-rebuild", "compilation-help", "clean-compilation")),
+)
+# Every command except COMMAND_LINE_ONLY and those of the compilation menu, in the order and groups of the menu.
 MENU_GROUPS = (
     (
         "Packages",
@@ -189,7 +230,6 @@ MENU_GROUPS = (
         ),
     ),
     ("Python", ("change-python", "update-python")),
-    ("Compilation", ("compilation",)),
     ("App checks", ("check-ruff", "check-pyrefly", "check-ruff-pyrefly")),
     (
         "Project",
@@ -203,26 +243,25 @@ MENU_GROUPS = (
             "clean",
             "remove-shortcuts",
             "make-self-contained",
+            "undo-self-contained",
             "update-launcher",
         ),
     ),
+    ("Build", ("compilation",)),
     ("GitHub", ("report-problem", "request-feature", "check-for-updates", "release-app")),
 )
-# Template development, not the app's: run by DONT_CHANGE/pyapp_tools/tests/run_all.bat.
-COMMAND_LINE_ONLY = ("test",)
-SUBMENU_GROUPS = {
-    "compilation": (
-        (
-            "Windows build (Nuitka, PyInstaller)",
-            ("compilation-presets", "validate-syntax", "compile-app", "clean-compilation"),
-        ),
-        ("Linux (in WSL)", ("test-linux", "setup-linux", "compile-linux")),
-    ),
-}
+COMMAND_LINE_ONLY = (
+    "test",  # template development: run by DONT_CHANGE/pyapp_tools/tests/run_all.bat
+    "compile-app",  # the compilation menu has an entry for each preset instead
+    "compilation-presets",  # the compilation menu lists them
+    "validate-syntax",  # every build does it first
+)
+# Menus, and commands that wait for Enter themselves: no pause after them.
+NO_RETURN_PAUSE = ("compilation", "compilation-edit", "compilation-rebuild")
 # Arguments a command gets when it is chosen in the menu (on the command line it gets none).
 MENU_ARGUMENTS = {
     "run-tests": ["--choose"],
-    "compile-app": ["--choose"],
+    "compile-linux": ["--choose", "--on-existing", "prompt"],
     "check-ruff": ["--choose"],
     "check-pyrefly": ["--choose"],
     "check-ruff-pyrefly": ["--choose"],
@@ -263,7 +302,7 @@ def main() -> None:
     """Run the requested developer command or show the main menu."""
     global pause_on_success
     enable_ansi()
-    print_banner()
+    print_banner(animate=True, blank_after=False)
     if sys.argv[1:2] == ["dev"]:  # DONT_CHANGE\\B\\run.bat passes its own first word on
         del sys.argv[1]
     command = sys.argv[1] if len(sys.argv) > 1 else "menu"
@@ -288,43 +327,45 @@ def main() -> None:
 def _command_menu(
     definitions: Sequence[Tuple[str, Sequence[str]]], settings_entry: Optional[_SettingsMenuEntry] = None
 ) -> None:
-    """Use the same presentation for the main developer menu and its subgroups."""
-    groups = [
+    """A menu of commands with their descriptions."""
+    _run_menu(lambda: _command_groups(definitions), settings_entry)
+
+
+def _command_groups(definitions: Sequence[Tuple[str, Sequence[str]]]) -> List[_MenuGroup]:
+    return [
         (
             title,
             [
-                (name, name.ljust(22) + styled((COMMANDS[name].__doc__ or "").strip().splitlines()[0], ANSI_DIM))
+                _MenuEntry(
+                    name,
+                    name.ljust(22) + styled((COMMANDS[name].__doc__ or "").strip().splitlines()[0], ANSI_DIM),
+                    MENU_ARGUMENTS.get(name, ()),
+                )
                 for name in group
             ],
         )
         for title, group in definitions
     ]
-    _run_menu(groups, settings_entry)
 
 
 def _open_settings_entry(entry: _SettingsMenuEntry) -> None:
-    """Open entry 0: a file in VS Code (else Notepad), a folder in Explorer."""
-    import os
-
+    """Open entry 0 in VS Code (else Notepad)."""
     from pyapp.DONT_CHANGE.scripts.console_tools import open_in_editor, print_info
 
-    path = entry.path
-    if path.is_dir():
-        os.startfile(str(path))  # noqa: S606 - a folder of this project, opened in Explorer
-    else:
-        open_in_editor(str(path))
-    print_info(f"Opened {path}")
+    open_in_editor(str(entry.path))
+    print_info(f"Opened {entry.path}")
 
 
-def _run_menu(
-    groups: List[Tuple[str, List[Tuple[str, str]]]], settings_entry: Optional[_SettingsMenuEntry] = None
-) -> None:
-    """Numbered menu of (title, [(command, line)]) groups; runs the chosen command until Enter.
+def _run_menu(load_groups: Callable[[], List[_MenuGroup]], settings_entry: Optional[_SettingsMenuEntry] = None) -> None:
+    """Numbered menu of the groups, loaded anew each time; runs the chosen command until Enter.
 
-    The optional settings entry opens its file or folder when the user chooses 0.
+    With a default entry, Enter runs that one.
+    The optional settings entry opens its file when the user chooses 0.
     """
-    names = [name for _, group in groups for name, _ in group]
     while True:
+        groups = load_groups()
+        entries = [entry for _, group in groups for entry in group]
+        default = next((entry for entry in entries if entry.default_name), None)
         if settings_entry is not None:
             print_heading("Settings")
             label = settings_entry.label.ljust(22)
@@ -333,14 +374,16 @@ def _run_menu(
         number = 1
         for title, group in groups:
             print_heading(title)
-            print_choices((line for _, line in group), start=number)
+            print_choices((entry.line for entry in group), start=number)
             number += len(group)
         print()
         try:
-            answer = ask("Choose a number (Enter = quit):").strip()
-        except EOFError:  # no more input: the same as pressing Enter
+            enter = default.default_name if default else "quit"
+            answer = ask(f"Choose a number (Enter = {enter}):").strip()
+        except EOFError:  # no more input: quit
             return
-        if not answer:
+        selected = None if answer else default
+        if answer.lower() == "q" or not (answer or selected):
             return
         if settings_entry is not None and answer == "0":
             try:
@@ -349,19 +392,14 @@ def _run_menu(
                 print_error(f"Could not open {settings_entry.path}: {error}")
             continue
         lowest = 0 if settings_entry is not None else 1
-        if not (answer.isdecimal() and 1 <= int(answer) <= len(names)):
-            print_error(f"Please enter a number from {lowest} to {len(names)}.")
+        if answer.isdecimal() and 1 <= int(answer) <= len(entries):
+            selected = entries[int(answer) - 1]
+        if selected is None:
+            print_error(f"Please enter a number from {lowest} to {len(entries)}.")
             continue
-        try:
-            selected = names[int(answer) - 1]
-            run_command(selected, list(MENU_ARGUMENTS.get(selected, [])))
-            if selected in SUBMENU_GROUPS:
-                continue
-        except Exception as error:
-            problem = expected_problem(error)
-            if problem is None:
-                raise
-            print_error(problem)
+        succeeded = run_menu_action(partial(run_command, selected.command, list(selected.arguments)))
+        if not succeeded or selected.command in NO_RETURN_PAUSE:
+            continue
         # The menu would otherwise push the result out of sight.
         print()
         wait_for_enter("Press Enter to return to the menu.")

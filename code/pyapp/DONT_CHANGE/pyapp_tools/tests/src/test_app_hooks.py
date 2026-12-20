@@ -80,6 +80,14 @@ class SyncHooksTests(unittest.TestCase):
         self.assertEqual(app_hooks.sync_git_hooks(["leaks"], str(template), git), "")
         self.assertEqual(git.values, {})
 
+    def test_missing_git_is_reported_only_when_hooks_are_wanted(self):
+        root = self.repository()
+        with mock.patch.object(app_hooks.shutil, "which", return_value=None):
+            self.assertEqual(app_hooks.sync_git_hooks(["leaks"], str(root)), "no git")
+            self.assertEqual(app_hooks.sync_git_hooks([], str(root)), "")
+            (root / ".git").rename(root / "downloaded")
+            self.assertEqual(app_hooks.sync_git_hooks(["leaks"], str(root)), "")
+
     def test_setting_choices_match_the_checks(self):
         self.assertEqual(config.GIT_HOOKS, app_hooks.CHOICES)
         self.assertEqual(config.default_setting_expressions()["git_hooks"].elts[0].value, "leaks")  # type: ignore[attr-defined]

@@ -47,7 +47,7 @@ def report_url(target: str, kind: str) -> str:
     target
         "app" (github_repository) or "template" (PyApp-Template).
     kind
-        "bug" (with the versions filled in) or "feature".
+        "bug" or "feature"; both get the versions filled in.
     """
     from pyapp.DONT_CHANGE.scripts.config import settings
 
@@ -58,7 +58,7 @@ def report_url(target: str, kind: str) -> str:
             raise
         s = None  # a template report still opens, without the app's versions
     fields = {}
-    if kind == "bug" and s is not None:
+    if s is not None:
         try:
             system = issues.system_lines(s, python_version=issues.app_python_version())
             fields[issues.VERSION_FIELD] = issues.version_line(system)

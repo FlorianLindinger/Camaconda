@@ -1,4 +1,4 @@
-"""Test a launcher ZIP on a disposable clone of a powered-off Windows 11 snapshot."""
+"""Test a launcher ZIP on disposable clones of powered-off Windows 11 and Windows 10 snapshots."""
 
 from __future__ import annotations
 
@@ -20,6 +20,8 @@ import _ui
 from _paths import PROJECT_ROOT, check_temp_dir
 
 DEFAULT_VM = "PyApp-Windows11"
+# Tested as well once it exists (setup_windows_vm.bat, choice 5).
+WINDOWS_10_VM = "PyApp-Windows10"
 SNAPSHOT = "Automated-Testing"
 SCRIPT_REPORT_SECONDS = 300
 # A live guest's taskbar clock changes the screen at least once a minute. A screen that stays the same
@@ -53,6 +55,23 @@ def vboxmanage() -> Path:
     if not default.is_file():
         raise RuntimeError("VBoxManage missing. See pyapp_tools/README.md, Clean Windows 11, for VM setup.")
     return default
+
+
+def check_zip_on_every_windows(archive: Path, *, timeout: int = 1800, evidence: Optional[Path] = None) -> None:
+    """check_zip on Windows 11, then on Windows 10 and a PC with company policies if their VM exists.
+
+    Their evidence goes to `evidence`/windows10 and `evidence`/company.
+    """
+    import test_company_windows  # it uses this module
+
+    check_zip(archive, DEFAULT_VM, timeout=timeout, evidence=evidence)
+    if not vm_exists(WINDOWS_10_VM):
+        _ui.warn(
+            f"Windows 10 and company policies were not tested: no VM {WINDOWS_10_VM}. See pyapp_tools/README.md, Windows 10."
+        )
+        return
+    check_zip(archive, WINDOWS_10_VM, timeout=timeout, evidence=evidence / "windows10" if evidence else None)
+    test_company_windows.check_zip(archive, evidence=evidence / "company" if evidence else None)
 
 
 def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional[Path] = None) -> None:
@@ -113,8 +132,60 @@ def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional
         raise RuntimeError("The ZIP changed during the Windows test.")
     if desktop_failure is not None:
         raise desktop_failure
-    compare_startup(folder / "online/startup.json", os.environ.get("PYAPP_STARTUP_BASELINE"))
+    # The baseline is a time measured on the Windows 11 VM.
+    baseline = None if vm == WINDOWS_10_VM else os.environ.get("PYAPP_STARTUP_BASELINE")
+    compare_startup(folder / "online/startup.json", baseline)
     _ui.success(f"Clean Windows passed online and offline. SHA-256 {digest}")
+
+
+def vbox_runner(binary: Path, clone: str) -> Callable[..., str]:
+    """A function that runs VBoxManage with its arguments and returns the output; a failure raises."""
+
+    def run(*args: str) -> str:
+        # Only the read-only source selection uses a supplied name. All changes target our new UUID.
+        try:
+            # Direct argv to a resolved VBoxManage.exe, never a shell or guest-provided command.
+            result = subprocess.run(  # noqa: S603
+                [str(binary), *args], capture_output=True, timeout=120, check=False, encoding="utf-8", errors="replace"
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"VBoxManage {args[0]} timed out. Check clone {clone}.") from exc
+        if result.returncode:
+            raise RuntimeError(f"VBoxManage {args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
+        return result.stdout
+
+    return run
+
+
+def clone_vm(run: Callable[..., str], vm: str, clone: str, base: Path) -> None:
+    """Register the disposable linked clone `clone` (a new UUID) of the VM's snapshot, stored in `base`."""
+    command = ["clonevm", vm, "--snapshot", SNAPSHOT, "--options", "link", "--basefolder", str(base)]
+    run(*command, "--name", f"PyApp-{clone}", "--uuid", clone, "--register")
+
+
+def share_folder(
+    run: Callable[..., str], clone: str, name: str, folder: Path, drive: str, *, readonly: bool = False
+) -> None:
+    """Share a host folder with the clone; the guest opens it as \\\\VBOXSVR\\<name>."""
+    command = ["sharedfolder", "add", clone, "--name", name, "--hostpath", str(folder)]
+    if readonly:
+        command.append("--readonly")
+    run(*command, "--automount", "--auto-mount-point", drive)
+
+
+def signed_in_user(run: Callable[..., str], clone: str) -> str:
+    """Who is signed in, as the Guest Additions report it; "" until then."""
+    value = run("guestproperty", "get", clone, "/VirtualBox/GuestInfo/OS/LoggedInUsersList")
+    return value.strip()[len("Value:") :].strip() if value.startswith("Value:") else ""
+
+
+def vm_exists(name: str) -> bool:
+    """Whether VirtualBox has a VM with exactly this name."""
+    # A fixed query to a resolved VBoxManage.exe.
+    listed = subprocess.run(  # noqa: S603
+        [str(vboxmanage()), "list", "vms"], capture_output=True, timeout=120, check=True, encoding="utf-8"
+    ).stdout
+    return any(line.startswith(f'"{name}" ') for line in listed.splitlines())
 
 
 def compare_startup(current: Path, baseline: Optional[str]) -> None:
@@ -137,12 +208,21 @@ def compare_startup(current: Path, baseline: Optional[str]) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("zip", nargs="?", type=Path, help="trusted launcher ZIP (default: build a temporary one)")
-    parser.add_argument("--vm", default=DEFAULT_VM, help=f"VirtualBox VM with the {SNAPSHOT} snapshot")
+    parser.add_argument(
+        "--vm", help=f"VirtualBox VM with the {SNAPSHOT} snapshot (default: Windows 11, and 10 if set up)"
+    )
     parser.add_argument("--timeout", type=int, default=1800, help="guest timeout in seconds")
     parser.add_argument("--evidence", type=Path, help="empty evidence folder")
     args = parser.parse_args()
+
+    def check(archive: Path) -> None:
+        if args.vm is None:
+            check_zip_on_every_windows(archive, timeout=args.timeout, evidence=args.evidence)
+        else:
+            check_zip(archive, args.vm, timeout=args.timeout, evidence=args.evidence)
+
     if args.zip:
-        check_zip(args.zip, args.vm, timeout=args.timeout, evidence=args.evidence)
+        check(args.zip)
     else:
         import release
 
@@ -150,7 +230,7 @@ def main() -> int:
         version = release.current_version(release.read_text(release.SETTINGS_PATH)[0])
         with tempfile.TemporaryDirectory(prefix="pyapp-candidate-") as folder:
             candidate = release.build_zip(version, release.tracked_launcher_files(), destination=Path(folder))
-            check_zip(candidate, args.vm, timeout=args.timeout, evidence=args.evidence)
+            check(candidate)
     return 0
 
 
@@ -188,19 +268,7 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
     clone = str(uuid.uuid4())
     _ui.fields([("Mode", output.name), ("Disposable VM", clone)])
 
-    def run(*args: str) -> str:
-        # Only the read-only source selection uses the supplied name. All changes target our new UUID.
-        try:
-            # Direct argv to a resolved VBoxManage.exe, never a shell or guest-provided command.
-            result = subprocess.run(  # noqa: S603
-                [str(binary), *args], capture_output=True, timeout=120, check=False, encoding="utf-8", errors="replace"
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise RuntimeError(f"VBoxManage {args[0]} timed out. Check clone {clone}.") from exc
-        if result.returncode:
-            raise RuntimeError(f"VBoxManage {args[0]} failed: {result.stderr.strip() or result.stdout.strip()}")
-        return result.stdout
-
+    run = vbox_runner(binary, clone)
     base = check_temp_dir()
     _ui.info(f"Clone storage: {base} ({shutil.disk_usage(base).free / 1024**3:.1f} GiB free)")
     with tempfile.TemporaryDirectory(prefix="pyapp-input-", dir=base) as folder:
@@ -208,28 +276,14 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
         package = source / "launcher.zip"
         shutil.copyfile(archive, package)
         # Keep the harness on the read-only share so a standalone test can also probe older ZIPs.
-        for name in ("windows_probe.py", "windows_desktop.py", "windows_ui.ps1"):
+        for name in ("windows_probe.py", "windows_desktop.py", "windows_situations.py", "windows_ui.ps1"):
             shutil.copyfile(Path(__file__).with_name(name), source / name)
         digest = hashlib.sha256(package.read_bytes()).hexdigest()
         if output.name == "offline":
             (source / "offline.txt").write_text(digest, encoding="ascii")
         else:
             _write_template_zip(package, source / "template.zip")
-        run(
-            "clonevm",
-            vm,
-            "--snapshot",
-            SNAPSHOT,
-            "--options",
-            "link",
-            "--basefolder",
-            str(base),
-            "--name",
-            f"PyApp-{clone}",
-            "--uuid",
-            clone,
-            "--register",
-        )
+        clone_vm(run, vm, clone, base)
         try:
             details = run("showvminfo", clone, "--machinereadable")
             if 'VMState="poweroff"' not in details.splitlines() or "SharedFolderPath" in details:
@@ -245,31 +299,8 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
                 if set(actual) != {num for num, _ in adapters} or set(actual.values()) != {"none"}:
                     raise RuntimeError("An offline VM network adapter is still enabled.")
             # The Windows guest can resolve the UNC shares after Guest Additions mounts them.
-            run(
-                "sharedfolder",
-                "add",
-                clone,
-                "--name",
-                "PyAppInput",
-                "--hostpath",
-                str(source),
-                "--readonly",
-                "--automount",
-                "--auto-mount-point",
-                "Y:",
-            )
-            run(
-                "sharedfolder",
-                "add",
-                clone,
-                "--name",
-                "PyAppOutput",
-                "--hostpath",
-                str(output),
-                "--automount",
-                "--auto-mount-point",
-                "Z:",
-            )
+            share_folder(run, clone, "PyAppInput", source, "Y:", readonly=True)
+            share_folder(run, clone, "PyAppOutput", output, "Z:")
 
             def save_log() -> None:
                 # Unregistering the disposable VM also deletes the log with the host's actual error.
@@ -295,13 +326,8 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
             try:
                 _ui.step("Waiting for guest sign-in, project setup and launch tests ...")
 
-                def signed_in() -> str:
-                    # Reported by the Guest Additions; "No value set!" until someone signs in.
-                    value = run("guestproperty", "get", clone, "/VirtualBox/GuestInfo/OS/LoggedInUsersList")
-                    return value.strip()[len("Value:") :].strip() if value.startswith("Value:") else ""
-
                 try:
-                    _wait_for_guest(output, digest, timeout, signed_in, screen)
+                    _wait_for_guest(output, digest, timeout, lambda: signed_in_user(run, clone), screen)
                 except GuestFrozen:
                     save_log()
                     raise

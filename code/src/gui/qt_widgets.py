@@ -1094,14 +1094,18 @@ class OutputTerminal(QWidget):
             message = QTextDocumentFragment.fromHtml(html).toPlainText().strip()
             if message:
                 self.message_changed.emit(message)
-        if self.max_history:
-            doc = self.widget.document()
-            while doc.blockCount() > self.max_history:
-                cursor = self.widget.textCursor()
-                cursor.movePosition(QTextCursor.MoveOperation.Start)
-                cursor.select(QTextCursor.SelectionType.LineUnderCursor)
-                cursor.removeSelectedText()
-                cursor.deleteChar()
+        document = self.widget.document()
+        if self.max_history and document.blockCount() > self.max_history:
+            # Removing lines at the top lays out the whole text again (slow), so a tenth
+            # goes at once instead of one line per new one.
+            extra = document.blockCount() - self.max_history + self.max_history // 10
+            cursor = QTextCursor(document)
+            cursor.movePosition(
+                QTextCursor.MoveOperation.NextBlock,
+                QTextCursor.MoveMode.KeepAnchor,
+                extra,
+            )
+            cursor.removeSelectedText()
 
     def _on_anchor_clicked(self, url: QUrl) -> None:
         try:

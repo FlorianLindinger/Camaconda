@@ -4,6 +4,7 @@ import sys
 import time
 from collections.abc import Callable
 from functools import partial
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -711,7 +712,7 @@ def test_open_source_list_keeps_all_entries_without_the_selected_camera(
 
     monkeypatch.setattr(
         "src.gui.main_window.list_sources",
-        lambda all_installs=False: [
+        lambda all_installs=False, include_alternate_backends=False: [
             Source("video:0", "Webcam", "0"),
             Source("video:1", "Integrated Camera", "1", integrated=True),
         ],
@@ -754,6 +755,21 @@ def test_terminal_shows_log_messages_with_level_prefix_and_color(qapp: QApplicat
     log.error("after close")
     qapp.processEvents()
     assert "after close" not in terminal.widget.toHtml()
+
+
+def test_full_terminal_drops_old_lines_in_blocks(qapp: QApplication):
+    terminal = OutputTerminal(copy_prints_to_log=False, max_history=100)
+    document = terminal.widget.document()
+    counts = []
+    for number in range(130):
+        terminal.log(f"line {number}")
+        qapp.processEvents()
+        counts.append(document.blockCount())
+    assert max(counts) <= 100  # each removal is slow: once per 10 lines, not per line
+    assert sum(b < a for a, b in pairwise(counts)) <= 4
+    text = terminal.widget.toPlainText()
+    assert text.endswith("line 129") and "line 0\n" not in text
+    terminal.close()
 
 
 def test_terminal_uses_pyapp_print_affixes(
@@ -1356,7 +1372,8 @@ def test_camera_menu_usb_and_success_order(
         Source("video:4", "Newer USB camera", "usb-newer", 200),
     ]
     monkeypatch.setattr(
-        "src.gui.main_window.list_sources", lambda all_installs=False: sources.copy()
+        "src.gui.main_window.list_sources",
+        lambda all_installs=False, include_alternate_backends=False: sources.copy(),
     )
     assert not window.advanced_controls.hide_integrated_camera.get()  # shown by default
     window.advanced_controls.hide_integrated_camera.set_and_trigger(True)
@@ -2045,7 +2062,10 @@ def test_camera_source_restores_after_debug_is_turned_off(
     from src.gui.main_window import MainWindow
 
     # Preserve the prior selection even when the physical camera is unplugged.
-    monkeypatch.setattr("src.gui.main_window.list_sources", list)
+    monkeypatch.setattr(
+        "src.gui.main_window.list_sources",
+        lambda all_installs=False, include_alternate_backends=False: [],
+    )
     monkeypatch.setattr("src.core.acquisition.CameraHandler.connect", returns(False))
     path = tmp_path / "state.ini"
     saved = QSettings(str(path), QSettings.Format.IniFormat)
@@ -5206,8 +5226,10 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
     qapp: QApplication,
 ):
     clicks = []
+    tooltips = {"A": "Show the first view", "B": "Show the second view"}
     group = ButtonsOrMenu(
-        "View", ((name, partial(clicks.append, name), "") for name in ("A", "B"))
+        "View",
+        ((name, partial(clicks.append, name), text) for name, text in tooltips.items()),
     )
     row = ScrollingRow()
     row.addWidget(group)
@@ -5215,11 +5237,15 @@ def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
     row.show()
     run_events_for(0.05)
     assert group.is_expanded() and not group.buttons["A"].isHidden()
+    assert {
+        name: button.toolTip() for name, button in group.buttons.items()
+    } == tooltips
     row.resize(present(group.menu_button.sizeHint()).width() + 2, 40)
     run_events_for(0.05)
     assert not group.is_expanded() and not group.menu_button.isHidden()
     assert present(group.menu_button.menu()).toolTipsVisible()
     for action in present(group.menu_button.menu()).actions():
+        assert action.toolTip() == tooltips[action.text()]
         action.trigger()
     assert clicks == ["A", "B"]
     row.close()
@@ -5267,6 +5293,7 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     clicks = []
     shown = Checkbox(label="Show")
     frames = IntSelector(start_value=3, max_int=50, label="Frames")
+    frames.setToolTip("Enable averaging to choose how many frames to combine.")
     mode = Dropdown(["Signed", "Absolute"], label="Mode")
     button = Button(partial(clicks.append, "open"), "Open")
     row = ScrollingRow()
@@ -5291,6 +5318,14 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     assert hidden_counts == sorted(hidden_counts) and hidden_counts[-1] == 4
 
     menu = present(more.menu())
+    frames.setEnabled(False)
+    menu.aboutToShow.emit()
+    disabled_frames = next(
+        action for action in menu.actions() if action.text().startswith("Frames:")
+    )
+    assert menu.toolTipsVisible() and not disabled_frames.isEnabled()
+    assert disabled_frames.toolTip() == frames.toolTip()
+    frames.setEnabled(True)
     menu.aboutToShow.emit()
     actions = {action.text(): action for action in menu.actions()}
     assert list(actions) == ["Show", "Frames: 3…", "Mode", "Open"]
@@ -5298,6 +5333,7 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     actions["Open"].trigger()
     assert shown.get() and clicks == ["open"]
     monkeypatch.setattr(QInputDialog, "getInt", returns((7, True)))
+    assert actions["Frames: 3…"].isEnabled()
     actions["Frames: 3…"].trigger()
     assert frames.get() == 7
     choices = actions["Mode"].menu()
@@ -5604,6 +5640,60 @@ def test_bottom_exposure_edits_the_camera_control(
     sidebar.set_and_trigger(displayed / 2)
     assert bottom.get() == displayed / 2
     assert window.settings.exposure == pytest.approx(native / 2)
+
+
+def test_bar_exposure_highlights_only_when_the_camera_has_room(window: "MainWindow"):
+    from cameras import Camera
+
+    class ExposureCamera(Camera):
+        exposure_unit = "µs"
+
+        def exposure_limits(self):
+            return 100.0, 1000.0
+
+    window._on_source_changed(ExposureCamera())
+    field = window.status_exposure_selector
+    label = present(field.label)
+    placement = window.bar_controls.button_places["exposure"]
+    for bar in (BarPlacement.BOTTOM, BarPlacement.TOP):
+        placement.set_and_trigger(bar)
+        assert field.isVisible()
+        for peak, exposure_ms, expected in (
+            (4.9, 0.1, "↑"),
+            (4.9, 1.0, ""),
+            (5.0, 0.5, ""),
+            (95.0, 0.5, ""),
+            (95.1, 0.1, ""),
+            (95.1, 1.0, "↓"),
+            (None, 0.5, ""),
+        ):
+            window._on_status(Status(max_percent=peak))
+            field.set_and_trigger(exposure_ms)
+            window._refresh_bottom_bar()
+            assert label.text() == ("Exp. " + expected).rstrip()
+            assert bool(label.styleSheet()) == bool(expected)
+            assert window.settings.exposure == pytest.approx(exposure_ms * 1000)
+
+    window._on_status(Status(max_percent=96.0))
+    window._refresh_bottom_bar()
+    assert label.toolTip().startswith("Decrease exposure")
+    field.set_and_trigger(0.1)
+    assert not label.styleSheet()
+    field.set_and_trigger(0.5)
+    assert label.styleSheet()
+    placement.set_and_trigger(BarPlacement.OFF)
+    assert field.isHidden()
+    assert not label.styleSheet()
+
+    class UnknownRangeCamera(Camera):
+        exposure_unit = "µs"
+
+    placement.set_and_trigger(BarPlacement.BOTTOM)
+    window._on_source_changed(UnknownRangeCamera())
+    field.set_and_trigger(0.5)
+    window._on_status(Status(max_percent=99.0))
+    window._refresh_bottom_bar()
+    assert not label.styleSheet()
 
 
 def test_webcam_exposure_moves_in_factors_of_two(window: "MainWindow"):
@@ -6018,6 +6108,37 @@ def test_setup_entries_explain_vendor_software_instead_of_connecting(
     assert "Thorlabs scientific" in text and "DLL_DIR" in steps
 
 
+def test_the_data_folder_button_creates_and_opens_it(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    from PySide6.QtCore import QUrl
+    from PySide6.QtGui import QDesktopServices
+    from PySide6.QtWidgets import QAbstractButton
+
+    urls: list[QUrl] = []
+    monkeypatch.setattr(QDesktopServices, "openUrl", urls.append)
+    monkeypatch.setattr("src.config.LOCAL_DATA_DIR", tmp_path / "data")
+    buttons = window.findChildren(QAbstractButton)
+    next(b for b in buttons if b.text() == "Open Data Folder").click()
+    assert (tmp_path / "data").is_dir()
+    assert Path(urls[0].toLocalFile()) == tmp_path / "data"
+
+
+def test_install_note_explains_the_drivers_with_links():
+    from cameras.base import Source
+    from src.gui.main_window import _camera_install_note, _with_links
+
+    note = _camera_install_note(Source("x", "x", install_packages=("pyusb", "libusb")))
+    assert "Zadig" in note and "289D:0011" in note
+    note = _camera_install_note(Source("x", "x", install_packages=("pylablib",)))
+    for expected in ("ThorCam", "IDS Software Suite", "pco.sdk", "Andor SDK3"):
+        assert expected in note
+    link = "https://zadig.akeo.ie/"
+    assert _with_links(f"a < b\n{link} (x)") == (
+        f'a &lt; b<br><a href="{link}">{link}</a> (x)'
+    )
+
+
 @pytest.mark.parametrize(
     ("button", "opened"),
     [("Open Download Page", "teledyne"), ("Open SDK Folder", "not_synced_sdk")],
@@ -6391,6 +6512,42 @@ def _widget_at(layout: QLayout, index: int) -> QWidget:
     return present(item.widget())
 
 
+def test_max_framerate_is_saved_per_camera(qapp: QApplication, tmp_path: Path):
+    from cameras.generic.camera import GenericCamera
+    from src.gui.main_window import MainWindow
+
+    path = tmp_path / "state.ini"
+    first, second = GenericCamera(), GenericCamera()
+    first.serial_number, second.serial_number = "A", "B"
+    window = MainWindow(state_file_path=path)
+    try:
+        limit = window.camera_controls.max_fps_selector
+        window._on_source_changed(first)
+        limit.widget.setValue(20)
+        assert window.settings.camera_max_fps == 20
+        window._on_source_changed(second)
+        assert limit.widget.text() == "Unlimited"
+        assert window.settings.camera_max_fps == 0
+        limit.widget.setValue(5)
+    finally:
+        window.close()
+
+    restored = MainWindow(state_file_path=path)
+    try:
+        limit = restored.camera_controls.max_fps_selector
+        restored._on_source_changed(first)
+        assert limit.get() == restored.settings.camera_max_fps == 20
+        limit.widget.setValue(0)
+        restored._on_source_changed(None)
+        assert not limit.isEnabled()
+        restored._on_source_changed(second)
+        assert limit.get() == restored.settings.camera_max_fps == 5
+        restored._on_source_changed(first)
+        assert limit.get() == restored.settings.camera_max_fps == 0
+    finally:
+        restored.close()
+
+
 def test_camera_preferences_isolate_units_and_prioritize_hardware(window: "MainWindow"):
     from cameras.generic.camera import GenericCamera
 
@@ -6470,7 +6627,52 @@ def test_frame_rate_hover_suggests_what_to_change(window: "MainWindow"):
     assert "3D" not in tips  # only for what is in use
 
 
-def test_camera_diagnostics(window: "MainWindow"):
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows USB driver check")
+def test_driver_diagnostics_work_without_an_open_camera(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    from src.core import acquisition
+    from src.core.state import AppSignals, Settings, SharedData
+    from src.gui.sidebar import diagnostics
+
+    source = "pointgrey:sn:123"
+    loop = acquisition.AcquisitionLoop(
+        Settings(source=source), SharedData(), AppSignals()
+    )
+    panel = diagnostics.Diagnostics(loop)
+    probe = Mock(side_effect=["SDK detected 123", "USB unplugged"])
+    monkeypatch.setattr(diagnostics, "flycapture_diagnostics", probe)
+    monkeypatch.setattr(
+        acquisition, "create_camera", Mock(side_effect=ConnectionError("Camera busy"))
+    )
+    try:
+        assert not loop.camera.connect(source)
+        panel.show()
+        panel.set(True)
+        panel.refresh()
+        assert panel._pool.waitForDone(3000)
+        qapp.processEvents()
+        panel.refresh()
+        text = panel.report.toPlainText()
+        assert "Camera busy" in text and "SDK detected 123" in text
+        probe.assert_called_once()
+        loop.settings.source = "pointgrey:sn:456"
+        panel.check_button.widget.click()
+        assert panel._pool.waitForDone(3000)
+        qapp.processEvents()
+        text = panel.report.toPlainText()
+        assert "USB unplugged" in text and "Camera busy" not in text
+    finally:
+        panel.close()
+        loop.shutdown()
+
+
+def test_camera_diagnostics(window: "MainWindow", monkeypatch: pytest.MonkeyPatch):
+    from src.gui.sidebar import diagnostics
+
+    monkeypatch.setattr(diagnostics, "flycapture_diagnostics", returns("USB checked"))
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     panel = window.advanced_controls.diagnostics
     window._sidebar_sections["Advanced"].set(True)
@@ -6538,6 +6740,19 @@ def test_m2_copy_preserves_path_missing_calibration_and_empty_session(
     assert m2.load_csv(copy)[0] == []
     assert original.read_bytes() == b"untouched"
     assert (tmp_path / "m2_copy_plot.png").exists()
+
+
+def test_disabled_camera_controls_explain_how_to_enable_them(window: "MainWindow"):
+    window._load_camera_settings(None)
+    controls = window.camera_controls
+    for control, requirement in (
+        (controls.pixel_size_selector, "open a TIFF in Offline"),
+        (controls.exposure_selector, "driver supports exposure control"),
+        (controls.gain_selector, "driver supports gain control"),
+        (controls.max_fps_selector, "Connect a live camera"),
+    ):
+        assert not control.isEnabled()
+        assert requirement in control.toolTip()
 
 
 def test_review_controls_have_hover_help(window: "MainWindow"):

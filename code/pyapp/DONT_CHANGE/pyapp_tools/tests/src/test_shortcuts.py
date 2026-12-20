@@ -219,7 +219,7 @@ class ShortcutTests(unittest.TestCase):
             self.assertTrue(
                 url.startswith("https://github.com/you/app/issues/new?template=bug.yml&version=App: App 2.0")
             )
-            self.assertNotIn("version=", report_issue.report_url("app", "feature"))  # the form has no such field
+            self.assertIn("feature.yml&version=App", report_issue.report_url("app", "feature"))
         with mock.patch.object(config, "settings", side_effect=ValueError("broken settings")):
             url = report_issue.report_url("template", "bug")  # still opens, without the app's versions
             self.assertEqual(

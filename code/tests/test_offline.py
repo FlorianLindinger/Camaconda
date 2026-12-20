@@ -71,6 +71,28 @@ def test_lazy_recording_seek_pause_and_replay(
     assert not camera.is_connected()
 
 
+def test_max_framerate_does_not_limit_tiff_playback(
+    recording: Path, monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    from cameras.file_source import camera as source
+
+    now = 100.0
+    monkeypatch.setattr(source, "time", Mock(monotonic=lambda: now))
+    settings = Settings(source=FILE_PREFIX + str(recording), camera_max_fps=1)
+    loop = AcquisitionLoop(settings, SharedData(), AppSignals())
+    try:
+        loop.step()
+        camera = loop.camera.camera
+        assert isinstance(camera, FileCamera)
+        camera.toggle()
+        now += 0.11
+        loop.step()
+        assert camera.index == 1
+        assert loop.fps == 10
+    finally:
+        loop.shutdown()
+
+
 def test_snapshot_planes_are_used_once(tmp_path: Path, qapp: QApplication):
     raw = np.arange(48 * 32, dtype=np.uint16).reshape(32, 48)
     corrected = raw.astype(np.float32) - 200.5

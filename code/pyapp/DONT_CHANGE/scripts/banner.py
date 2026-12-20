@@ -21,8 +21,8 @@ _shown = False
 # The console window that shows the banner already. Child processes inherit it: one in the same
 # window does not print it again, one in a new window (the app's terminal) does.
 SHOWN_IN_CONSOLE_ENV = "PYAPP_BANNER_CONSOLE"
-REVEAL_SECONDS = 0.3
-REVEAL_FRAMES = 18
+REVEAL_SECONDS = 0.2
+REVEAL_FRAMES = 12
 HARD_BLANK = "\x7f"  # how the font marks a space that belongs to a character
 
 
@@ -204,7 +204,7 @@ def reveal(rows: List[str], colors: Sequence[str]) -> None:
         print("\x1b[?25h", end="", flush=True)
 
 
-def print_banner(*, show_version: bool = True, animate: bool = False) -> None:
+def print_banner(*, show_version: bool = True, animate: bool = False, blank_after: bool = True) -> None:
     """Print the program name and optionally its version once per process and window.
 
     Parameters
@@ -213,6 +213,8 @@ def print_banner(*, show_version: bool = True, animate: bool = False) -> None:
         Whether the app's version follows below the name.
     animate
         Whether the name appears from left to right; only in a terminal with color.
+    blank_after
+        Whether an empty line follows. False when a heading comes next, which starts with one.
     """
     global _shown
     if _shown:
@@ -237,7 +239,7 @@ def print_banner(*, show_version: bool = True, animate: bool = False) -> None:
         elif not _can_show("".join({character for row in rows for character in row if ord(character) > 127})):
             rows = plain  # the window's font would show the block characters as boxes
         version = app_version_text(s) if show_version else ""
-        below = version_label(version) + "\n" if version else ""
+        below = (version_label(version) + "\n" if version else "") + ("\n" if blank_after else "")
         if use_color() and BANNER_COLORS:
             enable_ansi()
             if animate and sys.stdout.isatty() and len(rows) < height:
@@ -245,9 +247,9 @@ def print_banner(*, show_version: bool = True, animate: bool = False) -> None:
             else:
                 width = max(len(row) for row in rows)
                 print("\n".join(colored(row, BANNER_COLORS, width) for row in rows), flush=True)
-            print(below, flush=True)
+            print(below, end="", flush=True)
         else:
-            print("\n".join(rows) + "\n" + below, flush=True)
+            print("\n".join(rows) + "\n" + below, end="", flush=True)
         if console:
             os.environ[SHOWN_IN_CONSOLE_ENV] = console
     except Exception:
@@ -283,4 +285,4 @@ def show_setup_window() -> None:
     from pyapp.DONT_CHANGE.scripts.console_tools import show_console
 
     show_console()
-    print_banner()
+    print_banner(animate=True)

@@ -9,7 +9,7 @@ import re
 import numpy as np
 
 from cameras.base import Camera, Source, register_camera, try_call
-from cameras.discovery import list_video_devices
+from cameras.discovery import list_video_devices, windows_usb_drivers
 from cameras.flir_pointgrey import settings
 from cameras.flir_pointgrey.backends import SpinnakerBackend, backend_class
 
@@ -38,8 +38,14 @@ class PointGreyCamera(Camera):
         "Python package for your Python version (spinnaker_python-...-cp3XX-....zip), "
         "unzip it and put the .whl file into the not_synced_sdk folder (Open SDK "
         "Folder). The camera dropdown then offers to install it.\n"
-        "Older cameras: install FlyCapture2 instead and restart Camaconda.\n"
-        "The README section 'SDKs and drivers' has the details."
+        "Older cameras (Blackfly, Flea3, Grasshopper3, Chameleon3) and the single .exe: "
+        "install the FlyCapture2 SDK (2.x, 64-bit) with its driver instead and restart "
+        "Camaconda: https://www.teledynevisionsolutions.com/products/flycapture-sdk/ "
+        "(needs a free account)\n"
+        "For FlyCapture2 USB, choose the PGRUSBCam camera driver. Leave the USB "
+        "controller driver unchanged on shared ports. Test streaming in FlyCap2, "
+        "then close it. Check Advanced → Debug → Camera diagnostics for driver details.\n"
+        "The README section 'Vendor SDKs and drivers' has the details."
     )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
@@ -223,6 +229,39 @@ def list_spinnaker_cameras() -> list[str]:
     except (ImportError, ValueError):
         return []
     return try_call(cls.camera_names, [])
+
+
+def flycapture_diagnostics() -> str:
+    """Report Windows USB bindings and FlyCapture2 visibility without opening cameras."""
+    from cameras.flir_pointgrey.flycapture import diagnostic_summary
+
+    lines = ["Point Grey USB / FlyCapture2 (Windows)"]
+    try:
+        devices = windows_usb_drivers(PointGreyCamera.usb_vendor_ids)
+    except OSError as error:
+        lines.append(f"USB check failed. {error}")
+    else:
+        if not devices:
+            lines.append(
+                "No Point Grey USB device listed by Windows. Check power, cable "
+                "and port. A dedicated PGRxHCI controller can hide USB entries."
+            )
+        for device in devices:
+            lines.append(f"USB present: {device.instance}")
+            lines.append(f"Driver service: {device.service or 'not reported'}")
+            if device.problem == 28:
+                lines.append("Code 28: driver missing. Install the camera driver.")
+            elif device.problem:
+                lines.append(f"Device Manager problem code {device.problem}.")
+            elif device.problem is None:
+                lines.append("Device Manager status unavailable.")
+            elif (device.service or "").lower() != "pgrusbcam":
+                lines.append(
+                    "For standard FlyCapture2 USB, check PGRUSBCam in DriverControlGUI. "
+                    "Other backends can require a different driver."
+                )
+    lines.append(f"FlyCapture2: {diagnostic_summary()}")
+    return "\n".join(lines)
 
 
 # --- Private helpers ---

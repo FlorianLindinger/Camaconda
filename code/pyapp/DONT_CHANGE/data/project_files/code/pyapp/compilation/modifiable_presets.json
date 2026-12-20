@@ -1,0 +1,112 @@
+{
+  "all-windows-builds": {
+    "preset": "pyinstaller-exe",
+    "mode": null,
+    "variant": null,
+    "jobs": null,
+    "unbuffered": null,
+    "plugins": [],
+    "include_packages": [],
+    "include_package_data": [],
+    "include_data_files": [],
+    "include_data_dirs": [],
+    "jump_list": true,
+    "logs": true,
+    "also_folder": false,
+    "start_test": true,
+    "extra_args": []
+  },
+  "all-linux-builds": {
+    "preset": "nuitka-folder-console",
+    "mode": null,
+    "variant": null,
+    "jobs": null,
+    "unbuffered": null,
+    "plugins": [],
+    "include_packages": [],
+    "include_package_data": [],
+    "include_data_files": [],
+    "include_data_dirs": [],
+    "extra_args": []
+  },
+  "custom-pyinstaller-exe": {
+    "description": "Slowest start, fastest compile",
+    "backend": "pyinstaller",
+    "mode": "onefile",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-pyinstaller-exe-console": {
+    "description": "Slowest start, fastest compile",
+    "backend": "pyinstaller",
+    "mode": "onefile",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-pyinstaller-folder": {
+    "description": "Fast start, fastest compile, smallest folder",
+    "backend": "pyinstaller",
+    "mode": "standalone",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-pyinstaller-folder-console": {
+    "description": "Fast start, fastest compile, smallest folder",
+    "backend": "pyinstaller",
+    "mode": "standalone",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-exe": {
+    "description": "Slow start, slow compile, smallest exe",
+    "mode": "onefile",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-exe-console": {
+    "description": "Slow start, slow compile, smallest exe",
+    "mode": "onefile",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-exe-optimized": {
+    "description": "Slow start, slowest compile, fastest code",
+    "mode": "onefile",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": [
+      "--deployment",
+      "--lto=yes"
+    ]
+  },
+  "custom-nuitka-folder": {
+    "description": "Fastest start, slow compile",
+    "mode": "standalone",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-folder-console": {
+    "description": "Fastest start, slow compile",
+    "mode": "standalone",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
+  },
+  "custom-nuitka-folder-optimized": {
+    "description": "Fastest start, slowest compile, fastest code",
+    "mode": "standalone",
+    "variant": "no_terminal",
+    "unbuffered": false,
+    "extra_args": [
+      "--deployment",
+      "--lto=yes"
+    ]
+  }
+}

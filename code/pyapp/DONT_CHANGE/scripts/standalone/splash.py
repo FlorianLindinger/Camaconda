@@ -8,7 +8,12 @@ so it keeps animating while the app starts and Tk never meets the app's GUI tool
     python splash.py "My App" icon.png "Loading ..." 0.5    # closes when its stdin closes
     python splash.py "My App" icon.png "Loading ..." 3 preview   # closes after 3 s, a click or Escape
 
-The minimum seconds keep it visible at least that long after its stdin closed.
+    python splash.py "My App" icon.png "Loading ..." 0 1.2.0 picture card.png        # a still picture
+
+The minimum seconds keep it visible at least that long after its stdin closed. "picture" saves a PNG
+for programs that can only show a still picture while they start (Windows only): "picture" with the
+glow, "flat-picture" without half-transparent pixels and without the moving part of the loading bar.
+The latter also prints a Tcl script that moves the bar on a canvas named .root.canvas (PyInstaller's).
 """
 
 from __future__ import annotations
@@ -361,9 +366,20 @@ def smooth_icon(path: str, size: int, background: str) -> bytes:
 
 
 def show(
-    title: str, icon: str, minimum_seconds: float = 0.0, preview: bool = False, message: str = "", version: str = ""
+    title: str,
+    icon: str,
+    minimum_seconds: float = 0.0,
+    preview: bool = False,
+    message: str = "",
+    version: str = "",
+    picture: str = "",
+    flat: bool = False,
 ) -> None:
-    """Dark card with a turning neon glow. All Tk calls stay on this process's main thread."""
+    """Dark card with a turning neon glow. All Tk calls stay on this process's main thread.
+
+    With ``picture`` (a PNG path) it only saves what it would show, at 100 % scaling; ``flat``
+    leaves out the glow around the card and the moving part of the loading bar.
+    """
     import math
     import time
     import tkinter as tk
@@ -373,12 +389,13 @@ def show(
         import ctypes
 
         with contextlib.suppress(Exception):
-            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+            if not picture:
+                ctypes.windll.shcore.SetProcessDpiAwareness(1)
     root = tk.Tk()  # the glow window; the card is an owned window on top of it
     root.withdraw()
     root.overrideredirect(True)
     root.title(title)
-    scale = max(1.0, root.winfo_fpixels("1i") / 96)
+    scale = 1.0 if picture else max(1.0, root.winfo_fpixels("1i") / 96)
     margin = round((_GLOW_REACH + 4) * scale)
     card_w, card_h = round(_CARD_W * scale), round(_CARD_H * scale)
     width, height = card_w + 2 * margin, card_h + 2 * margin
@@ -409,8 +426,9 @@ def show(
                 _GLOW_PEAK,
                 scale,
             )
-            glow.render(colors, rotation_offset)
-            glow.present(left, top)
+            glow.render(colors, 0 if picture else rotation_offset)
+            if not picture:
+                glow.present(left, top)
 
     def xy(x: float, y: float) -> Tuple[float, float]:
         return x * scale, y * scale
@@ -502,6 +520,24 @@ def show(
         color = _mix(track, _gradient(_TITLE_COLORS, f), math.sin(math.pi * f) ** 0.8)
         comet.append(canvas.create_line(0, 0, 1, 1, fill=_hex(color), width=3 * scale, capstyle="round"))
 
+    if picture:
+        if glow is None:
+            raise OSError("The glow needs Windows.")
+        first = (bar_left + bar_right - comet_length) / 2
+        for i, item in enumerate(comet):
+            x0 = first + i * comet_length / pieces
+            canvas.coords(item, x0, bar_y, x0 + comet_length / pieces, bar_y)
+            if flat:
+                canvas.itemconfigure(item, state="hidden")
+        window.deiconify()
+        window.update()
+        _save_picture(picture, window.winfo_id(), glow, (margin, margin, card_w, card_h), _RADIUS, flat)
+        if flat:
+            fills = [str(canvas.itemcget(item, "fill")) for item in comet]
+            print(_moving_bar_script(fills, bar_left, bar_right, bar_y, comet_length))
+        root.destroy()
+        return
+
     if preview:  # looks exactly like a start; only closes on Escape or a click
         window.bind("<Escape>", lambda _event: root.destroy())
         window.bind("<Button-1>", lambda _event: root.destroy())
@@ -575,7 +611,131 @@ def show(
     root.mainloop()
 
 
-if __name__ == "__main__":
+def _save_picture(
+    path: str, window: int, glow: _Glow, card: Tuple[int, int, int, int], radius: float, flat: bool
+) -> None:
+    """Save the card window with the glow around it as a PNG; ``flat`` crops it to the card."""
+    import math
+    from pathlib import Path
+
+    left, top, card_w, card_h = card
+    drawn = _window_pixels(window, card_w, card_h)
+    rows: List[bytes] = []
+    for y in range(card_h) if flat else range(glow.height):
+        row = bytearray()
+        for x in range(card_w) if flat else range(glow.width):
+            # Pixel position inside the card; the corner distance decides what is still card.
+            inner_x, inner_y = (x, y) if flat else (x - left, y - top)
+            blue, green, red, alpha = glow.pixels[((inner_y + top) * glow.width + inner_x + left) * 4 :][:4]
+            dx = max(radius - inner_x - 0.5, inner_x + 0.5 - card_w + radius, 0.0)
+            dy = max(radius - inner_y - 0.5, inner_y + 0.5 - card_h + radius, 0.0)
+            if math.hypot(dx, dy) <= radius and 0 <= inner_x < card_w and 0 <= inner_y < card_h:
+                below = drawn[(inner_y * card_w + inner_x) * 4 :][:3]
+                mixed = [(a * alpha + b * (255 - alpha)) // 255 for a, b in zip((blue, green, red), below)]
+                row += bytes((mixed[2], mixed[1], mixed[0], 255))
+            else:
+                row += bytes(4) if flat else bytes((red, green, blue, alpha))
+        rows.append(bytes(row))
+    Path(path).write_bytes(_png(rows))
+
+
+def _window_pixels(window: int, width: int, height: int) -> bytes:
+    """What a window shows, as BGRX rows from the top; also when other windows cover it."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Header(ctypes.Structure):
+        _fields_ = (
+            ("size", wintypes.DWORD),
+            ("width", wintypes.LONG),
+            ("height", wintypes.LONG),
+            ("planes", wintypes.WORD),
+            ("bits", wintypes.WORD),
+            ("rest", wintypes.DWORD * 6),
+        )
+
+    user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    user.GetDC.argtypes = [wintypes.HWND]
+    user.GetDC.restype = wintypes.HDC
+    user.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    gdi.CreateCompatibleDC.argtypes = gdi.DeleteDC.argtypes = [wintypes.HDC]
+    gdi.CreateCompatibleDC.restype = wintypes.HDC
+    gdi.CreateCompatibleBitmap.argtypes = [wintypes.HDC, ctypes.c_int, ctypes.c_int]
+    gdi.CreateCompatibleBitmap.restype = wintypes.HBITMAP
+    gdi.SelectObject.argtypes = [wintypes.HDC, wintypes.HGDIOBJ]
+    gdi.SelectObject.restype = wintypes.HGDIOBJ
+    gdi.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    gdi.GetDIBits.argtypes = [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT]
+    gdi.GetDIBits.argtypes += [ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+    gdi.BitBlt.argtypes = [wintypes.HDC, *[ctypes.c_int] * 4, wintypes.HDC, ctypes.c_int, ctypes.c_int, wintypes.DWORD]
+    # A window's own device context is not affected by other windows in front of it.
+    screen = user.GetDC(window)
+    memory, bitmap = gdi.CreateCompatibleDC(screen), gdi.CreateCompatibleBitmap(screen, width, height)
+    previous = gdi.SelectObject(memory, bitmap)
+    try:
+        if not gdi.BitBlt(memory, 0, 0, width, height, screen, 0, 0, 0xCC0020):  # SRCCOPY
+            raise OSError("The window could not be copied.")
+        gdi.SelectObject(memory, previous)
+        header = Header(ctypes.sizeof(Header), width, -height, 1, 32)
+        pixels = ctypes.create_string_buffer(width * height * 4)
+        if gdi.GetDIBits(memory, bitmap, 0, height, pixels, ctypes.byref(header), 0) != height:
+            raise OSError("The window's picture could not be read.")
+    finally:
+        gdi.DeleteObject(bitmap)
+        gdi.DeleteDC(memory)
+        user.ReleaseDC(window, screen)
+    if not any(pixels.raw):
+        raise OSError("The window's picture is empty.")
+    return pixels.raw[: width * height * 4]
+
+
+def _png(rows: Sequence[bytes]) -> bytes:
+    """A PNG file of RGBA rows."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    header = struct.pack(">IIBBBBB", len(rows[0]) // 4, len(rows), 8, 6, 0, 0, 0)
+    data = zlib.compress(b"".join(b"\0" + row for row in rows), 9)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", data) + chunk(b"IEND", b"")
+
+
+def _moving_bar_script(colors: Sequence[str], left: float, right: float, y: float, length: float) -> str:
+    """Tcl that moves the loading bar like show() does."""
+    return f"""
+set pyapp_colors {{{" ".join(colors)}}}
+set pyapp_started [clock milliseconds]
+foreach color $pyapp_colors {{
+    lappend pyapp_bar [.root.canvas create line 0 0 1 1 -fill $color -width 3 -capstyle round]
+}}
+proc pyapp_move_bar {{}} {{
+    global pyapp_bar pyapp_started
+    set age [expr {{([clock milliseconds] - $pyapp_started) / 1000.0}}]
+    set x [expr {{{left} + {right - left - length} * (0.5 - 0.5 * cos($age * 1.6))}}]
+    foreach item $pyapp_bar {{
+        set end [expr {{$x + {length / len(colors)}}}]
+        .root.canvas coords $item $x {y} $end {y}
+        set x $end
+    }}
+    after 16 pyapp_move_bar
+}}
+pyapp_move_bar
+"""
+
+
+if __name__ == "__main__" and sys.argv[-2:-1] in (["picture"], ["flat-picture"]):
+    # title, icon, message, minimum seconds (unused), version, kind, PNG path; errors are the caller's
+    show(
+        sys.argv[1],
+        sys.argv[2],
+        message=sys.argv[3],
+        version=sys.argv[5],
+        picture=sys.argv[7],
+        flat=sys.argv[6] == "flat-picture",
+    )
+elif __name__ == "__main__":
     with contextlib.suppress(Exception):  # a cosmetic helper must never show an error dialog
         # title, icon (PNG/GIF path or ""), message, minimum seconds, version ("" for none), optional "preview"
         arguments = sys.argv[1:]

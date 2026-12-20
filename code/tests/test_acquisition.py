@@ -31,7 +31,7 @@ from src.core.acquisition import (
 )
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
 
-from tests.helpers import present, records
+from tests.helpers import present, records, returns
 
 
 class FakeCamera(Camera):
@@ -2270,6 +2270,33 @@ def test_roi_change_discards_queued_completed_and_inflight_fits(
         assert info["roi_rect"] == [70, 20, 40, 40] and "fit" not in info
 
 
+def test_an_error_of_every_fit_is_logged_once(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    settings, shared = Settings(), SharedData()
+    settings.fit_enabled = True
+    fitter = FitLoop(settings, shared)
+    errors = [ValueError("a"), ValueError("a"), KeyError("b"), None, KeyError("b")]
+    remaining = iter(errors)
+
+    def fit(_job: object) -> None:
+        error = next(remaining)
+        if error is not None:
+            raise error
+
+    monkeypatch.setattr(fitter, "fit", fit)
+    monkeypatch.setattr(
+        shared.fit_job, "swap", returns(types.SimpleNamespace(epoch=-1))
+    )
+    for _ in errors:
+        fitter.step()
+    assert [record.exc_info[1] for record in caplog.records if record.exc_info] == [
+        errors[0],
+        errors[2],
+        errors[4],  # again after a fit that worked
+    ]
+
+
 def test_hidden_raw_recording_skips_coloring_and_overlays(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication, tmp_path: Path
 ):
@@ -2308,6 +2335,55 @@ def test_dead_pixel_change_clears_rolling_history(
     loop.step()
     assert present(shared.analysis_frame.get())[4, 4] == 18
     loop.shutdown()
+
+
+def test_max_framerate_limits_live_frames_and_can_be_changed(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    from unittest.mock import Mock
+
+    frames = [np.full((8, 8), value, np.uint16) for value in (12, 13, 14, 15)]
+    loop, settings, shared = make_loop(monkeypatch, frames)
+    monkeypatch.setattr(FakeCamera, "read_ahead", True)
+    settings.camera_max_fps = 1
+    clock = Mock(wraps=time)
+    clock.sleep = Mock()
+    monkeypatch.setattr(acquisition, "time", clock)
+    try:
+        clock.perf_counter.return_value = 10.0
+        loop.step()
+        assert present(shared.analysis_frame.get())[0, 0] == 12
+
+        assert loop.camera._read_ahead is None
+        clock.sleep.reset_mock()
+        clock.perf_counter.return_value = 10.5
+        loop.step()
+        clock.sleep.assert_called_once()
+        assert 0 < clock.sleep.call_args.args[0] < 0.5
+        assert present(shared.analysis_frame.get())[0, 0] == 12
+
+        # A normal read can finish slightly after the scheduled one-second wait.
+        clock.perf_counter.return_value = 11.01
+        assert "No recent frame" not in str(loop.quality_flags())
+        loop.step()
+        assert present(shared.analysis_frame.get())[0, 0] == 13
+        assert loop.fps == pytest.approx(1 / 1.01)
+        assert "Max framerate (1 FPS)" in loop.fps_limit
+        assert loop.camera.read_failures == loop._interruptions == 0
+
+        settings.camera_max_fps = 10
+        clock.perf_counter.return_value = 11.12
+        loop.step()
+        assert present(shared.analysis_frame.get())[0, 0] == 14
+
+        settings.camera_max_fps = 0
+        loop.step()
+        assert present(shared.analysis_frame.get())[0, 0] == 15
+        assert "Max framerate" not in loop.fps_limit
+        clock.perf_counter.return_value = 12.2
+        assert "No recent frame" in str(loop.quality_flags())
+    finally:
+        loop.shutdown()
 
 
 def test_resumed_fps_excludes_minimized_pause(

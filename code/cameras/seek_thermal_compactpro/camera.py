@@ -39,6 +39,12 @@ class SeekCamera(Camera):
     tested_on_hardware = False
     pip_requirements = (("usb", "pyusb"), ("libusb", "libusb"))
     usb_vendor_ids = (0x289D,)
+    setup_url = "https://zadig.akeo.ie/"
+    setup_steps = (
+        "Install the WinUSB driver with Zadig: plug in the camera, turn on Options > List "
+        "All Devices, pick the device with USB ID 289D:0011, choose WinUSB and click "
+        "Replace Driver (or Install Driver)."
+    )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
     power_warning_enabled = settings.POWER_WARNING_ENABLED
     power_messages_enabled = settings.POWER_MESSAGES_ENABLED

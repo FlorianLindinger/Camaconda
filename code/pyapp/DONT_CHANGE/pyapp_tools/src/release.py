@@ -152,7 +152,7 @@ def build_zip(
     version: str,
     files: List[str],
     *,
-    clean_windows: Optional[str] = None,
+    clean_windows: bool = False,
     destination: Optional[Path] = None,
     report: Optional[Path] = None,
 ) -> Path:
@@ -168,9 +168,10 @@ def build_zip(
                     raise RuntimeError(f"Missing tracked file: {name}")
                 archive.write(source, archive_name(name))
         verify_zip(temporary, version, files)
-        if clean_windows is not None:
+        if clean_windows:
             # Leave any previous ZIP intact until this exact candidate has passed.
-            test_clean_windows.check_zip(temporary, clean_windows, evidence=report / "windows" if report else None)
+            evidence = report / "windows" if report else None
+            test_clean_windows.check_zip_on_every_windows(temporary, evidence=evidence)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)  # a failed attempt leaves no half-written zip
@@ -312,7 +313,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         target = build_zip(
             new,
             tracked_launcher_files(),
-            clean_windows=test_clean_windows.DEFAULT_VM if test_candidate else None,
+            clean_windows=test_candidate,
             report=report,
         )
     except BaseException as error:

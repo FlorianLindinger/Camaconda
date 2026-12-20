@@ -117,6 +117,10 @@ class CameraHandler:
     def connected(self) -> bool:
         return self.camera is not None
 
+    def connection_error_for(self, source: str) -> str:
+        """Return the last connection error only if it belongs to this source."""
+        return self.last_error if source == self._last_failed_source else ""
+
     def connect(self, source: str, *, bit_depth: int = 8) -> bool:
         self.disconnect(quiet=True)
         if not source:
@@ -207,12 +211,12 @@ class CameraHandler:
         self.camera = None
         self.source = None
 
-    def read(self) -> np.ndarray | None:
+    def read(self, *, read_ahead: bool = True) -> np.ndarray | None:
         if self.camera is None:
             return None
         error = None
         try:
-            image = self._next_frame()
+            image = self._next_frame(read_ahead=read_ahead)
         except Exception as e:  # noqa: BLE001
             if isinstance(self.camera, FileCamera):
                 self.signals.file_error.emit(self.source or "", str(e))
@@ -318,8 +322,8 @@ class CameraHandler:
             if not self._is_connected():
                 self.disconnect(unexpected=True)
 
-    def _next_frame(self) -> np.ndarray | None:
-        """The next frame; after a good one, start reading the following one."""
+    def _next_frame(self, *, read_ahead: bool) -> np.ndarray | None:
+        """Read a frame and optionally start the next read after a good one."""
         camera = self.camera
         if camera is None:
             return None
@@ -332,7 +336,12 @@ class CameraHandler:
             raise ValueError(
                 f"Expected a nonempty monochrome image, received {image.shape} {image.dtype}"
             )
-        if image is not None and config.CAMERA_READ_AHEAD and camera.read_ahead:
+        if (
+            image is not None
+            and read_ahead
+            and config.CAMERA_READ_AHEAD
+            and camera.read_ahead
+        ):
             if self._reader is None:
                 self._reader = ThreadPoolExecutor(1, thread_name_prefix="camera-read")
             self._read_ahead = self._reader.submit(camera.read)
@@ -503,6 +512,9 @@ class AcquisitionLoop:
         self.frames_waiting: tuple[bool, ...] = ()
         self._frames_waiting: deque[bool] = deque(maxlen=120)
         self._last_read: float | None = None
+        self._max_fps = 0
+        self._cap_waited = False
+        self._frame_rate_capped = False
         self._background_problem = ""
         self._clipped_until = 0
 
@@ -669,6 +681,13 @@ class AcquisitionLoop:
                 return len(intervals) / sum(intervals)
         return self._fps
 
+    @property
+    def fps_limit(self) -> str:
+        """What held back the latest live frames."""
+        if self._frame_rate_capped:
+            return f"Camera → Max framerate ({self._max_fps:g} FPS)"
+        return frame_rate_limit(self._intervals, self._read_waits, self._frames_waiting)
+
     def shutdown(self) -> None:
         self.recorder.stop()
         self._save_executor.shutdown(wait=True)
@@ -684,11 +703,7 @@ class AcquisitionLoop:
             or self.recorder.is_recording
         ):
             self.camera.reset_run_reminder()
-            self._fps_counter = 0
-            self._intervals.clear()
-            self._read_waits.clear()
-            self._frames_waiting.clear()
-            self._fps = None
+            self._reset_frame_timing()
             self._last_read = None
             self._clear_metrics_frame()
             self.camera.forget_read_failures()  # not reading is no camera failure
@@ -705,12 +720,29 @@ class AcquisitionLoop:
             time.sleep(0.1)
             return
 
+        camera = self.camera.camera
+        offline = camera if isinstance(camera, FileCamera) else None
+        max_fps = settings.camera_max_fps if offline is None else 0
+        if max_fps != self._max_fps:
+            if max_fps:
+                # A prefetched frame would already be old after the deliberate wait.
+                self.camera.stop_read_ahead()
+            self._max_fps = max_fps
+            self._reset_frame_timing()
+        if max_fps and self._last_read is not None:
+            wait = self._last_read + 1 / max_fps - time.perf_counter()
+            if wait > 0:
+                self._cap_waited = True
+                # Check for source, settings and shutdown changes during long waits.
+                time.sleep(min(wait, 0.02))
+                return
+
         self.camera.run_self_correction_if_due()
         camera = self.camera.camera
         if camera is not None:
             self._apply_camera_controls(camera)
         read_started = time.perf_counter()
-        raw = self.camera.read()
+        raw = self.camera.read(read_ahead=not max_fps)
         captured_at = time.perf_counter()
         acquired_at = time.time()
         if raw is None or camera is None:
@@ -718,7 +750,6 @@ class AcquisitionLoop:
                 self._stop_camera_recording()
             time.sleep(0.005)  # don't spin at 100 % CPU while a camera sends nothing
             return
-        offline = camera if isinstance(camera, FileCamera) else None
         if offline is None or offline.fresh:
             self._sequence += 1
         if offline is None:
@@ -742,13 +773,17 @@ class AcquisitionLoop:
             if clipped:
                 self._clipped_frames += 1
             if self._last_read is not None:
-                if captured_at - self._last_read > camera.warn_after_no_frames_s:
+                period = captured_at - self._last_read
+                intentional_wait = 1 / max_fps if self._cap_waited and max_fps else 0.0
+                if period > camera.warn_after_no_frames_s + intentional_wait:
                     self._interruptions += 1
-                self._intervals.append(captured_at - self._last_read)
+                self._intervals.append(period)
                 self._read_waits.append(captured_at - read_started)
                 if self.camera.frame_was_waiting is not None:
                     self._frames_waiting.append(self.camera.frame_was_waiting)
             self._last_read = captured_at
+            self._frame_rate_capped = self._cap_waited
+            self._cap_waited = False
         if self._settling:
             self._settling -= 1
             return
@@ -1084,12 +1119,7 @@ class AcquisitionLoop:
         self._background_rejected = False
         self._camera_average.reset()
         self.frame_info = None
-        self.intervals = ()
-        self._intervals.clear()
-        self.read_waits = ()
-        self._read_waits.clear()
-        self.frames_waiting = ()
-        self._frames_waiting.clear()
+        self._reset_frame_timing()
         self._last_read = None
         self._background_problem = ""
         self._camera_average_length = None
@@ -1108,8 +1138,6 @@ class AcquisitionLoop:
         self.shared.profiles.set(None)
         self._profile_averages.clear()
         self.shared.invalidate_fit()
-        self._fps = None
-        self._fps_counter = 0
         self._power_episode = None
         self._last_status = None
         request = self._background_request
@@ -1553,7 +1581,11 @@ class AcquisitionLoop:
         general: list[str] = []
         gaussian: list[str] = []
         flags: dict[str, list[str]] = {}
-        if time.perf_counter() - frame.captured > camera.warn_after_no_frames_s:
+        max_fps = self._max_fps
+        intentional_wait = 1 / max_fps if self._cap_waited and max_fps else 0.0
+        if time.perf_counter() - frame.captured > (
+            camera.warn_after_no_frames_s + intentional_wait
+        ):
             general.append("No recent frame — check acquisition")
         if frame.failed:
             general.append("Camera write failed: " + ", ".join(frame.failed))
@@ -2151,9 +2183,25 @@ class AcquisitionLoop:
             f"highest: {peak:.1f} %"
         )
 
+    def _reset_frame_timing(self) -> None:
+        self.intervals = ()
+        self.read_waits = ()
+        self.frames_waiting = ()
+        self._intervals.clear()
+        self._read_waits.clear()
+        self._frames_waiting.clear()
+        self._fps = None
+        self._fps_counter = 0
+        self._cap_waited = False
+        self._frame_rate_capped = False
+
     def _count_fps(self) -> None:
         self._fps_counter += 1
-        if self._fps_counter >= config.FPS_AVERAGING_FRAMES:
+        frames = config.FPS_AVERAGING_FRAMES
+        if self._max_fps:
+            # At low limits a 60-frame sample would take a minute.
+            frames = min(frames, max(2, self._max_fps))
+        if self._fps_counter >= frames:
             now = time.perf_counter()
             intervals = self._fps_counter - (self._fps is None)
             self._fps = intervals / max(now - self._fps_clock, 1e-9)
@@ -2228,9 +2276,7 @@ class AcquisitionLoop:
         status = Status(
             max_percent=max_percent,
             fps=self._fps,
-            fps_limit=frame_rate_limit(
-                self._intervals, self._read_waits, self._frames_waiting
-            ),
+            fps_limit=self.fps_limit,
             fit_fps=self.shared.fit_fps.get() if self.settings.fit_enabled else None,
             fit_summary=fit_summary,
             fit_limits=fit_limits,
@@ -2308,6 +2354,7 @@ class FitLoop:
         self._executor_lock = threading.Lock()  # two threads may need the first one
         self._fit_count = 0
         self._fit_clock = time.perf_counter()
+        self._last_error = ""  # logged once until a fit succeeds again
 
     def step(self) -> None:
         settings = self.settings
@@ -2326,10 +2373,13 @@ class FitLoop:
             return
         try:
             result = self.fit(job)
-        except Exception:
-            log.exception("Error during the fit")
+        except Exception as error:
+            if repr(error) != self._last_error:
+                self._last_error = repr(error)
+                log.exception("Error during the fit")
             time.sleep(0.1)
             return
+        self._last_error = ""
         with self.shared.fit_lock:
             if (
                 not self.settings.fit_enabled

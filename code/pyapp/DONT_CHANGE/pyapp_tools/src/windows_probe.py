@@ -78,8 +78,10 @@ def main() -> int:
         sys.path.insert(0, str(Path(__file__).parent))
         sys.path.insert(0, str(moved / "code"))
         import windows_desktop
+        import windows_situations
 
         windows_desktop.exercise(moved, output)
+        windows_situations.exercise(moved, output)
     (output / "passed.txt").write_text(hashlib.sha256(package.read_bytes()).hexdigest(), encoding="ascii")
     return 0
 

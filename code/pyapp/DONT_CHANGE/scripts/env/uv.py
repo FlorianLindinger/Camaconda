@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import TYPE_CHECKING, Dict, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Dict, List, Optional, Sequence, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import (
     LOCAL_PYTHONS_DIR,
@@ -16,9 +18,10 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     PROJECT_DIR,
     RESOLVE_RUNTIME_PATH,
     SHARED_UV_EXE,
+    UV_LOCK_PATH,
 )
-from pyapp.DONT_CHANGE.scripts.config import settings
-from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.config import requirement_key, settings
+from pyapp.DONT_CHANGE.scripts.errors import SetupError, git_missing
 
 # subprocess classes became subscriptable in 3.9. Keep precise static types while
 # exposing the public class to runtime annotation inspection on Python 3.8.
@@ -35,8 +38,6 @@ def uv_exe() -> str:
         return path
     if Path(LOCAL_UV_EXE).is_file():
         return LOCAL_UV_EXE
-    import shutil
-
     found = shutil.which("uv")
     if found:
         return found
@@ -151,6 +152,9 @@ def _run(
         errors="replace" if capture else None,
     )
     if check and result.returncode:
+        problem = missing_git_problem(arguments)
+        if problem:
+            raise SetupError(problem)
         detail = (result.stderr or "").strip() if capture else ""
         raise SetupError(
             "uv "
@@ -191,6 +195,33 @@ def uv_version() -> str:
     _, out, _ = run_uv_captured(["--version"], check=False)
     parts = out.split()
     return parts[1] if len(parts) > 1 else "?"
+
+
+def missing_git_problem(arguments: Sequence[str] = ()) -> str:
+    """After uv failed: the message when packages come from Git addresses but Git is missing, else "".
+
+    Only after a failure, as uv does not need Git for what is already in its cache.
+    """
+    if shutil.which("git"):
+        return ""
+    from pyapp.DONT_CHANGE.scripts.env.pyproject import declared_dependencies
+
+    entries = [*declared_dependencies(), *arguments]
+    names = {requirement_key(entry) if "@" in entry.split("git+")[0] else entry for entry in entries if "git+" in entry}
+    try:
+        lock = Path(UV_LOCK_PATH).read_text(encoding="utf-8")
+    except OSError:
+        lock = ""
+    names.update(re.findall(r'(?m)^name = "([^"]+)"\n(?:version = .*\n)?source = \{ git = ', lock))
+    if not names:
+        return ""
+    packages = "the package" if len(names) == 1 else "the packages"
+    return git_missing(
+        f"{packages} {', '.join(sorted(names))} (from a Git address)",
+        "Then open a new window and try again. Without Git, most packages on GitHub (not those that take their\n"
+        "version from Git) also install from their ZIP address:\n"
+        '"NAME @ https://github.com/OWNER/REPOSITORY/archive/refs/tags/TAG.zip" in "packages".',
+    )
 
 
 def uv_succeeds(
