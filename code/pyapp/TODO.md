@@ -1,7 +1,10 @@
 # App TODO
 
+improve readme
 
 i wnat videos to be default cmap
+
+do full ai check again
 
 SignPath
 This is for Camaconda, because the template has no .exe to sign.
