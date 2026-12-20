@@ -37,6 +37,13 @@ even for files outside the launcher. The app instructions below also apply to th
 Report problems via `code/pyapp/report/Report PyApp-Template problem.cmd`.
 Never hand-edit `code/pyapp/generated/`, including `pyproject.toml` and `uv.lock`.
 
+### Token efficiency
+
+- Start with targeted searches and diffs. Read relevant sections and check summaries first.
+  Expand only when needed, especially to diagnose failures.
+- Reuse context and results while inputs and conditions still match. Keep updates brief.
+  Never skip required checks or compromise correctness or safety to save tokens.
+
 ### App files and commands
 
 - App code lives in `code/`. `main_script_path` in `code/pyapp/developer_settings.py`

@@ -1,8 +1,71 @@
 # App TODO
 
+
+does it now work that it rembers setztings over updaet. inclduing camera?
+does the new temaplte thing for that work here?
+
+i guess add test that print is quite bc nothing shpould print? or use tempalte one i guess
+
+think if that work in dev settings """# --- Saved settings and captures ---
+  # Stable lowercase ID shared by all releases of this app. Empty disables the user-state API.
+  user_state_id = ""
+  # "installed" stores profiles and data under the current user. "portable" stores them in
+  # app-data beside the app. Keep the same ID across versions and copies that share a profile.
+  user_state_mode = "installed"
+  # Named data directories inside the active app-data folder, e.g. {"captures": "captures"}.
+  user_data_dirs = {}"""
+
+why is it still in draft? release it if no problem
+
+explain "
+- The standalone Windows EXE runs without Setup. Cameras requiring extra Python packages still use the ZIP version.
+"
+
+enable smoke test for pritns on start. how does it differentitate from wanted prints ?
+
+
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 16 ms, downgrading to a coarse one... (20.12. 23:24:06)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+QEventDispatcherWin32Private::registerTimer: Failed to create a precise timer with interval 20 ms, downgrading to a coarse one... (20.12. 23:24:07)
+
+
+
+does save gui settings include camera ones?
+
+cheklc if it prompts to updaett
+
+
+is it meanmt to be that large actuaöly?
+
+test the avaris thing
+
+does it also compile to folder? i guess i dont need?
+
+is there anything in camaconda that could be done via the template instead?
+
+is the repo well strcutued as a good example for using the template and a GUI. with somewaht easy adaptation for different GUI project?
+
+- [ ] **Florian ? AI** ? Supply the institute and ORCID for Camaconda's Zenodo DOI and approve
+      publication. AI can prepare the remaining metadata in the tracked `CITATION.cff`.
+
 improve readme
 
-i wnat videos to be default cmap
+i wnat videos to be default cmap and not vids+still image
 
 do full ai check again
 
