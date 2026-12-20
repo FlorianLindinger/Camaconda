@@ -1,6 +1,6 @@
 # App changelog
 
-## unreleased
+## 1.1.1 - 2026-12-20
 
 - Camera controls explain when pixel size, exposure, gain and the frame-rate limit can be edited.
 - The README explains where camera setup appears and lists the files and metadata for each snapshot and recording format.

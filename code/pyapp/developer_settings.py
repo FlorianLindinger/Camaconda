@@ -24,7 +24,7 @@ terminal_title = f"{program_name}"
 # The app's version, e.g. "1.2.0": shown below the name banner and on the splash screen, given to
 # the app as APP_VERSION, and needed for check_for_app_updates. Raise it with each release.
 # None: no version is shown.
-app_version = "1.1.0"
+app_version = "1.1.1"
 
 # --- Python and packages ---
 # [bootstrap] Python version requested from uv:
