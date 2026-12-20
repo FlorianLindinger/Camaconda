@@ -7,6 +7,8 @@ if not defined PYAPP_TERMINAL_TITLE set "PYAPP_TERMINAL_TITLE=%~nx0"
 setlocal EnableDelayedExpansion
 title !PYAPP_TERMINAL_TITLE!
 endlocal
+rem Opened inside a ZIP, Windows unpacks only this file, so the rest of the project is missing.
+for %%F in ("%~dp0code\pyapp\DONT_CHANGE\B\run.bat") do if not exist "%%~F" goto not_extracted
 :: This outer window owns the final prompt, even if the child shell exits.
 set "PYAPP_ENTRYPOINT_NO_PAUSE=1"
 rem Run Setup in a second command interpreter (%ComSpec% is cmd.exe): even if something in it
@@ -30,3 +32,24 @@ echo %esc%[%prompt_color%mPress any key to close this setup window.%esc%[0m
 rem pause waits for a key; "> nul" hides its "Press any key" text, which is printed above instead.
 pause > nul
 exit /b %setup_exit_code%
+
+:not_extracted
+title Setup failed
+echo.
+if exist "%~dp0code\" goto no_launcher
+echo  ERROR  The "code" folder is not next to this file. Is this still inside the ZIP file?
+echo.
+echo Extract the ZIP first: right-click it, choose "Extract All...", then run Setup in the extracted folder.
+goto failed_end
+
+:no_launcher
+echo  ERROR  The launcher is missing: "%~dp0code\pyapp\DONT_CHANGE"
+echo.
+echo Download PyApp-Template-launcher-X.zip and put its DONT_CHANGE folder into code\pyapp:
+echo https://github.com/FlorianLindinger/PyApp-Template/releases/latest
+
+:failed_end
+echo.
+echo Press any key to close this setup window.
+pause > nul
+exit /b 1

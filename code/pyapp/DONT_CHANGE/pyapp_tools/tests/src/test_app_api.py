@@ -219,6 +219,34 @@ class WithoutLauncherTests(unittest.TestCase):
             user.SendMessageW(hwnd, 0x0016, 1, 0)  # WM_ENDSESSION: the session ends
             self.assertTrue(ran.wait(2))
 
+    def test_help_and_github_page_open_what_the_settings_name(self):
+        s = types.SimpleNamespace(help_url_or_path="https://example.com/help", github_repository="me/app")
+        with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=s), mock.patch.object(
+            app_api.support, "open_address", return_value=True
+        ) as opened:
+            self.assertTrue(app_api.open_help())
+            self.assertTrue(app_api.open_github_page())
+        addresses = [call.args[0] for call in opened.call_args_list]
+        self.assertEqual(addresses, ["https://example.com/help", "https://github.com/me/app"])
+        self.assertFalse(app_api.support.open_address(""))
+
+    def test_a_compiled_app_knows_its_version_and_pages(self):
+        info = {
+            "version": "1.2",
+            "build": "PyInstaller, single file",
+            "help": "",
+            "github": "https://github.com/me/app",
+        }
+        program = types.SimpleNamespace(NAME="My App", INFO=info)
+        with mock.patch.object(app_api, "_compiled_program", return_value=program), mock.patch.object(
+            app_api.support.os, "startfile", create=True
+        ) as opened, mock.patch.object(app_api.support.os, "name", "nt"):
+            self.assertFalse(app_api.open_help())
+            self.assertTrue(app_api.open_github_page())
+            shown = app_api.runtime_info()
+        opened.assert_called_once_with("https://github.com/me/app")
+        self.assertEqual((shown.app_name, shown.app_version, shown.build), ("My App", "1.2", info["build"]))
+
     def test_open_log_selects_this_runs_log_and_open_crash_logs_creates_the_folder(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(app_api, "_launched", True), mock.patch.object(
             subprocess, "Popen"

@@ -49,7 +49,7 @@ state. They do not authorize an extra foreground request.
    `keep_open=True`. Recovery owns its menu; the normal completion wait must not run twice.
 2. Write the report/logs and apply configured title/icon/sound/notifications. Closing does not
    suppress configured completion notifications. Ctrl+C has no success/failure sound.
-3. Only a kept-open success/failure with `bring_to_front_after_<outcome>=True` restores/requests
+3. Only a kept-open success/failure with `"to_front"` in `on_success` / `on_failure` restores/requests
    foreground. Ctrl+C never requests completion foreground. Windows may deny focus.
 4. Finish taskbar activity even if the remembered terminal is hidden. A kept-open success/failure
    may receive steady green/red and/or flashing attention. Closing and Ctrl+C clear running activity.

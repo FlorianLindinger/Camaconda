@@ -479,6 +479,15 @@ class NotificationTests(unittest.TestCase):
         slow.communicate.assert_called_once_with(timeout=notifications.WAIT_SECONDS)
         slow.kill.assert_not_called()  # it keeps running and still shows the notification
 
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell only")
+    def test_a_company_policy_is_named_in_one_line(self):
+        restricted = (
+            "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n" + notifications.TOAST_SCRIPT
+        )
+        with mock.patch.object(notifications, "TOAST_SCRIPT", restricted):
+            problem = notifications.show("title", "message", "app-id")
+        self.assertRegex(problem or "", "^No Windows notification: a company policy [^\\n]+$")
+
     def test_old_notifications_expire(self):
         self.assertIn("$toast.ExpirationTime = [DateTimeOffset]::Now.AddDays(1)", notifications.TOAST_SCRIPT)
 

@@ -222,7 +222,7 @@ class SettingTests(unittest.TestCase):
 
     def test_the_compile_workflow_builds_attests_and_publishes_tags(self):
         text = (DONT_CHANGE / "data/workflows/compile.yml").read_text(encoding="utf-8")
-        self.assertIn(r"run.bat dev compile-app < NUL", text)
+        self.assertIn(r"run.bat dev compile-app --github < NUL", text)
         self.assertIn("actions/attest-build-provenance@", text)
         self.assertIn("id-token: write", text)
         self.assertIn("gh release upload", text)

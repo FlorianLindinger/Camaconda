@@ -189,7 +189,7 @@ class WindowsProcessTests(unittest.TestCase):
             startupinfo=startup,
         )
         self.addCleanup(lambda: process.kill() if process.poll() is None else None)
-        self.assertTrue(wait_for(ready.exists), "the test instance did not start")
+        self.assertTrue(wait_for(lambda: ready.exists() and ready.read_text() != ""), "the test instance did not start")
         time.sleep(0.2)
         return process, int(ready.read_text()), marker
 
@@ -253,7 +253,7 @@ class WindowsProcessTests(unittest.TestCase):
         # Test subprocesses execute fixed fixture code using the local interpreter.
         app = subprocess.Popen([PYTHON, "-c", app_source], stdout=subprocess.PIPE)  # noqa: S603
         self.addCleanup(lambda: app.kill() if app.poll() is None else None)
-        self.assertTrue(wait_for(ready.exists), "the test app did not start")
+        self.assertTrue(wait_for(lambda: ready.exists() and ready.read_text() != ""), "the test app did not start")
         grandchild = int(ready.read_text())
         bg_watchdog.end_started_app(app)
         self.assertIsNotNone(app.poll())

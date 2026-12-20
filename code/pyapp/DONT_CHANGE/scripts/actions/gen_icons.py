@@ -33,7 +33,9 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
 from pyapp.DONT_CHANGE.scripts.config import default_setting_expressions, validate
 from pyapp.DONT_CHANGE.scripts.config import settings as load_settings
 from pyapp.DONT_CHANGE.scripts.console_tools import ANSI_DIM, ANSI_GOOD, ask, styled
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
 from pyapp.DONT_CHANGE.scripts.standalone.image_tools import (
+    PowerShellRestrictedError,
     generate_ico_from_png,
     get_png_image_id,
 )
@@ -200,6 +202,16 @@ def _install(output_path: str, built_path: str, record: Dict[str, str], shipped:
 
 
 def main() -> None:
+    """Make this project's icons; a PC whose policy forbids it gets a message instead of a traceback."""
+    try:
+        _build_icons()
+    except PowerShellRestrictedError as error:
+        raise SetupError(
+            f'{error} Run "regenerate icons.cmd" there and copy the .ico files into "{Path(ICON_DIR)}".'
+        ) from error
+
+
+def _build_icons() -> None:
     """Build the icons in ``ICON_GENERATION_SETTINGS`` in a temporary folder, then install them one by one."""
     s = load_settings()
     validate(s)

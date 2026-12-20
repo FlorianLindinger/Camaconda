@@ -138,6 +138,33 @@ BOOLEANS = (
 
 
 OUTCOMES = ("success", "failure", "keyboard_interrupt")
+# What can happen when the app ends: {list setting: {action in it: the setting name the launcher reads}}. An app made
+# with an older launcher can still set those names directly, instead of the list.
+EVENT_ACTIONS: Dict[str, Dict[str, str]] = {
+    "on_success": {
+        "close": "close_after_success",
+        "sound": "play_sound_after_success",
+        "notify": "windows_notification_on_success",
+        "flash": "taskbar_flash_on_success",
+        "highlight": "highlight_on_success",
+        "to_front": "bring_to_front_after_success",
+        "open_log": "open_log_file_after_success",
+    },
+    "on_failure": {
+        "close": "close_after_failure",
+        "sound": "play_sound_after_failure",
+        "notify": "windows_notification_on_failure",
+        "flash": "taskbar_flash_on_failure",
+        "highlight": "highlight_on_failure",
+        "to_front": "bring_to_front_after_failure",
+        "open_log": "open_log_file_after_failure",
+        "open_crash_log": "open_crash_log_after_failure",
+    },
+    "on_ctrl_c": {
+        "close": "close_after_keyboard_interrupt",
+        "open_log": "open_log_file_after_keyboard_interrupt",
+    },
+}
 PRINT_POSTFIX_SETTINGS = ("print_postfix", "input_postfix", "log_print_postfix", "log_input_postfix")
 SHORTCUT_NAME_SETTINGS = (
     "terminal_shortcut_name",
@@ -390,8 +417,28 @@ def fill_missing_settings(module: Union[ModuleType, SimpleNamespace]) -> List[st
             continue
         setattr(module, name, value)
         filled.append(name)
+    _apply_event_actions(module, filled)
     vars(module)["MISSING_SETTINGS_FILLED_IN"] = filled
     return filled
+
+
+def _apply_event_actions(module: Union[ModuleType, SimpleNamespace], filled: List[str]) -> None:
+    """Set the single settings of EVENT_ACTIONS from the lists, except those the project's file sets itself."""
+    both = {}
+    for event, actions in EVENT_ACTIONS.items():
+        own = [name for name in actions.values() if hasattr(module, name)]
+        if own and event in filled:
+            filled.remove(event)  # the project uses the single settings: no note about the list
+        elif own and hasattr(module, event):
+            both[event] = own
+        chosen = getattr(module, event, None)
+        for action, name in actions.items():
+            if name not in own:
+                setattr(module, name, isinstance(chosen, (list, tuple)) and action in chosen)
+        if own and event not in both:
+            # The list then says what really happens, e.g. for settings-diff.
+            setattr(module, event, [action for action, name in actions.items() if getattr(module, name) is True])
+    vars(module)["EVENT_SETTINGS_TWICE"] = both
 
 
 def _assigned_names(node: ast.AST) -> List[str]:
@@ -522,6 +569,8 @@ def valid_test_runs(value: object) -> bool:
 def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
     """Raise SettingsError listing every unusable setting."""
     s = module or settings()
+    if "EVENT_SETTINGS_TWICE" not in vars(s):
+        _apply_event_actions(s, [])
     problems = list(_bootstrap_literal_problems())
     _note_defaults_once(s)
 
@@ -618,6 +667,15 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "github_actions",
         lambda v: isinstance(v, (list, tuple)) and all(name in APP_WORKFLOWS for name in v),
         "use a list of " + ", ".join(repr(name) for name in APP_WORKFLOWS),
+    )
+    need(
+        "github_compilation_preset",
+        lambda v: (
+            isinstance(v, list)
+            and all(isinstance(name, str) and name and name == name.strip() for name in v)
+            and len(v) == len(set(v))
+        ),
+        "use a list of distinct preset names or [] to skip GitHub compilation",
     )
     workflows = get("github_actions")
     if (
@@ -731,6 +789,15 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "use 0 (never) or how many restarts in a row, e.g. 2",
     )
 
+    for event, actions in EVENT_ACTIONS.items():
+        need(
+            event,
+            lambda v, known=actions: isinstance(v, (list, tuple)) and all(isinstance(a, str) and a in known for a in v),
+            "use a list of " + ", ".join(f'"{action}"' for action in actions) + ", or [] for none",
+        )
+        single = get("EVENT_SETTINGS_TWICE", {}).get(event)
+        if single:
+            problems.append(f"{event} replaces {', '.join(single)}: delete these lines, or delete {event}.")
     for name in SHORTCUT_NAME_SETTINGS:
         need(name, lambda v: isinstance(v, str) and (v == "" or v.strip()), 'use a name or "" to disable')
     for outcome in OUTCOMES:

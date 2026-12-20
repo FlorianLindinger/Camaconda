@@ -47,6 +47,10 @@ def interpreter_version(exe: str) -> Tuple[int, ...]:
         return tuple(int(part) for part in output.strip().split("."))
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         # Blocked by a policy, crashed, hung, or printed something else: a message, not a traceback.
+        if isinstance(error, OSError):
+            from pyapp.DONT_CHANGE.scripts.bootstrap.resolve_runtime import explain_start_failure
+
+            raise SetupError(explain_start_failure(exe, error)) from None
         raise SetupError(f'The Python at "{exe}" could not be started or did not report its version: {error}') from None
 
 

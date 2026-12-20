@@ -26,11 +26,16 @@ from xml.etree import ElementTree as ET
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.console_tools import print_warn
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+from pyapp.DONT_CHANGE.scripts.traceback_render import clickable_uri
 
 # All executable PowerShell text is fixed. User text travels as XML in environment variables,
 # never as script source. In particular $(), quotes and XML metacharacters cannot execute code.
 TOAST_SCRIPT = r"""
 $ErrorActionPreference = 'Stop'
+if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {
+    'No Windows notification: a company policy restricts Windows PowerShell on this PC, which shows them.'
+    exit 2
+}
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 try {
     [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
@@ -154,19 +159,9 @@ def _file_link(path: Optional[str]) -> Optional[str]:
         return None
     try:
         file = Path(path).resolve()
-        return _clickable_uri(file) if file.is_file() else None
+        return clickable_uri(file) if file.is_file() else None
     except (OSError, ValueError):
         return None
-
-
-def _clickable_uri(path: Path) -> str:
-    """The file:/// link of an absolute path, with characters such as "ü" as they are.
-
-    Windows does not find the file of a clicked link that has them percent-encoded (file:///C:/%C3%BC.txt).
-    """
-    return re.sub(
-        r"(?:%[89A-F][0-9A-F])+", lambda part: os.fsdecode(bytes.fromhex(part[0].replace("%", ""))), path.as_uri()
-    )
 
 
 def toast_xml(
@@ -188,7 +183,7 @@ def toast_xml(
     if open_path and open_path.startswith("https://"):
         open_link: Optional[str] = open_path
     else:
-        open_link = _clickable_uri(Path(open_path).resolve()) if open_path and Path(open_path).exists() else None
+        open_link = clickable_uri(Path(open_path).resolve()) if open_path and Path(open_path).exists() else None
     attributes: Dict[str, str] = {}
     if open_link or crash_link or log_link:
         attributes = {"activationType": "protocol", "launch": open_link or crash_link or log_link or ""}

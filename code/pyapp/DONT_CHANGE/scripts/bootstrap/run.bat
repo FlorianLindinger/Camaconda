@@ -26,6 +26,7 @@ rem Find uv and the Python that runs the launcher. ensure_runtime.bat leaves the
 rem variables PYAPP_UV and PYAPP_PYTHON. It is quick when nothing changed since the last start.
 if defined PYAPP_STARTUP_PROFILE set "PYAPP_LOOKUP_BEGIN=%TIME%"
 rem Delay path expansion to CALL's second pass so literal percent signs survive.
+:find_runtime
 call "%%~dp0ensure_runtime.bat"
 rem "if errorlevel 1" is true when the last exit code was 1 or higher, i.e. something failed.
 if errorlevel 1 goto bootstrap_failed
@@ -39,7 +40,13 @@ set "PYAPP_BATCH_PAUSES_ON_FAILURE=1"
 "%PYAPP_PYTHON%" -I -S -X utf8 "%~dp0..\entrypoint.py" "%PYAPP_ENTRY_SCRIPT%" %*
 set "exit_code=%ERRORLEVEL%"
 if "%exit_code%"=="0" exit /b 0
-goto failed
+rem 1260: a company policy has blocked this Python since the last start. Look for uv and Python once more: that
+rem finds another one or says what is blocked and what to do.
+if not "%exit_code%"=="1260" goto failed
+if defined PYAPP_LOOKED_AGAIN goto failed
+set "PYAPP_LOOKED_AGAIN=1"
+del /f /q "%~dp0..\..\tmp\runtime.cmd" 2>nul
+goto find_runtime
 
 :bootstrap_failed
 set "exit_code=1"

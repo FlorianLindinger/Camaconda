@@ -130,6 +130,11 @@ COMPILE_STEPS = (
         [sys.executable, "-B", "-X", "utf8", str(SOURCE / "test_compilation_presets.py")],
         beside=(3.0, 6),
     ),
+    # Alone: it answers windows on this desktop.
+    Step(
+        "Compiled apps (logs, packages, uninstall)",
+        [sys.executable, "-B", "-X", "utf8", str(SOURCE / "test_compiled_app.py")],
+    ),
 )
 WINDOWS_STEP = Step(
     "Clean Windows 11 (VirtualBox)",

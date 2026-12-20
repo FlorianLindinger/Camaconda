@@ -29,7 +29,7 @@ GitRunner = Callable[[List[str]], Tuple[int, str]]
 
 def sync_git_hooks(wanted: Iterable[str], root: str = SHORTCUT_OUTPUT_DIR, git: Optional[GitRunner] = None) -> str:
     """Make core.hooksPath match the setting. Returns what changed, for Setup's output:
-    "on", "off", "other:<path>" (set by something else, left alone) or "" (nothing to do)."""
+    "on", "off", "other:<path>" (set by something else, left alone), "no git" or "" (nothing to do)."""
     project = Path(root)
     if not (project / ".git").is_dir():
         return ""  # not a repository, or a worktree/submodule whose configuration is elsewhere
@@ -37,12 +37,12 @@ def sync_git_hooks(wanted: Iterable[str], root: str = SHORTCUT_OUTPUT_DIR, git: 
 
     if is_template_repository(root):
         return ""
+    needed = bool(list(wanted)) or any((project / APP_HOOKS_DIR).glob("pre-*"))
     if git is None:
         executable = shutil.which("git")
         if executable is None:
-            return ""
+            return "no git" if needed else ""
         git = _runner(executable, root)
-    needed = bool(list(wanted)) or any((project / APP_HOOKS_DIR).glob("pre-*"))
     code, current = git(["config", "--local", "--get", "core.hooksPath"])
     current = current if code == 0 else ""
     if current and current != HOOKS_PATH:

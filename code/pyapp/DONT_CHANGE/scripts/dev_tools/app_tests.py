@@ -32,7 +32,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_info,
     print_success,
 )
-from pyapp.DONT_CHANGE.scripts.dev_tools.common import prepare
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import prepare, run_choice_menu
 from pyapp.DONT_CHANGE.scripts.dev_tools.pytest_support import (
     has_pytest,
     pytest_config,
@@ -186,12 +186,11 @@ def _run_tests(arguments: List[str], *, preview: bool) -> None:
         _show_rules(s)
         suite = "preview"
     elif arguments[:1] == ["--choose"]:
-        suite = _choose_suite()
-        if not suite:
-            return
-        if suite == "changed":
-            suite, changed = "all", True
-        arguments = arguments[1:]
+        run_choice_menu(
+            _choose_suite,
+            lambda choice: _run_test_selection(s, choice, arguments[1:], workers, changed, preview, started),
+        )
+        return
     elif arguments[:1] == ["--suite"]:
         if len(arguments) < 2 or arguments[1] not in (*AUTO_SUITES, "manual"):
             raise SetupError("Choose --suite smoke, standard, slow, all or manual.")
@@ -207,6 +206,20 @@ def _run_tests(arguments: List[str], *, preview: bool) -> None:
                 return
             if suite not in AUTO_SUITES:
                 raise SetupError(f"Invalid automatic suite for {event}.")
+    _run_test_selection(s, suite, arguments, workers, changed, preview, started)
+
+
+def _run_test_selection(
+    s: ModuleType,
+    suite: Optional[str],
+    arguments: List[str],
+    workers: int,
+    changed: bool,
+    preview: bool,
+    started: float,
+) -> None:
+    if suite == "changed":
+        suite, changed = "all", True
     if suite and not preview:
         print_info(f"Test suite: {suite}")
     config = pytest_config(PROJECT_FOLDER)

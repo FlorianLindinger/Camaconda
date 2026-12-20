@@ -13,6 +13,8 @@
     <img alt="PyApp Template Fresh Windows setup" src="https://img.shields.io/github/actions/workflow/status/FlorianLindinger/PyApp-Template/pyapp-template-fresh-clone.yml?branch=main&amp;label=Fresh%20Windows%20setup">
   </a>
   <a href="https://github.com/FlorianLindinger/PyApp-Template/releases/latest"><img alt="Newest release" src="https://img.shields.io/github/v/release/FlorianLindinger/PyApp-Template"></a>
+  <a href="https://pypi.org/project/pyapp-template/"><img alt="pyapp-template on PyPI" src="https://img.shields.io/pypi/v/pyapp-template?logo=pypi&amp;logoColor=white"></a>
+  <a href="#try-the-demo"><img alt="Windows 10 or newer" src="https://img.shields.io/badge/Windows-10%2B-0078D4"></a>
   <a href="code/pyapp/README.md"><img alt="Python 3.8 or newer" src="https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&amp;logoColor=white"></a>
   <a href="code/pyapp/DONT_CHANGE/LICENSE.md"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <a href="https://github.com/astral-sh/uv"><img alt="uv" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json"></a>
@@ -25,6 +27,7 @@
   <a href="#bring-your-own-code">Bring your own code</a> &nbsp;·&nbsp;
   <a href="#share-your-app">Share your app</a> &nbsp;·&nbsp;
   <a href="#release-your-app">Release your app</a> &nbsp;·&nbsp;
+  <a href="#apps-built-with-it">Apps built with it</a> &nbsp;·&nbsp;
   <a href="code/pyapp/README.md">Developer guide</a>
 </p>
 
@@ -56,7 +59,7 @@ The template is tested every month against the newest uv and Python.
 
 ## Try the demo
 
-Start on **Windows 11 x64** with internet access for the first setup.
+Start on **Windows 10 or 11 (x64)** with internet access for the first setup.
 
 1. Download `PyApp-Template-<version>.zip` from the [latest release](https://github.com/FlorianLindinger/PyApp-Template/releases/latest) and extract it
    into the folder where you want the app to live.
@@ -72,11 +75,24 @@ Start on **Windows 11 x64** with internet access for the first setup.
 Run Setup again if you move or rename the project folder. In a Git checkout, Setup also
 configures the hooks and GitHub workflows selected in `developer_settings.py`.
 
+**With one command instead:** if [uv](https://docs.astral.sh/uv/) and Git are installed, this creates the folder
+`My App` with an example app named "My App" and runs Setup:
+
+```
+uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=code/pyapp/DONT_CHANGE/pyapp_tools/cli" pyapp-template new "My App"
+```
+
+Add for example `--python 3.13 --packages pandas PySide6` to install the Python version and packages you need right away.
+You can also [add the launcher to an existing project](#adapt-an-existing-project).
+
 **For a new app on GitHub,** open the [repository](https://github.com/FlorianLindinger/PyApp-Template), choose **Use this template → Create a new
 repository** and clone your new repository. It starts without the template's history. Clone
 PyApp-Template itself only to work on the template.
 
 ## Bring your own code
+
+The [developer checklist](code/pyapp/DEVELOPER_CHECKLIST.md) lists every step, from the first start to
+Git, tests with pytest and releases. The short version:
 
 Replace [`code/main.py`](code/main.py) with your script. You can keep your existing GUI
 framework or run a console program. The launcher handles setup and logging either way.
@@ -150,10 +166,20 @@ even when the console is hidden.
 
 ### Adapt an existing project
 
+With [uv](https://docs.astral.sh/uv/) and Git installed, one command adds the launcher to the project in the
+current folder and runs Setup. It never changes your files. Your Python files must be in a folder named `code`.
+
+```
+uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=code/pyapp/DONT_CHANGE/pyapp_tools/cli" pyapp-template add
+```
+
+[All options](code/pyapp/DONT_CHANGE/pyapp_tools/cli/README.md).
+
 - **Keep your entry point.** If the script lives at `code/src/app.py`, set
   `main_script_path = "../src/app.py"`. Paths in the developer settings are relative to
   `code/pyapp/`.
-- **Reuse your dependencies.** For `code/requirements.txt`, set
+- **Reuse your dependencies.** The command above finds `requirements.txt` and `pyproject.toml` by itself. Without it,
+  for `code/requirements.txt`, set
   `requirements_path = "../requirements.txt"` and leave `packages` empty. For a root
   `pyproject.toml`, use `"../../pyproject.toml"` to read `[project].dependencies`.
 - Use `code/pyproject.toml` for tool settings only (Ruff, Pyrefly, pytest). Name, version and
@@ -183,7 +209,7 @@ logs and shortcuts. The recipient extracts or clones the project and runs Setup 
 **For an offline PC**, start with a clean copy on a connected machine. Open
 `code/pyapp/Open Developer Tools Menu.cmd`, choose `make-self-contained` and follow the prompts.
 Copy the entire prepared folder, including its local Python and packages, then run Setup on
-the target PC. Git normally skips those local files.
+the target PC. Git normally skips those local files. `undo-self-contained` switches back.
 
 **For the next update**, send the changed files or have your colleague pull the latest commit.
 For package changes, include the updated dependency declarations and lock file. The launcher installs
@@ -207,13 +233,27 @@ update checks do not work.
 - By hand: do step 2 yourself, including `github_repository`, then choose **Releases → Draft a new release** on GitHub.
 - For the text, use the [release notes template](code/pyapp/DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app).
 - For an `.exe`, let GitHub [build it for each tag](code/pyapp/compilation/README.md#building-on-github-with-proof-of-origin).
+  Set `github_compilation_preset` in `developer_settings.py` to list the standard or custom presets for those builds.
 - If others contribute code, add a `.github/CONTRIBUTING.md` with how to run the tests and what a pull
   request needs.
+
+## Apps built with it
+
+**[Camaconda](https://github.com/FlorianLindinger/Camaconda)** is a live laser beam profiler for the lab: it shows camera
+images, fits the beam and plots its size and position over time. It uses PySide6, its own icon and settings, tests on
+GitHub and releases as a ZIP.
+
+<p align="center">
+  <a href="https://github.com/FlorianLindinger/Camaconda"><img src="https://raw.githubusercontent.com/FlorianLindinger/Camaconda/main/code/src/docs/camaconda.png" width="720" alt="Camaconda with a camera image of a laser beam, its fit, and six live plots."></a>
+</p>
+
+Did you build one too? [Tell us about it](https://github.com/FlorianLindinger/PyApp-Template/issues/new), and it can be added here.
 
 ## Help and reference
 
 For startup issues, choose `status` in the developer tools to check Python, packages and shortcuts.
 
+- [Developer checklist](code/pyapp/DEVELOPER_CHECKLIST.md) · Everything to do, from the first start to a release.
 - [Developer tools](code/pyapp/README.md#developer-tools) · Manage packages, change Python and run tests.
 - [Launcher guide](code/pyapp/DONT_CHANGE/README.md) · Follow a launch from the shortcut to the crash report.
 

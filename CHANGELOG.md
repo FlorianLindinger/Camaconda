@@ -1,6 +1,32 @@
 # App changelog
 
-## unreleased
+## 1.1.0 - 2026-12-20
+
+- Windows **Camera diagnostics** checks Point Grey USB drivers and FlyCapture2 detection
+  even when no camera opens. The README includes setup and troubleshooting steps.
+
+- The exposure control in either bar highlights when the signal peak is below 5% or above 95%
+  and the camera's exposure range allows a correction in the needed direction.
+
+- Update the bundled PyApp-Template launcher to 1.2.0.
+- GitHub builds the Windows executable with Nuitka and a console by default.
+- Windows builds include Aravis for GigE Vision and USB3 Vision cameras. Enable
+  **Show Aravis cameras** under **Advanced → Camera list** to find them.
+- **Camera → Max framerate** limits live frames used for display, measurements and recording.
+  The limit is saved per camera. Enter 0 for unlimited.
+- Camaconda recognizes the pixel pitch of the Grasshopper3 GS3-U3-41C6M (5.5 µm)
+  and Flea3 FL3-U3-32S2M (2.5 µm) and FL3-U3-13E4M (5.3 µm).
+- The first color map is called **Default**. Its colors are unchanged.
+- Camaconda can be built as a single `.exe` that starts without Setup. Captures go to
+  `Documents\Camaconda`, settings to `%LOCALAPPDATA%\Camaconda`. Cameras that need an extra Python
+  package still need the normal version.
+- **Advanced → Open Data Folder** opens the settings and camera calibrations. The README says what
+  to delete when you uninstall the `.exe`.
+- **Advanced → Licenses…** shows the license texts of Camaconda, Qt, Python and all packages.
+- Camera setup explains which driver to install, with links, for Point Grey (FlyCapture2), Seek
+  Thermal, DataRay, PCO, Andor, Thorlabs DCx, IDS uEye and other GenICam cameras.
+- The window no longer freezes when the message list is full. An error that repeats with every
+  fit is shown once.
 
 ## 1.0.0 - 2026-12-19
 

@@ -217,7 +217,7 @@ the app running. No timing files are kept.
 | `report-problem` | Opens the app's configured problem report form with version details. |
 | `request-feature` | Opens the app's configured feature request form. |
 | `check-for-updates` | Checks GitHub for a newer release of the app and prints the result. |
-| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release your app](../../README.md#release-your-app). |
+| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release of an app](DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app). |
 
 **App checks.** The menu asks for the levels on each run; Enter uses `project`. On the command
 line `project` is the default too:

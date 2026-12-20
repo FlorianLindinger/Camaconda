@@ -19,6 +19,7 @@ from typing import List, Optional, Set, Tuple
 import test_fresh_clone as fresh
 
 TITLE = "PyApp-Template"
+FAILED = f"[Failure] {TITLE}"
 USER = ctypes.windll.user32
 USER.FindWindowW.restype = wintypes.HWND
 USER.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
@@ -40,11 +41,20 @@ CONTROLS = """
     ticket.with_suffix(".tmp").replace(ticket)
     def poll():
         request = folder / "request"
-        if request.exists():
-            action = request.read_text(encoding="ascii")
-            request.unlink()
+        action = ""
+        try:
+            if request.exists():
+                action = request.read_text(encoding="ascii")
+                request.unlink()
+        except OSError as error:  # e.g. a virus scanner reads the new file: the next poll tries again
+            action = ""
+            with (folder / "desktop probe.txt").open("a", encoding="utf-8") as report:
+                report.write(f"request: {error!r}\\n")
+        if action:
             if action == "tray":
-                pyapp_api.minimize_to_tray(False)
+                done = pyapp_api.minimize_to_tray(False)
+                with (folder / "desktop probe.txt").open("a", encoding="utf-8") as report:
+                    report.write(f"minimize_to_tray: {done}\\n")
             if action == "notify":
                 ok = pyapp_api.notify("PyApp desktop probe", "Notification check", via="tray")
                 (folder / "notification").write_text(str(ok), encoding="ascii")
@@ -214,16 +224,17 @@ def exercise(project: Path, output: Path) -> None:
         raise RuntimeError("Browser launcher did not exit.")
     print("PASS Browser shortcut, keyboard input and shutdown")
     script.write_text('print("probe log")\nraise RuntimeError("probe crash")\n', encoding="utf-8")
-    settings.write_text(original + "\nwindows_notification_on_failure = True\n", encoding="utf-8")
+    settings.write_text(original + '\non_failure = ["sound", "to_front", "notify"]\n', encoding="utf-8")
+    # SPI_SETMESSAGEDURATION: finding a notification can take longer than the 5 s it usually stays.
+    if not USER.SystemParametersInfoW(0x2017, 0, ctypes.c_void_p(30), 3):
+        raise ctypes.WinError()
     for action, folder in (("crash-log-button", "crash logs"), ("log-button", "logs")):
         _capture(project, output, action)  # starts the app and clicks the button of its notification
         logs = [path for path in (project / folder).glob("*.txt") if not path.stem.endswith("_variables")]
         log = max(logs, key=lambda path: path.stat().st_mtime)
         if not fresh.wait_until(lambda log=log: any(log.stem in title for title in _window_titles()), 30):
             raise RuntimeError(f"The notification button did not open {log.name!a}; windows: {_window_titles()}")
-        start("STOP")
-        if not fresh.wait_until(lambda: fresh.no_instance_left(project), 30):
-            raise RuntimeError("Stop did not end the crashed app's window.")
+        _close_reports()
     print("PASS Notification buttons open the crash log and the log")
 
 
@@ -383,6 +394,9 @@ def _restart_explorer(code: Path, window: int) -> None:
     settings = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Microsoft.SkyDrive.Desktop"
     with winreg.CreateKey(winreg.HKEY_CURRENT_USER, settings) as key:
         winreg.SetValueEx(key, "Enabled", 0, winreg.REG_DWORD, 0)
+    # Without the wide search box of Windows 10 every taskbar button fits into one row.
+    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Search") as key:
+        winreg.SetValueEx(key, "SearchboxTaskbarMode", 0, winreg.REG_DWORD, 0)
     taskbar = USER.FindWindowW("Shell_TrayWnd", None)
     system = Path(os.environ["SYSTEMROOT"])
     subprocess.run([str(system / "System32/taskkill.exe"), "/f", "/im", "explorer.exe"], check=True)  # noqa: S603
@@ -406,13 +420,30 @@ def _restart_explorer(code: Path, window: int) -> None:
 
 
 def _window_titles() -> List[str]:
-    found: List[str] = []
+    return [title for _, title in _visible_windows()]
+
+
+def _close(window: int) -> None:
+    USER.PostMessageW(window, 0x10, 0, 0)
+    if not fresh.wait_until(lambda: not USER.IsWindow(window) or not USER.IsWindowVisible(window), 20):
+        raise RuntimeError("A window opened by a check did not close.")
+
+
+def _close_reports() -> None:
+    # Not with Stop: the crashed app has already ended, so a slow Stop would end the next one instead.
+    for window, title in _visible_windows():
+        if FAILED in title:
+            _close(window)
+
+
+def _visible_windows() -> List[Tuple[int, str]]:
+    found: List[Tuple[int, str]] = []
 
     @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     def visit(hwnd: int, _param: int) -> bool:
         title = ctypes.create_unicode_buffer(512)
         if USER.IsWindowVisible(hwnd) and USER.GetWindowTextW(hwnd, title, len(title)):
-            found.append(title.value)
+            found.append((hwnd, title.value))
         return True
 
     USER.EnumWindows(visit, 0)
@@ -463,7 +494,8 @@ def _capture(project: Path, output: Path, action: str, window: int = 0, **values
     )
     script = Path(__file__).with_name("windows_ui.ps1").read_text(encoding="utf-8")
     # The recovery menu and browser can each take 90 s to appear, plus PowerShell startup and capture.
-    timeout = 150 if action in ("package-recovery", "browser", "extract", "crash-log-button", "log-button") else 60
+    slow = ("package-recovery", "browser", "extract", "crash-log-button", "log-button", "update-notification")
+    timeout = 150 if action in slow else 60
     print(f"Waiting for {action} in the guest (up to {timeout} s)")
     try:
         # Trusted guest-side script and fixed actions. No project paths interpolated as commands.
@@ -623,12 +655,24 @@ def _registered(window: int) -> bool:
     return ctypes.windll.shell32.Shell_NotifyIconGetRect(ctypes.byref(identity), ctypes.byref(rect)) >= 0
 
 
+def _probe_report(project: Path) -> List[str]:
+    """What the test controls in the example app noted."""
+    report = project / "code" / "desktop probe.txt"
+    return report.read_text(encoding="utf-8").splitlines() if report.exists() else []
+
+
 def _tray_cycles(project: Path, output: Path, window: int, pid: int) -> None:
     before = (0, 0)
     for count in range(6):
         _request(project / "code", "tray")
         if not fresh.wait_until(lambda: not USER.IsWindowVisible(window) and bool(_tray_window()), 10):
-            raise RuntimeError("The tray did not hide the window.")
+            report = _probe_report(project)
+            raise RuntimeError(
+                f"The tray did not hide the window in cycle {count + 1}: "
+                f"visible {USER.IsWindowVisible(window)}, minimized {USER.IsIconic(window)}, "
+                f"tray window {_tray_window()}, request waiting {(project / 'code' / 'request').exists()}, "
+                f"{len(report)} reports, the last: {report[-3:]}"
+            )
         tray = _tray_window()
         if not fresh.wait_until(lambda tray=tray: _registered(tray), 5):
             raise RuntimeError("Shell did not register the tray icon.")
@@ -641,6 +685,9 @@ def _tray_cycles(project: Path, output: Path, window: int, pid: int) -> None:
             raise RuntimeError("The tray icon remained after restore.")
         if not count:
             before = _resources(pid)
+    blocked = [line for line in _probe_report(project) if line.startswith("request: ")]
+    if blocked:
+        print(f"Requests that were blocked for a moment: {len(blocked)}, e.g. {blocked[0]}")
     after = _resources(pid)
     print("Tray cycles, handles and working set", before, after)
     if after[0] - before[0] > 20 or after[1] - before[1] > 32 * 1024 * 1024:

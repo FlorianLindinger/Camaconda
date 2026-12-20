@@ -72,7 +72,14 @@ from pyapp.DONT_CHANGE.scripts.env.pythons import (
     version_text,
     write_python_version_file,
 )
-from pyapp.DONT_CHANGE.scripts.env.uv import run_uv, run_uv_captured, uv_environment, uv_exe, uv_succeeds
+from pyapp.DONT_CHANGE.scripts.env.uv import (
+    missing_git_problem,
+    run_uv,
+    run_uv_captured,
+    uv_environment,
+    uv_exe,
+    uv_succeeds,
+)
 from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled, NeedsVisibleConsole, SetupError
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import FileLock
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import recorded_request, request_matches
@@ -204,7 +211,7 @@ def ensure_lock(s: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
             " you are online."
         )
         return
-    raise SetupError("uv lock failed (see uv's message above); uv.lock was not changed.")
+    raise SetupError(missing_git_problem() or "uv lock failed (see uv's message above); uv.lock was not changed.")
 
 
 def sync(

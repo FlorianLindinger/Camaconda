@@ -22,6 +22,7 @@ from cameras import (  # noqa: F401
     simulated,
     thorlabs_scientific,
 )
+from cameras.aravis import AravisCamera
 from cameras.base import (
     Camera,
     Source,
@@ -32,6 +33,7 @@ from cameras.base import (
 )
 
 __all__ = [
+    "AravisCamera",
     "Camera",
     "Source",
     "camera_types",

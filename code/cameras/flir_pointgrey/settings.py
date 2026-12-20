@@ -15,12 +15,15 @@ PIXEL_SIZE_UM = None  # e.g. 3.45 for Sony IMX sensors; None = from the model or
 KNOWN_PIXEL_SIZES_UM = {
     "03S2": 7.4,  # Sony ICX424, e.g. BFLY-U3-03S2M
     "04S2": 6.9,  # Sony IMX287, e.g. BFS-U3-04S2M
+    "13E4": 5.3,  # Teledyne e2v EV76C560, FL3-U3-13E4M-C
     "13S2": 3.75,  # Sony ICX445, e.g. BFLY-U3-13S2M
     "13Y3": 4.8,  # ON Semi PYTHON 1300, e.g. CM3-U3-13Y3M
     "16S2": 3.45,  # Sony IMX273, e.g. BFS-U3-16S2M
     "23S6": 5.86,  # Sony IMX249/IMX174, e.g. BFLY-U3-23S6M, GS3-U3-23S6M
     "31S4": 3.45,  # Sony IMX265, e.g. BFS-U3-31S4M
+    "32S2": 2.5,  # Sony IMX036, FL3-U3-32S2M-CS
     "32S4": 3.45,  # Sony IMX252, e.g. BFS-U3-32S4M
+    "41C6": 5.5,  # CMOSIS CMV4000-3E5, GS3-U3-41C6M-C
     "50S5": 3.45,  # Sony IMX264, e.g. BFS-U3-50S5M
     "51S5": 3.45,  # Sony IMX250, e.g. BFS-U3-51S5M
     "70S7": 4.5,  # Sony IMX428, e.g. BFS-U3-70S7M

@@ -13,3 +13,8 @@ body:
     attributes:
       label: Why would it help?
       description: What you are trying to do, and how you do it today.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Of the app, and of Windows if you know it.

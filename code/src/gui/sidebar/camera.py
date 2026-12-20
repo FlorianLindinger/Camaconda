@@ -109,6 +109,22 @@ class CameraControls:
         self.mirror_checkbox.setToolTip(
             "Mirror the image left-right. Remembered per camera unit."
         )
+        self.max_fps_selector = IntSelector(
+            window._on_max_fps_change,
+            label="Max framerate",
+            start_value=s.camera_max_fps,
+            min_int=0,
+            max_int=10000,
+            restore_closed_state=False,
+        )
+        self.max_fps_selector.setEnabled(False)
+        self.max_fps_selector.setObjectName("camera_max_fps")
+        self.max_fps_selector.widget.setSpecialValueText("Unlimited")
+        self.max_fps_selector.setToolTip(
+            "Limit how many frames per second Camaconda reads from this camera. "
+            "Saved per camera. Enter 0 for unlimited. Exposure and hardware rate stay "
+            "unchanged. Measurements, recordings and power warnings sample fewer frames."
+        )
         self.camera_avg_selector = IntSelector(
             lambda v: window._set_average("camera_average_frames", v),
             label="Average frames", start_value=1, min_int=1, max_int=1000,
@@ -156,6 +172,7 @@ class CameraControls:
             self.bit_depth_dropdown,
             self.pixel_size_selector,
             self.correction_interval_selector,
+            self.max_fps_selector,
             self.camera_avg_selector,
             CollapsibleSection(
                 "Auto exposure",

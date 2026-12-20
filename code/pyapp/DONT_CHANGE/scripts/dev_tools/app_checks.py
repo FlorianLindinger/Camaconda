@@ -10,7 +10,7 @@ from typing import Dict, List, Optional
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.console_tools import ask, print_choices, print_error, print_heading, print_success
-from pyapp.DONT_CHANGE.scripts.dev_tools.common import prepare
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import prepare, run_choice_menu
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 RUFF_RULES = {"project": "", "basic": "E4,E7,E9,F", "strict": "E,F,I,B,UP"}
@@ -64,18 +64,29 @@ def _run_checks(name: str, arguments: List[str], *, ruff: bool, pyrefly: bool) -
 
     ruff_level = options.ruff_level if ruff else "project"
     pyrefly_preset = options.pyrefly_preset if pyrefly else "off"
-    if options.choose and ruff:
-        ruff_level = _choose_level("Ruff level", RUFF_LEVELS)
-        if ruff_level is None:
-            return
+    fail_on_warnings = pyrefly and options.fail_on_warnings
     if options.choose and pyrefly:
-        pyrefly_preset = _choose_level("Pyrefly preset", PYREFLY_LEVELS)
-        if pyrefly_preset is None:
-            return
+        if ruff:
+            ruff_level = _choose_level("Ruff level", RUFF_LEVELS)
+            if ruff_level is None:
+                return
+        run_choice_menu(
+            lambda: _choose_level("Pyrefly preset", PYREFLY_LEVELS),
+            lambda preset: _check(checker, ruff, ruff_level, preset, fail_on_warnings),
+        )
+    elif options.choose:
+        run_choice_menu(
+            lambda: _choose_level("Ruff level", RUFF_LEVELS),
+            lambda level: _check(checker, ruff, level, pyrefly_preset, fail_on_warnings),
+        )
+    else:
+        _check(checker, ruff, ruff_level, pyrefly_preset, fail_on_warnings)
 
-    interpreter = prepare().exe if pyrefly else sys.executable
+
+def _check(checker: Path, ruff: bool, ruff_level: str, pyrefly_preset: str, fail_on_warnings: bool) -> None:
+    interpreter = prepare().exe if pyrefly_preset != "off" else sys.executable
     command = [sys.executable, "-B", str(checker), interpreter, str(ruff), pyrefly_preset, "--working"]
-    if pyrefly and options.fail_on_warnings:
+    if fail_on_warnings:
         command.append("--fail-on-warnings")
     if ruff_level != "project":
         command.extend(("--ruff-select", RUFF_RULES[ruff_level]))

@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import sys
 import tempfile
@@ -12,40 +13,113 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import project_location  # also makes this checkout's code importable
-from pyapp.DONT_CHANGE.scripts.dev_tools import app_checks
+from pyapp.DONT_CHANGE.scripts.dev_tools import app_checks, app_tests, common, compilation
 from pyapp.DONT_CHANGE.scripts.dev_tools import main as dev_tools
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 
 class MenuTests(unittest.TestCase):
     def test_every_command_is_in_the_menu_once_except_template_development(self):
         names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
-        names += [name for groups in dev_tools.SUBMENU_GROUPS.values() for _, group in groups for name in group]
+        names += [name for _, group in dev_tools.COMPILATION_GROUPS for name in group]
         self.assertNotIn("test", names)  # the launcher's own tests: run_all.bat
         self.assertEqual(sorted(names + list(dev_tools.COMMAND_LINE_ONLY)), sorted(dev_tools.COMMANDS))
 
-    def test_compilation_is_a_submenu_and_returns_without_an_extra_pause(self):
+    def test_the_compilation_menu_lists_every_preset_and_the_linux_tools(self):
         with mock.patch.object(dev_tools, "_run_menu") as show:
             dev_tools.cmd_compilation_menu([])
-        commands = [name for _, rows in show.call_args.args[0] for name, _ in rows]
+        entries = [entry for _, group in show.call_args.args[0]() for entry in group]
+        release, *builds = [entry.arguments for entry in entries if entry.command == "compile-app"]
+        self.assertEqual(release, ("--on-existing", "prompt", "--release"))  # the default preset
+        self.assertEqual(sorted(arguments[-1] for arguments in builds), sorted(compilation._presets()))
         self.assertEqual(
-            commands,
-            [
-                "compilation-presets",
-                "validate-syntax",
-                "compile-app",
-                "clean-compilation",
-                "test-linux",
-                "setup-linux",
-                "compile-linux",
-            ],
+            [entry.command for entry in entries[len(builds) + 1 :]],
+            [name for _, group in dev_tools.COMPILATION_GROUPS for name in group],
         )
-        self.assertIn("compilation", dev_tools.NO_PAUSE)
-        root_commands = [name for _, group in dev_tools.MENU_GROUPS for name in group]
+
+    def test_the_default_preset_comes_first_in_its_group(self):
+        with mock.patch.object(compilation, "configured_preset", return_value="pyinstaller-exe"):
+            title, presets = compilation.preset_menu_groups()[0]
+        self.assertIn("single .exe", title)
+        self.assertEqual(presets[0][0], "pyinstaller-exe")
+
+    def test_the_copies_have_the_order_of_their_originals_and_other_presets_follow(self):
+        base = compilation._base_presets()
+        own = {"mine": {"mode": "onefile"}, **compilation._custom_copies(base)}
+        with mock.patch.object(compilation, "_custom_presets", return_value=own):
+            single, folder, yours = ([name for name, _ in rows] for _, rows in compilation.preset_menu_groups())
+        self.assertEqual(yours, [*(f"custom-{name}" for name in single + folder), "mine"])
+
+    def test_enter_builds_the_default_preset_and_q_quits(self):
+        with mock.patch.object(dev_tools, "configured_preset", return_value="nuitka-folder"), mock.patch.object(
+            dev_tools, "ask", side_effect=["", "q"]
+        ) as ask, mock.patch.object(dev_tools, "run_command") as run, mock.patch.object(
+            dev_tools, "wait_for_enter"
+        ), mock.patch("builtins.print"):
+            dev_tools.cmd_compilation_menu([])
+        self.assertEqual(ask.call_args.args[0], "Choose a number (Enter = nuitka-folder):")
+        run.assert_called_once_with("compile-app", ["--on-existing", "prompt", "--preset", "nuitka-folder"])
+
+    def test_the_main_menu_opens_the_compilation_menu_without_an_extra_pause(self):
+        names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
         with mock.patch.object(
-            dev_tools, "ask", side_effect=[str(root_commands.index("compilation") + 1), "", ""]
+            dev_tools, "ask", side_effect=[str(names.index("compilation") + 1), "q", ""]
         ), mock.patch.object(dev_tools, "wait_for_enter") as pause, mock.patch("builtins.print"):
             dev_tools.cmd_menu([])
         pause.assert_not_called()
+        self.assertIn("compilation", dev_tools.NO_PAUSE)
+
+    def test_a_failed_build_returns_to_the_compilation_menu(self):
+        groups = [("Build", [("nuitka-folder", "nuitka-folder"), ("pyinstaller", "pyinstaller")])]
+        with mock.patch.object(dev_tools, "preset_menu_groups", return_value=groups), mock.patch.object(
+            dev_tools, "ask", side_effect=["2", "3", "q"]
+        ), mock.patch.object(
+            compilation, "_compile_selected", side_effect=[SetupError("Build failed"), None]
+        ) as build, mock.patch.object(common, "wait_for_enter") as failure_pause, mock.patch.object(
+            dev_tools, "wait_for_enter"
+        ) as success_pause, contextlib.redirect_stdout(io.StringIO()) as output:
+            dev_tools.cmd_compilation_menu([])
+        self.assertEqual([call.args[1] for call in build.call_args_list], ["nuitka-folder", "pyinstaller"])
+        self.assertEqual(build.call_args.args[0].on_existing, "prompt")
+        self.assertIn("Build failed", output.getvalue())
+        failure_pause.assert_called_once()
+        success_pause.assert_called_once()
+
+    def test_unexpected_command_failure_keeps_the_menu_open(self):
+        show_help = mock.Mock()
+        with mock.patch.object(dev_tools, "preset_menu_groups", return_value=[]), mock.patch.object(
+            dev_tools, "_run_menu"
+        ) as show:
+            dev_tools.cmd_compilation_menu([])
+            names = [entry.command for _, group in show.call_args.args[0]() for entry in group]
+        choices = [str(names.index(name) + 1) for name in ("clean-compilation", "compilation-help")]
+        with mock.patch.object(dev_tools, "preset_menu_groups", return_value=[]), mock.patch.object(
+            dev_tools, "ask", side_effect=[*choices, "q"]
+        ), mock.patch.dict(
+            dev_tools.COMMANDS,
+            {
+                "clean-compilation": mock.Mock(side_effect=RuntimeError("broken tool")),
+                "compilation-help": show_help,
+            },
+        ), mock.patch.object(common, "wait_for_enter") as failure_pause, mock.patch.object(
+            dev_tools, "wait_for_enter"
+        ) as success_pause, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(
+            io.StringIO()
+        ) as errors:
+            dev_tools.cmd_compilation_menu([])
+            show_help.assert_called_once_with([])
+        self.assertIn("RuntimeError: broken tool", errors.getvalue())
+        failure_pause.assert_called_once()
+        success_pause.assert_called_once()
+
+    def test_failed_suite_returns_to_suite_picker(self):
+        with mock.patch.object(app_tests, "ask", side_effect=["smoke", "q"]), mock.patch.object(
+            app_tests, "_run_test_selection", side_effect=SetupError("Tests failed")
+        ) as run, mock.patch.object(common, "wait_for_enter") as pause, contextlib.redirect_stdout(io.StringIO()):
+            app_tests.cmd_run_tests(["--choose"])
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[1], "smoke")
+        pause.assert_called_once()
 
     def test_settings_diff_uses_app_name_and_hides_sensitive_values(self):
         from pyapp.DONT_CHANGE.scripts.config import fill_missing_settings, with_folder_name
@@ -76,13 +150,6 @@ class MenuTests(unittest.TestCase):
         editor.assert_called_once()
         self.assertTrue(editor.call_args.args[0].endswith("developer_settings.py"))
         run.assert_not_called()
-
-    def test_zero_in_the_compilation_menu_opens_its_settings_folder(self):
-        with mock.patch.object(dev_tools, "ask", side_effect=["0", ""]), mock.patch(
-            "os.startfile", create=True
-        ) as explorer, mock.patch.object(Path, "is_dir", return_value=True), mock.patch("builtins.print"):
-            dev_tools.cmd_compilation_menu([])
-        explorer.assert_called_once()
 
     def test_github_report_menu_entries_open_the_matching_app_forms(self):
         from pyapp.DONT_CHANGE.scripts.actions import report_issue
@@ -146,6 +213,19 @@ class AppCheckMenuTests(unittest.TestCase):
             run.call_args.args[0][3:],
             ["app-python", "True", "strict", "--working", "--ruff-select", "E,F,I,B,UP"],
         )
+
+    def test_failed_combined_check_returns_to_pyrefly_and_keeps_ruff_choice(self):
+        with mock.patch.object(app_checks, "ask", side_effect=["strict", "all", "basic"]), mock.patch.object(
+            app_checks, "prepare", return_value=types.SimpleNamespace(exe="app-python")
+        ), mock.patch.object(
+            app_checks.subprocess,
+            "run",
+            side_effect=[types.SimpleNamespace(returncode=1), types.SimpleNamespace(returncode=0)],
+        ) as run, mock.patch.object(common, "wait_for_enter") as pause, contextlib.redirect_stdout(io.StringIO()):
+            app_checks.cmd_check_ruff_pyrefly(["--choose"])
+        self.assertEqual([call.args[0][5] for call in run.call_args_list], ["all", "basic"])
+        self.assertEqual([call.args[0][-2:] for call in run.call_args_list], [["--ruff-select", "E,F,I,B,UP"]] * 2)
+        pause.assert_called_once()
 
     def test_manual_pyrefly_blocks_warnings_only_when_requested(self):
         with mock.patch.object(
@@ -543,6 +623,7 @@ class SelfContainedTests(unittest.TestCase):
             LOCAL_UV_DIR=str(local_uv_dir),
             LOCAL_UV_EXE=str(local_uv_dir / "uv.exe"),
             LOCAL_PYTHONS_DIR=str(pythons),
+            SELF_CONTAINED_UNDO_PATH=str(root / "undo.json"),
         ), mock.patch.dict(os.environ), mock.patch("sys.stdout", io.StringIO()):
             mocks.update(patches)
             try:
@@ -551,6 +632,7 @@ class SelfContainedTests(unittest.TestCase):
                 mocks["error"] = error
             mocks["PYAPP_UV"] = os.environ.get("PYAPP_UV")
         mocks["local_uv_dir"] = local_uv_dir
+        mocks["undo_file"] = root / "undo.json"
         return mocks
 
     def test_declining_changes_nothing(self):
@@ -572,6 +654,54 @@ class SelfContainedTests(unittest.TestCase):
         mocks["sync"].assert_not_called()
         # uv_install_if_missing is already "local": only the two others change.
         mocks["edit_settings"].assert_called_once_with({"uv_prefer": "local", "python_source": "local"})
+        saved = json.loads(mocks["undo_file"].read_text(encoding="utf-8"))
+        self.assertEqual(saved, {"uv_prefer": "global", "python_source": "uv_user"})
+
+    def undo(self, saved: Optional[str], *, confirmed: bool = True, **current: str) -> Dict[str, Any]:
+        """Run cmd_undo_self_contained with this undo file content; return its mocks."""
+        from pyapp.DONT_CHANGE.scripts.dev_tools import self_contained
+
+        patches: Dict[str, Any] = {
+            "settings": mock.Mock(
+                return_value=types.SimpleNamespace(**{**self_contained.SELF_CONTAINED_SETTINGS, **current})
+            ),
+            "confirm": mock.Mock(return_value=confirmed),
+            "refuse_mutation_while_running": mock.Mock(),
+            "invalidate_runtime_cache": mock.Mock(),
+            "edit_settings": mock.Mock(return_value=[]),
+            "print_settings_diff": mock.Mock(),
+        }
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder, "undo.json")
+            if saved is not None:
+                file.write_text(saved, encoding="utf-8")
+            with mock.patch.multiple(self_contained, **patches), mock.patch.object(
+                self_contained.paths, "SELF_CONTAINED_UNDO_PATH", str(file)
+            ), mock.patch("builtins.print"):
+                self_contained.cmd_undo_self_contained([])
+            patches["file_left"] = file.is_file()
+        return patches
+
+    def test_undo_restores_the_saved_settings(self):
+        mocks = self.undo('{"python_source": "system", "uv_prefer": "global"}')
+        mocks["edit_settings"].assert_called_once_with({"uv_prefer": "global", "python_source": "system"})
+        mocks["invalidate_runtime_cache"].assert_called_once()
+        self.assertFalse(mocks["file_left"])
+
+    def test_undo_without_usable_saved_settings_takes_the_defaults(self):
+        for saved in (None, "broken", "[]", '{"python_source": "nonsense"}'):
+            with self.subTest(saved=saved):
+                self.undo(saved)["edit_settings"].assert_called_once_with(
+                    {"uv_prefer": "global", "uv_install_if_missing": "global", "python_source": "uv_user"}
+                )
+
+    def test_undo_changes_nothing_when_declined_or_not_self_contained(self):
+        declined = self.undo('{"python_source": "system"}', confirmed=False)
+        declined["edit_settings"].assert_not_called()
+        self.assertTrue(declined["file_left"])
+        shared = self.undo(None, uv_prefer="global", uv_install_if_missing="global", python_source="uv_user")
+        shared["edit_settings"].assert_not_called()
+        shared["confirm"].assert_not_called()
 
     def test_an_environment_already_on_the_local_python_is_only_synced(self):
         mocks = self.make(venv_is_local=True)

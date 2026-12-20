@@ -48,7 +48,12 @@ The files in **`code/pyapp/DONT_CHANGE`** are provided by [PyApp-Template](https
 
 The other files that come with PyApp-Template, such as Setup, `developer_settings.py` and the launcher's documentation, are provided by PyApp-Template under the same MIT License.
 
-## 3. Python distributions and third-party packages
+## 3. Third-party runtimes and packages
+
+Camaconda uses Aravis under LGPL-2.1-or-later. The Windows runtime in
+[aravis-win64.zip](code/cameras/aravis/aravis-win64.zip) and its DLLs retain their own licenses.
+[Aravis runtime notices](code/src/licenses/Aravis-runtime.txt) lists the licenses and corresponding
+source archives. Set `CAMACONDA_ARAVIS_DIR` to load an interface-compatible replacement runtime.
 
 The following directories, including all files and subdirectories within them, are not covered by the licenses described in Sections 1 or 2:
 

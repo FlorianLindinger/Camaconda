@@ -21,30 +21,47 @@ POWERSHELL_EXE = os.path.join(  # noqa: PTH118 - a plain string path, as subproc
 FINISHED_SIZES = {16: 0.6, 24: 0.45, 32: 0.3, 48: 0.0}
 SUPERSAMPLE = 4
 
+BLOCKED_BY_POLICY = 1260  # Windows' error number for a program that AppLocker or a similar rule blocks
+RESTRICTED_MESSAGE = (
+    "A company policy restricts Windows PowerShell on this PC, which makes the icons. Make them on another PC."
+)
+
+
+class PowerShellRestrictedError(RuntimeError):
+    """A policy of this PC keeps Windows PowerShell from loading WPF, so no picture can be read or made."""
+
 
 def _run_wpf_powershell(script: str, **extra_env: str) -> str:
     """Run one WPF/PowerShell image operation and return its standard output.
 
     ``extra_env`` supplies the operation inputs without interpolating them into
     the PowerShell source. Raises ``RuntimeError`` when PowerShell reports an
-    error. This helper is Windows-only by design.
+    error, ``PowerShellRestrictedError`` when a policy is the cause. This helper is Windows-only by design.
     """
     import subprocess
 
     environment = os.environ.copy()
     environment.update(extra_env)
     # PowerShell source is bundled; image inputs are passed through environment variables.
-    completed = subprocess.run(  # noqa: S603
-        # PowerShell source is bundled; image inputs are passed through environment variables.
-        [POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
-        capture_output=True,
-        text=True,
-        errors="replace",  # localized error messages
-        check=False,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        env=environment,
-    )
+    try:
+        completed = subprocess.run(  # noqa: S603
+            # PowerShell source is bundled; image inputs are passed through environment variables.
+            [POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+            capture_output=True,
+            text=True,
+            errors="replace",  # localized error messages
+            check=False,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            env=environment,
+        )
+    except OSError as error:
+        if getattr(error, "winerror", None) == BLOCKED_BY_POLICY:
+            raise PowerShellRestrictedError(RESTRICTED_MESSAGE) from error
+        raise
     if completed.returncode:
+        # The error ID of Add-Type in PowerShell's constrained language mode is the same in every language.
+        if "CannotDefineNewType" in completed.stderr:
+            raise PowerShellRestrictedError(RESTRICTED_MESSAGE)
         raise RuntimeError(completed.stderr.strip() or completed.stdout.strip() or "WPF image operation failed.")
     return completed.stdout.strip()
 

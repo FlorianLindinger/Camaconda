@@ -80,6 +80,8 @@ class Camera:
     #: True for a type that also finds cameras of other types: the dropdown leaves out
     #: those that another type lists with the same serial number.
     finds_other_types: ClassVar[bool] = False
+    #: An additional route to a camera that should not hide existing routes.
+    is_alternate_backend: ClassVar[bool] = False
     #: False until someone checked the type on a real camera; the dropdown then says so.
     tested_on_hardware: ClassVar[bool] = True
     #: (Python module the type imports, pip package that provides it) pairs. Missing
@@ -290,23 +292,29 @@ def camera_type_for_device(name: str) -> type[Camera] | None:
     return None
 
 
-def list_sources(all_installs: bool = False) -> list[Source]:
+def list_sources(
+    all_installs: bool = False, *, include_alternate_backends: bool = False
+) -> list[Source]:
     """All dropdown entries: video devices (with detected type), then each type's own.
 
     Install and setup entries follow for camera types with a connected USB camera, or
-    for every type missing a pip package if ``all_installs``. An error in one type is
-    logged and leaves the entries of the others.
+    for every type missing software if ``all_installs``. An error in one type is
+    logged and leaves the entries of the others. Alternate backends are discovered
+    when requested.
     """
     sources = []
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
     own_sources: dict[type[Camera], list[Source]] = {
-        cls: _ask_type(cls, cls.list_sources, []) for cls in camera_types()
+        cls: _ask_type(cls, cls.list_sources, [])
+        if include_alternate_backends or not cls.is_alternate_backend
+        else []
+        for cls in camera_types()
     }
     serials = {
         _key_serial(source)
         for cls, own in own_sources.items()
-        if not cls.finds_other_types
+        if not (cls.finds_other_types or cls.is_alternate_backend)
         for source in own
     }
     for index, (name, path) in enumerate(devices):
@@ -475,13 +483,14 @@ def _install_sources(all_installs: bool) -> list[Source]:
         packages = _ask_type(cls, cls.missing_packages, ())
         if packages and (all_installs or seen):
             groups.setdefault(packages, []).append(cls)
-        elif seen and not packages:
+        elif (all_installs or seen) and not packages:
             missing = _ask_type(cls, cls.missing_software, None)
             if missing:
+                found = "matching USB device found, " if seen else ""
                 setups.append(
                     Source(
                         SETUP_PREFIX + cls.type_name,
-                        f"Set up {cls.type_name} (matching USB device found, needs {missing})",
+                        f"Set up {cls.type_name} ({found}needs {missing})",
                         setup_for=cls.type_name,
                     )
                 )

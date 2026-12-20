@@ -386,7 +386,7 @@ class CompanyPcTests(unittest.TestCase):
         error.winerror = 1260  # blocked by group policy
         message = tool.explain_start_failure("uv.exe", error)
         self.assertIn("company policy", message)
-        self.assertIn('python_source = "system"', message)
+        self.assertIn("make_self_contained", message)
 
     def test_other_start_failures_are_not_blamed_on_a_policy(self):
         self.assertNotIn("policy", tool.explain_start_failure("uv.exe", OSError("broken")))

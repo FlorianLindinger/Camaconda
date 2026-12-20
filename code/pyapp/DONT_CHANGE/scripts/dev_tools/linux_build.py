@@ -8,7 +8,7 @@ import shutil
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.config import (
@@ -20,8 +20,17 @@ from pyapp.DONT_CHANGE.scripts.config import (
     settings,
     validate,
 )
-from pyapp.DONT_CHANGE.scripts.console_tools import print_heading, print_info
+from pyapp.DONT_CHANGE.scripts.console_tools import (
+    ANSI_CAUTION,
+    print_fields,
+    print_heading,
+    print_info,
+    print_warn,
+    styled,
+)
 from pyapp.DONT_CHANGE.scripts.dev_tools import compilation
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import run_choice_menu
+from pyapp.DONT_CHANGE.scripts.dev_tools.named_modules import OPTIONS, named_modules
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 
@@ -129,9 +138,9 @@ def cmd_test_linux(arguments: List[str]) -> None:
     print_heading("Test the app on Linux (WSL)")
     # 1. WSL and the Linux distribution.
     if not _wsl_succeeds(distribution, ["true"]):
+        print(styled(f"WSL with {distribution} is not ready on this PC.", ANSI_CAUTION))
         print_info(
-            f"WSL with {distribution} is not ready on this PC. Installing it needs administrator rights,\n"
-            "may need a restart, and then asks you once for a Linux user name and password."
+            "Installation needs administrator rights and may require a restart and a Linux user name and password."
         )
         if not _ask_yes(f"Install WSL with {distribution} now?"):
             print_info(f'Nothing was changed. Later: run "wsl --install -d {distribution}" as administrator.')
@@ -145,7 +154,8 @@ def cmd_test_linux(arguments: List[str]) -> None:
         return
     # 2. Python with tkinter inside Linux (the example app is a Tkinter window).
     if not _wsl_succeeds(distribution, ["python3", "-c", "import tkinter"]):
-        print_info("Linux needs Python 3 with tkinter: sudo apt-get install python3 python3-tk")
+        print(styled("Linux needs Python 3 with tkinter.", ANSI_CAUTION))
+        print_info("Install command: sudo apt-get install python3 python3-tk")
         if not _ask_yes("Install them now (asks for your Linux password)?"):
             print_info("Nothing was changed.")
             return
@@ -171,26 +181,58 @@ def cmd_compile_linux(arguments: List[str]) -> None:
     parser.add_argument("--distribution", default="Ubuntu")
     parser.add_argument("--preset")
     parser.add_argument("--mode", choices=("standalone", "onefile"))
+    parser.add_argument("--on-existing", choices=compilation.REBUILD_ACTIONS, default="replace")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--choose", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args(arguments)
-    build = compilation.load_options(options.preset, options.mode, None, compilation.LINUX_CONFIG)
+    if options.choose and options.preset is None:
+        run_choice_menu(
+            lambda: compilation.choose_build_preset(
+                compilation.LINUX_CONFIG, lambda name: _is_linux_preset(name, options.mode)
+            ),
+            lambda preset: _compile_linux(options, preset),
+        )
+    else:
+        _compile_linux(options, options.preset)
+
+
+def _is_linux_preset(preset: str, mode: Optional[str]) -> bool:
+    try:
+        _linux_options(preset, mode)
+    except SetupError:
+        return False
+    return True
+
+
+def _linux_options(preset: Optional[str], mode: Optional[str]) -> compilation.BuildOptions:
+    build = compilation.load_options(preset, mode, None, compilation.LINUX_CONFIG)
     if build.backend != "nuitka":
         raise SetupError("Linux builds use Nuitka; choose a preset without a PyInstaller backend.")
     if build.variant != "terminal":
         raise SetupError("Linux builds use terminal mode. Launch GUI apps from your Linux desktop as appropriate.")
     if any(arg.startswith(("--windows-", "--msvc", "--mingw")) for arg in build.extra_args):
-        raise SetupError("Remove Windows-only options from linux_settings.json / the selected preset.")
+        raise SetupError("Remove Windows-only options from the Linux build settings or the selected preset.")
+    return build
+
+
+def _compile_linux(options: argparse.Namespace, preset: Optional[str]) -> None:
+    build = _linux_options(preset, options.mode)
     app = settings()
     validate(app)
     print_heading("Compile Linux app")
     print_info(f"WSL: {options.distribution}; Python: {app.python_version}; preset: {build.preset}; mode: {build.mode}")
-    print_info("Linux settings: " + str(compilation.LINUX_CONFIG))
+    print_info("Linux settings: " + compilation.settings_source(compilation.LINUX_CONFIG))
     if options.dry_run:
         print_info("Nuitka options: " + subprocess.list2cmdline(build.extra_args))
         return
     root = compilation.OUTPUT
-    target = compilation.output_folder(build, platform="linux")
-    compilation.reserve_output(target)
+    destination = compilation.select_build_output(build, options.on_existing, platform="linux")
+    if destination is None:
+        return
+    target, replace = destination
+    if replace:
+        print_fields([("Output", target), ("Replaces", styled("the previous build of this preset", ANSI_CAUTION))])
+    compilation.reserve_output(target, replace=replace)
     distribution = options.distribution
     extra = []
     for argument in build.extra_args:
@@ -202,6 +244,8 @@ def cmd_compile_linux(arguments: List[str]) -> None:
                 data = Path(paths.PYTHON_SCRIPTS_DIR) / data
             mapped_argument = flag + "=" + linux_path(distribution, data) + "=" + destination
         extra.append(mapped_argument)
+    sources = compilation.app_sources(Path(paths.PYTHON_SCRIPTS_DIR))
+    extra += [OPTIONS["nuitka"] + module for module in named_modules(Path(main_script_path(app)), sources)]
     requirements = None if project_source(app) else requirements_file_path(app)
     job = {
         "python": app.python_version,
@@ -219,4 +263,18 @@ def cmd_compile_linux(arguments: List[str]) -> None:
         job_path = Path(temporary) / "job.json"
         job_path.write_text(json.dumps(job), encoding="utf-8")
         wsl(distribution, ["python3", linux_path(distribution, worker), linux_path(distribution, job_path)])
-    print_info(f"Linux archive and compilation report: {target}")
+    archive = next((path for path in target.glob("*.tar.gz") if path.is_file()), None)
+    if archive is None:
+        print()
+        print_warn("The compiler finished, but PyApp could not find the Linux archive.")
+        print_fields([("Output folder", target)])
+        return
+    compilation.print_build_result(build.preset, "Nuitka", "Linux archive to share", archive)
+    report = target / "compilation-report.xml"
+    if report.is_file():
+        print_fields([("Report beside the archive", report.name)])
+    print()
+    if build.mode == "standalone":
+        print_info("Extract the archive on Linux. Keep the whole app folder together.")
+    else:
+        print_info("Extract the archive on Linux and run the executable.")

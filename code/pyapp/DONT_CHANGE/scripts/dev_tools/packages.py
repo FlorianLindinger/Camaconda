@@ -63,6 +63,12 @@ def cmd_add(arguments: List[str]) -> None:
     prepare(s)
     add_packages(names)
     print_success("Added: " + " ".join(names))
+    if any("git+" in name for name in names):
+        print_info("A package from a Git address needs Git on every PC that installs the app.")
+        print_info(
+            "Most packages (not those that take their version from Git) also install from a ZIP address, without Git:"
+        )
+        print_info('"NAME @ https://github.com/OWNER/REPOSITORY/archive/refs/tags/TAG.zip"')
     print_info(COMMIT_HINT)
 
 

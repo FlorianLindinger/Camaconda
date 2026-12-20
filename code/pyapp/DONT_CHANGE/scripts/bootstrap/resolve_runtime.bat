@@ -10,7 +10,7 @@ rem   call :name ...  runs the "subroutine" that starts at the line ":name" unti
 rem                   then continues after the call. %1, %2 (or %~1 without quotes) are its arguments.
 rem   goto name       jumps to ":name" and does not come back.
 rem   2>nul, >nul     hide error messages / normal output. "| " passes output to the next command.
-rem The steps: read three settings, find a uv (or download one), find a Python 3.8+ (or let uv
+rem The steps: read four settings, find a uv (or download one), find a Python 3.8+ (or let uv
 rem install one), then run resolve_runtime.py with that Python, which chooses the final ones.
 set "stamp=%PYAPP_STAMP%"
 set "bootstrap=%~dp0"
@@ -34,6 +34,7 @@ exit /b %result%
 call :read_setting uv_install_if_missing install_mode
 call :read_setting python_source python_source
 call :read_setting register_python_globally visible
+call :read_setting use_system_certificates system_certificates
 rem Missing means True, as in resolve_runtime.py and the launcher.
 if not defined visible set "visible=True"
 call :find_uv
@@ -53,7 +54,7 @@ exit /b %ERRORLEVEL%
 
 :uv_not_allowed
 if defined blocked_uv goto uv_blocked
-call :error "No usable uv found and uv_install_if_missing = 'never'. Install uv or change the uv settings in developer_settings.py."
+call :error "No usable uv found and uv_install_if_missing = 'never'. Install uv (winget install --id astral-sh.uv) and start again, or change the uv settings in developer_settings.py."
 exit /b 1
 
 :uv_blocked
@@ -135,9 +136,9 @@ if errorlevel 1 goto new_boot_dir
 set "archive=uv-%target%.zip"
 set "url=https://github.com/astral-sh/uv/releases/latest/download/%archive%"
 echo Downloading uv ...
-"%curl%" --fail --location --silent --show-error --proto "=https" --tlsv1.2 --retry 2 --connect-timeout 30 --max-time 300 -o "%boot_dir%\%archive%" "%url%"
+call :fetch 300 "%%archive%%" "%%url%%"
 if errorlevel 1 goto download_failed
-"%curl%" --fail --location --silent --show-error --proto "=https" --tlsv1.2 --retry 2 --connect-timeout 30 --max-time 60 -o "%boot_dir%\%archive%.sha256" "%url%.sha256"
+call :fetch 60 "%%archive%%.sha256" "%%url%%.sha256"
 if errorlevel 1 goto download_failed
 set "expected="
 for /f "usebackq tokens=1" %%H in ("%boot_dir%\%archive%.sha256") do if not defined expected set "expected=%%H"
@@ -161,8 +162,26 @@ call :error_blocked "%%boot_uv%%"
 set "boot_uv="
 exit /b 1
 
+rem fetch SECONDS FILE URL: downloads into boot_dir. Windows' curl also asks whether the server's certificate
+rem was withdrawn. The certificates of company proxies often name nowhere to ask (error 35); then the second
+rem try accepts a missing answer, as browsers do. Everything else about the certificate is still checked.
+:fetch
+set "curl_options=--fail --location --silent --show-error --proto "=https" --tlsv1.2 --retry 2 --connect-timeout 30 --max-time %~1"
+"%curl%" %curl_options% -o "%boot_dir%\%~2" "%~3" 2>"%boot_dir%\curl.txt"
+if not errorlevel 1 goto fetched
+if errorlevel 36 goto fetch_failed
+if not errorlevel 35 goto fetch_failed
+"%curl%" %curl_options% --ssl-revoke-best-effort -o "%boot_dir%\%~2" "%~3" 2>nul
+if errorlevel 1 goto fetch_failed
+:fetched
+del /f /q "%boot_dir%\curl.txt" 2>nul
+exit /b 0
+:fetch_failed
+type "%boot_dir%\curl.txt"
+exit /b 1
+
 :no_tools
-call :error "curl.exe or tar.exe is missing from Windows (they are part of Windows 10 version 1803 and newer). Install uv yourself, or copy a folder made with the make_self_contained dev tool to this PC."
+call :error "curl.exe or tar.exe is missing from Windows (they are part of Windows 10 version 1803 and newer). Install uv yourself (winget install --id astral-sh.uv) and start again, or copy a folder made with the make_self_contained dev tool to this PC."
 exit /b 1
 
 :unknown_architecture
@@ -174,7 +193,7 @@ call :error "Could not download uv from github.com. A firewall or proxy may bloc
 exit /b 1
 
 :cannot_check
-call :error "The uv download could not be checked: both PowerShell and certutil are blocked on this PC. Install uv yourself, or copy a folder made with the make_self_contained dev tool to this PC."
+call :error "The uv download could not be checked: both PowerShell and certutil are blocked on this PC. Install uv yourself (winget install --id astral-sh.uv) and start again, or copy a folder made with the make_self_contained dev tool to this PC."
 exit /b 1
 
 :checksum_failed
@@ -208,6 +227,7 @@ set "UV_LOCKED="
 set "UV_OFFLINE="
 set "UV_PYTHON_PREFERENCE="
 set "UV_PYTHON_DOWNLOADS=automatic"
+if /i "%system_certificates%"=="True" set "UV_SYSTEM_CERTS=1"
 set "UV_PYTHON_INSTALL_DIR="
 set "UV_PYTHON_INSTALL_BIN=0"
 set "UV_PYTHON_INSTALL_REGISTRY=0"
@@ -294,5 +314,5 @@ endlocal
 exit /b 0
 
 :error_blocked
-call :error "Windows refused to start %~1. A company policy (AppLocker, Windows Defender Application Control) or an antivirus program may block programs in this folder. Ask your IT department to allow it, or use a Python they installed with python_source = 'system' in developer_settings.py."
+call :error "Windows refused to start %~1. A company policy (AppLocker, Windows Defender Application Control) or an antivirus program may block programs in this folder. Ask your IT department to allow it or to name a folder where programs may run: a copy of the project made with the make_self_contained dev tool works there with its own uv and Python."
 exit /b 0

@@ -24,6 +24,56 @@ from cameras.simulated import SIMULATED_KEY, SimulatedBeamCamera
 from tests.helpers import present, returns
 
 
+@pytest.mark.skipif(sys.platform != "win32", reason="Bundled Windows runtime")
+def test_aravis_runtime_streams_through_camera_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src import config
+
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.delenv("CAMACONDA_ARAVIS_DIR", raising=False)
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+from cameras import create_camera, list_sources
+from cameras.aravis import AravisCamera
+from cameras.aravis.native import runtime
+
+api = runtime()
+api.lib.arv_enable_interface(b'Fake')
+device = next(item for item in api.discover() if item.protocol == 'Fake')
+key = 'aravis:' + device.id
+assert any(source.key == key for source in AravisCamera.list_sources())
+assert all(source.key != key for source in list_sources())
+assert any(source.key == key for source in list_sources(include_alternate_backends=True))
+for depth, dtype in ((8, 'uint8'), (16, 'uint16')):
+    camera = create_camera(key)
+    camera.requested_bit_depth = depth
+    try:
+        camera.open()
+        assert camera.serial_number == device.serial
+        first = camera.read()
+        assert first is not None and first.shape == (512, 512) and first.dtype.name == dtype
+        assert first.min() < first.max()
+        assert camera.full_scale == 2**depth - 1
+        assert camera.exposure_limits() is not None and camera.actual_exposure() is not None
+        assert camera.gain_limits() is not None and camera.actual_gain() is not None
+    finally:
+        camera.close()
+    assert not camera.is_connected()
+""",
+        ],
+        cwd=config.CODE_DIR,
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
 def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
     from cameras import camera_types
     from cameras.template_company_series.camera import YourCompanyYourSeriesCamera
@@ -35,6 +85,7 @@ def test_camera_calibration_uses_backend_folders_and_template_is_disabled():
         "FLIR / Point Grey": "flir_pointgrey",
         "HIKMICRO Mini2": "hikmicro_mini2",
         "Seek Thermal CompactPRO": "seek_thermal_compactpro",
+        "Aravis": "aravis",
         "Basler": "basler",
         "Allied Vision": "allied_vision",
         "IDS peak": "ids_industrial",
@@ -669,14 +720,17 @@ def test_pointgrey_through_pyspin(fake_pyspin: _FakeSpinCamera):
     assert camera.pixel_size_um is None  # unknown model: set it in the GUI
     camera.close()
     assert not camera.is_connected()
-    fake_pyspin.DeviceModelName = _FakeSpinNode("Blackfly BFLY-U3-23S6M")
-    camera.open()
-    assert camera.pixel_size_um == 5.86  # known sensor pitch from the model name
-    camera.close()
-    fake_pyspin.DeviceModelName = _FakeSpinNode("Grasshopper3 GS3-U3-123S6M")
-    camera.open()
-    assert camera.pixel_size_um == 3.45  # the whole code: not the 23S6 entry
-    camera.close()
+    for model, pitch in (
+        ("Blackfly BFLY-U3-23S6M", 5.86),
+        ("Grasshopper3 GS3-U3-123S6M", 3.45),  # distinct from 23S6
+        ("Grasshopper3 GS3-U3-41C6M", 5.5),
+        ("Flea3 FL3-U3-32S2M-CS", 2.5),
+        ("Flea3 FL3-U3-13E4M-C", 5.3),
+    ):
+        fake_pyspin.DeviceModelName = _FakeSpinNode(model)
+        camera.open()
+        assert camera.pixel_size_um == pitch, model
+        camera.close()
 
 
 def _attributes(values: dict[str, float]) -> types.SimpleNamespace:
@@ -903,6 +957,8 @@ def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(
     monkeypatch.setattr(base, "connected_usb_vendor_ids", set)
     assert not [s for s in list_sources() if s.install_packages or s.setup_for]
     monkeypatch.setattr(base, "connected_usb_vendor_ids", lambda: {0x2676, 0x1313})
+    monkeypatch.setattr("cameras.dataray_wincam.camera.control_bitness", set)
+    monkeypatch.setattr("cameras.dataray_wincam.camera.sys.platform", "win32")
     sources = {s.key: s for s in list_sources()}
     basler = sources["install:pypylon"]  # pip can install it
     assert "matching USB device found" in basler.description
@@ -910,6 +966,12 @@ def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(
     assert thorlabs.setup_for == "Thorlabs scientific"
     assert "ThorCam" in thorlabs.description
     assert not any(s.install_packages == ("pylablib",) for s in sources.values())
+    # offered for every type on request, also without a camera
+    dataray = {s.key: s for s in list_sources(all_installs=True)}[
+        "setup:DataRay WinCam"
+    ]
+    assert "DataRay's software" in dataray.description
+    assert "USB device found" not in dataray.description
 
 
 def test_a_wheel_in_not_synced_sdk_turns_the_setup_entry_into_an_install(
@@ -1123,6 +1185,71 @@ class _FakeFlyCaptureLib(ctypes.CDLL):
     def fc2RescanBus(self, _context: object) -> int:
         self.rescans += 1
         return 0
+
+
+def test_flycapture_diagnostics_distinguish_driver_and_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras.discovery import UsbDriver
+    from cameras.flir_pointgrey import camera, flycapture
+
+    device = r"USB\VID_1E10&PID_3000\123"
+    devices = [UsbDriver(device, None, 28)]
+    monkeypatch.setattr(camera, "windows_usb_drivers", returns(devices))
+    monkeypatch.setattr(flycapture, "find_library", returns(None))
+    monkeypatch.setattr(flycapture, "_registry_install_dir", returns(None))
+    report = camera.flycapture_diagnostics()
+    assert device in report and "Code 28" in report and "SDK not found" in report
+
+    devices[0] = UsbDriver(device, "WinUSB", 0)
+    monkeypatch.setattr(flycapture, "_registry_install_dir", returns(Path("SDK")))
+    report = camera.flycapture_diagnostics()
+    assert "WinUSB" in report and "DriverControlGUI" in report
+    assert "SDK registered" in report and "Code 28" not in report
+
+    def broken_library() -> None:
+        raise OSError("DLL dependency missing")
+
+    devices.clear()
+    monkeypatch.setattr(flycapture, "find_library", returns(Path(flycapture.DLL_NAME)))
+    monkeypatch.setattr(flycapture, "load_library", broken_library)
+    report = camera.flycapture_diagnostics()
+    assert "No Point Grey USB" in report and "cannot load" in report
+    assert "2010" in report and "DLL dependency missing" in report
+
+
+def test_flycapture_diagnostics_enumerate_without_connecting(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras.discovery import UsbDriver
+    from cameras.flir_pointgrey import camera, flycapture
+
+    class Probe(_FakeFlyCaptureLib):
+        destroyed = 0
+
+        def fc2CreateContext(self, _context: object) -> int:
+            return 0
+
+        def fc2DestroyContext(self, _context: object) -> int:
+            self.destroyed += 1
+            return 0
+
+        def fc2GetCameraSerialNumberFromIndex(
+            self, _context: object, index: int, serial: "ctypes._CArgObject"
+        ) -> int:
+            pointer = ctypes.cast(serial, ctypes.POINTER(ctypes.c_uint))
+            pointer.contents.value = 123 + index
+            return 0
+
+    lib = Probe([0, 2])
+    devices = [UsbDriver("camera", "PGRUSBCam", 0)]
+    monkeypatch.setattr(camera, "windows_usb_drivers", returns(devices))
+    monkeypatch.setattr(flycapture, "find_library", returns(Path(flycapture.DLL_NAME)))
+    monkeypatch.setattr(flycapture, "load_library", returns(lib))
+    report = camera.flycapture_diagnostics()
+    assert "PGRUSBCam" in report and "No cameras detected" in report
+    assert "123, 124" in camera.flycapture_diagnostics()
+    assert lib.destroyed == 2 and lib.rescans == 0
 
 
 def test_flycapture_registers_its_dll_directory_once(

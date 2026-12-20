@@ -77,7 +77,7 @@ try:
     from pyapp.DONT_CHANGE.scripts.runtime_state import unique_log_path
     from pyapp.DONT_CHANGE.scripts.standalone.clipboard import copy_to_clipboard
     from pyapp.DONT_CHANGE.scripts.standalone.processes import exit_code_looks_like_interpreter_crash
-    from pyapp.DONT_CHANGE.scripts.traceback_render import editor_linker, hyperlink, render, rule_line
+    from pyapp.DONT_CHANGE.scripts.traceback_render import clickable_uri, editor_linker, hyperlink, render, rule_line
 except Exception as import_error:
     _fail_while_loading(import_error)
 
@@ -186,7 +186,7 @@ def print_labeled_path(title: str, path: str) -> None:
     label = str(target)
     if _links_work():
         enable_ansi()
-        label = hyperlink(label, target.as_uri())
+        label = hyperlink(label, clickable_uri(target))
     # The browser terminal recognizes this labeled path and opens it through its local host.
     print(styled(title, ANSI_BOLD) + " " + label)
 

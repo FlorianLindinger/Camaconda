@@ -1,6 +1,6 @@
 """Developer settings: the program's identity, Python and packages, logging, and what happens when it ends.
 
-Most apps only need the Quick start section.
+Most apps only need the Quick start section; the last one, Fine-tuning, can stay folded.
 Relative paths in this file are interpreted as relative to this file.
 
 Settings marked [bootstrap] are also read by the Windows bootstrap before any Python
@@ -18,9 +18,6 @@ no expressions, f-strings or line continuations.
 # --- Program ---
 # Used for the shortcuts and window titles:
 program_name = "PyApp-Template"
-# Title of the app's terminal (window, Windows Terminal tab or browser tab), e.g. f"{program_name} (Terminal)"
-# to tell it apart from the app's own windows, which show program_name (set_app_window_title):
-terminal_title = f"{program_name}"
 # The app's version, e.g. "1.2.0": shown below the name banner and on the splash screen, given to
 # the app as APP_VERSION, and needed for check_for_app_updates. Raise it with each release.
 # None: no version is shown.
@@ -37,7 +34,6 @@ app_version = None
 # Supported: every version uv can provide (Windows x64 currently 3.8.2 and newer).
 # The launcher itself needs Python 3.8 or newer. Changing this later offers a migration menu.
 python_version = "3.14"
-
 # Packages the app needs, one per line between the triple quotes, like a requirements.txt: PyPI names with optional
 # version limits such as numpy>=2 or pillow==11.*; # comments and --hash options are fine.
 # Only strings are accepted; use "" for no packages.
@@ -62,10 +58,8 @@ requirements_path = ""
 # Imports start from its folder, like `python main.py`. The Edit Code shortcut follows it.
 # The code folder is also on the import path, after the main script's folder.
 main_script_path = "..\\main.py"
-
 # String arguments passed to main.py:
 main_args = []
-
 # After the app crashed (an error, sys.exit(non-zero), a hard interpreter crash): start it again, the same
 # way, up to this many times in a row (per start by hand); the report shows for 3 s, and the log notes it.
 # 0 never. Not after Ctrl+C, Stop, a missing package or a launcher error.
@@ -107,58 +101,17 @@ start_minimized = False
 # browser window. Without a terminal: the app's first window.
 start_maximized = False
 
+# --- Sleep ---
 # While main.py runs, request protection against automatic idle sleep / display timeout.
 # Both off: Windows power settings apply. Explicit Sleep, lid actions and policy still apply.
 prevent_sleep = False
 keep_display_awake = False
 
-# --- Environment, working directory and timeouts ---
-# Environment variables set for main.py, e.g. {"MY_SETTING": "1"}.
-# PYTHON* variables have no effect on main.py itself, because it runs with -E.
-main_environment = {}
-
-# Ctrl+C / SIGINT: "interrupt" (normal KeyboardInterrupt), "ignore", or "confirm" (Windows Yes/No dialog).
-# Stop/replacing a run still interrupts or terminates it. Explicit raise KeyboardInterrupt and
-# handlers installed by the app itself are not suppressed. This does not block Ctrl+Break or Task Manager.
-keyboard_interrupt_action = "interrupt"
-
-# Working folder. True: keep the folder Windows starts the shortcut in; False: main script folder.
-# Setup leaves "Start in" empty so it does not pin a moved shortcut to its old folder.
-# Windows chooses the starting folder; True does not locate the .lnk file itself.
-use_shortcut_start_folder = False
-# Explicit working folder for main.py: absolute, or relative to this developer_settings.py.
-# "" keeps use_shortcut_start_folder above. The folder must already exist; imports are unchanged.
-working_directory = ""
-
-# Stop shortcut and instance_policy "replace": seconds a running instance gets to close by itself
-# (its windows receive a normal close request, a console app gets Ctrl+C) before it is terminated.
-# With pyapp_api.on_shutdown_requested, this is also the time to acknowledge Stop before
-# cleanup (up to 30 seconds extra). 0 terminates immediately and skips cleanup.
-stop_timeout_seconds: float = 3
-
-# Longest run in seconds; then it is stopped without cooperative cleanup, like the Stop
-# shortcut (asked to close, terminated after stop_timeout_seconds) and the run counts as a failure:
-# crash log, failure sound and notification. For unattended runs that must not hang forever.
-# None: no limit.
-execution_timeout_seconds = None
-
-# Optional non-interactive cleanup script after a detected hard interpreter crash. "" disables it.
-# Absolute, or relative to this file; runs once in a fresh managed Python with the app's working
-# folder/environment. Its stdout/stderr go to a separate .recovery.log; normal crash reporting stays.
-# May point to main.py to rerun it once. Receives main_args + launch arguments + a final "crashed".
-# The recovery is noninteractive and unwrapped; its own crash is never recovered. An inherited
-# marker also prevents recovery if it invokes the launcher. Use the launcher for a normal later run.
-after_interpreter_crash_script = ""
-
 # endregion
 
-# region GitHub, updates, Git hooks and tests
+# region GitHub, updates and Git hooks
 
 # --- Repository and feedback ---
-# Let the people using the app send you a crash: the crash window offers to copy the report, and with
-# problem_reports to open a prefilled issue on github_repository. Variable values are never included;
-# paths and the error message are, so the user sees the text before sending it.
-crash_report_copy_button = True
 # The app's repository, for problem reports, feature requests and update checks:
 #   ""              the GitHub repository of this folder's git remote "origin", found by itself (a copy
 #                   without git, e.g. from a zip, has none: then write the repository here)
@@ -171,22 +124,14 @@ github_repository = ""
 problem_reports = True
 feature_requests = True
 
-# --- Problem reports ---
-# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and
-# personal data. Kept in memory only (at most 1000 characters per line), also when logs are off. 0: none.
-issue_log_lines = 300
-
 # --- Updates ---
-# Tell you in Setup and the developer menu when a newer launcher (PyApp-Template release) exists.
-# Asks GitHub at most once a day; never updates anything by itself. Off by default: it contacts GitHub.
-check_for_launcher_updates = False
 # Tell the people using the app when a newer release of it is on github_repository: its latest release
 # tag (e.g. "v1.3.0") is compared with app_version; a Windows notification (a click opens the release
 # page) once per new version. Asks GitHub at most once a day, in the background; never downloads or
 # updates anything. Also the jump list's "check_for_updates". Only with a GitHub repository and app_version.
 check_for_app_updates = True
 
-# --- GitHub Actions, Git hooks and tests ---
+# --- GitHub Actions and Git hooks ---
 # GitHub Actions for this app; Setup creates or removes their files in .github/workflows (not in
 # PyApp-Template itself, which tests with its own):
 #   "leaks-main" / "leaks-all": check for secrets and personal data on pushes and PRs
@@ -199,7 +144,9 @@ check_for_app_updates = True
 # Choose one option per workflow. "leaks", "checks" and "compile" keep their original behavior
 # (equivalent to "leaks-main", "checks-main" and "compile-all").
 github_actions = ["leaks-main", "checks-main"]
-
+# Presets for GitHub Actions compilation, from compilation/presets.json or modifiable_presets.json.
+# List the presets to build in order, or leave [] to skip compilation.
+github_compilation_preset = []
 # Git hooks for this app's repository; Setup points Git at them (core.hooksPath), when this folder
 # is a Git repository:
 #   "leaks"   before each commit: look for secrets and personal data in the staged changes
@@ -208,31 +155,12 @@ github_actions = ["leaks-main", "checks-main"]
 #             environment; errors listed in pyrefly-baseline.json in the project folder do not block
 #   "tests"   before each push: the app's tests (like the dev tool run-tests)
 # Your own hooks go in code/git_hooks (e.g. code/git_hooks/pre-commit); they run after these.
-# An empty list turns off these checks. Configure test_runs separately below.
+# An empty list turns off these checks. Which tests run when: test_runs in Fine-tuning.
 git_hooks = ["leaks"]
-
-# Which app tests run automatically. Leave empty to keep the git_hooks "tests" behavior and
-# the usual CI run. Example: {"commit": None, "push": "smoke", "push_main": "all",
-# "github_actions": "all"}. Optional "commit_main" overrides "commit" on main. "push_main"
-# applies to main and tags. "scheduled" adds a weekly GitHub workflow. Run Setup after changes.
-# Suites: "smoke", "standard" (no slow tests), "slow", "all" (includes slow), None (off).
-# Named suites exclude manual tests unless requested. Use @pytest.mark.smoke, .slow or
-# .manual, or name unittest methods test_smoke_..., test_slow_... or test_manual_....
-test_runs = {}
-
-# How many app tests run at the same time, with pytest only; 1 runs them one after another. This also
-# applies to GitHub Actions, whose slower PCs gain less. Tests that share files, hardware or exact
-# timing (often GUI tests) can fail in parallel, so try it first: dev run-tests --workers 4
-app_test_workers = 1
-
-# --- App checks ---
-# Extra folders to skip for Ruff and Pyrefly in local app checks and GitHub Actions.
-# Paths are relative to the repository root, for example ["code/vendor", "code/tests/fixtures"].
-app_check_exclude_folders = []
 
 # endregion
 
-# region Shortcuts, jump list and project files
+# region Shortcuts
 
 # --- Shortcuts ---
 # Which shortcuts Setup creates and their names; "" for no such shortcut. Run Setup after a change.
@@ -250,18 +178,8 @@ open_crash_log_folder_shortcut_name = f"{program_name} (Crash-Logs)"
 open_code_shortcut_name = f"{program_name} (Edit-Code)"
 open_folder_shortcut_name = f"{program_name} (<folder>)"
 open_help_shortcut_name = f"{program_name} (Help)"
-# Size of the symbol in the corner of the other shortcuts' icons and of the terminal's success and
-# failure icons, tile included: the share of the icon's width and height, more than 0 and at most 1.
-# Run "regenerate icons.cmd" and Setup to apply:
-icon_symbol_size = 0.6
-# Put these symbols on a tile, so they stand out and share one style. The tile is icons/symbol_tile.png,
-# which you can replace. False shows the symbols alone. Run "regenerate icons.cmd" and Setup to apply:
-icon_symbol_tile = True
-# How much of the tile's width or height the symbol fills, more than 0 and at most 1 (1 = up to the edge).
-# Run "regenerate icons.cmd" and Setup to apply:
-icon_symbol_tile_fill = 0.9
 
-# --- Settings file and shortcut locations ---
+# --- What the Settings, Folder and Help shortcuts open ---
 # File that the Settings shortcut opens, for the people using the app (any file type; "" to disable).
 # This does not change Python imports or sys.path. Keep importable Python settings beside your app.
 # The shortcut follows a changed path; run Setup only after switching it on or off (""):
@@ -277,12 +195,224 @@ open_folder_path = ""
 # "" or a missing file leaves both out. Run Setup to apply:
 help_url_or_path = ""
 
+# --- Shortcut locations ---
 # The project folder always gets all enabled shortcuts. Setup removes earlier ones that are no longer wanted.
 # Start Menu: a folder named after program_name with all enabled shortcuts, the ones that start the app first:
 start_menu_shortcuts = True
 # Desktop: a list of "terminal", "no_terminal", "browser_terminal", "stop", "settings", "logs", "crash_logs", "open_code", "folder", "help". Example: ["no_terminal"]
 desktop_shortcuts = []
 
+# endregion
+
+# region Logging and crash files
+
+# --- Logging and prints ---
+# Write a log file (location: log_path below). Logging turns stdout/stderr into pipes,
+# so turn the terminal one off if the app needs a real console (TTY):
+enable_log_for_terminal_start = True
+# Without a terminal, the log is the only place where prints end up:
+enable_log_for_no_terminal_start = True
+# Text added before each print and input in the window. Accepts strftime codes, e.g. "%H:%M:%S | " or
+# "%y-%m-%d %H:%M:%S | " (with the date as 2-digit year-month-day). "" to disable.
+print_prefix = ""
+input_prefix = ""
+
+# --- Log files ---
+# Accepts strftime codes, e.g. "log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
+# After changing the folder, run Setup again (the Logs shortcut opens it) and update the root .gitignore's /logs/* rule.
+log_path = "..\\..\\logs\\log_%Y-%m-%d_%H-%M-%S.txt"
+
+# --- Crash logs ---
+# A text file with the error report, written after every failure and after Ctrl+C. It also has everything the app printed, if logging is on.
+enable_crash_log = True
+# Accepts strftime codes, e.g. "crash_log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
+# After changing the folder, run Setup again (the Crash Logs shortcut opens it) and update the root .gitignore's /crash logs/* rule.
+crash_log_path = "..\\..\\crash logs\\crash_log_%Y-%m-%d_%H-%M-%S.txt"
+
+# endregion
+
+# region Exit actions - close, sound, notification
+
+# --- When the program ends ---
+# success            end of file, sys.exit(0) or sys.exit(), also os._exit(0) (it skips the launcher's report)
+# failure            anything that went wrong: an unhandled exception (including SyntaxError and missing packages),
+#                    sys.exit(non-zero), a Python interpreter crash (where even try/except fails, e.g. an access
+#                    violation or os.abort()), the program ending unexpectedly without a report (e.g. os._exit(1)), or a launcher error
+# keyboard_interrupt the user pressed Ctrl+C
+
+# What happens then. Put the actions you want into the lists, e.g. ["sound", "notify"]; [] for none:
+#   "close"           close the window right away (otherwise it stays open until Enter is pressed)
+#   "sound"           play sound_after_success / sound_after_failure (in Fine-tuning)
+#   "notify"          show a Windows notification; clicking it opens the crash log (or the log)
+#   "flash"           flash the taskbar button until the window is activated
+#   "highlight"       color the taskbar button green or red while the window stays open
+#   "to_front"        restore the classic console/browser terminal and bring it forward, if it stays open
+#   "open_log"        open the log file
+#   "open_crash_log"  open the crash log (on_failure only)
+# on_ctrl_c takes only "close" and "open_log".
+# "notify" needs Windows PowerShell and an enabled Start Menu start shortcut (run Setup after changing shortcuts).
+# Do not disturb and Windows' notification settings can suppress it. It has no sound of its own.
+on_success = ["close"]
+on_failure = ["sound", "to_front"]
+on_ctrl_c = []
+
+# endregion
+
+# region App windows and terminal
+
+# --- App windows ---
+# The X of the app's first window (and Alt+F4) hides it into the system tray instead of closing the app;
+# its tray icon restores it, the tray's Stop and the Stop shortcut still end it (any framework; pyapp_api.close_to_tray()).
+close_app_window_to_tray = False
+# Keep the app's windows above other windows (any framework: Tk, Qt, wx, pygame, ...); always_on_top does
+# the same for the classic terminal. The jump list's "always_on_top" switches the app's windows, or the
+# terminal if there are none; its last choice for each is remembered on this PC and wins over these settings:
+app_window_always_on_top = False
+# Title bar of the app's windows: "dark", "light", "windows" (follows Windows' app mode), or "" to leave it.
+app_window_title_bar = "dark"
+
+# --- Terminal host ---
+# True:  classic console (conhost.exe). No tabs, looks more like an app, but text rendering and zoom are worse.
+# False: Windows Terminal (wt.exe). Tabs, better text rendering and zoom.
+#        Falls back to the classic console with a warning if Windows Terminal is not installed.
+use_classic_terminal = True
+
+# --- Banner ---
+# The program name in large ASCII-art letters at the start of the app's terminal (not without one), and
+# at the top of the Setup and dev tools windows and while Python or the packages are being installed.
+# Never twice in the same window. False leaves it out everywhere.
+show_program_name_banner = True
+
+# --- Terminal colors ---
+# Background color: 0=Black,1=Blue,2=Green,3=Aqua,4=Red,5=Purple,6=Yellow,7=White,8=Gray,9=LightBlue. "" for default:
+terminal_bg_color = "0"
+# Text color: A=LightGreen,B=LightAqua,C=LightRed,D=LightPurple,E=LightYellow,F=BrightWhite. "" for default:
+terminal_text_color = "F"
+
+# endregion
+
+# region Fine-tuning - the defaults fit most apps
+
+# --- Package sources ---
+# Additional [dependency-groups] or [project.optional-dependencies] names from the pyproject.toml
+# that requirements_path names.
+# Leave empty for only the main dependencies or when using a plain requirements file.
+dependency_groups = []
+# Package indexes besides PyPI, for packages that are not on PyPI (e.g. a company index), as
+# "name=url" (or just the url); uv looks in them first, in this order. Never put a password or
+# token in the url: this file is shared. Set UV_INDEX_<NAME>_USERNAME and UV_INDEX_<NAME>_PASSWORD
+# in your Windows user environment instead (NAME in capitals, "-" as "_").
+#   []                                             only PyPI
+#   ["mycorp=https://pkgs.example.com/simple"]     mycorp first, then PyPI
+package_indexes = []
+
+# --- Where uv and Python come from ---
+# The dev tool "make-self-contained" sets these three to "local" and puts uv, Python and all packages into
+# code/pyapp/generated: the folder then runs on other PCs without internet or installing anything.
+# "undo-self-contained" sets them back to what they were.
+# More uv settings: see "uv" below.
+# [bootstrap] Where the app's Python comes from:
+#   "local"    uv installs it inside this project (code/pyapp/generated/pythons).
+#   "uv_user"  uv installs it in its per-user folder, shared by projects.
+#   "system"   a Python already installed on this PC, e.g. by your IT department. Nothing is downloaded.
+python_source = "uv_user"
+# [bootstrap] Which uv to use when both a global (on PATH) and a local (code/pyapp/generated/uv) uv exist: "global" | "local"
+uv_prefer = "global"
+# [bootstrap] Where uv is installed when none is found: "global" (for your Windows user, added to your user PATH) | "local" | "never"
+uv_install_if_missing = "global"
+
+# --- uv ---
+# uv_prefer and uv_install_if_missing: see "Where uv and Python come from" above.
+# [bootstrap] uv_version: "" for the latest, an exact version like "0.11.32", or a range like ">=0.9,<1"
+#   A global uv that does not satisfy uv_version is not changed; a local uv is installed instead.
+#   If that uv cannot provide python_version, the newest uv is downloaded to %LOCALAPPDATA%\PyApp-Template\uv and used
+#   from then on. It is not put on PATH, so your global uv stays the default. uv_install_if_missing = "never" or an exact
+#   uv_version turns this off.
+uv_version = ""
+# [bootstrap] For python_source = "uv_user": also register the Python in Windows (py launcher) and put python3.x.exe on PATH:
+register_python_globally = True
+# [bootstrap] uv download cache: "global" (uv's per-user cache, or your UV_CACHE_DIR if set) or "local" (code/pyapp/generated/uv-cache, grows over time):
+uv_cache = "global"
+# [bootstrap] Use Windows' certificate store for downloads (needed behind some company proxies):
+use_system_certificates = False
+
+# --- Environment and working folder ---
+# Environment variables set for main.py, e.g. {"MY_SETTING": "1"}.
+# PYTHON* variables have no effect on main.py itself, because it runs with -E.
+main_environment = {}
+# Working folder. True: keep the folder Windows starts the shortcut in; False: main script folder.
+# Setup leaves "Start in" empty so it does not pin a moved shortcut to its old folder.
+# Windows chooses the starting folder; True does not locate the .lnk file itself.
+use_shortcut_start_folder = False
+# Explicit working folder for main.py: absolute, or relative to this developer_settings.py.
+# "" keeps use_shortcut_start_folder above. The folder must already exist; imports are unchanged.
+working_directory = ""
+
+# --- Stopping, time limit and recovery ---
+# Ctrl+C / SIGINT: "interrupt" (normal KeyboardInterrupt), "ignore", or "confirm" (Windows Yes/No dialog).
+# Stop/replacing a run still interrupts or terminates it. Explicit raise KeyboardInterrupt and
+# handlers installed by the app itself are not suppressed. This does not block Ctrl+Break or Task Manager.
+keyboard_interrupt_action = "interrupt"
+# Stop shortcut and instance_policy "replace": seconds a running instance gets to close by itself
+# (its windows receive a normal close request, a console app gets Ctrl+C) before it is terminated.
+# With pyapp_api.on_shutdown_requested, this is also the time to acknowledge Stop before
+# cleanup (up to 30 seconds extra). 0 terminates immediately and skips cleanup.
+stop_timeout_seconds: float = 3
+# Longest run in seconds; then it is stopped without cooperative cleanup, like the Stop
+# shortcut (asked to close, terminated after stop_timeout_seconds) and the run counts as a failure:
+# crash log, failure sound and notification. For unattended runs that must not hang forever.
+# None: no limit.
+execution_timeout_seconds = None
+# Optional non-interactive cleanup script after a detected hard interpreter crash. "" disables it.
+# Absolute, or relative to this file; runs once in a fresh managed Python with the app's working
+# folder/environment. Its stdout/stderr go to a separate .recovery.log; normal crash reporting stays.
+# May point to main.py to rerun it once. Receives main_args + launch arguments + a final "crashed".
+# The recovery is noninteractive and unwrapped; its own crash is never recovered. An inherited
+# marker also prevents recovery if it invokes the launcher. Use the launcher for a normal later run.
+after_interpreter_crash_script = ""
+
+# --- Problem reports and launcher updates ---
+# Let the people using the app send you a crash: the crash window offers to copy the report, and with
+# problem_reports to open a prefilled issue on github_repository. Variable values are never included;
+# paths and the error message are, so the user sees the text before sending it.
+crash_report_copy_button = True
+# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and
+# personal data. Kept in memory only (at most 1000 characters per line), also when logs are off. 0: none.
+issue_log_lines = 300
+# Tell you in Setup and the developer menu when a newer launcher (PyApp-Template release) exists.
+# Asks GitHub at most once a day; never updates anything by itself. Off by default: it contacts GitHub.
+check_for_launcher_updates = False
+
+# --- App tests and checks ---
+# Which app tests run automatically. Leave empty to keep the git_hooks "tests" behavior and
+# the usual CI run. Example: {"commit": None, "push": "smoke", "push_main": "all",
+# "github_actions": "all"}. Optional "commit_main" overrides "commit" on main. "push_main"
+# applies to main and tags. "scheduled" adds a weekly GitHub workflow. Run Setup after changes.
+# Suites: "smoke", "standard" (no slow tests), "slow", "all" (includes slow), None (off).
+# Named suites exclude manual tests unless requested. Use @pytest.mark.smoke, .slow or
+# .manual, or name unittest methods test_smoke_..., test_slow_... or test_manual_....
+test_runs = {}
+# How many app tests run at the same time, with pytest only; 1 runs them one after another. This also
+# applies to GitHub Actions, whose slower PCs gain less. Tests that share files, hardware or exact
+# timing (often GUI tests) can fail in parallel, so try it first: dev run-tests --workers 4
+app_test_workers = 1
+# Extra folders to skip for Ruff and Pyrefly in local app checks and GitHub Actions.
+# Paths are relative to the repository root, for example ["code/vendor", "code/tests/fixtures"].
+app_check_exclude_folders = []
+
+# --- Icons ---
+# Size of the symbol in the corner of the shortcuts' icons and of the terminal's success and
+# failure icons, tile included: the share of the icon's width and height, more than 0 and at most 1.
+# Run "regenerate icons.cmd" and Setup to apply:
+icon_symbol_size = 0.6
+# Put these symbols on a tile, so they stand out and share one style. The tile is icons/symbol_tile.png,
+# which you can replace. False shows the symbols alone. Run "regenerate icons.cmd" and Setup to apply:
+icon_symbol_tile = True
+# How much of the tile's width or height the symbol fills, more than 0 and at most 1 (1 = up to the edge).
+# Run "regenerate icons.cmd" and Setup to apply:
+icon_symbol_tile_fill = 0.9
+
+# --- Taskbar jump list ---
 # Taskbar right-click menu, in dictionary order. Use "on" or "off" for menu actions.
 # Shortcut entries also accept "auto" to follow the shortcut setting. "on" shows an available
 # action even without a named shortcut. Report and feature-request entries require their switches and
@@ -316,14 +446,6 @@ taskbar_jump_list = {
     "no_terminal": "auto",
     "browser_terminal": "auto",
 }
-
-# --- Batch shortcuts ---
-# Setup also creates matching .cmd entry points in root/batch_shortcuts (same enabled shortcuts).
-# Start batches append their command-line arguments to main_args. No-terminal batches wait
-# for startup acknowledgement; they can briefly show their calling console. Run Setup to apply.
-generate_batch_shortcuts_for_args_launch = False
-
-# --- Taskbar jump list titles ---
 # Titles by entry. "" or an omitted label uses the shortcut name without program_name when
 # available, e.g. "Settings" from "<program_name> (Settings)". Labels support <folder>.
 jump_list_labels = {
@@ -341,7 +463,11 @@ jump_list_labels = {
     "check_for_updates": "Check for updates",
 }
 
-# --- Hidden files in the project folder ---
+# --- Batch shortcuts and hidden files ---
+# Setup also creates matching .cmd entry points in root/batch_shortcuts (same enabled shortcuts).
+# Start batches append their command-line arguments to main_args. No-terminal batches wait
+# for startup acknowledgement; they can briefly show their calling console. Run Setup to apply.
+generate_batch_shortcuts_for_args_launch = False
 # Windows hidden attribute for files and folders directly in the project root: True hides, False
 # unhides. Applied by Setup and at every start. The names must refer to direct children of the root.
 hide_root_items = {
@@ -353,98 +479,36 @@ hide_root_items = {
     "pyproject.toml": True,
 }
 
-# endregion
-
-# region Logging, crash files and tracebacks
-
-# --- Logging and prints ---
-# Write a log file (location: log_path below). Logging turns stdout/stderr into pipes,
-# so turn the terminal one off if the app needs a real console (TTY):
-enable_log_for_terminal_start = True
-# Without a terminal, the log is the only place where prints end up:
-enable_log_for_no_terminal_start = True
+# --- Log details ---
 # False: the log is removed when the app printed nothing and ended successfully. True: it stays and tells
 # when the app ran, and for how long.
 keep_log_without_prints = False
-
-# Text added before each print and input in the window. Accepts strftime codes, e.g. "%H:%M:%S | " or
-# "%y-%m-%d %H:%M:%S | " (with the date as 2-digit year-month-day). "" to disable.
-print_prefix = "%H:%M:%S | "
-input_prefix = "%H:%M:%S > "
-
-# --- Log files ---
-# Accepts strftime codes, e.g. "log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
-# After changing the folder, run Setup again (the Logs shortcut opens it) and update the root .gitignore's /logs/* rule.
-log_path = "..\\..\\logs\\log_%Y-%m-%d_%H-%M-%S.txt"
-
-# --- Crash logs ---
-# A text file with the error report, written after every failure and after Ctrl+C. It also has everything the app printed, if logging is on.
-enable_crash_log = True
-# Accepts strftime codes, e.g. "crash_log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
-# After changing the folder, run Setup again (the Crash Logs shortcut opens it) and update the root .gitignore's /crash logs/* rule.
-crash_log_path = "..\\..\\crash logs\\crash_log_%Y-%m-%d_%H-%M-%S.txt"
-
-# --- Log formatting and relative paths ---
 # A relative log_path starts at: False = this file, True = the folder of the starting shortcut.
 log_path_is_relative_to_start_folder_if_relative = False
-
+# A relative crash_log_path starts at: False = this file, True = the folder of the starting shortcut.
+crash_log_path_is_relative_to_start_folder_if_relative = False
 # Text added before each print and input in the log file (same format as print_prefix):
-log_print_prefix = "%H:%M:%S | "
-log_input_prefix = "%H:%M:%S > "
+log_print_prefix = "%y-%m-%d %H:%M | "
+log_input_prefix = ""
+# Text added in the window at the end of each printed line and after each input prompt, in the same
+# format, e.g. " (%H:%M:%S)" or " (%y-%m-%d %H:%M:%S)". "" for none.
+print_postfix = ""
+input_postfix = ""
 # Text added at the end of each printed line and after each input prompt in the log file:
 log_print_postfix = ""
 log_input_postfix = ""
-
-# A relative crash_log_path starts at: False = this file, True = the folder of the starting shortcut.
-crash_log_path_is_relative_to_start_folder_if_relative = False
-
-# --- Error reports ---
 # In Windows Terminal, a click on a frame's "path:line" in a crash report opens that line in:
 #   "vscode", "cursor" or "pycharm"   that editor (it must be installed; other terminals show plain text)
 #   ""                                no links
+# Newer versions of Windows Terminal ask before they open it. To stop that, add this to its settings.json:
+#   "safeUriSchemes": ["vscode", "cursor", "pycharm"]
 traceback_link_editor = "vscode"
 
-# endregion
-
-# region Exit actions, sounds and notifications
-
-# --- When the program ends ---
-# success            end of file, sys.exit(0) or sys.exit(), also os._exit(0) (it skips the launcher's report)
-# failure            anything that went wrong: an unhandled exception (including SyntaxError and missing packages),
-#                    sys.exit(non-zero), a Python interpreter crash (where even try/except fails, e.g. an access
-#                    violation or os.abort()), the program ending unexpectedly without a report (e.g. os._exit(1)), or a launcher error
-# keyboard_interrupt the user pressed Ctrl+C
-
-# Close the window right away (False: it stays open until Enter is pressed):
-close_after_success = True
-close_after_failure = False
-close_after_keyboard_interrupt = False
-
-# Play the default Windows sound:
-play_sound_after_success = False
-play_sound_after_failure = True
-
-# --- Open logs and choose sounds ---
-# Open the normal log file:
-open_log_file_after_success = False
-open_log_file_after_failure = False
-open_log_file_after_keyboard_interrupt = False
-
-# Open the crash log (Ctrl+C does not count):
-open_crash_log_after_failure = False
-
+# --- Sounds ---
 # Sound files; relative paths start at this file, %WINDIR% and other environment variables expand.
-# "" means no sound. The play_sound_after_* switches (MEDIUM) still choose when it plays.
+# "" means no sound. "sound" in on_success / on_failure above decides when it plays.
 sound_after_success = r"%WINDIR%\Media\notify.wav"
 sound_after_failure = r"%WINDIR%\Media\Windows Critical Stop.wav"
-
-# --- Windows desktop notifications ---
-# Independent of close_after_* and the browser's own switches.
-# Requires Windows PowerShell and an enabled Start Menu start shortcut (run Setup after changing shortcuts).
-# Windows notification settings / Do not disturb can suppress the banner. No extra notification sound.
-# Clicking it opens the crash log (or the log); buttons open each. A new one replaces the previous one.
-windows_notification_on_success = False
-windows_notification_on_failure = False
 
 # --- Windows notification texts ---
 # Use f-strings here for program_name. Only details known at exit are substituted later:
@@ -454,17 +518,16 @@ windows_notification_title = f"{program_name}"
 windows_notification_message_on_success = f"{program_name} finished successfully."
 windows_notification_message_on_failure = "{message}"
 
-# --- Window titles when the program ends ---
+# --- Terminal titles ---
+# Title of the app's terminal (window, Windows Terminal tab or browser tab), e.g. f"{program_name} (Terminal)"
+# to tell it apart from the app's own windows, which show program_name (set_app_window_title):
+terminal_title = f"{program_name}"
 # Completion titles are evaluated here; use f-strings to include program_name.
 title_after_success = f"[Finished] {program_name}"
 title_after_failure = f"[Failure] {program_name}"
 title_after_keyboard_interrupt = f"[KeyboardInterrupt] {program_name}"
 
-# endregion
-
-# region App windows, tray and taskbar
-
-# --- App windows ---
+# --- App window details ---
 # Give the app's own windows the project icon (icons/icon.ico) while they show their GUI framework's
 # default (e.g. Tk's feather, the Python icon, or none). Works for any framework; an icon the app sets
 # itself is kept. Also with a terminal, for the app's GUI windows.
@@ -474,96 +537,26 @@ set_app_window_icon = True
 set_app_window_title = True
 # Open the app's first window where, and as large as, it was when the app last closed (remembered per PC).
 remember_app_window_placement = True
-# The X of the app's first window (and Alt+F4) hides it into the system tray instead of closing the app;
-# its tray icon restores it, the tray's Stop and the Stop shortcut still end it (any framework; pyapp_api.close_to_tray()).
-close_app_window_to_tray = False
-# Keep the app's windows above other windows (any framework: Tk, Qt, wx, pygame, ...); always_on_top does
-# the same for the classic terminal. The jump list's "always_on_top" switches the app's windows, or the
-# terminal if there are none; its last choice for each is remembered on this PC and wins over these settings:
-app_window_always_on_top = False
-# Title bar of the app's windows: "dark", "light", "windows" (follows Windows' app mode), or "" to leave it.
-app_window_title_bar = "dark"
-
-# --- System tray ---
 # The Windows notification that explains the tray icon when a window is hidden into the tray (the jump
 # list's "Minimize to tray" and close_app_window_to_tray), until the window was restored from the tray once.
 # False hides it silently.
 notify_when_hidden_in_tray = True
 
-# --- Bringing the window forward ---
+# --- Terminal window ---
 # Restore the classic console/browser terminal on the app's first print/error output (once).
 # Hidden starts stay hidden; native Windows Terminal focus is unsupported. Windows may restrict focus.
 bring_to_front_on_first_print = False
-# Restore and bring the classic console/browser terminal forward when it stays open:
-# These do not override close_after_*; native Windows Terminal focus is unsupported.
-# Ctrl+C does not request foreground attention.
-bring_to_front_after_success = False
-bring_to_front_after_failure = True
-
-# --- Taskbar status (native conhost / dedicated Windows Terminal window) ---
-# Show Windows' moving, indeterminate progress indicator while the program runs.
+# Show Windows' moving, indeterminate progress indicator on the taskbar button while the program runs.
 # This is activity, not a percentage; it is cleared/replaced when the app ends.
 # Without a terminal it goes on the app's own windows, each once when it appears.
 have_running_animation_in_taskbar = False
-
-# A steady green (success) or red (failure) indicator, while the completion window stays open:
-highlight_on_success = False
-highlight_on_failure = False
-# Request Windows' attention flashing until the window is activated; does not take focus:
-taskbar_flash_on_success = False
-taskbar_flash_on_failure = False
-
-# endregion
-
-# region Terminal, browser and keyboard controls
-
-# --- Terminal host ---
-# True:  classic console (conhost.exe). No tabs, looks more like an app, but text rendering and zoom are worse.
-# False: Windows Terminal (wt.exe). Tabs, better text rendering and zoom.
-#        Falls back to the classic console with a warning if Windows Terminal is not installed.
-use_classic_terminal = True
-
-# --- Banner ---
-# The program name in large ASCII-art letters at the start of the app's terminal (not without one), and
-# at the top of the Setup and dev tools windows and while Python or the packages are being installed.
-# Never twice in the same window. False leaves it out everywhere.
-show_program_name_banner = True
-
-# --- Terminal colors ---
-# Background color: 0=Black,1=Blue,2=Green,3=Aqua,4=Red,5=Purple,6=Yellow,7=White,8=Gray,9=LightBlue. "" for default:
-terminal_bg_color = "0"
-# Text color: A=LightGreen,B=LightAqua,C=LightRed,D=LightPurple,E=LightYellow,F=BrightWhite. "" for default:
-terminal_text_color = "F"
-
-# --- Terminal output ---
 # Wrap long output lines (conhost and WT). False uses Windows native no-wrap mode:
 # characters at the right edge may be overwritten; this does not add horizontal scrolling.
 # Browser: default for its live Wrap lines switch; off uses horizontal scrolling up to
 # 1,000 columns. The browser remembers a user override. Log files keep the full output.
 wrap_terminal_output = True
-
-# Text added at the end of each printed line and after each input prompt (same format), e.g. " (%H:%M:%S)" or
-# " (%y-%m-%d %H:%M:%S)". "" for none.
-print_postfix = ""
-input_postfix = ""
-
-# --- Browser terminal ---
-# The browser terminal shortcut (browser_terminal_shortcut_name) shows the console as a terminal in a new tab of your
-# default browser instead, with the same input, Ctrl+C, colors and titles: sharp text, zoom with Ctrl+wheel or
-# Ctrl+/-, clickable links, copy and paste like Windows Terminal. By default, closing the tab ends the program
-# (see confirm_on_close). Needs Windows 10 1809 or newer.
-# Its address stays the same, so it can be bookmarked (works while the program runs); Setup shows it.
-#   ""  automatic: http://<program name>.localhost:<port of this project folder>/<key>/
-#   e.g. "http://my-app.localhost:8765" or "http://127.0.0.1:8765" (the key is added; it is kept per PC
-#   in pyapp/generated and never committed). Setup also registers the start link <program name>://start,
-#   which starts the program in the browser terminal, e.g. from a bookmark.
-browser_terminal_address = ""
-
-# --- Windows Terminal only (use_classic_terminal = False) ---
-# Tab bar color, e.g. "#3B78FF". "" for Windows default.
+# Windows Terminal only (use_classic_terminal = False): tab bar color, e.g. "#3B78FF". "" for Windows default.
 windows_terminal_tab_color = "#3B78FF"
-
-# --- Native window controls ---
 # Native terminal window (conhost and Windows Terminal); browser windows are left alone.
 # Alpha affects the entire window, including text: 1 = opaque, 0.8 = 80% opaque; 0 < value <= 1.
 # None preserves the host's default opacity.
@@ -587,57 +580,20 @@ allow_maximize = True
 #   "hide"    close the browser tab but keep running; reopen its address to reconnect (browser only)
 # Unsupported close modes fail before starting. Browser prompts also apply to reload/navigation;
 # browsers may suppress them. Native console close notifications cannot cancel a close.
-# This does not change close_after_* at program completion, Ctrl+C, Stop or Task Manager.
+# This does not change "close" in on_success / on_failure, Ctrl+C, Stop or Task Manager.
 confirm_on_close = "close"
 
-# endregion
-
-# region Advanced installation - package sources, Python and uv
-
-# --- More package sources ---
-# Additional [dependency-groups] or [project.optional-dependencies] names from the pyproject.toml
-# that requirements_path names.
-# Leave empty for only the main dependencies or when using a plain requirements file.
-dependency_groups = []
-# Package indexes besides PyPI, for packages that are not on PyPI (e.g. a company index), as
-# "name=url" (or just the url); uv looks in them first, in this order. Never put a password or
-# token in the url: this file is shared. Set UV_INDEX_<NAME>_USERNAME and UV_INDEX_<NAME>_PASSWORD
-# in your Windows user environment instead (NAME in capitals, "-" as "_").
-#   []                                             only PyPI
-#   ["mycorp=https://pkgs.example.com/simple"]     mycorp first, then PyPI
-package_indexes = []
-
-# --- Where uv and Python come from ---
-# The dev tool "make-self-contained" sets these three to "local" and puts uv, Python and all packages into
-# code/pyapp/generated: the folder then runs on other PCs without internet or installing anything.
-# More uv settings: see "uv" further down.
-# [bootstrap] Where the app's Python comes from:
-#   "local"    uv installs it inside this project (code/pyapp/generated/pythons).
-#   "uv_user"  uv installs it in its per-user folder, shared by projects.
-#   "system"   a Python already installed on this PC, e.g. by your IT department. Nothing is downloaded.
-python_source = "uv_user"
-# [bootstrap] Which uv to use when both a global (on PATH) and a local (code/pyapp/generated/uv) uv exist: "global" | "local"
-uv_prefer = "global"
-# [bootstrap] Where uv is installed when none is found: "global" (for your Windows user, added to your user PATH) | "local" | "never"
-uv_install_if_missing = "global"
-
-# --- uv ---
-# uv_prefer and uv_install_if_missing: see "Where uv and Python come from" above.
-# [bootstrap] uv_version: "" for the latest, an exact version like "0.11.32", or a range like ">=0.9,<1"
-#   A global uv that does not satisfy uv_version is not changed; a local uv is installed instead.
-#   If that uv cannot provide python_version, the newest uv is downloaded to %LOCALAPPDATA%\PyApp-Template\uv and used
-#   from then on. It is not put on PATH, so your global uv stays the default. uv_install_if_missing = "never" or an exact
-#   uv_version turns this off.
-uv_version = ""
-
-# [bootstrap] For python_source = "uv_user": also register the Python in Windows (py launcher) and put python3.x.exe on PATH:
-register_python_globally = True
-
-# [bootstrap] uv download cache: "global" (uv's per-user cache, or your UV_CACHE_DIR if set) or "local" (code/pyapp/generated/uv-cache, grows over time):
-uv_cache = "global"
-
-# [bootstrap] Use Windows' certificate store for downloads (needed behind some company proxies):
-use_system_certificates = False
+# --- Browser terminal ---
+# The browser terminal shortcut (browser_terminal_shortcut_name) shows the console as a terminal in a new tab of your
+# default browser instead, with the same input, Ctrl+C, colors and titles: sharp text, zoom with Ctrl+wheel or
+# Ctrl+/-, clickable links, copy and paste like Windows Terminal. By default, closing the tab ends the program
+# (see confirm_on_close). Needs Windows 10 1809 or newer.
+# Its address stays the same, so it can be bookmarked (works while the program runs); Setup shows it.
+#   ""  automatic: http://<program name>.localhost:<port of this project folder>/<key>/
+#   e.g. "http://my-app.localhost:8765" or "http://127.0.0.1:8765" (the key is added; it is kept per PC
+#   in pyapp/generated and never committed). Setup also registers the start link <program name>://start,
+#   which starts the program in the browser terminal, e.g. from a bookmark.
+browser_terminal_address = ""
 
 # endregion
 

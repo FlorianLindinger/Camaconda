@@ -18,6 +18,7 @@ from project_location import DONT_CHANGE
 
 from pyapp.DONT_CHANGE.pyapp_settings import JUMP_LIST_ICON_SOURCES
 from pyapp.DONT_CHANGE.scripts.actions import gen_icons
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 
 class GenIconsTests(unittest.TestCase):
@@ -360,6 +361,23 @@ class IcoSizeTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 generate_ico_from_png(str(output), str(picture))
             self.assertFalse(output.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows PowerShell only")
+    def test_a_company_policy_gets_a_message_instead_of_a_traceback(self):
+        from pyapp.DONT_CHANGE.scripts.standalone import image_tools
+
+        # What AppLocker does to PowerShell on a managed PC; then what it does to a blocked program.
+        restricted = "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n"
+        with self.assertRaises(image_tools.PowerShellRestrictedError):
+            image_tools._run_wpf_powershell(restricted + "Add-Type -AssemblyName PresentationCore\nexit 1")
+        blocked = OSError(None, "blocked", None, image_tools.BLOCKED_BY_POLICY)
+        with mock.patch("subprocess.run", side_effect=blocked), mock.patch.object(
+            gen_icons, "_read_record", return_value={}
+        ), mock.patch.object(gen_icons, "_write_record") as written:
+            gen_icons._cached_png_image_id.cache_clear()
+            with self.assertRaisesRegex(SetupError, "policy restricts.*regenerate icons.cmd"):
+                gen_icons.main()
+        written.assert_not_called()
 
 
 if __name__ == "__main__":

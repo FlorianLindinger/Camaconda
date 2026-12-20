@@ -5,11 +5,13 @@ Keep GUI imports inside main() so fit worker processes can import this module.
 
 import multiprocessing
 import sys
+from pathlib import Path
 
 
 def main() -> int:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
+    from src.config import COMPILED
     from src.core.log import setup_logging
     from src.gui.main_window import MainWindow
 
@@ -18,6 +20,10 @@ def main() -> int:
     # Always dark:
     if hasattr(app.styleHints(), "setColorScheme"):
         app.styleHints().setColorScheme(Qt.ColorScheme.Dark)
+    if COMPILED:  # the launcher sets the icon otherwise
+        from PySide6.QtGui import QIcon
+
+        app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.ico"))))
     window = MainWindow()
     window.show()
     return app.exec()

@@ -149,6 +149,31 @@ class RunnerProcessTests(unittest.TestCase):
         self.assertEqual(start({**env, "PYAPP_ENTRYPOINT_NO_PAUSE": "1"}), 1)
         self.assertEqual(read_lines(log), ["||['app.1']|"])
 
+    @unittest.skipUnless(os.name == "nt" and sys.executable.isascii(), "batch files; stand-in written as ASCII")
+    def test_a_python_that_a_policy_blocks_is_looked_up_once_more(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(remove_when_free, folder)
+        bootstrap, cache = folder / "scripts" / "bootstrap", folder / "tmp" / "runtime.cmd"
+        bootstrap.mkdir(parents=True)
+        cache.parent.mkdir()
+        cache.touch()
+        shutil.copyfile(DONT_CHANGE / "scripts" / "bootstrap" / "run.bat", bootstrap / "run.bat")
+        (bootstrap / "ensure_runtime.bat").write_bytes(
+            f'@echo off\r\necho lookup\r\nset "PYAPP_PYTHON={sys.executable}"\r\n'.encode()
+        )
+        # Windows ends a program it refuses to start with 1260.
+        (folder / "scripts" / "entrypoint.py").write_text("raise SystemExit(1260)\n", encoding="utf-8")
+        ran = subprocess.run(  # noqa: S603 - the copied run.bat of this test
+            ["cmd.exe", "/d", "/c", str(bootstrap / "run.bat")],  # noqa: S607
+            env={**os.environ, "PYAPP_ENTRY_SCRIPT": "tool.py", "PYAPP_ENTRYPOINT_NO_PAUSE": "1"},
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual((ran.returncode, ran.stdout.split()), (1260, ["lookup", "lookup"]))
+        self.assertFalse(cache.exists())
+
     def test_runner_as_bootstrap_runs_it(self):
         with tempfile.TemporaryDirectory() as folder:
             tool = Path(folder, "tool.py")

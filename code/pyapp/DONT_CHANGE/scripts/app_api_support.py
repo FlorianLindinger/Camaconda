@@ -560,7 +560,7 @@ def report_issue(
     output = recent_output() if include_log else []
     short = issues.problem_report(kind, system=system, output=output, lines=issues.ISSUE_OUTPUT_LINES)
     fields = {issues.DESCRIPTION_FIELDS[kind]: description} if description else {}
-    if kind == "bug":
+    if kind != "either":  # its form has one field for everything
         fields[issues.VERSION_FIELD] = issues.version_line(standard)
     if kind != "feature":
         fields["log"] = short  # last: shortened first when the address gets too long
@@ -581,6 +581,26 @@ def report_issue(
             path.write_text(full, encoding="utf-8")
             show_in_explorer(str(folder), str(path))
     return webbrowser.open(url)
+
+
+def open_page(page: str) -> bool:
+    """pyapp_api.open_help ("help") and open_github_page ("github"): open it in its usual program."""
+    from pyapp.DONT_CHANGE.scripts.config import help_target, settings
+    from pyapp.DONT_CHANGE.scripts.github.issues import github_page
+
+    return open_address(help_target(settings()) if page == "help" else github_page(settings()))
+
+
+def open_address(address: str) -> bool:
+    """Open a web address or a file of the app; False without one."""
+    if not address:
+        return False
+    if os.name != "nt":
+        import webbrowser
+
+        return webbrowser.open(address)
+    os.startfile(address)  # noqa: S606 - the app's own configured address or file
+    return True
 
 
 def recent_output() -> List[str]:

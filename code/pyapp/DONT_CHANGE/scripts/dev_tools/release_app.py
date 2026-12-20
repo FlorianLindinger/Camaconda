@@ -30,7 +30,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
 from pyapp.DONT_CHANGE.scripts.env.uv import TextCompletedProcess
-from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.errors import SetupError, git_missing
 from pyapp.DONT_CHANGE.scripts.github.issues import URL_LIMIT, detected_repository, issue_target
 from pyapp.DONT_CHANGE.scripts.github.template_workflows import is_template_repository
 from pyapp.DONT_CHANGE.scripts.github.update_check import version_key
@@ -143,7 +143,12 @@ def release_page(repository: str, tag: str, body: str) -> str:
 def _run_git(root: Path, *arguments: str) -> TextCompletedProcess:
     git = shutil.which("git")
     if git is None:
-        raise SetupError("Git was not found. Install it, or release on GitHub by hand (README: Release your app).")
+        raise SetupError(
+            git_missing(
+                "the commit and tag of the release",
+                "Then try again in a new window, or release on GitHub by hand (README: Release your app).",
+            )
+        )
     # Fixed Git commands in the project's own repository.
     return subprocess.run(  # noqa: S603
         [git, "-C", str(root), *arguments],

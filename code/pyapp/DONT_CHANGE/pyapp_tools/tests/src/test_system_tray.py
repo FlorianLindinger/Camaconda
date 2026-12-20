@@ -312,12 +312,19 @@ class NativeTrayTests(unittest.TestCase):
                 "    assert user.SendMessageTimeoutW(controller.hwnd, message, 0, lparam, 2, 5000, ctypes.byref(result)), 'native callback timed out'\n"
                 # Drive the same system commands as caption buttons, acknowledging conhost's
                 # UI thread as well as our tray thread before issuing the next transition.
+                "expected_minimized = False\n"
                 "def command(action):\n"
+                "    global expected_minimized\n"
+                "    expected_minimized = action == 0xF020\n"
                 "    result = ctypes.c_size_t()\n"
                 "    assert user.SendMessageTimeoutW(hwnd, 0x112, action, 0, 2, 5000, ctypes.byref(result)), 'conhost system command timed out'\n"
+                "class Disturbed(Exception): pass\n"
                 "def wait(test):\n"
                 "    deadline = time.monotonic() + 5\n"
                 "    while not test() and time.monotonic() < deadline: time.sleep(.02)\n"
+                # Restoring never minimizes, neither here nor in the controller: another program or the
+                # user did (Win+D, a click on the taskbar button), which says nothing about the controller.
+                "    if not expected_minimized and not test() and user.IsIconic(hwnd): raise Disturbed\n"
                 "    assert test(), f'native window state did not change: hidden={controller.hidden}, added={controller.added}, visible={user.IsWindowVisible(hwnd)}, minimized={user.IsIconic(hwnd)}, error={controller.error!r}'\n"
                 "try:\n"
                 "    command(0xF120)\n"  # SC_RESTORE
@@ -367,6 +374,8 @@ class NativeTrayTests(unittest.TestCase):
                 "    assert not controller.thread.is_alive() and not controller.added\n"
                 "    assert controller.notices == 1, 'quiet cleanup repeated a notification'\n"
                 f"    Path({str(result)!r}).write_text('passed', encoding='utf-8')\n"
+                "except Disturbed:\n"
+                f"    Path({str(result)!r}).write_text('disturbed', encoding='utf-8')\n"
                 "except BaseException:\n"
                 f"    Path({str(result)!r}).write_text(traceback.format_exc(), encoding='utf-8')\n"
                 "finally:\n    controller.close()\n",
@@ -377,16 +386,20 @@ class NativeTrayTests(unittest.TestCase):
             startup.wShowWindow = 7
             conhost = str(Path(os.environ.get("WINDIR", "C:\\Windows")) / "System32" / "conhost.exe")
             python = getattr(sys, "_base_executable", sys.executable)
-            # Fixed system conhost/current interpreter and a test script created just above.
-            with subprocess.Popen(  # noqa: S603
-                [conhost, python, str(script)], startupinfo=startup, creationflags=subprocess.CREATE_NEW_CONSOLE
-            ) as child:
-                try:
-                    child.wait(timeout=25)
-                finally:
-                    if child.poll() is None:
-                        child.kill()
-            answer = result.read_text(encoding="utf-8")
+            answer = "disturbed"
+            for _attempt in range(3):
+                # Fixed system conhost/current interpreter and a test script created just above.
+                with subprocess.Popen(  # noqa: S603
+                    [conhost, python, str(script)], startupinfo=startup, creationflags=subprocess.CREATE_NEW_CONSOLE
+                ) as child:
+                    try:
+                        child.wait(timeout=25)
+                    finally:
+                        if child.poll() is None:
+                            child.kill()
+                answer = result.read_text(encoding="utf-8")
+                if answer != "disturbed":
+                    break
             self.assertEqual(answer, "passed", answer)
 
 

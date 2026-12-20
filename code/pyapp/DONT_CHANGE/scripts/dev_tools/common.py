@@ -3,14 +3,52 @@
 from __future__ import annotations
 
 import re
+from functools import partial
 from types import ModuleType, SimpleNamespace
-from typing import List, Optional, Union
+from typing import Callable, List, Optional, Union
 
 from pyapp.DONT_CHANGE.scripts.config import settings, validate
-from pyapp.DONT_CHANGE.scripts.console_tools import ask
+from pyapp.DONT_CHANGE.scripts.console_tools import ask, print_error, print_info, wait_for_enter
+from pyapp.DONT_CHANGE.scripts.entrypoint import expected_problem, normalize_exit_code, report_unexpected_problem
 from pyapp.DONT_CHANGE.scripts.env.venv import AppPython, ensure_environment
+from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled
 
 COMMIT_HINT = "Commit developer_settings.py and code/pyapp/generated/uv.lock."
+
+
+def run_menu_action(action: Callable[[], None]) -> bool:
+    """Run a menu action and acknowledge a failure before redrawing its menu."""
+    try:
+        action()
+        return True
+    except LaunchCancelled:
+        print_info("Launch cancelled.")
+        return True
+    except EOFError:
+        return True
+    except SystemExit as error:
+        if normalize_exit_code(error.code) == 0:
+            return True
+    except Exception as error:
+        message = expected_problem(error)
+        if message is None:
+            report_unexpected_problem(error, "Dev tool failed: {e}")
+        else:
+            print_error(message)
+    print()
+    wait_for_enter("Press Enter to return to the previous menu.")
+    return False
+
+
+def run_choice_menu(choose: Callable[[], Optional[str]], action: Callable[[str], None]) -> None:
+    """Return to the choice after a failed action, until success or cancellation."""
+    while True:
+        try:
+            choice = choose()
+        except EOFError:
+            return
+        if choice is None or run_menu_action(partial(action, choice)):
+            return
 
 
 def confirm(question: str) -> bool:

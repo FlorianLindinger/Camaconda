@@ -1,0 +1,85 @@
+# Camaconda builds a test artifact. Attach the exact executable to a release only after a real-camera test.
+# Builds the app with the preset in code/pyapp/compilation/modifiable_presets.json on GitHub's Windows runner
+# and signs a build provenance attestation: anyone can check that a downloaded file was built from
+# this repository's commit by this workflow, with
+#   gh attestation verify <file> --repo <owner>/<repository>
+# The generated executable stays in the workflow artifacts until it has been tested.
+name: Compile app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # signing the attestation
+  attestations: write
+
+jobs:
+  compile:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    name: PyApp compile
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Require the release tag to point to a commit on main
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: false
+      - name: Sync the app environment
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
+      # The release build honors "start_test" and "also_folder" from the Windows build settings.
+      - name: Compile the Windows app presets
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev compile-app --github < NUL
+      - name: Package the build
+        shell: pwsh
+        run: |
+          $output = "code/pyapp/compilation/output/github-windows"
+          if (-not (Test-Path -LiteralPath $output)) { throw "No GitHub build output found." }
+          $presets = @(Get-ChildItem -LiteralPath $output -Directory)
+          if ($presets.Count -eq 0) { throw "No preset build folder found." }
+          $name = "$($env:GITHUB_REPOSITORY.Split('/')[1])-$($env:GITHUB_REF_NAME)-windows" -replace '[^\w.-]', '-'
+          New-Item -ItemType Directory dist | Out-Null
+          foreach ($preset in $presets) {
+            $artifact = if ($presets.Count -gt 1) { "$name-$($preset.Name)" } else { $name }
+            $onefile = Join-Path $preset.FullName onefile
+            $standalone = Join-Path $preset.FullName standalone
+            if (Test-Path -LiteralPath $onefile) {
+              # A single-file build; Nuitka leaves its large work folders beside it.
+              $single = @(Get-ChildItem -LiteralPath $onefile -File -Filter *.exe)
+              if ($single.Count -ne 1) { throw "Expected one executable in $onefile." }
+              Copy-Item -LiteralPath $single[0].FullName "dist/$artifact.exe"
+            }
+            if (Test-Path -LiteralPath $standalone) {
+              $stage = Join-Path $env:RUNNER_TEMP "app-$($preset.Name)"
+              New-Item -ItemType Directory $stage | Out-Null
+              # The compilers' work files and the build's bookkeeping are not part of the program.
+              Get-ChildItem -LiteralPath $standalone | Where-Object {
+                $_.Name -notin "build", "compilation-report.xml", ".pyapp-compilation" -and $_.Name -notlike "*.build" -and $_.Name -notlike "*.spec"
+              } | Copy-Item -Destination $stage -Recurse
+              Compress-Archive -Path "$stage/*" -DestinationPath "dist/$artifact.zip"
+            }
+          }
+          Get-ChildItem dist | ForEach-Object { "$($_.Name)  $((Get-FileHash $_.FullName).Hash)" }
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-build
+          path: dist/

@@ -82,6 +82,21 @@ class ColorTests(unittest.TestCase):
             self.assertEqual(reveal.called, revealed)
             self.assertEqual("\x1b[38;2;" in output.getvalue(), color and not revealed)
 
+    def test_the_lines_below_the_name(self):
+        settings = mock.Mock(program_name="App")
+        for version, blank, expected in (("1.0", True, "v1.0\n\n"), ("1.0", False, "v1.0\n"), ("", True, "\n")):
+            with self.subTest(version=version, blank=blank), mock.patch.object(
+                banner, "_shown", False
+            ), mock.patch.object(banner, "_console_window", return_value=""), mock.patch.object(
+                banner, "settings", return_value=settings
+            ), mock.patch.object(banner, "app_version_text", return_value=version), mock.patch.object(
+                banner, "render", return_value=["name"]
+            ), mock.patch.object(banner, "use_color", return_value=False), mock.patch.dict(
+                os.environ, {"GITHUB_ACTIONS": ""}
+            ), contextlib.redirect_stdout(io.StringIO()) as output:
+                banner.print_banner(blank_after=blank)
+            self.assertEqual(output.getvalue(), "name\n" + expected)
+
 
 class ConsoleFontTests(unittest.TestCase):
     """The classic console has no font fallback: missing block characters would show as boxes."""
@@ -114,7 +129,7 @@ class ConsoleFontTests(unittest.TestCase):
             banner, "use_color", return_value=False
         ), mock.patch.dict(os.environ, {"GITHUB_ACTIONS": ""}), mock.patch("builtins.print") as printed:
             banner.print_banner()
-        self.assertEqual(printed.call_args[0][0], "App\n===\n")
+        self.assertEqual(printed.call_args[0][0], "App\n===\n\n")
 
     def test_a_window_shows_the_banner_once_and_a_new_window_again(self):
         settings = mock.Mock(program_name="App", show_program_name_banner=True)

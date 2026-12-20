@@ -1,6 +1,8 @@
 """The main window: sidebar settings, live image, signal bar, and analysis tabs."""
 
+import html
 import logging
+import re
 import sys
 import threading
 import time
@@ -77,6 +79,7 @@ from src.core.acquisition import (
     MetricsLoop,
     averaging_bytes,
 )
+from src.core.licenses import write_license_file
 from src.core.log import PROBLEM
 from src.core.packages import PackageInstaller, install_description
 from src.core.power import set_windows_awake
@@ -1093,7 +1096,8 @@ class MainWindow(ImageWindow):
 
     def _source_entries(self):
         sources = list_sources(
-            all_installs=self.advanced_controls.offer_package_installs.get()
+            all_installs=self.advanced_controls.offer_package_installs.get(),
+            include_alternate_backends=self.advanced_controls.show_aravis_cameras.get(),
         )
         self._camera_sources = {source.key: source for source in sources}
         recency = {key: index for index, key in enumerate(self._recent_cameras)}
@@ -1949,6 +1953,14 @@ class MainWindow(ImageWindow):
         folder = config.CODE_DIR / "cameras"
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
+    def _open_data_folder(self) -> None:
+        folder = config.LOCAL_DATA_DIR
+        folder.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
+
+    def _show_licenses(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(write_license_file())))
+
     def _open_captures_folder(self) -> None:
         folder = captures_folder()
         folder.mkdir(parents=True, exist_ok=True)
@@ -2501,8 +2513,51 @@ class MainWindow(ImageWindow):
             quality=self._quality,
         )
         buttons = self._update_bottom_controls()
+        self._update_bar_exposure_hint("exposure" in buttons)
         for place in self._bars:
             self._set_bar_readouts(place, values, buttons)
+
+    def _update_bar_exposure_hint(self, shown: bool) -> None:
+        """Highlight the bar's exposure label when a live peak can be corrected."""
+        label = self.status_exposure_selector.label
+        if label is None:
+            return
+        camera = self._camera
+        exposure = self.settings.exposure
+        peak = self._last_status.max_percent
+        text, hint = "Exp.", ""
+        if (
+            shown
+            and camera is not None
+            and self._disconnected_source is None
+            and exposure is not None
+            and isfinite(exposure)
+            and peak is not None
+            and isfinite(peak)
+            and (peak < 5 or peak > 95)
+        ):
+            limits = camera.exposure_limits()
+            if limits is not None:
+                low, high = limits
+                if isfinite(low) and isfinite(high) and low < high:
+                    if peak < 5 and exposure < high:
+                        text, hint = (
+                            "Exp. ↑",
+                            "Increase exposure. The signal peak is below 5%.",
+                        )
+                    elif peak > 95 and exposure > low:
+                        text, hint = (
+                            "Exp. ↓",
+                            "Decrease exposure. The signal peak is above 95%.",
+                        )
+        if label.text() != text:
+            label.setText(text)
+            label.setToolTip(hint)
+            label.setStyleSheet(
+                "background-color: #ffd37a; color: #201600; border-radius: 3px;"
+                if hint
+                else ""
+            )
 
     def _marker_position(self, marker: XMarkerItem) -> Position:
         """Its center like measured positions: whole numbers at pixel centers.
@@ -3016,7 +3071,10 @@ class MainWindow(ImageWindow):
         self.setWindowTitle(title)
 
     def _load_camera_settings(self, camera: Camera | None) -> None:
-        """Pixel size, exposure and gain are remembered per camera unit."""
+        """Restore acquisition and calibration settings for this camera unit."""
+        limit = self.camera_controls.max_fps_selector
+        limit.setEnabled(camera is not None and not isinstance(camera, FileCamera))
+        max_fps = 0
         self.camera_controls.pixel_size_selector.setEnabled(camera is not None)
         pixel = None
         if isinstance(camera, FileCamera):
@@ -3029,6 +3087,9 @@ class MainWindow(ImageWindow):
             pixel = self.camera_preferences.get(
                 camera, "pixel_size_um", camera.pixel_size_um
             )
+            max_fps = int(self.camera_preferences.get(camera, "max_fps", 0) or 0)
+        limit.set(max(0, min(max_fps, limit.widget.maximum())))
+        self.settings.camera_max_fps = limit.get()
         self.camera_controls.pixel_size_selector.set(
             pixel if pixel is not None else 0.0
         )
@@ -3121,6 +3182,11 @@ class MainWindow(ImageWindow):
             f"First time with {camera.type_name}: camera exposure set to its minimum "
             f"({minimum / divisor:g} {unit})."
         )
+
+    def _on_max_fps_change(self, value: int) -> None:
+        if self._camera is not None and not isinstance(self._camera, FileCamera):
+            self.settings.camera_max_fps = value
+            self.camera_preferences.set(self._camera, "max_fps", value)
 
     def _on_pixel_size_change(self, value: float) -> None:
         self._set_pixel_size(float(value) or None)
@@ -3253,6 +3319,7 @@ class MainWindow(ImageWindow):
             _, divisor = _exposure_display_units(unit)
             self.camera_controls.exposure_selector.set(value / divisor)
             self.status_exposure_selector.set(value / divisor)
+            self._update_bar_exposure_hint(not self.status_exposure_selector.isHidden())
         if self._camera is not None:
             self.camera_preferences.set(self._camera, name, value)
 
@@ -3346,16 +3413,18 @@ class MainWindow(ImageWindow):
         box = QMessageBox(self)
         box.setWindowTitle(f"Set up {type_name}")
         box.setText(
-            f"A {type_name} camera seems to be connected, but it needs software "
-            f"that can't be installed from here: {cls.missing_software()}."
+            f"{type_name} cameras need software that can't be installed from here: "
+            f"{cls.missing_software()}."
         )
         python = f"{sys.version_info.major}.{sys.version_info.minor}"
         box.setInformativeText(
-            (cls.setup_steps or "Install it from the manufacturer's website.")
-            + (
-                f"\n\nCamaconda runs Python {python} (cp{python.replace('.', '')})."
-                if cls.not_synced_wheels
-                else "\n\nThen restart Camaconda; the camera appears in the dropdown."
+            _with_links(
+                (cls.setup_steps or "Install it from the manufacturer's website.")
+                + (
+                    f"\n\nCamaconda runs Python {python} (cp{python.replace('.', '')})."
+                    if cls.not_synced_wheels
+                    else "\n\nThen restart Camaconda; the camera appears in the dropdown."
+                )
             )
         )
         download = (
@@ -3365,11 +3434,16 @@ class MainWindow(ImageWindow):
         )
         sdk_button = (
             box.addButton("Open SDK Folder", QMessageBox.ButtonRole.ActionRole)
-            if cls.not_synced_wheels
+            if cls.not_synced_wheels and not config.COMPILED
             else None
         )
-        settings_button = box.addButton(
-            "Open Settings Folder", QMessageBox.ButtonRole.ActionRole
+        # the single .exe has its files in a temporary folder
+        settings_button = (
+            None
+            if config.COMPILED
+            else box.addButton(
+                "Open Settings Folder", QMessageBox.ButtonRole.ActionRole
+            )
         )
         box.addButton(QMessageBox.StandardButton.Close)
         box.exec()
@@ -3381,7 +3455,7 @@ class MainWindow(ImageWindow):
             # git-ignored, so a fresh checkout doesn't have it
             sdk_folder.mkdir(exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(sdk_folder)))
-        elif clicked is settings_button:
+        elif settings_button is not None and clicked is settings_button:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _install_packages(self, packages: Iterable[str], note: str) -> None:
@@ -3393,8 +3467,10 @@ class MainWindow(ImageWindow):
         answer = QMessageBox.question(
             self,
             "Install Python packages",
-            f"Install {', '.join(packages)} for {note}\n\n"
-            f"This runs (needs internet access):\n{command}",
+            _with_links(
+                f"Install {', '.join(packages)} for {note}\n\n"
+                f"This runs (needs internet access):\n{command}"
+            ),
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
@@ -3599,6 +3675,8 @@ class MainWindow(ImageWindow):
         base, overwrite = target
         self._remember_label()
         fps = self.acquisition.fps or 30.0
+        if self.settings.camera_max_fps:
+            fps = min(fps, self.settings.camera_max_fps)
         average_frames = max(1, round(controls.record_average_selector.get() * fps))
         frame = self.shared.diff_frame.get()
         if frame is not None and frame.raw is not None:
@@ -3729,6 +3807,12 @@ class MainWindow(ImageWindow):
         return scale.to_percent(raw, self.shared.background_subtracted.get())
 
 
+def _with_links(text: str) -> str:
+    """Plain text as HTML, with its web addresses as links."""
+    shown = html.escape(text, quote=False).replace("\n", "<br>")
+    return re.sub(r"https://[^\s<]+", r'<a href="\g<0>">\g<0></a>', shown)
+
+
 def _camera_install_note(source: Source) -> str:
     """Which camera types the install is for and what vendor software they also need."""
     packages = set(source.install_packages)
@@ -3742,14 +3826,18 @@ def _camera_install_note(source: Source) -> str:
     ]
     note = ", ".join(cls.type_name for cls in types) or "cameras"
     vendor = [
-        f"{cls.type_name}: {cls.install_hint}"
+        f"{cls.type_name}: {getattr(cls, 'install_hint', '') or 'driver'}"
         + (f" ({cls.setup_url})" if cls.setup_url else "")
+        + (f"\n{cls.setup_steps}" if cls.setup_steps else "")
         for cls in types
-        if getattr(cls, "install_hint", "")
-        and getattr(cls, "install_hint", "") != f"pip install {' '.join(packages)}"
+        if cls.setup_steps
+        or getattr(cls, "install_hint", "")
+        not in ("", f"pip install {' '.join(packages)}")
     ]
     if vendor:
-        note += ".\n\nThe vendor software must be installed too:\n" + "\n".join(vendor)
+        note += ".\n\nThe vendor software must be installed too:\n\n" + "\n\n".join(
+            vendor
+        )
     else:
         note += "."
     return note

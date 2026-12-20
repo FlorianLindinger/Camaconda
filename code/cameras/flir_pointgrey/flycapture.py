@@ -293,6 +293,47 @@ def load_library() -> ctypes.CDLL:
     return lib
 
 
+def diagnostic_summary() -> str:
+    """Check the FlyCapture2 runtime and enumerate without connecting or rescanning."""
+    path = find_library()
+    if path is None:
+        if _registry_install_dir() is not None:
+            return f"SDK registered but {DLL_NAME} missing. Repair FlyCapture2 x64."
+        return f"SDK not found ({DLL_NAME}). Install FlyCapture2 x64 if needed."
+    try:
+        lib = load_library()
+    except (OSError, ImportError, AttributeError) as error:
+        return (
+            f"SDK found but cannot load {DLL_NAME}. Check the Visual C++ 2010 "
+            f"x64 runtime and SDK dependencies. {error}"
+        )
+    context = ctypes.c_void_p()
+    try:
+        _check(lib, lib.fc2CreateContext(ctypes.byref(context)))
+        try:
+            count = ctypes.c_uint()
+            _check(lib, lib.fc2GetNumOfCameras(context, ctypes.byref(count)))
+            if not count.value:
+                return "SDK loaded. No cameras detected. Check the driver and FlyCap2."
+            if not hasattr(lib, "fc2GetCameraSerialNumberFromIndex"):
+                return f"SDK loaded. Detected {count.value} camera(s) across all interfaces."
+            serials = []
+            for index in range(count.value):
+                serial = ctypes.c_uint()
+                result = lib.fc2GetCameraSerialNumberFromIndex(
+                    context, index, ctypes.byref(serial)
+                )
+                serials.append(str(serial.value) if result == OK else "unknown")
+            return (
+                f"SDK loaded. Detected {count.value} camera(s) across all interfaces. "
+                f"Serials: {', '.join(serials)}. Detection alone does not confirm access."
+            )
+        finally:
+            lib.fc2DestroyContext(context)
+    except (FlyCaptureError, OSError, AttributeError) as error:
+        return f"SDK loaded but enumeration failed. {error}"
+
+
 def image_to_array(image: "Image") -> np.ndarray:
     """Copy of an fc2Image (Mono8 or Mono16) as a 2-D array."""
     rows, cols, stride = image.rows, image.cols, image.stride
@@ -465,6 +506,12 @@ def _declare(lib: ctypes.CDLL) -> None:
     lib.fc2CreateContext.argtypes = (ctypes.c_void_p,)
     lib.fc2CreateImage.argtypes = (ctypes.c_void_p,)
     lib.fc2DestroyImage.argtypes = (ctypes.c_void_p,)
+    if hasattr(lib, "fc2GetCameraSerialNumberFromIndex"):
+        lib.fc2GetCameraSerialNumberFromIndex.argtypes = (
+            ctypes.c_void_p,
+            ctypes.c_uint,
+            ctypes.c_void_p,
+        )
     lib.fc2GetCameraFromIndex.argtypes = (
         ctypes.c_void_p,
         ctypes.c_uint,

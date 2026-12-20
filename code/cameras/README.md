@@ -30,6 +30,7 @@ README under [Supported cameras](../../README.md#supported-cameras) and
 | `allied_vision/` | Allied Vision | `SdkCamera` + Vimba X | `vmbpy` |
 | `ids_industrial/` | IDS peak | `SdkCamera` + IDS peak | `ids-peak`, `ids-peak-ipl` |
 | `thorlabs_scientific/` | Thorlabs scientific | ThorCam's SDK (`DLL_DIR` in its settings) | ThorCam's `thorlabs_tsi_sdk` |
+| `aravis/` | Aravis | Bundled native Windows Aravis runtime for GigE Vision and USB3 Vision | none |
 | `genicam_gentl/` | GenICam | A vendor's GenTL producer (`.cti`) | `harvesters` |
 | `pylablib_scientific/` | Thorlabs DCx / IDS uEye (and DCAM, PCO, Andor) | pylablib + the vendor driver | `pylablib` |
 | `generic/` | generic camera | OpenCV, for every video device no other type claims (`is_fallback`) | none |
@@ -39,6 +40,24 @@ README under [Supported cameras](../../README.md#supported-cameras) and
 Types with `tested_on_hardware = False` (every `SdkCamera` type unless it says otherwise, the
 DataRay, HIKMICRO and Seek types) were written from the vendors' documentation and show as
 *untested* in the dropdown.
+
+## Test Aravis with a Point Grey camera on Windows
+
+Close other programs using the camera. From the repository root, run these with Camaconda's
+Python environment after Setup:
+
+```powershell
+$python = ".\code\pyapp\generated\.venv\Scripts\python.exe"
+& $python code\test_aravis_camera.py --list
+& $python code\test_aravis_camera.py --device "<serial or device ID>" --frames 60 --timeout 15
+```
+
+The probe lists the camera and its transport, starts acquisition with the current camera
+settings, and prints the frame dimensions, dtype, range and measured FPS. Set the camera to
+continuous acquisition with an unpacked monochrome format before streaming. Use
+`--simulate` to exercise the runtime without a camera. To test Camaconda, enable **Show Aravis
+cameras** under **Advanced → Camera list**, select the camera's **Aravis** entry, and check
+live frames, exposure, gain and bit depth.
 
 ## How a camera gets into the dropdown
 

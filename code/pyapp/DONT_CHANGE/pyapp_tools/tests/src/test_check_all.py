@@ -65,7 +65,7 @@ class CompilationPresetChecks(unittest.TestCase):
                 self.assertFalse(outputs[-1].exists())
             outputs.append(output)
             output.mkdir()
-            if name == "pyinstaller":
+            if name == "pyinstaller-folder":
                 raise OSError("no space")
             return [name, "", "passed"]
 
@@ -74,8 +74,8 @@ class CompilationPresetChecks(unittest.TestCase):
             "temporary_compiler",
             side_effect=[RuntimeError("Nuitka missing"), contextlib.nullcontext({})],
         ), mock.patch.object(preset_tool, "_test_preset", side_effect=build), contextlib.redirect_stdout(io.StringIO()):
-            self.assertEqual(preset_tool.main(["standalone", "pyinstaller", "pyinstaller-onefile-gui"]), 1)
-        self.assertEqual([path.name for path in outputs], ["pyinstaller", "pyinstaller-onefile-gui"])
+            self.assertEqual(preset_tool.main(["nuitka-exe", "pyinstaller-folder", "pyinstaller-exe"]), 1)
+        self.assertEqual([path.name for path in outputs], ["pyinstaller-folder", "pyinstaller-exe"])
 
     def test_disposable_builds_leave_an_unowned_compiled_folder_alone(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -103,10 +103,12 @@ class CompilationPresetChecks(unittest.TestCase):
             ), mock.patch.object(
                 preset_tool, "_test_preset", side_effect=build
             ) as test_preset, contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(preset_tool.main(["pyinstaller"]), 0)
+                self.assertEqual(preset_tool.main(["pyinstaller-exe"]), 0)
                 test_preset.assert_called_once()
-                with self.assertRaisesRegex(preset_tool.compilation.SetupError, "unowned output folder"):
-                    preset_tool.main(["pyinstaller", "--keep"])
+                with self.assertRaisesRegex(
+                    preset_tool.compilation.SetupError, r"missing the \.pyapp-compilation marker"
+                ):
+                    preset_tool.main(["pyinstaller-exe", "--keep"])
             self.assertEqual(list(compiled.iterdir()), [existing])
             self.assertEqual(existing.read_text(encoding="utf-8"), "existing output")
 
@@ -599,7 +601,7 @@ class DurationTests(unittest.TestCase):
 
     def test_checks_that_did_not_run_show_their_usual_duration(self):
         self.assertEqual(
-            tool._not_run([tool.WINDOWS_STEP]), [[tool.WINDOWS_STEP.label, "not run", "usually 10-30 min"]]
+            tool._not_run([tool.WINDOWS_STEP]), [[tool.WINDOWS_STEP.label, "not run", "usually 20-50 min"]]
         )
 
 

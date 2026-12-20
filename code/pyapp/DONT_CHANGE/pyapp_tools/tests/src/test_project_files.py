@@ -47,6 +47,13 @@ class CreateMissingFilesTests(unittest.TestCase):
             self.assertEqual((root / "code" / "main.py").read_bytes(), b"mine")
             self.assertEqual((root / "Setup.cmd").read_bytes(), b"@echo off\r\n")  # the same bytes
 
+    def test_old_build_settings_are_not_joined_by_the_file_that_replaces_them(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = write_files(Path(folder) / "files", {tool.BUILD_SETTINGS: b"{}"})
+            root = write_files(Path(folder) / "project", {tool.OLD_BUILD_SETTINGS: b"{}"})
+            self.assertEqual(tool.create_missing_files(source, root)[:2], ([], [tool.BUILD_SETTINGS]))
+            self.assertEqual(tool.create_missing_files(source, Path(folder) / "new").created, [tool.BUILD_SETTINGS])
+
     def test_an_existing_rule_file_reports_only_the_rules_it_lacks(self):
         template = b"# comment\n* text=auto\n*.cmd text eol=crlf\n\n"
         with tempfile.TemporaryDirectory() as folder:
@@ -189,6 +196,52 @@ class MovingTests(unittest.TestCase):
             self.assertEqual(list(existing.iterdir()), [])
             self.assertIn("already exists", output)
             self.assertEqual(code, 1, output)
+
+
+@unittest.skipUnless(os.name == "nt", "batch files need Windows")
+class SetupFileTests(unittest.TestCase):
+    """Setup names what is missing, before any Python runs."""
+
+    def run_setup(self, files: Tuple[str, ...]) -> str:
+        """The output of Setup in a project folder that has only empty `files` and the real run.bat if named."""
+        setup = next(DONT_CHANGE.parents[2].glob("Setup*.cmd"))
+        with tempfile.TemporaryDirectory(prefix="setup (1) ") as folder:
+            root = write_files(Path(folder), dict.fromkeys(files, b""))
+            shutil.copyfile(setup, root / "setup.cmd")
+            if "code/pyapp/DONT_CHANGE/B/run.bat" in files:
+                shutil.copyfile(DONT_CHANGE / "B" / "run.bat", root / "code/pyapp/DONT_CHANGE/B/run.bat")
+            completed = subprocess.run(  # noqa: S603 - the fixed command line of this test
+                [os.environ["COMSPEC"], "/d", "/c", ".\\setup.cmd"],
+                cwd=folder,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=30,
+                check=False,
+            )
+        self.assertEqual(completed.returncode, 1, completed.stdout)
+        return completed.stdout
+
+    def test_smoke_setup_names_what_is_missing(self):
+        launcher = "code/pyapp/DONT_CHANGE/"
+        needed = (
+            "B/run.bat",
+            "scripts/bootstrap/run.bat",
+            "scripts/entrypoint.py",
+            "scripts/actions/setup.py",
+            "pyapp_settings.py",
+            "data/developer_settings_default.py",
+        )
+        complete = tuple(launcher + name for name in needed)
+        self.assertIn("Extract the ZIP first", self.run_setup(()))  # opened inside a ZIP, only this file is unpacked
+        self.assertIn("The launcher is missing", self.run_setup(("code/main.py",)))
+        for name in needed[1:]:
+            with self.subTest(name=name):
+                self.assertTrue((DONT_CHANGE / name).is_file())
+                output = self.run_setup(tuple(item for item in complete if item != launcher + name))
+                self.assertIn("Missing: " + name.replace("/", "\\"), output)
+        self.assertIn('developer_settings.py" is missing', self.run_setup(complete))
 
 
 if __name__ == "__main__":

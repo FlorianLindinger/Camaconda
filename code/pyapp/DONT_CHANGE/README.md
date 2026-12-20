@@ -224,10 +224,9 @@ show a window.
 - `bring_to_front_on_first_print` (default `False`): on the app's first nonempty write to stdout
   or stderr, also from imported modules, once for both streams. Starting, silent logging and the
   launcher's own startup output do not count.
-- `bring_to_front_after_success` (default `False`) and `bring_to_front_after_failure` (default
-  `True`): after the report, the opened log and the sound, when the window stays open. They do not
-  override `close_after_*`: to show a finished window, combine `close_after_success = False` with
-  `bring_to_front_after_success = True`. Ctrl+C does not count as a failure here and never asks
+- `"to_front"` in `on_success` (default: not in it) and `on_failure` (default: in it): after the
+  report, the opened log and the sound, when the window stays open. It does not override `"close"`:
+  to show a finished window, use `on_success = ["to_front"]`. Ctrl+C does not count as a failure here and never asks
   for focus. Recovery that keeps the window open can also ask for focus.
 
 The wrapper records the actual exception category separately from its class name.
@@ -397,8 +396,9 @@ move, so a copied folder works offline on another PC.
   logs.
 - **Outcomes** (`process_exit.py`): `success`, `failure` (an exception, a non-zero exit, an
   interpreter crash such as an access violation, no report written, or a launcher error) and
-  `keyboard_interrupt`. Each has `close_after_*` and `open_log_file_after_*`; success and failure
-  have `play_sound_after_*`, and failure has `open_crash_log_after_failure`. Window titles are
+  `keyboard_interrupt`. The lists `on_success`, `on_failure` and `on_ctrl_c` say what happens then.
+  `config.py` turns them into one True/False attribute per action (`EVENT_ACTIONS`), which the launcher reads
+  and which apps from before the lists still set directly. Window titles are
   `title_after_*` f-strings evaluated directly in `developer_settings.py`; no later title formatting.
   `sound_after_success` / `sound_after_failure`
   select the WAV files (empty disables playback). Failures turn the window black. Every non-success
@@ -498,11 +498,11 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `startup_profile.py` | Measures one terminal launch from bootstrap to the first observed app window. |
 | `entrypoint.py` | Runs every tool with one error, exit-code and "Press Enter" policy (`fail_message`, `pause_on_success`). |
 | `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings), validates every setting (all problems at once, with allowed values), checks the `[bootstrap]` rules and edits settings in place (keeps comments and CRLF). |
-| `errors.py` | `SettingsError`, `SetupError`, `LaunchCancelled`. |
+| `errors.py` | `SettingsError`, `SetupError`, `LaunchCancelled`, and the message for a missing Git. |
 | `diagnostics.py` | Records deliberately ignored errors in `tmp/diagnostics.log`. |
 | `console_tools.py` | Message styles, prompts, console title/icon/colors/taskbar identity, minimize/foreground, opening files in the editor. |
 | `launcher_ui.py` | Launcher-level appearance (settings colors), tracebacks of tools, log paths, Stop of running instances. |
-| `banner.py` | Reads the banner font and prints the ASCII-art program name in `BANNER_COLORS`, with `app_version` below it; Setup reveals it from left to right. |
+| `banner.py` | Reads the banner font and prints the ASCII-art program name in `BANNER_COLORS`, with `app_version` below it; Setup and the developer tools reveal it from left to right. |
 | `traceback_render.py` | Turns traceback reports into colored or plain text. |
 | `runtime_state.py` | The instance registry (one record per running copy), stop requests and graceful close, the app's clean environment, unique log names. |
 | `instance_policy.py` | What to do when the app is already running: the dialog with the choices `instance_policy` allows (show, open another one, restart). |
@@ -558,7 +558,14 @@ wiring lives in the module that uses them.
 | `clipboard.py` | Puts text on the Windows clipboard (the crash window's copy, `pyapp_api.report_issue`). |
 | `leak_patterns.py` | Secrets and personal data in text, and text with them removed; shared by the leak check and issue reports. |
 | `jump_list.py` | The tasks in a taskbar button's right-click menu (jump list) for one AppUserModelID, via COM. |
-| `app_jump_list.py` | Lets a program write its own jump list when it starts; compiled apps get it through `dev_tools/build_jump_list.py`. |
+| `app_jump_list.py` | Lets a program write its own jump list when it starts; compiled apps get it through `dev_tools/build_parts.py`. |
+| `app_logs.py` | Logs, crash logs and the crash message of a program without the launcher, e.g. a compiled app. |
+| `app_update_hint.py` | Tells the people using a compiled app about a newer GitHub release; also the version comparison of all update checks. |
+| `app_splash.py` | Closes the start picture of a compiled single-file app when its first window shows. |
+| `app_icon.py` | Gives the windows of a compiled app the icon of its `.exe`, unless the app sets one itself. |
+| `app_uninstall.py` | Removes a compiled app after a question that lists its files (`pyapp_api.uninstall`): a copy of the `.exe` waits until the app is closed and uses the Recycle Bin. |
+| `text_dialog.py` | A question or message whose text can be selected and copied, without a GUI toolkit. |
+| `app_packages.py` | Lets a compiled app install packages into `%LOCALAPPDATA%` while it runs and delete them again (`pyapp_api.add_packages`). |
 | `system_tray.py` | Minimize-to-tray for any window: tray icon, a notification on minimize until the window was restored once, Restore/Stop menu, Explorer recovery and icon cleanup. |
 | `taskbar.py` | ITaskbarList3 progress states (running animation, full green/red, clear) and FlashWindowEx attention for any window. |
 | `launcher_swap.py` | Swaps a folder for a prepared new version once a process has ended, keeping the old one as a backup (`update-launcher`). |
@@ -574,14 +581,17 @@ wiring lives in the module that uses them.
 | `package_files.py` | Package lists from other tools (`requirements.txt`, `pyproject.toml`, `Pipfile`, ...) in the code folder: Setup's and `package-files`' question. |
 | `pyproject_import.py` | What else `package-files` takes over: `requires-python`, name, version, dependency groups, sources, package indexes, and the tested versions from lock files. |
 | `python_versions.py` | change-python, update-python. |
-| `self_contained.py` | make-self-contained. |
+| `self_contained.py` | make-self-contained, undo-self-contained. |
 | `release_app.py` | release-app: version, changelog date, commit and tag of an app's release; never pushes. |
 | `app_checks.py`, `app_tests.py` | check-ruff, check-pyrefly, check-ruff-pyrefly, run-tests and test-preview. |
 | `suite_runner.py` | Selects pytest markers or unittest methods in the app interpreter and writes the failed tests to GitHub's summary page. |
 | `pytest_plugin/pyapp_test_suite.py` | The same selection in the worker processes of parallel tests. |
 | `migration.py` | check-migration, also once from Setup. |
 | `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
-| `build_jump_list.py` | Adds the taskbar menu to a compiled app (`jump_list` in `compilation/settings.json`). |
+| `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts and taskbar menu. |
+| `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
+| `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |
+| `license_texts.py` | Collects the license texts of Python and the packages for a build; runs in the app's Python. |
 | `linux_build.py`, `linux_worker.py` | Linux builds and test-linux in WSL Ubuntu; the worker runs inside Linux and imports nothing of the launcher. |
 | `update_launcher.py` | update-launcher: download, compare and swap in a newer `DONT_CHANGE`. |
 | `housekeeping.py` | clean, remove-shortcuts, status, test. |
@@ -607,6 +617,7 @@ wiring lives in the module that uses them.
 | `data/workflows/` | The GitHub Actions an app can switch on with `github_actions` or scheduled `test_runs`. |
 | `data/gitleaks.toml` | Gitleaks settings of the leak check workflow: skips three launcher files with sample keys. An app's own `.gitleaks.toml` in the project folder replaces it. |
 | `data/git_hooks/` | The app's Git hooks (`pre-commit`, `pre-push`, `run_hook.sh`): checks from `git_hooks` and `test_runs`, then `code/git_hooks/` and `.git/hooks/`. LF line endings. |
+| `data/licenses/` | GPL and LGPL texts for builds whose packages name these licenses without including them. They do not apply to the launcher. |
 | `data/fonts/` | Banner font, an original drawing made for this project (see [Licensing](#licensing)). |
 | `data/icons/` | Bundled default PNGs: the default base image (used when the project's `icon.png` in `code/pyapp/icons` is missing or unchanged) and the overlays. The standalone jump list ICOs sit alongside their source PNGs. Project shortcuts use the same pictures as overlays, on `symbol_tile.png`. How to change the icons is in `code/pyapp/icons/README.md` (`run.bat icons-help` opens it). |
 | `data/readme_resources/` | Screenshots and images used by the project README. |

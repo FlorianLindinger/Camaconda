@@ -8,7 +8,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import List
+from typing import List, Tuple
 from unittest import mock
 
 import support  # first: makes the template importable
@@ -17,7 +17,7 @@ import support  # first: makes the template importable
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts import config
-from pyapp.DONT_CHANGE.scripts.env import local_packages, pyproject, venv
+from pyapp.DONT_CHANGE.scripts.env import local_packages, pyproject, uv, venv
 from pyapp.DONT_CHANGE.scripts.errors import NeedsVisibleConsole, SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.standalone import python_request
 
@@ -383,6 +383,37 @@ test = ["pytest"]
                 with self.subTest(command=command), self.assertRaisesRegex(SetupError, "Read-only"):
                     command(["example"])
             prepare.assert_not_called()
+
+
+class MissingGitTests(unittest.TestCase):
+    """uv failed: say so when a package needs Git and Git is missing."""
+
+    def problem(self, declared: List[str], lock: str = "", arguments: Tuple[str, ...] = (), git: str = "") -> str:
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "uv.lock"
+            path.write_text(lock, encoding="utf-8")
+            with mock.patch.object(uv, "UV_LOCK_PATH", str(path)), mock.patch.object(
+                uv.shutil, "which", return_value=git or None
+            ), mock.patch.object(pyproject, "declared_dependencies", return_value=declared):
+                return uv.missing_git_problem(arguments)
+
+    def test_names_the_packages_and_how_to_install_git(self):
+        declared = ["numpy>=2", "My_Tool[x] @ git+https://github.com/me/tool@v1"]
+        message = self.problem(declared)
+        self.assertIn("needed for the package my-tool (from a Git address)", message)
+        self.assertIn("winget install Git.Git", message)
+        self.assertIn("https://git-scm.com/download/win", message)
+        self.assertIn("git+https://x/y", self.problem([], arguments=("add", "git+https://x/y")))
+
+    def test_finds_packages_that_only_the_lock_takes_from_git(self):
+        lock = '[[package]]\nname = "deep"\nversion = "1.0"\nsource = { git = "https://x/y?rev=1#2" }\n'
+        self.assertIn("the package deep ", self.problem(["numpy"], lock))
+
+    def test_says_nothing_when_git_is_not_the_reason(self):
+        git_package = ["tool @ git+https://x/y"]
+        self.assertEqual(self.problem(git_package, git="git.exe"), "")
+        registry = '[[package]]\nname = "a"\nversion = "1"\nsource = { registry = "https://pypi.org/simple" }\n'
+        self.assertEqual(self.problem(["numpy"], registry), "")
 
 
 class RequirementsFileTests(unittest.TestCase):

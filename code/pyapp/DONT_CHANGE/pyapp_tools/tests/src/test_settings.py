@@ -33,6 +33,11 @@ class ValidationTests(unittest.TestCase):
     def test_new_launch_settings_reject_invalid_types_and_choices(self):
         for name, value in (
             ("working_directory", None),
+            ("github_compilation_preset", ["pyinstaller-exe", "pyinstaller-exe"]),
+            ("github_compilation_preset", ["pyinstaller-exe", ""]),
+            ("github_compilation_preset", ["pyinstaller-exe", False]),
+            ("github_compilation_preset", "pyinstaller-exe"),
+            ("github_compilation_preset", ""),
             ("after_interpreter_crash_script", None),
             ("keyboard_interrupt_action", "block"),
             ("start_with_windows", 1),
@@ -46,6 +51,11 @@ class ValidationTests(unittest.TestCase):
                 load,
             ), self.assertRaisesRegex(SettingsError, name):
                 config.validate(load())
+
+    def test_github_compilation_accepts_multiple_preset_names(self):
+        line = 'github_compilation_preset = ["nuitka-exe-optimized", "custom-pyinstaller-exe"]'
+        with support.temporary_settings(append([line])) as (_, load):
+            config.validate(load())
 
     def test_hide_root_items_requires_root_names_and_booleans(self):
         with support.temporary_settings(append(['hide_root_items = {"AGENTS.md": False, ".github": True}'])) as (
@@ -163,8 +173,14 @@ class ValidationTests(unittest.TestCase):
         for outcome, default in (("success", False), ("failure", True)):
             name = "bring_to_front_after_" + outcome
             with self.subTest(name=name), support.temporary_settings(lambda text: text) as (_, load):
-                self.assertIs(getattr(load(), name), default)
-            with self.subTest(name=name), support.temporary_settings(append([f'{name} = "yes"'])) as (_, load):
+                module = load()
+                config.fill_missing_settings(module)
+                self.assertIs(getattr(module, name), default)
+
+            def without_list(text: str, name: str = name, setting: str = "on_" + outcome) -> str:
+                return re.sub(rf"(?m)^{setting}\b.*$", f'{name} = "yes"', text)
+
+            with self.subTest(name=name), support.temporary_settings(without_list) as (_, load):
                 with self.assertRaises(SettingsError) as raised:
                     config.validate(load())
                 self.assertIn(name, str(raised.exception))
@@ -280,8 +296,9 @@ class ValidationTests(unittest.TestCase):
 
     def test_wrong_values_are_reported_by_name(self):
         bad = [
-            'close_after_failure = "no"',
-            "play_sound_after_failure = 3",
+            'on_failure = ["sound", "explode"]',
+            'on_success = "close"',
+            'on_ctrl_c = ["sound"]',
             "print_prefix = 5",
             'terminal_shortcut_name = "  "',
             "stop_timeout_seconds = -1",
@@ -438,6 +455,38 @@ class DefaultsTests(unittest.TestCase):
             self.assertIs(module.bring_to_front_on_first_print, False)
             self.assertEqual(module.terminal_shortcut_name, "Other App")  # f"{program_name}" of the project
             config.validate(module)
+
+    def test_event_lists_become_one_switch_per_action(self):
+        with support.temporary_settings(append(['on_failure = ["notify", "open_crash_log"]'])) as (_, load):
+            module = load()
+            config.fill_missing_settings(module)
+            config.validate(module)
+        on = {action for action, name in config.EVENT_ACTIONS["on_failure"].items() if getattr(module, name)}
+        self.assertEqual(on, {"notify", "open_crash_log"})
+        self.assertIs(module.close_after_success, True)  # on_success = ["close"] as shipped
+        self.assertIs(module.close_after_keyboard_interrupt, False)
+
+    def test_an_app_from_before_the_event_lists_keeps_its_switches(self):
+        def older(text: str) -> str:
+            text = re.sub(r"(?m)^on_(success|failure|ctrl_c)\b.*\n", "", text)
+            return text + "\nplay_sound_after_failure = False\nclose_after_success = False\n"
+
+        with support.temporary_settings(older) as (_, load):
+            module = load()
+            filled = config.fill_missing_settings(module)
+            config.validate(module)
+        self.assertEqual(filled, ["on_ctrl_c"], "no note about lists whose switches the app sets")
+        self.assertIs(module.play_sound_after_failure, False)
+        self.assertIs(module.close_after_success, False)
+        self.assertIs(module.bring_to_front_after_failure, True, "the default for what the app does not set")
+
+    def test_a_list_and_one_of_its_older_switches_is_a_problem(self):
+        with support.temporary_settings(append(["play_sound_after_failure = True"])) as (_, load):
+            module = load()
+            config.fill_missing_settings(module)
+            with self.assertRaises(SettingsError) as raised:
+                config.validate(module)
+        self.assertIn("on_failure replaces play_sound_after_failure", str(raised.exception))
 
     def test_editing_a_missing_setting_appends_it(self):
         with support.temporary_settings(lambda text: re.sub(r"(?m)^uv_version\b.*\n", "", text)) as (path, load):

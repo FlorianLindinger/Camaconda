@@ -34,7 +34,7 @@ REPORT_SETTINGS = {
     "feature": ("feature_requests",),
     "either": ("problem_reports", "feature_requests"),
 }
-# The bug form's field for versions (bug.yml); the other forms have none.
+# The field for versions in the bug and the feature form; GitHub ignores it in older forms without it.
 VERSION_FIELD = "version"
 # How the app was started, by PYAPP_LAUNCH_MODE.
 STARTED = {"no_terminal": "without a terminal", "browser": "in the browser", "terminal": "in a terminal"}
@@ -95,6 +95,12 @@ def update_repository(s: Union[ModuleType, SimpleNamespace]) -> str:
         return ""
     target, where = issue_target(s)
     return where if target == "github" else ""
+
+
+def github_page(s: Union[ModuleType, SimpleNamespace]) -> str:
+    """The address of the app's repository on GitHub; "" when it has none there."""
+    target, where = issue_target(s)
+    return f"https://github.com/{where}" if target == "github" else ""
 
 
 def new_issue_url(
@@ -164,7 +170,7 @@ def system_lines(
 
 
 def version_line(system: Dict[str, str]) -> str:
-    """The system lines in one line, for the bug form's version field."""
+    """The system lines in one line, for the version field of a form."""
     return ", ".join(f"{label}: {value}" for label, value in system.items())
 
 

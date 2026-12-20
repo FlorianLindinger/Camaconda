@@ -15,6 +15,7 @@ code/
     config.py          developer settings (paths, colors, update rates)
     core/              state, acquisition threads, saving, utilities
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
+    licenses/          license texts that the packages do not include
     gui/               main window, panels, plots, image and ROI views, docks, bars,
                        sidebar/ (one module per sidebar section), reusable Qt widgets
     local_data/        per-computer GUI state and camera calibration (not in Git)

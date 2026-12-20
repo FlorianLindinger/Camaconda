@@ -86,6 +86,13 @@ class AdvancedControls:
         self.hide_integrated_camera.setToolTip(
             "Hide built-in webcams from the camera list. Clear this to select one again."
         )
+        self.show_aravis_cameras = Checkbox(
+            label="Show Aravis cameras", start_value=False
+        )
+        self.show_aravis_cameras.setObjectName("show_aravis_cameras")
+        self.show_aravis_cameras.setToolTip(
+            "Discover GigE Vision and USB3 Vision devices when you open the camera list."
+        )
         self.offer_package_installs = Checkbox(
             label="List installs for all camera types", start_value=False
         )
@@ -151,6 +158,7 @@ class AdvancedControls:
             if launched
             else "Start Camaconda through PyApp to send feedback."
         )
+        self.open_camera_types_button.setEnabled(not config.COMPILED)
 
     def section(self) -> CollapsibleSection:
         # feedback on top, then the camera's calibration, warnings, the interface
@@ -171,6 +179,7 @@ class AdvancedControls:
                 "Camera list",
                 self.hide_integrated_camera,
                 self.offer_package_installs,
+                self.show_aravis_cameras,
             ),
             CollapsibleSection(
                 "Interface",
@@ -189,6 +198,17 @@ class AdvancedControls:
                 self.diagnostics,
                 self.open_camera_types_button,
                 expanded=False,
+            ),
+            Button(
+                window._open_data_folder,
+                "Open Data Folder",
+                tooltip="Settings and camera calibrations on this computer. "
+                "Close Camaconda before you change or delete them.",
+            ),
+            Button(
+                window._show_licenses,
+                "Licenses…",
+                tooltip="License texts of Camaconda, Qt, Python and all packages",
             ),
             expanded=False,
         )

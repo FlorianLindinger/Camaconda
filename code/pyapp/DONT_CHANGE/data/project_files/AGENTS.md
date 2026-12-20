@@ -24,7 +24,7 @@ pinned Python and the locked packages, runs the app and writes logs and crash re
 | `code/pyproject.toml` | Ruff, Pyrefly and pytest settings only; name, version and packages are in `developer_settings.py`. |
 | `code/tests/` | The app's tests (`test_*.py`, pytest or unittest). |
 | `code/pyapp/icons/icon.png` | The source image for every icon. |
-| `code/pyapp/compilation/` | Optional `.exe` builds: `settings.json` (data files, hidden imports, plugins) and `presets.json`. |
+| `code/pyapp/compilation/` | Optional builds: `modifiable_presets.json` (build settings and your presets) and `presets.json` (standard presets). |
 
 Do not edit these:
 
@@ -106,7 +106,7 @@ input as "cancel", so pass the arguments it needs.
   write your own log files next to the launcher's, and do not catch and hide exceptions just to
   avoid the crash report.
 - **Compiled builds:** missing data files or dynamically imported packages go into
-  `code/pyapp/compilation/settings.json` (`include_data_files`, `include_packages`, ...), not
+  `all-windows-builds` in `code/pyapp/compilation/modifiable_presets.json` (`include_data_files`, `include_packages`, ...), not
   into code workarounds.
 - **Platform:** the launcher is Windows only. Keep `.cmd` and `.bat` files with CRLF line endings.
 - **Git hooks:** `git_hooks` in `developer_settings.py` runs checks before commits and pushes (the

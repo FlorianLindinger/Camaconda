@@ -8,6 +8,7 @@ is drawn on a black background so the colors stay readable on any terminal color
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
@@ -53,6 +54,16 @@ def editor_linker(editor: str) -> Optional[Linker]:
         return template.format(path=quote(path.replace("\\", "/"), safe="/:"), line=line)
 
     return link
+
+
+def clickable_uri(path: Path) -> str:
+    """The file:/// link of an absolute path, with characters such as "ü" as they are.
+
+    Windows does not find the file of a clicked link that has them percent-encoded (file:///C:/%C3%BC.txt).
+    """
+    return re.sub(
+        r"(?:%[89A-F][0-9A-F])+", lambda part: os.fsdecode(bytes.fromhex(part[0].replace("%", ""))), path.as_uri()
+    )
 
 
 def hyperlink(text: str, target: Optional[str]) -> str:

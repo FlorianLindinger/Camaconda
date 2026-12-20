@@ -23,37 +23,12 @@ from typing import Any, Callable, Dict, Optional, Tuple
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+from pyapp.DONT_CHANGE.scripts.standalone.app_update_hint import version_key
 
 STATE_PATH = Path(paths.TEMPORARY_DIR) / "update_check.json"
 LATEST_RELEASE_URL = "https://api.github.com/repos/{repository}/releases/latest"
 CHECK_INTERVAL_SECONDS = 24 * 3600
 TIMEOUT_SECONDS = 4
-# version_key: "v1.2.3", then an optional pre-release such as "rc1", "-beta.2" or "a"; the rest is ignored.
-_VERSION = re.compile(
-    r"v?(\d+(?:\.\d+)*)(?:[-._]?(alpha|beta|preview|pre|rc|a|b|c)(?![a-z])[-._]?(\d*))?", re.IGNORECASE
-)
-_PRE_RELEASE_RANK = {"a": -4, "alpha": -4, "b": -3, "beta": -3, "c": -2, "rc": -2, "pre": -2, "preview": -2}
-
-
-def version_key(text: str) -> Tuple[int, ...]:
-    """A sortable key for "v1.2.3", "1.2" or "2.0rc1"; () when it is not a version number.
-
-    The first item is the major version. Trailing zeros do not count ("1.0.0" equals "1.0"), and
-    a pre-release (a, b, rc, also alpha, beta, c, pre, preview) sorts before its final release.
-    Any other suffix ("1.2.3-hotfix", "+build") is ignored.
-    """
-    match = _VERSION.match((text or "").strip())
-    if not match:
-        return ()
-    release = [int(part) for part in match.group(1).split(".")]
-    while len(release) > 1 and release[-1] == 0:
-        release.pop()
-    # Release parts are >= 0, so the negative marker sorts a release before any longer one
-    # ("2.0" < "2.0.1"), and a pre-release marker (-4 to -2) before the final release (-1).
-    kind = (match.group(2) or "").lower()
-    if not kind:
-        return (*release, -1)
-    return (*release, _PRE_RELEASE_RANK[kind], int(match.group(3) or 0))
 
 
 def read_state() -> Dict[str, Any]:
