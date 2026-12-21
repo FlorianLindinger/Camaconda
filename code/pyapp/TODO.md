@@ -1,5 +1,12 @@
 # App TODO
 
+update tempalte
+
+does it save camera settings in the new state meory system. does it have enpought api stuff for that? is it a good system?
+
+
+i guess i should save it under documents by default. do i have a sxstem to hav eshortcut to that 
+i guess i never should have output in app folder and alwaxys under documents?
 
 does it now work that it rembers setztings over updaet. inclduing camera?
 does the new temaplte thing for that work here?
