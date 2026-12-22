@@ -35,8 +35,13 @@ class DockWorkspace(DockArea):
     def __init__(self) -> None:
         # made first: Qt sends layout requests from inside QMainWindow.__init__
         self._layout_timer = QTimer(singleShot=True, interval=0)
+        self._saved_layout: QByteArray | bytes | None = None  # see restore_saved_state
         super().__init__()
         self._layout_timer.setParent(self)
+        self._restore_timer = QTimer(self, singleShot=True, interval=0)
+        self._restore_timer.timeout.connect(self._restore_layout)
+        self._forget_layout_timer = QTimer(self, singleShot=True, interval=1000)
+        self._forget_layout_timer.timeout.connect(self._forget_saved_layout)
         self._tab_press: tuple[QTabBar, QDockWidget] | None = None
         self._return_buttons: dict[QDockWidget, QToolButton] = {}
         self._dock_titles: dict[QDockWidget, QLabel] = {}
@@ -128,7 +133,19 @@ class DockWorkspace(DockArea):
         return self.saveState()
 
     def restore_saved_state(self, state: QByteArray | bytes) -> None:
-        self.restoreState(state)
+        # At the start, a maximized window gets its full size only after this. Stretching
+        # the panels would move their dividers, so resizes soon after restore them again.
+        self._saved_layout = state
+        self._forget_layout_timer.start()
+        self._restore_layout()
+
+    def _forget_saved_layout(self) -> None:
+        self._saved_layout = None
+
+    def _restore_layout(self) -> None:
+        if self._saved_layout is None:
+            return
+        self.restoreState(self._saved_layout)
         self._dropped = None  # the restored sizes stay
         self._layout_timer.start()
         self.layout_restored.emit()
@@ -175,6 +192,8 @@ class DockWorkspace(DockArea):
     def event(self, event: QEvent) -> bool:
         if event.type() in (QEvent.Type.LayoutRequest, QEvent.Type.Resize):
             self._layout_timer.start()
+        if event.type() == QEvent.Type.Resize and self._saved_layout is not None:
+            self._restore_timer.start()
         return super().event(event)
 
     def _update_hidden_tabs_button(self) -> None:

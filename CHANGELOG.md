@@ -8,6 +8,8 @@
   are kept when you update, move or replace Camaconda. The first start copies the existing ones.
 - Two running copies of Camaconda no longer overwrite each other's saved settings.
 - The start no longer prints "Failed to create a precise timer".
+- After closing a maximized window, the dividers between the image, Metrics and the other panels
+  come back exactly where they were.
 - **Check for updates** in the taskbar menu can install a newer Camaconda release. **Change version**
   lists all releases, also older ones. Settings, camera calibrations and captures stay.
 - The single `.exe` can download a newer release and replace itself after asking.

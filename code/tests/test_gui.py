@@ -913,9 +913,9 @@ def test_tabs_messages_and_status_bar(
     assert not window.menuBar().isVisible()
     window.resize(3600, window.height())  # room for every readout, also a quality note
     # the simulated beam may exceed the power limit: no message in between
-    from cameras import Camera
+    from cameras.simulated.camera import SimulatedBeamCamera
 
-    monkeypatch.setattr(Camera, "power_messages_enabled", False)
+    monkeypatch.setattr(SimulatedBeamCamera, "power_messages_enabled", False)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["metrics"].raise_()
     run_events_for(1.5)
@@ -2204,6 +2204,35 @@ def test_saved_layout_does_not_bring_back_the_roi_view_outside_roi_mode(
     roi_dock.show()
     window.workspace.restore_saved_state(hidden_layout)
     assert roi_dock in window.workspace.hidden_docks()
+
+
+def test_dividers_stay_when_the_window_gets_its_size_after_the_layout(
+    window: "MainWindow",
+):
+    """A maximized window is still small when the saved layout is restored."""
+    workspace, image, metrics = (
+        window.workspace,
+        window.docks["full"],
+        window.docks["metrics"],
+    )
+    window.resize(2400, 900)
+    workspace.addDockWidget(
+        Qt.DockWidgetArea.RightDockWidgetArea, metrics, Qt.Orientation.Horizontal
+    )
+    image.raise_()
+    run_events_for(0.1)
+    workspace.resizeDocks([image, metrics], [5000, 1], Qt.Orientation.Horizontal)
+    run_events_for(0.1)
+    widths = image.width(), metrics.width()
+    assert sum(widths) < workspace.width()  # side by side
+    layout = workspace.get_saved_state()
+    window.resize(1200, 900)
+    run_events_for(0.1)
+    workspace.restore_saved_state(layout)
+    run_events_for(0.05)
+    window.resize(2400, 900)
+    run_events_for(0.1)
+    assert (image.width(), metrics.width()) == widths
 
 
 def test_sidebar_search_skips_recently_used_and_ends_with_blank_text(
