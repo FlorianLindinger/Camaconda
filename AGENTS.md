@@ -6,8 +6,11 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
 - **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
-  moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable widgets
-  in `qt_widgets.py`).
+  moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable
+  widgets by topic in `widgets/`).
+- **Widgets and example:** `code/src/gui/widgets` must not import Camaconda's config, cameras or
+  launcher (a test checks this), so other apps can copy it. `code/examples/small_gui` is a
+  small app built on it.
 - **Cameras:** one folder per type in `code/cameras`; read
   [code/cameras/README.md](code/cameras/README.md) first. A new type starts as a copy of
   `code/cameras/template_company_series/`. A type's extra packages are declared in its

@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from src.core.comparison_report import comparison_report
-from src.gui.qt_widgets import Dropdown
+from src.gui.widgets.choices import Dropdown
 
 
 class ComparisonDialog(QDialog):

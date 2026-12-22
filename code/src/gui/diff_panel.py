@@ -26,7 +26,10 @@ from src.core.diff_reference import (
 )
 from src.gui.comparison_dialog import ComparisonDialog
 from src.gui.image_view import ImageView
-from src.gui.qt_widgets import Dropdown, FloatSelector, LiveLabel, ScrollingRow
+from src.gui.widgets.choices import Dropdown
+from src.gui.widgets.live_label import LiveLabel
+from src.gui.widgets.number_fields import FloatSelector
+from src.gui.widgets.toolbar import ScrollingRow
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
 

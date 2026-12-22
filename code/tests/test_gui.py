@@ -56,19 +56,13 @@ from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.image_view import ImageView
-from src.gui.qt_widgets import (
-    ButtonsOrMenu,
-    Checkbox,
-    ChoiceHeader,
-    CollapsibleSection,
-    ColoredProgressBar,
-    FloatSelector,
-    IntSelector,
-    OutputTerminal,
-    ScrollingRow,
-    SourceDropdown,
-)
 from src.gui.sidebar.display import POWER_BAR_FILLS, RoiMode, StartZoom
+from src.gui.widgets.choices import Checkbox, ChoiceHeader, SourceDropdown
+from src.gui.widgets.level_bar import ColoredProgressBar
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
+from src.gui.widgets.terminal import OutputTerminal
+from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
 
 from tests.helpers import present, records, returns, save_values, saved_in
 
@@ -2505,7 +2499,7 @@ def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     from cameras import Camera
     from src.gui.bottom_bar import BAR_BUTTON_SETTINGS
     from src.gui.main_window import IMPORTANT_SETTINGS
-    from src.gui.qt_widgets import FloatSelector
+    from src.gui.widgets.number_fields import FloatSelector
 
     important = window.important_settings
     places = window.bar_controls.button_places
@@ -5285,7 +5279,10 @@ def test_narrow_row_offers_its_hidden_controls_in_a_menu(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ):
     from PySide6.QtWidgets import QInputDialog, QLabel, QMenu
-    from src.gui.qt_widgets import Button, Checkbox, Dropdown, IntSelector, ScrollingRow
+    from src.gui.widgets.buttons import Button
+    from src.gui.widgets.choices import Checkbox, Dropdown
+    from src.gui.widgets.number_fields import IntSelector
+    from src.gui.widgets.toolbar import ScrollingRow
 
     clicks = []
     shown = Checkbox(label="Show")
@@ -5539,7 +5536,7 @@ def test_long_quality_note_leaves_room_for_the_frame_rates(
 
 
 def test_live_label_waits_while_its_text_is_selected(qapp: QApplication):
-    from src.gui.qt_widgets import LiveLabel
+    from src.gui.widgets.live_label import LiveLabel
 
     label = LiveLabel("12.5 %")
     label.setSelection(0, 4)
@@ -6753,7 +6750,7 @@ def test_disabled_camera_controls_explain_how_to_enable_them(window: "MainWindow
 
 
 def test_review_controls_have_hover_help(window: "MainWindow"):
-    from src.gui.qt_widgets import ValueWidget
+    from src.gui.widgets.base import ValueWidget
 
     missing = []
     for control in window.findChildren(ValueWidget):

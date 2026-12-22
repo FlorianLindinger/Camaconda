@@ -48,15 +48,12 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
-from src.gui.qt_widgets import (
-    ButtonsOrMenu,
-    Checkbox,
-    DockArea,
-    FloatSelector,
-    LiveLabel,
-    ScrollingRow,
-    complete_order,
-)
+from src.gui.widgets.choices import Checkbox
+from src.gui.widgets.item_order import complete_order
+from src.gui.widgets.layouts import DockArea
+from src.gui.widgets.live_label import LiveLabel
+from src.gui.widgets.number_fields import FloatSelector
+from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
 
 PLOT_HELP = (
     "Drag: move | right-click or double-click: plot menu with exact axis limits | "

@@ -9,11 +9,9 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 from src.gui.plots import METRIC_LABELS, LivePlot
-from src.gui.qt_widgets import (
-    RadioButtons,
-    add_control_to_menu,
-)
 from src.gui.sidebar.display import ROI_MODE_LABELS
+from src.gui.widgets.choices import RadioButtons
+from src.gui.widgets.toolbar import add_control_to_menu
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

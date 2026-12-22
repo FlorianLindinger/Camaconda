@@ -4,30 +4,37 @@ The profile is ``gui-state.json``; the calibrations are in ``cameras`` beside it
 Camaconda 1.1.1 and older kept in ``config.OLD_DATA_DIR`` is copied there once.
 """
 
-import base64
-import json
 import logging
-import math
 import shutil
 from pathlib import Path
-from typing import Protocol
 
 import pyapp_api
-from PySide6.QtCore import QByteArray, QSettings
+from PySide6.QtCore import QSettings
 from src import config
+from src.gui.widgets.saved_profile import SavedProfile, encode_value
+from src.gui.widgets.state_store import GuiStateStore
 
 log = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 
 
-class SavedProfile(Protocol):
-    """The part of ``pyapp_api.open_user_state()`` that the GUI uses."""
+class CamacondaStateStore(GuiStateStore):
+    """The GUI settings of Camaconda, which also hold the camera selection."""
 
-    path: Path
-    values: dict[str, object]
+    APP_NAME = "Camaconda"
+    PROFILE_FORMAT = "camaconda-gui-settings"
 
-    def save(self) -> None: ...
+    @classmethod
+    def check_values(cls, values: dict[str, object]) -> None:
+        selection = values.get("camera/source_selection")
+        if selection is not None and (
+            not isinstance(selection, dict)
+            or not all(
+                isinstance(selection.get(key), str) for key in ("active", "last_camera")
+            )
+        ):
+            raise ValueError("Invalid saved camera selection.")
 
 
 def prepare_saved_data() -> None:
@@ -96,49 +103,3 @@ def import_gui_state(ini: Path, profile: SavedProfile) -> None:
         log.warning(f"Could not import the settings from {ini}: {error}")
     else:
         log.info(f"Imported the settings from {ini}")
-
-
-def encode_value(value: object) -> object:
-    """A copy of ``value`` made of JSON types.
-
-    Raises
-    ------
-    TypeError
-        ``value`` holds something that JSON and Qt layouts do not cover.
-    """
-    if isinstance(value, QByteArray):
-        return {"$qt_bytes": base64.b64encode(value.data()).decode("ascii")}
-    if isinstance(value, float) and not math.isfinite(value):
-        return {"$float": str(float(value))}  # not in JSON, refused by the profile
-    if isinstance(value, dict):
-        return {str(key): encode_value(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [encode_value(item) for item in value]
-    return json.loads(json.dumps(value))
-
-
-def decode_value(value: object) -> object:
-    """The original of an ``encode_value`` result, as a new object."""
-    if isinstance(value, dict):
-        return decode_object({key: decode_value(item) for key, item in value.items()})
-    if isinstance(value, list):
-        return [decode_value(item) for item in value]
-    return value
-
-
-def decode_object(value: dict[str, object]) -> object:
-    """Restore one JSON object whose items are decoded already.
-
-    Raises
-    ------
-    ValueError
-        It is marked as Qt data or a number but holds something else.
-    """
-    if value.keys() == {"$qt_bytes"}:
-        payload = value["$qt_bytes"]
-        if not isinstance(payload, str):
-            raise ValueError("Invalid Qt layout data.")
-        return QByteArray(base64.b64decode(payload, validate=True))
-    if value.keys() == {"$float"}:
-        return float(str(value["$float"]))
-    return value

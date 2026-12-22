@@ -137,24 +137,10 @@ from src.gui.plots import (
 )
 from src.gui.power_column import PowerColumn
 from src.gui.profile_panel import ProfilePanel
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FloatSelector,
-    ImageWindow,
-    IntSelector,
-    LoopThread,
-    ScrollingRow,
-    complete_order,
-    edit_item_order,
-    message_color,
-)
 from src.gui.readiness import Check, ReadinessDialog, readiness_checks
 from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.roi_view import RoiView
-from src.gui.saved_state import SavedProfile, open_saved_profile
+from src.gui.saved_state import CamacondaStateStore, open_saved_profile
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import REPORT_TEXT, SIMULATED_LABEL, AdvancedControls
@@ -171,6 +157,16 @@ from src.gui.sidebar.display import (
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox, Dropdown
+from src.gui.widgets.image_window import ImageWindow
+from src.gui.widgets.item_order import complete_order, edit_item_order
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.saved_profile import SavedProfile
+from src.gui.widgets.sidebar import CollapsibleSection
+from src.gui.widgets.terminal import message_color
+from src.gui.widgets.threads import LoopThread
+from src.gui.widgets.toolbar import ScrollingRow
 from src.outputs import Overwrite
 
 log = logging.getLogger(__name__)
@@ -252,6 +248,8 @@ In Metrics, drag plot title bars to rearrange plots and dividers to resize them.
 
 
 class MainWindow(ImageWindow):
+    state_store_type = CamacondaStateStore
+
     def __init__(
         self, open_profile: Callable[[], SavedProfile | None] = open_saved_profile
     ) -> None:

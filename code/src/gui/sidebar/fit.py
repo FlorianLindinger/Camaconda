@@ -7,13 +7,9 @@ from typing import TYPE_CHECKING
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QLabel
 from src import config
-from src.gui.qt_widgets import (
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FloatSelector,
-    IntSelector,
-)
+from src.gui.widgets.choices import Checkbox, Dropdown
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

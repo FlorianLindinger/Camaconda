@@ -7,13 +7,9 @@ from numpy.typing import ArrayLike
 from PySide6.QtWidgets import QPushButton, QVBoxLayout
 from src import config
 from src.gui.plots import LazyPlotPanel, ProfilePlot
-from src.gui.qt_widgets import (
-    ButtonsOrMenu,
-    Checkbox,
-    FloatSelector,
-    IntSelector,
-    ScrollingRow,
-)
+from src.gui.widgets.choices import Checkbox
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
 
 
 class ProfilePanel(LazyPlotPanel):

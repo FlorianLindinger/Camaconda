@@ -6,18 +6,12 @@ from typing import TypeVar
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FloatSelector,
-    GuiStateStore,
-    IntSelector,
-    RadioButtons,
-    SourceDropdown,
-    ValueWidget,
-)
+from src.gui.widgets.base import ValueWidget
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox, Dropdown, RadioButtons, SourceDropdown
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
+from src.gui.widgets.state_store import GuiStateStore
 
 
 class RecentSettings(QObject):

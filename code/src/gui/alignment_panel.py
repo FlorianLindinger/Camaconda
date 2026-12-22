@@ -23,7 +23,10 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from src.core.state import MetricSample, Settings, SharedData
-from src.gui.qt_widgets import Button, Dropdown, FloatSelector, ScrollingRow
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Dropdown
+from src.gui.widgets.number_fields import FloatSelector
+from src.gui.widgets.toolbar import ScrollingRow
 
 #: x, y in image pixels, counted from the left and from the bottom row
 Position = tuple[float, float]

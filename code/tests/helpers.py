@@ -9,7 +9,7 @@ from pyapp.DONT_CHANGE.scripts.standalone.user_state import (
     UserState,
     open_state,
 )
-from src.gui.saved_state import encode_value
+from src.gui.widgets.saved_profile import encode_value
 
 T = TypeVar("T")
 

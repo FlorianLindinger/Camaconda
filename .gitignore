@@ -54,6 +54,8 @@ nuitka-crash-report.xml
 captures/
 # vendor files a camera type needs on this PC only, e.g. a downloaded wheel
 /code/cameras/*/not_synced_sdk/
+# settings saved by the example app
+/code/examples/*/saved_settings.json
 
 
 # shortcuts in this folder:

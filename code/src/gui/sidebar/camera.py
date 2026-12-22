@@ -4,16 +4,10 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FloatSelector,
-    IntSelector,
-    RadioButtons,
-    SourceDropdown,
-)
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox, Dropdown, RadioButtons, SourceDropdown
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

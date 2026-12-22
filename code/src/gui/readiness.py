@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import QDialog, QGridLayout, QLabel, QVBoxLayout, QWidget
 from src.core.state import Settings
-from src.gui.qt_widgets import Button
+from src.gui.widgets.buttons import Button
 
 
 @dataclass(frozen=True)

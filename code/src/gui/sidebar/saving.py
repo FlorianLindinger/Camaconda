@@ -24,16 +24,11 @@ from src.gui.file_naming import (
     placeholder_values,
 )
 from src.gui.label_field import LabelField
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FilePathSelector,
-    FloatSelector,
-    IntSelector,
-)
 from src.gui.sidebar.session import SessionControls
+from src.gui.widgets.buttons import Button, FilePathSelector
+from src.gui.widgets.choices import Checkbox, Dropdown
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

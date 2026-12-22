@@ -10,7 +10,8 @@ from cameras.flir_pointgrey.camera import POINTGREY_PREFIX, flycapture_diagnosti
 from PySide6.QtCore import QThreadPool, QTimer, Signal, Slot
 from PySide6.QtWidgets import QPlainTextEdit
 from src.core.acquisition import AcquisitionLoop
-from src.gui.qt_widgets import Button, CollapsibleSection
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.sidebar import CollapsibleSection
 
 #: refresh period of the report (at most 5 Hz)
 REFRESH_MS = 200

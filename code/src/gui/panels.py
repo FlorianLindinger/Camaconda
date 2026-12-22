@@ -73,15 +73,11 @@ from src.core.saving import notify_saved, unique_path
 from src.core.session import captures_folder
 from src.core.state import FitResult, Settings
 from src.gui.plots import LazyPlotPanel, LivePlot, MetricTimePlot
-from src.gui.qt_widgets import (
-    Button,
-    ButtonsOrMenu,
-    Checkbox,
-    FloatSelector,
-    IntSelector,
-    LiveLabel,
-    ScrollingRow,
-)
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox
+from src.gui.widgets.live_label import LiveLabel
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
 from src.outputs import Overwrite
 
 if TYPE_CHECKING:

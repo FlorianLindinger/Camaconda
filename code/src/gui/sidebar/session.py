@@ -14,7 +14,8 @@ from src import config
 from src.core import session
 from src.core.log import PROBLEM
 from src.gui.file_naming import file_name_text
-from src.gui.qt_widgets import Button, CollapsibleSection
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
