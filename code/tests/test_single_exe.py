@@ -94,7 +94,6 @@ def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
 def test_nuitka_build_uses_persistent_data_folders():
     settings = runpy.run_path(config.__file__, init_globals={"__compiled__": object()})
     assert settings["COMPILED"]
-    assert settings["OLD_DATA_DIR"].name == config.APP_NAME
     assert settings["CAMERA_DATA_DIR"].parent.name == config.APP_NAME
     assert settings["CAPTURES_DIR"].name == config.APP_NAME
 

@@ -51,13 +51,6 @@ DATA_DIR = Path(QStandardPaths.writableLocation(_location.DocumentsLocation)) / 
 CAPTURES_DIR = DATA_DIR  # for relative capture paths
 CAMERA_DATA_DIR = DATA_DIR / "cameras"  # calibration of each camera
 
-# Where version 1.1.1 and older saved the GUI state and calibrations; copied once.
-OLD_DATA_DIR = SRC_DIR / "local_data"
-if COMPILED:  # %LOCALAPPDATA%
-    OLD_DATA_DIR = (
-        Path(QStandardPaths.writableLocation(_location.GenericDataLocation)) / APP_NAME
-    )
-
 
 # ════════════════════════════════════════════════════════════════════════════════════════
 #  Look

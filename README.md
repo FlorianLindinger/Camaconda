@@ -110,8 +110,7 @@ Close Camaconda and delete:
 1. the `.exe`
 2. `Documents\Camaconda` (**Advanced → Open Data Folder**): settings (`gui-state.json`), camera
    calibrations (`cameras`), captures and logs. Keep what you still need
-3. `%LOCALAPPDATA%\Camaconda`: icons, the unpacked Aravis camera driver, and the settings of version
-   1.1.1 and older
+3. `%LOCALAPPDATA%\Camaconda`: icons and the unpacked Aravis camera driver
 
 ### Existing Python environment
 
@@ -464,13 +463,8 @@ exposure** shortens the exposure when the peak exceeds a target level.
 ### Capture
 
 Files are saved in `Documents\Camaconda` unless another folder is selected. **Open Captures Folder**
-in the sidebar opens it. Logs and crash logs are in its `logs` and `crash logs` folders. Up to version
-1.1.1, captures and logs were in the Camaconda folder; files that are already there stay there.
-Settings and camera calibrations are there too, in `gui-state.json` and `cameras`. The first start
-copies those of version 1.1.1 and older if you extracted the new version over the old folder. If it
-is in another folder, choose the old folder in **Advanced → Interface → Import from Old Version**
-and restart Camaconda. Settings changed in the new version are replaced. A camera that already has
-calibrations in the new version keeps them.
+in the sidebar opens it. Logs and crash logs are in its `logs` and `crash logs` folders. Settings and
+camera calibrations are there too, in `gui-state.json` and `cameras`.
 
 - **Snapshot** (Ctrl+S) averages the image over a set time. The default TIFF contains a color
   preview, the raw camera values, an optional background-subtracted image and the settings as

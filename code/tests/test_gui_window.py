@@ -334,37 +334,6 @@ def test_help_button_replaces_f1_and_quit_shortcuts(
     assert "F1" not in text and "Ctrl+Q" not in text
 
 
-def test_imported_ini_restores_typed_controls_from_strings(
-    qapp: QApplication, tmp_path: Path
-):
-    from src.gui.main_window import MainWindow
-    from src.gui.saved_state import import_gui_state
-
-    path, ini = tmp_path / "state", tmp_path / "gui_state.ini"
-    ini.write_text(
-        "[value]\ngrid_lines=7\nmetrics_history_s=42\nfit_average_frames=5\ncamera_average_frames=4\nprofile_show_fit=false\nmetric_visible_mean=false\n",
-        encoding="utf-8",
-    )
-    import_gui_state(ini, saved_in(path)())
-    window = MainWindow(open_profile=saved_in(path))
-    try:
-        run_events_for(0.2)
-        assert window.display_controls.grid_lines_selector.get() == 7
-        assert window.metrics_controls.metrics_seconds_selector.get() == 42
-        assert window.settings.analysis_average_frames == 5
-        assert window.settings.camera_average_frames == 4
-        assert window.settings.metrics_average_frames == 1
-        assert not window.profile_panels["profile"].show_fit.get()
-        assert window.profile_panels["profile_max"].show_fit.get()
-        assert not window.metrics_controls.metric_checkboxes["mean"].get()
-        assert (
-            "Could not restore"
-            not in present(window.output_terminal).widget.toPlainText()
-        )
-    finally:
-        window.close()
-
-
 def test_gui_profile_round_trips_settings_on_next_start(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

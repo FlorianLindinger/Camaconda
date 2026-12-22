@@ -21,7 +21,6 @@ code/
                        window/ (the main window's parts: camera, bars, image, captures, status),
                        sidebar/ (one module per sidebar section),
                        widgets/ (reusable Qt widgets by topic)
-    local_data/        GUI state and calibration of version 1.1.1 and older (not in Git)
   examples/small_gui/  small app to start another GUI from, see its README
   tests/               pytest suite and run_all_tests.cmd
   pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates
