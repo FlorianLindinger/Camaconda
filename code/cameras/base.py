@@ -12,6 +12,7 @@ from typing import ClassVar, TypeVar, overload
 import cv2
 import numpy as np
 
+from cameras import usb_driver
 from cameras.discovery import (
     connected_usb_vendor_ids,
     list_video_device_paths,
@@ -24,7 +25,9 @@ log = logging.getLogger(__name__)
 VIDEO_DEVICE_PREFIX = "video:"  # source key of a video device, e.g. "video:1"
 UNTESTED_NOTE = "untested"  # dropdown mark of camera types not yet tried on hardware
 INSTALL_PREFIX = "install:"  # source key of an "install the Python packages" entry
+DRIVER_PREFIX = "driver:"  # source key of an "install the USB driver" entry
 SETUP_PREFIX = "setup:"  # source key of a "how to install the vendor software" entry
+_DRIVER_TESTED_VENDOR_IDS = {0x1E10}  # Point Grey: worked with WinUSB and Aravis
 # A type's folder for vendor files that stay on this PC (git-ignored), e.g. a downloaded wheel.
 NOT_SYNCED_SDK_FOLDER = "not_synced_sdk"
 
@@ -44,6 +47,7 @@ class Source:
         str, ...
     ] = ()  # pip packages to install instead of connecting
     setup_for: str = ""  # type_name whose vendor software is missing (shows the steps)
+    driver_for: str = ""  # Windows device ID of a camera that needs the WinUSB driver
 
     confirm_pairing: bool = False
 
@@ -80,8 +84,6 @@ class Camera:
     #: True for a type that also finds cameras of other types: the dropdown leaves out
     #: those that another type lists with the same serial number.
     finds_other_types: ClassVar[bool] = False
-    #: An additional route to a camera that should not hide existing routes.
-    is_alternate_backend: ClassVar[bool] = False
     #: False until someone checked the type on a real camera; the dropdown then says so.
     tested_on_hardware: ClassVar[bool] = True
     #: (Python module the type imports, pip package that provides it) pairs. Missing
@@ -152,6 +154,11 @@ class Camera:
     @classmethod
     def list_sources(cls) -> list[Source]:
         """Dropdown entries this type offers itself (besides claimed video devices)."""
+        return []
+
+    @classmethod
+    def list_network_sources(cls) -> list[Source]:
+        """Entries that need a slow network search, only made if the user wants it."""
         return []
 
     @classmethod
@@ -293,28 +300,26 @@ def camera_type_for_device(name: str) -> type[Camera] | None:
 
 
 def list_sources(
-    all_installs: bool = False, *, include_alternate_backends: bool = False
+    all_installs: bool = False, *, search_network: bool = False
 ) -> list[Source]:
     """All dropdown entries: video devices (with detected type), then each type's own.
 
-    Install and setup entries follow for camera types with a connected USB camera, or
-    for every type missing software if ``all_installs``. An error in one type is
-    logged and leaves the entries of the others, see also ``discovery_errors``. Alternate
-    backends are discovered when requested.
+    Entries for cameras without a USB driver follow, then install and setup entries for
+    camera types with a connected USB camera, or for every type missing software if
+    ``all_installs``. An error in one type is
+    logged and leaves the entries of the others, see also ``discovery_errors``.
+    ``search_network`` adds network cameras, which takes about a second.
     """
     sources = []
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
     own_sources: dict[type[Camera], list[Source]] = {
-        cls: _own_sources(cls)
-        if include_alternate_backends or not cls.is_alternate_backend
-        else []
-        for cls in camera_types()
+        cls: _own_sources(cls, search_network) for cls in camera_types()
     }
     serials = {
         _key_serial(source)
         for cls, own in own_sources.items()
-        if not (cls.finds_other_types or cls.is_alternate_backend)
+        if not cls.finds_other_types
         for source in own
     }
     for index, (name, path) in enumerate(devices):
@@ -374,7 +379,7 @@ def list_sources(
                 for source in own
             ]
         sources += own
-    return sources + _install_sources(all_installs)
+    return sources + _driver_sources() + _install_sources(all_installs)
 
 
 def discovery_errors() -> dict[str, str]:
@@ -468,10 +473,12 @@ _discovery_errors: dict[str, str] = {}
 _SOFTWARE_DEVICE_PATH = "\\\\?\\root#"
 
 
-def _own_sources(cls: type[Camera]) -> list[Source]:
+def _own_sources(cls: type[Camera], search_network: bool) -> list[Source]:
     def search() -> list[Source]:
         try:
             sources = cls.list_sources()
+            if search_network:
+                sources = sources + cls.list_network_sources()
         except Exception as error:
             _discovery_errors[cls.type_name] = f"{type(error).__name__}: {error}"
             raise
@@ -498,9 +505,31 @@ def _ask_type(cls: type[Camera], function: Callable[[], T], default: D) -> T | D
         return default
 
 
+def _driver_sources() -> list[Source]:
+    """An entry for each connected camera that needs the WinUSB driver of Windows."""
+    names = {
+        vendor: cls.type_name for cls in camera_types() for vendor in cls.usb_vendor_ids
+    }
+    sources = []
+    for device in try_call(usb_driver.cameras_without_driver, []):
+        name = names.get(device.vendor_id, "USB3 Vision camera")
+        tested = device.vendor_id in _DRIVER_TESTED_VENDOR_IDS
+        sources.append(
+            Source(
+                DRIVER_PREFIX + device.instance,
+                f"Install USB driver: {name}"
+                + ("" if tested else f" [{UNTESTED_NOTE}]"),
+                driver_for=device.instance,
+            )
+        )
+    return sources
+
+
 def _install_sources(all_installs: bool) -> list[Source]:
     """Install entries (one per missing pip package set) and vendor-software setup entries."""
     connected = connected_usb_vendor_ids()
+    # these work through Aravis without the vendor software
+    ready = try_call(usb_driver.aravis_ready_vendor_ids, set())
     groups: dict[tuple[str, ...], list[type[Camera]]] = {}
     setups = []
     for cls in camera_types():
@@ -510,6 +539,8 @@ def _install_sources(all_installs: bool) -> list[Source]:
             groups.setdefault(packages, []).append(cls)
         elif (all_installs or seen) and not packages:
             missing = _ask_type(cls, cls.missing_software, None)
+            if not all_installs and ready.intersection(cls.usb_vendor_ids):
+                continue
             if missing:
                 found = "matching USB device found, " if seen else ""
                 setups.append(

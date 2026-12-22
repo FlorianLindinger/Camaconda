@@ -40,4 +40,10 @@ def main() -> int:
 
 if __name__ == "__main__":
     multiprocessing.freeze_support()
+    if len(sys.argv) == 3 and sys.argv[1].endswith("-usb-driver"):
+        # started by usb_driver.change_driver() with administrator rights
+        from cameras import usb_driver
+
+        if sys.argv[1] in (usb_driver.INSTALL, usb_driver.UNDO):
+            sys.exit(usb_driver.run_as_administrator_part(*sys.argv[1:]))
     sys.exit(main())

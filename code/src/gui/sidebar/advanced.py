@@ -3,6 +3,7 @@
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
 import logging
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SIMULATED_LABEL = "Debug: Simulated beam"
+UNDO_USB_DRIVER_TEXT = "Undo USB Driver Install…"
 REPORT_TEXT = "Report a Problem or Request a Feature…"
 
 
@@ -86,12 +88,13 @@ class AdvancedControls:
         self.hide_integrated_camera.setToolTip(
             "Hide built-in webcams from the camera list. Clear this to select one again."
         )
-        self.show_aravis_cameras = Checkbox(
-            label="Show Aravis cameras", start_value=False
+        self.search_network_cameras = Checkbox(
+            label="Search for network cameras (GigE)", start_value=False
         )
-        self.show_aravis_cameras.setObjectName("show_aravis_cameras")
-        self.show_aravis_cameras.setToolTip(
-            "Discover GigE Vision and USB3 Vision devices when you open the camera list."
+        self.search_network_cameras.setObjectName("show_aravis_cameras")  # saved key
+        self.search_network_cameras.setToolTip(
+            "Also look for GigE Vision cameras when you open the camera list, which then "
+            "takes about a second longer. USB cameras are always listed."
         )
         self.offer_package_installs = Checkbox(
             label="List installs for all camera types", start_value=False
@@ -102,6 +105,14 @@ class AdvancedControls:
             "camera type whose Python package is missing. Off: only for cameras found "
             "on USB (network cameras need this on)."
         )
+        self.undo_usb_driver_button = Button(
+            window.camera_manager.undo_usb_driver, UNDO_USB_DRIVER_TEXT
+        )
+        self.undo_usb_driver_button.setToolTip(
+            "Remove the WinUSB driver that Camaconda gave a camera through 'Install USB "
+            "driver' in the camera dropdown. Needs an administrator."
+        )
+        self.undo_usb_driver_button.setEnabled(sys.platform == "win32")
         self.open_camera_types_button = Button(
             window.camera_manager.open_camera_types_folder, "Open Camera Types Folder"
         )
@@ -180,7 +191,8 @@ class AdvancedControls:
                 "Camera list",
                 self.hide_integrated_camera,
                 self.offer_package_installs,
-                self.show_aravis_cameras,
+                self.search_network_cameras,
+                self.undo_usb_driver_button,
             ),
             CollapsibleSection(
                 "Interface",

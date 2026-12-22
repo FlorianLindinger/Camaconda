@@ -124,16 +124,18 @@ class UsbDriver:
     instance: str
     service: str | None
     problem: int | None
+    vendor_id: int = 0
+    compatible_ids: tuple[str, ...] = ()
 
 
-def windows_usb_drivers(vendor_ids: tuple[int, ...]) -> list[UsbDriver]:
-    """Read present USB devices for these vendors without opening them."""
+def windows_usb_drivers(vendor_ids: tuple[int, ...] | None = None) -> list[UsbDriver]:
+    """Read present USB devices, only of these vendors if given, without opening them."""
     from ctypes import WinDLL, byref, c_ulong, create_unicode_buffer, sizeof
 
     cfg = WinDLL("cfgmgr32")
     drivers = []
     for instance, vendor in _windows_usb_instances():
-        if vendor not in vendor_ids:
+        if vendor_ids is not None and vendor not in vendor_ids:
             continue
         node = c_ulong()
         if cfg.CM_Locate_DevNodeW(byref(node), instance, 0) != 0:
@@ -149,7 +151,16 @@ def windows_usb_drivers(vendor_ids: tuple[int, ...]) -> list[UsbDriver]:
         problem = None
         if cfg.CM_Get_DevNode_Status(byref(status), byref(code), node, 0) == 0:
             problem = code.value if status.value & 0x400 else 0  # DN_HAS_PROBLEM
-        drivers.append(UsbDriver(instance, service, problem))
+        ids = create_unicode_buffer(4096)
+        length = c_ulong(sizeof(ids))
+        # CM_DRP_COMPATIBLEIDS: names separated by zeros
+        result = cfg.CM_Get_DevNode_Registry_PropertyW(
+            node, 3, None, ids, byref(length), 0
+        )
+        compatible = (
+            tuple(filter(None, "".join(ids).split("\0"))) if result == 0 else ()
+        )
+        drivers.append(UsbDriver(instance, service, problem, vendor, compatible))
     return drivers
 
 

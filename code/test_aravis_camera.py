@@ -39,7 +39,7 @@ def main() -> int:
             api.lib.arv_enable_interface(b"Fake")
         devices = [
             device
-            for device in api.discover()
+            for device in api.discover(network=True)
             if (device.protocol == "Fake") == args.simulate
         ]
         for device in devices:

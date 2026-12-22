@@ -152,7 +152,7 @@ def test_open_source_list_keeps_all_entries_without_the_selected_camera(
 
     monkeypatch.setattr(
         "src.gui.window.camera.list_sources",
-        lambda all_installs=False, include_alternate_backends=False: [
+        lambda all_installs=False, search_network=False: [
             Source("video:0", "Webcam", "0"),
             Source("video:1", "Integrated Camera", "1", integrated=True),
         ],
@@ -302,7 +302,7 @@ def test_camera_menu_usb_and_success_order(
     ]
     monkeypatch.setattr(
         "src.gui.window.camera.list_sources",
-        lambda all_installs=False, include_alternate_backends=False: sources.copy(),
+        lambda all_installs=False, search_network=False: sources.copy(),
     )
     assert not window.advanced_controls.hide_integrated_camera.get()  # shown by default
     window.advanced_controls.hide_integrated_camera.set_and_trigger(True)
@@ -440,7 +440,7 @@ def test_camera_source_restores_after_debug_is_turned_off(
     # Preserve the prior selection even when the physical camera is unplugged.
     monkeypatch.setattr(
         "src.gui.window.camera.list_sources",
-        lambda all_installs=False, include_alternate_backends=False: [],
+        lambda all_installs=False, search_network=False: [],
     )
     monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", returns(False))
     path = tmp_path / "state"
@@ -1199,3 +1199,40 @@ def test_disabled_camera_controls_explain_how_to_enable_them(window: "MainWindow
     ):
         assert not control.isEnabled()
         assert requirement in control.toolTip()
+
+
+def test_driver_entry_asks_first_and_keeps_the_current_camera(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import usb_driver
+    from cameras.base import Source
+
+    source = Source("driver:X", "Install USB driver: FLIR / Point Grey", driver_for="X")
+    window._camera_sources = {source.key: source}
+    previous = window.settings.source
+    changes: list[tuple[str, str]] = []
+    warnings: list[str] = []
+
+    def change(action: str, instance: str) -> str:
+        changes.append((action, instance))
+        return usb_driver.NO_PERMISSION_TEXT
+
+    def warn(_parent: QWidget, _title: str, text: str) -> None:
+        warnings.append(text)
+
+    monkeypatch.setattr(usb_driver, "change_driver", change)
+    monkeypatch.setattr(QMessageBox, "warning", warn)
+    monkeypatch.setattr(QMessageBox, "question", returns(QMessageBox.StandardButton.No))
+    window.camera_manager.on_source_selected(source.key)
+    run_events_for(0.05)
+    assert not changes
+    monkeypatch.setattr(
+        QMessageBox, "question", returns(QMessageBox.StandardButton.Yes)
+    )
+    window.camera_manager.on_source_selected(source.key)
+    deadline = time.monotonic() + 5
+    while not warnings and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert changes == [(usb_driver.INSTALL, "X")]
+    assert warnings == [usb_driver.NO_PERMISSION_TEXT]
+    assert window.settings.source == previous

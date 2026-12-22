@@ -16,6 +16,7 @@ import numpy as np
 _LIBRARY = "libaravis-0.8-0.dll"
 _ARCHIVE = Path(__file__).with_name("aravis-win64.zip")
 _DISCOVERY_LOCK = threading.Lock()
+NETWORK_PROTOCOL = "GigEVision"
 _PIXEL_BITS = {
     0x01080001: 8,
     0x01100003: 10,
@@ -77,6 +78,7 @@ class Aravis:
             ("enable_interface", None, (text,)),
             ("disable_interface", None, (text,)),
             ("camera_get_boolean", integer, (ptr, text, error_ptr)),
+            ("camera_set_boolean", None, (ptr, text, integer, error_ptr)),
             ("camera_is_feature_available", integer, (ptr, text, error_ptr)),
             ("camera_new", ptr, (text, error_ptr)),
             ("camera_get_device_serial_number", text, (ptr, error_ptr)),
@@ -119,9 +121,11 @@ class Aravis:
             function.restype = result
             function.argtypes = list(args)
 
-    def discover(self) -> list[Device]:
+    def discover(self, *, network: bool = False) -> list[Device]:
+        """The connected cameras; ``network`` adds GigE ones, which takes a second."""
         with _DISCOVERY_LOCK:
             lib = self.lib
+            self.enable_network(network)
             lib.arv_update_device_list()
             return [
                 Device(
@@ -133,6 +137,12 @@ class Aravis:
                 )
                 for index in range(lib.arv_get_n_devices())
             ]
+
+    def enable_network(self, enabled: bool) -> None:
+        """Include GigE cameras in searches. Call with ``_DISCOVERY_LOCK`` held."""
+        lib = self.lib
+        switch = lib.arv_enable_interface if enabled else lib.arv_disable_interface
+        switch(NETWORK_PROTOCOL.encode())
 
     def checked(self, function: ct._CFuncPtr, *args: object):
         error = ct.POINTER(_GError)()
@@ -169,17 +179,19 @@ class Capture:
         self.api = api
         self.camera: int = 0
         self.stream: int = 0
+        self.serial = ""  # as the camera itself reports it
         self.last_status: int | None = None
         self._pixel_byte_order = "<"
         with _DISCOVERY_LOCK:
+            api.enable_network(device.protocol == NETWORK_PROTOCOL)
             self.camera = api.checked(api.lib.arv_camera_new, device.id.encode())
         if not self.camera:
             raise AravisError(f"Could not open {device.id}")
         try:
-            actual = _text(
+            self.serial = _text(
                 api.checked(api.lib.arv_camera_get_device_serial_number, self.camera)
             )
-            if device.serial and actual != device.serial:
+            if device.serial and not _same_serial(device.serial, self.serial):
                 raise AravisError(
                     "Camera serial changed during discovery. Refresh the list."
                 )
@@ -294,6 +306,16 @@ def _incomplete(archive: ZipFile, target: Path) -> list[str]:
 
 class _GError(ct.Structure):
     _fields_ = [("domain", ct.c_uint), ("code", ct.c_int), ("message", ct.c_char_p)]
+
+
+def _same_serial(listed: str, reported: str) -> bool:
+    """Whether both name one camera: Point Grey lists its USB serial number in hex."""
+    if listed == reported:
+        return True
+    try:
+        return int(listed, 16) == int(reported)
+    except ValueError:
+        return False
 
 
 def _text(value: bytes | None) -> str:

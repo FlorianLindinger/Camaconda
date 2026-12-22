@@ -29,6 +29,15 @@
   because of a missing DLL. The camera list only stayed empty before.
 - A FLIR Boson keeps its calibrations and reconnects when it does not answer on its COM port, if it
   answered there before and its USB connection reports a serial number.
+- Aravis works with Point Grey USB cameras, so they can run without FlyCapture2, Spinnaker or an
+  account. Before, Camaconda refused to open them. It also turns gamma
+  off, knows the pixel size of common models and skips frames with the old exposure or gain.
+- **Install USB driver** in the camera list gives a USB3 Vision camera (such as Point Grey) or Seek
+  Thermal camera without a driver the WinUSB driver of Windows. It needs no download, only an
+  administrator's confirmation. **Advanced → Camera list → Undo USB Driver Install…** removes it.
+  Tested with a Point Grey Blackfly only.
+- The camera list always shows USB cameras found through Aravis. **Show Aravis cameras** became **Search
+  for network cameras (GigE)**, which makes opening the list about a second slower.
 - A damaged copy of the Aravis camera driver is repaired at the next start.
 - In your own Python 3.10 environment, a damaged background file no longer stops the live image.
 - PNG snapshots work in folders and with labels that contain characters such as `ü` or `µ`.

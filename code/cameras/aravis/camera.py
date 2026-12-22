@@ -4,8 +4,15 @@ import ctypes as ct
 
 import numpy as np
 
-from cameras.aravis.native import AravisError, Capture, Device, runtime
+from cameras.aravis.native import (
+    NETWORK_PROTOCOL,
+    AravisError,
+    Capture,
+    Device,
+    runtime,
+)
 from cameras.base import Source, register_camera, try_call
+from cameras.flir_pointgrey.camera import known_pixel_size_um
 from cameras.sdk_camera import SdkCamera
 
 
@@ -13,7 +20,9 @@ from cameras.sdk_camera import SdkCamera
 class AravisCamera(SdkCamera):
     type_name = "Aravis"
     key_prefix = "aravis:"
-    is_alternate_backend = True
+    tested_on_hardware = True
+    # waiting, in transfer and being exposed: these still have the old exposure
+    control_settling_frames = 3
     install_hint = "the bundled 64-bit Windows Aravis runtime"
 
     def __init__(self, device_id: str = "") -> None:
@@ -27,22 +36,23 @@ class AravisCamera(SdkCamera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
+        return _sources(runtime().discover()) if cls.sdk_installed() else []
+
+    @classmethod
+    def list_network_sources(cls) -> list[Source]:
         if not cls.sdk_installed():
             return []
-        return [
-            Source(
-                cls.key_prefix + device.id,
-                f"{device.vendor} {device.model} {device.serial} (Aravis, {device.protocol})",
-            )
-            for device in runtime().discover()
-            if device.id
-        ]
+        found = runtime().discover(network=True)
+        return _sources([d for d in found if d.protocol == NETWORK_PROTOCOL])
 
     def open(self) -> None:
         api = runtime()
-        device = next(
-            (item for item in api.discover() if item.id == self.device_id), None
-        )
+        device = None
+        for network in (False, True):  # the network search is slow
+            found = api.discover(network=network)
+            device = next((item for item in found if item.id == self.device_id), None)
+            if device is not None:
+                break
         if device is None:
             raise ConnectionError(
                 "The selected Aravis camera is unavailable. Refresh the list."
@@ -54,7 +64,8 @@ class AravisCamera(SdkCamera):
         capture = Capture(api, device)
         self._capture = capture
         self.model = device.model
-        self.serial_number = device.serial or None
+        self.pixel_size_um = known_pixel_size_um(device.model)
+        self.serial_number = capture.serial or None
         lib, camera = api.lib, capture.camera
         try:
             formats = api.formats(camera)
@@ -74,6 +85,12 @@ class AravisCamera(SdkCamera):
                 lambda: api.checked(lib.arv_camera_set_exposure_time_auto, camera, 0)
             )
             try_call(lambda: api.checked(lib.arv_camera_set_gain_auto, camera, 0))
+            for name in (b"GammaEnable", b"GammaEnabled"):  # linear response
+                try_call(
+                    lambda name=name: api.checked(
+                        lib.arv_camera_set_boolean, camera, name, 0
+                    )
+                )
             self._exposure_limits = self._bounds(
                 lib.arv_camera_get_exposure_time_bounds
             )
@@ -128,3 +145,17 @@ class AravisCamera(SdkCamera):
         except AravisError:
             return None
         return low.value, high.value
+
+
+# --- Private helpers ---
+
+
+def _sources(devices: list[Device]) -> list[Source]:
+    return [
+        Source(
+            AravisCamera.key_prefix + device.id,
+            f"{device.vendor} {device.model} {device.serial} (Aravis, {device.protocol})",
+        )
+        for device in devices
+        if device.id
+    ]

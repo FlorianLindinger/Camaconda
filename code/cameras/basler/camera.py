@@ -20,6 +20,11 @@ class BaslerCamera(SdkCamera):
     pip_requirements = (("pypylon", "pypylon"),)
     install_hint = "pip install pypylon"
     usb_vendor_ids = (0x2676,)
+    setup_url = "https://www.baslerweb.com/en/software/pylon/"
+    setup_steps = (
+        "USB cameras: install the pylon Software Suite with USB support (it brings the "
+        "camera driver)."
+    )
     key_prefix = BASLER_PREFIX
     pixel_size_um = settings.PIXEL_SIZE_UM
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT

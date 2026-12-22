@@ -41,7 +41,8 @@ class SeekCamera(Camera):
     usb_vendor_ids = (0x289D,)
     setup_url = "https://zadig.akeo.ie/"
     setup_steps = (
-        "Install the WinUSB driver with Zadig: plug in the camera, turn on Options > List "
+        "Plug in the camera and choose 'Install USB driver' in the camera dropdown. If it "
+        "is not listed, use Zadig: turn on Options > List "
         "All Devices, pick the device with USB ID 289D:0011, choose WinUSB and click "
         "Replace Driver (or Install Driver)."
     )
@@ -71,7 +72,7 @@ class SeekCamera(Camera):
         device = _find_device()
         if device is None:
             raise ConnectionError(
-                "no Seek CompactPRO found (plugged in? WinUSB driver installed with Zadig?)"
+                "no Seek CompactPRO found (plugged in? WinUSB driver installed?)"
             )
         self._device = device
         try_call(device.set_configuration)

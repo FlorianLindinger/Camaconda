@@ -148,6 +148,7 @@ Start with `python code/main.py`.
 | IDS (uEye+, IDS peak) | IDS peak, `ids_peak`, `ids_peak_ipl` | Untested. Gain is the linear IDS factor. |
 | Thorlabs scientific (Zelux, Kiralux, Quantalux) | ThorCam and `thorlabs_tsi_sdk` | Untested. Set `DLL_DIR` in the camera's `settings.py` if the DLLs are not found. |
 | GenICam (USB3 Vision, GigE Vision) | `harvesters` and the vendor's GenTL producer | Untested. Producers on `GENICAM_GENTL64_PATH` are found automatically. |
+| GigE Vision and USB3 Vision through Aravis | none; USB needs the WinUSB driver | Tested with a Point Grey Blackfly (USB3) and the WinUSB driver. Monochrome, 8 or 16 bit. |
 | Thorlabs DCx, Hamamatsu (DCAM), PCO, Andor (SDK3) | `pylablib` and the vendor driver | Untested. Exposure in ms, no gain control. |
 
 Camera types marked *untested* were implemented from vendor documentation or community
@@ -183,7 +184,28 @@ source dropdown. Entries appear only for software Camaconda reports as missing.
 ### Vendor SDKs and drivers
 
 Vendor software is not included in this repository because its licenses do not permit
-redistribution.
+redistribution. What you install yourself on Windows:
+
+| Camera | Driver or software to install |
+| --- | --- |
+| FLIR Boson, webcams and other video devices, HIKMICRO Mini2 | none |
+| GigE Vision through Aravis | none |
+| USB3 Vision through Aravis, including Point Grey | **Install USB driver** in the camera list (no download) |
+| Seek Thermal CompactPRO | **Install USB driver** in the camera list (no download) |
+| FLIR / Point Grey through their SDK | FlyCapture2 or Spinnaker |
+| Basler | pylon Software Suite (driver for USB cameras) |
+| Allied Vision | Vimba X |
+| IDS uEye+ | IDS peak |
+| IDS uEye (older) | IDS Software Suite |
+| Thorlabs scientific and DCx | ThorCam |
+| Hamamatsu | DCAM-API |
+| PCO | pco.sdk and the interface driver |
+| Andor sCMOS | Andor SDK3 or Solis (free account) |
+| DataRay WinCam | DataRay software |
+| Other GenICam | the manufacturer's software |
+
+Some types also need a Python package. Camaconda offers it as **Install support: ...** in the
+camera list where it can. The details:
 
 **FLIR Boson.** No additional software is required. With several Bosons, select a
 **Pair Boson** entry and confirm which COM port and video stream belong together.
@@ -208,9 +230,26 @@ redistribution.
 
 Each SDK installs its own driver; use only one per camera.
 
-**Seek Thermal CompactPRO.** Run `pip install pyusb libusb`, then use
+**Basler.** Install the [pylon Software Suite](https://www.baslerweb.com/en/software/pylon/) and
+include USB support if your camera uses USB: it brings the driver.
+
+**Allied Vision.** Install
+[Vimba X](https://www.alliedvision.com/en/products/software/vimba-x-sdk/). It brings the driver.
+
+**IDS uEye+.** Install [IDS peak](https://en.ids-imaging.com/download-peak.html). It brings the
+driver.
+
+**Thorlabs scientific (Zelux, Kiralux, Quantalux).** Install
+[ThorCam](https://www.thorlabs.com/software-pages/ThorCam), which brings the driver and the SDK. In
+its install folder, unzip *Scientific Camera Interfaces* and install the package from
+*SDK/Python Toolkit* into Camaconda's Python. The **Set up** dialog shows the command.
+
+**Hamamatsu.** Install the [DCAM-API](https://dcam-api.com/). It brings the driver.
+
+**Seek Thermal CompactPRO.** Choose **Install support: Seek Thermal CompactPRO** (`pyusb`,
+`libusb`) and **Install USB driver** in the camera list. If the driver entry is missing, use
 [Zadig](https://zadig.akeo.ie/) (**Options → List All Devices**, USB ID 289D:0011) to install
-the WinUSB driver.
+WinUSB. Both ways are untested with this camera.
 
 **Thorlabs DCx / IDS uEye.** For Thorlabs DCx cameras install
 [ThorCam](https://www.thorlabs.com/software-pages/ThorCam). For IDS uEye cameras install
@@ -224,12 +263,32 @@ the [driver for the camera's interface](https://www.excelitas.com/product/pco-in
 [Andor](https://andor.oxinst.com/downloads/) (needs a free account).
 
 **Aravis (GigE Vision and USB3 Vision).** The Windows release includes the runtime.
-Enable **Show Aravis cameras** under **Advanced → Camera list**, then select the camera
-entry marked **Aravis**. For USB3 Vision, the camera needs a compatible
-Windows USB driver binding, such as WinUSB. A camera already bound to the FlyCapture2 or
-Spinnaker driver may require a separate driver change. The Windows runtime, its license
-notices and matching package sources are documented in
-[Aravis runtime notices](code/src/licenses/Aravis-runtime.txt).
+Select the camera entry marked **Aravis**. It needs no vendor software or account.
+GigE cameras need no driver, but turn on **Advanced → Camera list → Search for network
+cameras** first. USB3 cameras need the WinUSB driver, which is part of Windows:
+
+- **No driver installed yet:** plug in the camera and choose **Install USB driver: ...** in the
+  camera list. Camaconda assigns the driver to this camera only. The administrator prompt of
+  Windows shows `python.exe` or `Camaconda.exe` from an unknown publisher and no reason.
+  **Advanced → Camera list → Undo USB Driver Install…** removes the driver again. Windows then
+  uses the manufacturer's driver if it is installed. Tested with a Point Grey Blackfly.
+- **No administrator rights:** nothing changes if the prompt is refused. Ask whoever manages the
+  computer to do this step once with the camera plugged in. Camaconda then uses the camera
+  without administrator rights. Zadig and the manufacturers' drivers need an administrator too.
+- **Manufacturer's driver installed:** Camaconda doesn't offer to replace it, because the
+  manufacturer's programs would no longer find the camera. To use Aravis anyway, change the
+  driver with Zadig:
+
+1. Close all programs that use the camera and start [Zadig](https://zadig.akeo.ie/) (free,
+   needs administrator rights).
+2. Tick **Options → List All Devices** and select the camera. Check its name and USB ID (Point Grey: 1E10),
+   because a wrong choice can disable another device.
+3. Choose **WinUSB**, click **Replace Driver** and reconnect the camera.
+
+FlyCapture2 and Spinnaker don't find the camera while it uses WinUSB. To switch back, choose
+the manufacturer's driver in Device Manager under **Update driver → Browse my computer → Let me
+pick from a list**. The Windows runtime, its license notices and matching package sources are
+documented in [Aravis runtime notices](code/src/licenses/Aravis-runtime.txt).
 
 **Other GenICam cameras.** Install the manufacturer's software; it brings the driver and a GenTL
 producer (`.cti` file). If the camera isn't found, add that file to `CTI_FILES` in

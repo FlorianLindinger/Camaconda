@@ -127,7 +127,7 @@ class SdkCamera(Camera):
     @property
     def description(self) -> str:
         model = f" {self.model}" if self.model else ""
-        return f"{self.type_name}{model} (serial {self.serial or '?'})"
+        return f"{self.type_name}{model} (serial {self.serial_number or '?'})"
 
 
 def mono_full_scale(pixel_format: str) -> float:

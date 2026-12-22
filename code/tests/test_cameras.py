@@ -46,8 +46,8 @@ api.lib.arv_enable_interface(b'Fake')
 device = next(item for item in api.discover() if item.protocol == 'Fake')
 key = 'aravis:' + device.id
 assert any(source.key == key for source in AravisCamera.list_sources())
-assert all(source.key != key for source in list_sources())
-assert any(source.key == key for source in list_sources(include_alternate_backends=True))
+assert sum(source.key == key for source in list_sources()) == 1
+assert sum(source.key == key for source in list_sources(search_network=True)) == 1
 for depth, dtype in ((8, 'uint8'), (16, 'uint16')):
     camera = create_camera(key)
     camera.requested_bit_depth = depth
@@ -596,6 +596,15 @@ def test_silent_boson_keeps_its_serial_number(monkeypatch: pytest.MonkeyPatch):
     ids.clear()  # the USB device has no serial number
     assert serial_number(answers=True) == 42
     assert serial_number(answers=False) is None
+
+
+def test_aravis_accepts_a_usb_serial_number_in_hex():
+    from cameras.aravis.native import _same_serial
+
+    assert _same_serial("00E849FA", "15223290")  # Blackfly BFLY-U3-23S6M
+    assert _same_serial("ABC-1", "ABC-1")
+    assert not _same_serial("00E849FB", "15223290")
+    assert not _same_serial("ABC-1", "15223290")
 
 
 def test_damaged_aravis_files_are_unpacked_again(tmp_path: Path):
@@ -1447,3 +1456,89 @@ def test_generic_controls_check_writes_and_report_readback():
     assert camera.actual_gain() == 4.5
     assert camera.actual_exposure() is None
     assert camera.actual_gain() is None
+
+
+_U3V = ("USB\\COMPAT_VID_1e10&Class_ef&SubClass_05", "USB\\Class_ef&SubClass_05")
+
+
+def test_driver_entries_only_for_supported_cameras_without_any_driver(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras import usb_driver
+    from cameras.discovery import UsbDriver
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(usb_driver.sys, "platform", "win32")
+    blackfly = r"USB\VID_1E10&PID_3300&MI_00\8&1"
+    other = r"USB\VID_1234&PID_0001&MI_00\8&1"
+    seek = r"USB\VID_289D&PID_0011&MI_00\7&1"
+    devices = [
+        UsbDriver(blackfly, None, 28, 0x1E10, _U3V),
+        UsbDriver(other, None, 28, 0x1234, _U3V),
+        UsbDriver(seek, None, 28, 0x289D),
+        UsbDriver(r"USB\VID_289D&PID_0011&MI_01\7&1", None, 28, 0x289D),
+        UsbDriver(r"USB\VID_1234&PID_0002\printer", None, 28, 0x1234),
+        UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\sdk", "PGRUSBCam", 0, 0x1E10, _U3V),
+        UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\bad", "PGRUSBCam", 10, 0x1E10, _U3V),
+        UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\off", None, 22, 0x1E10, _U3V),
+    ]
+    monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns(devices))
+    entries = {s.driver_for: s.description for s in list_sources() if s.driver_for}
+    assert set(entries) == {blackfly, other, seek}
+    assert entries[blackfly] == "Install USB driver: FLIR / Point Grey"
+    assert entries[other].endswith("USB3 Vision camera [untested]")
+    assert "Seek" in entries[seek] and entries[seek].endswith("[untested]")
+
+    # the elevated part checks again and never replaces an existing driver
+    installed: list[str] = []
+    monkeypatch.setattr(usb_driver, "_install_winusb", installed.append)
+    run = usb_driver.run_as_administrator_part
+    assert run(usb_driver.INSTALL, devices[5].instance) != 0
+    assert run(usb_driver.INSTALL, devices[4].instance) != 0
+    assert run(usb_driver.UNDO, devices[5].instance) != 0
+    assert not installed
+    assert run(usb_driver.INSTALL, blackfly) == 0
+    assert installed == [blackfly]
+
+
+def test_a_camera_on_winusb_needs_no_vendor_setup(monkeypatch: pytest.MonkeyPatch):
+    from cameras import base, usb_driver
+    from cameras.discovery import UsbDriver
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(usb_driver.sys, "platform", "win32")
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", lambda: {0x1E10})
+    monkeypatch.setattr(PointGreyCamera, "missing_packages", classmethod(returns(())))
+    monkeypatch.setattr(PointGreyCamera, "missing_software", classmethod(returns("x")))
+    key = "setup:" + PointGreyCamera.type_name
+    assert key in {s.key for s in list_sources()}
+    camera = UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\8&1", "WINUSB", 0, 0x1E10, _U3V)
+    monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns([camera]))
+    assert key not in {s.key for s in list_sources()}
+    assert key in {s.key for s in list_sources(all_installs=True)}
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        (1223, "ask whoever manages this computer"),  # "No" in the Windows prompt
+        (0xE0000248, "ask whoever manages this computer"),  # blocked by a policy
+        (3010, "Restart Windows"),
+        (1168, "0x490"),
+        (0, ""),
+    ],
+)
+def test_driver_change_says_what_went_wrong(
+    monkeypatch: pytest.MonkeyPatch, code: int, expected: str
+):
+    from cameras import usb_driver
+    from cameras.discovery import UsbDriver
+
+    monkeypatch.setattr(usb_driver.sys, "platform", "win32")
+    camera = UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\8&1", "WINUSB", 0, 0x1E10, _U3V)
+    monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns([camera]))
+    monkeypatch.setattr(usb_driver, "_run_as_administrator", returns(code))
+    if code == 1168:
+        monkeypatch.setattr(usb_driver, "_error_text", returns("0x490"))
+    problem = usb_driver.change_driver(usb_driver.INSTALL, camera.instance)
+    assert expected in problem and bool(problem) == bool(expected)

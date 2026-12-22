@@ -55,9 +55,9 @@ $python = ".\code\pyapp\generated\.venv\Scripts\python.exe"
 The probe lists the camera and its transport, starts acquisition with the current camera
 settings, and prints the frame dimensions, dtype, range and measured FPS. Set the camera to
 continuous acquisition with an unpacked monochrome format before streaming. Use
-`--simulate` to exercise the runtime without a camera. To test Camaconda, enable **Show Aravis
-cameras** under **Advanced → Camera list**, select the camera's **Aravis** entry, and check
-live frames, exposure, gain and bit depth.
+`--simulate` to exercise the runtime without a camera. To test Camaconda, select the camera's
+**Aravis** entry (for a GigE camera, first turn on **Advanced → Camera list → Search for network
+cameras**), and check live frames, exposure, gain and bit depth.
 
 ## How a camera gets into the dropdown
 

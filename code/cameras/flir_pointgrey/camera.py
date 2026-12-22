@@ -45,6 +45,9 @@ class PointGreyCamera(Camera):
         "For FlyCapture2 USB, choose the PGRUSBCam camera driver. Leave the USB "
         "controller driver unchanged on shared ports. Test streaming in FlyCap2, "
         "then close it. Check Advanced → Debug → Camera diagnostics for driver details.\n"
+        "Without a Teledyne account: Camaconda's built-in Aravis support works with the "
+        "WinUSB driver of Windows instead. If the camera has no driver, the camera "
+        "dropdown offers 'Install USB driver'. See 'Aravis' in the README.\n"
         "The README section 'Vendor SDKs and drivers' has the details."
     )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
@@ -167,7 +170,7 @@ class PointGreyCamera(Camera):
         self.serial_number = backend.serial_number
         if settings.PIXEL_SIZE_UM is None:
             # the SDKs don't report the pitch; a size remembered in the GUI still wins
-            self.pixel_size_um = _known_pixel_size_um(backend.model)
+            self.pixel_size_um = known_pixel_size_um(backend.model)
         if self.exposure_us is not None:
             try_call(lambda: backend.set_exposure_us(float(self.exposure_us)))
         if self.gain_db is not None:
@@ -262,6 +265,13 @@ def flycapture_diagnostics() -> str:
     return "\n".join(lines)
 
 
+def known_pixel_size_um(model: str) -> float | None:
+    """Pitch from settings.KNOWN_PIXEL_SIZES_UM for the sensor code in ``model``."""
+    # whole code only: "123S6" must not match "23S6"
+    match = re.search(r"-(\d+[A-Z]\d+)[A-Z]*\b", model)
+    return settings.KNOWN_PIXEL_SIZES_UM.get(match.group(1)) if match else None
+
+
 # --- Private helpers ---
 
 
@@ -272,10 +282,3 @@ def _connected_names() -> list[str]:
     except (ImportError, ValueError):
         return []
     return cls.camera_names()
-
-
-def _known_pixel_size_um(model: str) -> float | None:
-    """Pitch from settings.KNOWN_PIXEL_SIZES_UM for the sensor code in ``model``."""
-    # whole code only: "123S6" must not match "23S6"
-    match = re.search(r"-(\d+[A-Z]\d+)[A-Z]*\b", model)
-    return settings.KNOWN_PIXEL_SIZES_UM.get(match.group(1)) if match else None

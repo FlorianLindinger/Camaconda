@@ -34,6 +34,12 @@ def _data_in_a_temporary_folder(
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", folder / "cameras")
 
 
+@pytest.fixture(autouse=True)
+def _no_connected_usb_cameras(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The drivers of cameras on this computer must not change the camera list."""
+    monkeypatch.setattr("cameras.usb_driver.windows_usb_drivers", list)
+
+
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
     from PySide6.QtWidgets import QApplication
