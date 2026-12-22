@@ -928,7 +928,10 @@ class CameraManager(QObject):
         if source is not None and source.driver_for:
             self.window.camera_controls.source_dropdown.set(self.window.settings.source)
             self.window.camera_controls.source_dropdown.forget_last_trigger()
-            self._install_usb_driver(source)
+            if source.replaces_driver:
+                self.switch_usb_driver(instance=source.driver_for)
+            else:
+                self._install_usb_driver(source)
             return
         if source is not None and source.setup_for:
             self.window.camera_controls.source_dropdown.set(self.window.settings.source)
@@ -970,15 +973,19 @@ class CameraManager(QObject):
             if source.install_packages:
                 self._start_package_install(source.install_packages)
 
-    def switch_usb_driver(self, vendor_ids: tuple[int, ...] | None = None) -> None:
+    def switch_usb_driver(
+        self, vendor_ids: tuple[int, ...] | None = None, *, instance: str = ""
+    ) -> None:
         """Ask, then replace the vendor's driver of a connected camera by WinUSB.
 
-        ``vendor_ids`` limits it to the cameras of these USB vendors.
+        ``vendor_ids`` limits it to the cameras of these USB vendors, ``instance`` to
+        the camera with this Windows device ID.
         """
         devices = [
             device
             for device in usb_driver.cameras_to_switch()
-            if vendor_ids is None or device.vendor_id in vendor_ids
+            if (vendor_ids is None or device.vendor_id in vendor_ids)
+            and instance in ("", device.instance)
         ]
         if not devices:
             QMessageBox.information(

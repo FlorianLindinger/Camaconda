@@ -276,8 +276,10 @@ USB3 cameras need the WinUSB driver, which is part of Windows:
 - **No administrator rights:** nothing changes if the prompt is refused. Ask whoever manages the
   computer to do this step once with the camera plugged in. Camaconda then uses the camera
   without administrator rights. Zadig and the manufacturers' drivers need an administrator too.
-- **Manufacturer's driver installed:** Camaconda leaves it alone unless you choose **Advanced →
-  Camera list → Switch Camera to WinUSB…**. The manufacturer's programs then no longer find the
+- **Manufacturer's driver installed:** Camaconda leaves it alone unless you ask. If the
+  manufacturer's software is missing, the camera list offers **Use without the manufacturer's
+  software: ...**. Otherwise use **Advanced → Camera list → Switch Camera to WinUSB…**. Both
+  replace the driver after a warning. The manufacturer's programs then no longer find the
   camera, and Camaconda treats it as a new camera with default settings. **Undo USB Driver
   Install…** brings the manufacturer's driver back.
 - **Other cases:** use Zadig instead:

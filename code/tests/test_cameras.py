@@ -1484,7 +1484,11 @@ def test_driver_entries_only_for_supported_cameras_without_any_driver(
         UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\off", None, 22, 0x1E10, _U3V),
     ]
     monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns(devices))
-    entries = {s.driver_for: s.description for s in list_sources() if s.driver_for}
+    entries = {
+        s.driver_for: s.description
+        for s in list_sources()
+        if s.driver_for and not s.replaces_driver
+    }
     assert set(entries) == {blackfly, other, seek}
     assert entries[blackfly] == "Install USB driver: FLIR / Point Grey"
     assert entries[other].endswith("USB3 Vision camera [untested]")
@@ -1565,6 +1569,40 @@ def test_only_switching_replaces_the_driver_of_the_manufacturer(
     for device in devices:
         usb_driver.run_as_administrator_part(usb_driver.SWITCH, device.instance)
     assert installed == [vendors.instance]
+
+
+@pytest.mark.parametrize(
+    ("packages", "software", "offered"),
+    [
+        ((), "FlyCapture2", True),
+        ((), None, False),  # works with the manufacturer's software
+        (("some-package",), "FlyCapture2", False),  # Camaconda can install it
+    ],
+)
+def test_the_list_offers_to_do_without_missing_vendor_software(
+    monkeypatch: pytest.MonkeyPatch,
+    packages: tuple[str, ...],
+    software: str | None,
+    offered: bool,
+):
+    from cameras import usb_driver
+    from cameras.discovery import UsbDriver
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(usb_driver.sys, "platform", "win32")
+    monkeypatch.setattr(
+        PointGreyCamera, "missing_packages", classmethod(returns(packages))
+    )
+    monkeypatch.setattr(
+        PointGreyCamera, "missing_software", classmethod(returns(software))
+    )
+    blackfly = UsbDriver(r"USB\VID_1E10&PID_3300&MI_00\1", "PGRUSBCam", 0, 0x1E10, _U3V)
+    unknown = UsbDriver(r"USB\VID_1234&PID_0001&MI_00\2", "vendor", 0, 0x1234, _U3V)
+    monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns([blackfly, unknown]))
+    entries = {s.driver_for: s.description for s in list_sources() if s.replaces_driver}
+    assert (blackfly.instance in entries) == offered
+    assert unknown.instance in entries  # no camera type could use it otherwise
+    assert all("Use without" in text for text in entries.values())
 
 
 def test_seek_gets_one_entry_for_its_driver_and_packages(

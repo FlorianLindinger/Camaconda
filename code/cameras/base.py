@@ -49,6 +49,7 @@ class Source:
     ] = ()  # pip packages to install instead of connecting
     setup_for: str = ""  # type_name whose vendor software is missing (shows the steps)
     driver_for: str = ""  # Windows device ID of a camera that needs the WinUSB driver
+    replaces_driver: bool = False  # driver_for has the manufacturer's driver so far
 
     confirm_pairing: bool = False
 
@@ -312,7 +313,7 @@ def list_sources(
 ) -> list[Source]:
     """All dropdown entries: video devices (with detected type), then each type's own.
 
-    Entries for cameras without a USB driver follow, then install and setup entries for
+    Entries for cameras that need another USB driver follow, then install and setup entries for
     camera types with a connected USB camera, or for every type missing software if
     ``all_installs``. An error in one type is
     logged and leaves the entries of the others, see also ``discovery_errors``.
@@ -546,7 +547,31 @@ def _driver_sources() -> list[Source]:
                 install_packages=packages,
             )
         )
+    for device in try_call(usb_driver.cameras_to_switch, []):
+        if _needs_vendor_software(device.vendor_id):
+            sources.append(
+                Source(
+                    DRIVER_PREFIX + device.instance,
+                    "Use without the manufacturer's software: "
+                    f"{usb_camera_name(device)} (changes its USB driver)",
+                    driver_for=device.instance,
+                    replaces_driver=True,
+                )
+            )
     return sources
+
+
+def _needs_vendor_software(vendor_id: int) -> bool:
+    """Whether no camera type can use this vendor's cameras until the user gets software.
+
+    False if a type is ready or only lacks packages that Camaconda can install itself.
+    """
+    return all(
+        not _ask_type(cls, cls.missing_packages, ())
+        and _ask_type(cls, cls.missing_software, None)
+        for cls in camera_types()
+        if vendor_id in cls.usb_vendor_ids
+    )
 
 
 def _type_of_vendor(vendor_id: int) -> type[Camera] | None:

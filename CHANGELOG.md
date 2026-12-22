@@ -35,8 +35,10 @@
   Thermal camera without a driver the WinUSB driver of Windows. It needs no download, only an
   administrator's confirmation. **Advanced → Camera list → Undo USB Driver Install…** removes it.
   Tested with a Point Grey Blackfly only.
-- **Advanced → Camera list → Switch Camera to WinUSB…** replaces the manufacturer's driver of such a
-  camera, so it works without the manufacturer's software. The same undo button brings the driver back.
+- **Use without the manufacturer's software** in the camera list replaces the manufacturer's driver of
+  such a camera, so it works without that software. The entry appears if the software is missing.
+  **Advanced → Camera list → Switch Camera to WinUSB…** does the same at any time. The same undo
+  button brings the driver back.
 - Seek Thermal cameras get one entry that installs the driver and the Python packages.
 - The camera list always shows USB cameras found through Aravis, and looks for GigE cameras in the
   background if a wired network is connected. **Show Aravis cameras** is gone.

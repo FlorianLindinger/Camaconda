@@ -104,7 +104,8 @@ class AdvancedControls:
         self.switch_usb_driver_button.setToolTip(
             "Use a connected USB3 Vision camera without the manufacturer's software: "
             "replaces its driver by the WinUSB driver of Windows. The manufacturer's "
-            "programs then no longer find it. Needs an administrator."
+            "programs then no longer find it. Needs an administrator. The camera "
+            "dropdown offers this by itself if the manufacturer's software is missing."
         )
         self.switch_usb_driver_button.setEnabled(sys.platform == "win32")
         self.undo_usb_driver_button = Button(

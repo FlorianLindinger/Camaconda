@@ -1272,9 +1272,12 @@ def test_switching_the_driver_warns_and_disconnects_the_camera(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
     from cameras import usb_driver
+    from cameras.base import Source
     from cameras.discovery import UsbDriver
 
     device = UsbDriver("X", "PGRUSBCam", 0, 0x1E10)
+    entry = Source("driver:X", "Use without", driver_for="X", replaces_driver=True)
+    window._camera_sources = {entry.key: entry}
     changes: list[tuple[str, str]] = []
     texts: list[str] = []
 
@@ -1293,7 +1296,7 @@ def test_switching_the_driver_warns_and_disconnects_the_camera(
     window.camera_manager.switch_usb_driver((0x2676,))  # another manufacturer
     assert "No connected" in texts.pop()
     window.settings.source = "pointgrey:sn:1"
-    window.camera_manager.switch_usb_driver()
+    window.camera_manager.on_source_selected(entry.key)
     assert window.settings.source == ""
     assert "FLIR / Point Grey" in texts[0] and "no longer find" in texts[0]
     deadline = time.monotonic() + 8
