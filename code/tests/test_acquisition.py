@@ -2709,6 +2709,45 @@ def test_metrics_use_fit_frame_time_instead_of_completion_time(
     assert "fit_d_px" not in present(shared.latest_metrics.get())
 
 
+def test_recording_warns_about_lost_frames(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: QApplication,
+    caplog: pytest.LogCaptureFixture,
+):
+    from src.core.saving import RecordingFormat
+
+    frames = [np.full((8, 8), i, dtype=np.uint16) for i in range(8)]
+    loop, _, shared = make_loop(monkeypatch, frames)
+    count = 3
+    timing = type(loop.timing)
+    monkeypatch.setattr(timing, "missing_frames", property(lambda _self: count))
+
+    def record(name: str, lost: int) -> list[str]:
+        nonlocal count
+        caplog.clear()
+        path = loop.recorder.start(
+            tmp_path / name, RecordingFormat.RAW_TIFF, shared.power_scale.get(), 30
+        )
+        loop.step()
+        count += lost
+        loop.step()
+        loop.recorder.stop()
+        assert path.is_file()
+        return [r.message for r in caplog.records if r.levelname == "WARNING"]
+
+    loop.step()  # connects
+    assert record("complete", 0) == []  # the 3 before it do not count
+    (message,) = record("gap", 2)
+    assert "about 2 from the camera did not arrive" in message
+    assert record("complete again", 0) == []
+
+    loop.recorder.frames_dropped = 4
+    loop._on_recording_finished(tmp_path / "gone.tif")
+    assert "4 were not saved" in caplog.records[-1].message
+    loop.shutdown()
+
+
 def test_failed_replacement_does_not_link_to_the_old_recording(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
 ):

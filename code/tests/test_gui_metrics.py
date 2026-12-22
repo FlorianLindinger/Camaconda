@@ -8,7 +8,7 @@ import numpy as np
 import pyqtgraph as pg
 import pytest
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QPalette, QPen, QWheelEvent
+from PySide6.QtGui import QAction, QColor, QImage, QPalette, QPen, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDockWidget
 from src import config
@@ -384,7 +384,7 @@ def test_metrics_axis_controls_apply_to_all_plots(window: "MainWindow"):
 def test_metrics_x_axes_align_with_different_y_tick_widths(window: "MainWindow"):
     metrics = window.roi_metrics_plot_widget
     window.docks["metrics"].raise_()
-    narrow, wide = metrics.mean_plot, metrics.max_plot  # in the same column
+    narrow, wide = metrics.int_plot, metrics.max_plot  # in the same column
     run_events_for(0.2)
     assert not narrow.getAxis("left").isVisible()  # values always on the right
     # Reserve extra tick-label space without depending on when offscreen Qt paints.
@@ -404,7 +404,9 @@ def test_metrics_x_axes_align_with_different_y_tick_widths(window: "MainWindow")
     assert wide.viewRange()[0] == pytest.approx(narrow.viewRange()[0])
 
 
-def test_metrics_default_layout_matches_the_six_plot_view(window: "MainWindow"):
+def test_metrics_default_layout_has_a_tall_peak_plot_over_two_others(
+    window: "MainWindow",
+):
     metrics = window.roi_metrics_plot_widget
     window.resize(1150, 980)
     window.docks["metrics"].raise_()
@@ -421,33 +423,14 @@ def test_metrics_default_layout_matches_the_six_plot_view(window: "MainWindow"):
     assert not metrics.track_max_button.isChecked()
     assert metrics.get_saved_state()["max"] == []
 
-    left = [
-        metrics.plot_docks[plot]
-        for plot in (metrics.max_plot, metrics.mean_plot, metrics.int_plot)
-    ]
-    right = [
-        metrics.plot_docks[plot]
-        for plot in (
-            metrics.avg_plot,
-            metrics.position_plots["fit_x"],
-            metrics.position_plots["fit_y"],
-        )
-    ]
-    assert {metrics.plot_docks[plot] for plot in metrics._shown_plots} == set(
-        left + right
-    )
-    assert left[0].x() < right[0].x()
-    assert left[0].width() / (left[0].width() + right[0].width()) == pytest.approx(
-        0.61, abs=0.04
-    )
-    for column in (left, right):
-        assert len({dock.x() for dock in column}) == 1
-        assert column[0].y() < column[1].y() < column[2].y()
-        assert column[0].height() / sum(
-            dock.height() for dock in column
-        ) == pytest.approx(0.56, abs=0.04)
-    for left_dock, right_dock in zip(left, right, strict=True):
-        assert left_dock.y() == pytest.approx(right_dock.y(), abs=3)
+    plots = (metrics.max_plot, metrics.int_plot, metrics.avg_plot)
+    assert metrics._shown_plots == set(plots)
+    docks = [metrics.plot_docks[plot] for plot in plots]
+    assert len({dock.x() for dock in docks}) == 1
+    assert docks[0].y() < docks[1].y() < docks[2].y()
+    total = sum(dock.height() for dock in docks)
+    shares = [dock.height() / total for dock in docks]
+    assert shares == pytest.approx([0.5, 0.25, 0.25], abs=0.04)
 
 
 def test_metrics_layout_survives_restarts_with_another_tab_in_front(
@@ -465,12 +448,15 @@ def test_metrics_layout_survives_restarts_with_another_tab_in_front(
         metrics = window.roi_metrics_plot_widget
         _wait_for_metrics_layout(metrics)
         run_events_for(0.3)
-        plots = (metrics.max_plot, metrics.mean_plot, metrics.int_plot)
+        plots = (metrics.max_plot, metrics.int_plot, metrics.avg_plot)
+        docks = [metrics.plot_docks[plot] for plot in plots]
+        assert metrics._shown_plots == set(plots)
+        assert docks[0].y() < docks[1].y() < docks[2].y()  # one column, width last
         heights.append([metrics.plot_docks[plot].height() for plot in plots])
         window.docks["full"].raise_()
         run_events_for(0.1)
         window.close()
-    for top, *rest in heights:  # the tall top row of the default layout
+    for top, *rest in heights:  # the tall top plot of the default layout
         assert top == pytest.approx(heights[0][0], rel=0.05)
         assert top > 1.8 * max(rest)
 
@@ -825,7 +811,7 @@ def test_metrics_background_history_continues_while_hidden_and_minimized(
 def test_metrics_defers_painting_until_dock_resize_settles(window: "MainWindow"):
     window.docks["metrics"].raise_()
     metrics = window.roi_metrics_plot_widget
-    first, second = metrics.avg_plot, metrics.position_plots["peak_x"]
+    first, second = metrics.max_plot, metrics.avg_plot
 
     _wait_for_metrics_layout(metrics)
     assert first.viewport().updatesEnabled()
@@ -833,7 +819,7 @@ def test_metrics_defers_painting_until_dock_resize_settles(window: "MainWindow")
     area.resizeDocks(
         [metrics.plot_docks[first], metrics.plot_docks[second]],
         [200, 700],
-        Qt.Orientation.Horizontal,
+        Qt.Orientation.Vertical,
     )
     run_events_for(0.02)
     assert metrics.is_resizing()
@@ -1559,3 +1545,34 @@ def _pen(curve: pg.PlotDataItem) -> QPen:
     pen = curve.opts["pen"]
     assert isinstance(pen, QPen)
     return pen
+
+
+def test_metric_curve_is_as_wide_as_a_two_pixel_line(qapp: QApplication):
+    from src.gui.panels.live_plot import LivePlot
+
+    def painted(plot: LivePlot) -> np.ndarray:
+        plot.resize(300, 200)
+        plot.hideAxis("left")
+        plot.hideAxis("bottom")
+        plot.showGrid(x=False, y=False)
+        plot.show()
+        qapp.processEvents()
+        image = plot.grab().toImage().convertToFormat(QImage.Format.Format_RGB32)
+        pixels = np.frombuffer(image.constBits(), np.uint8)
+        pixels = pixels.reshape(image.height(), image.width(), 4)
+        plot.close()
+        return (pixels[..., 2] > 150) & (pixels[..., 1] < 100)  # red
+
+    pen = pg.mkPen("#ff0000", width=2)
+    # up and down along both diagonals, and level
+    x, y = [0, 1, 2, 3], [0, 1, 0, 0]
+    fast, plain = LivePlot(), LivePlot()
+    fast._add_line(pen=pen).setData(x, y)
+    plain.plot(x, y, pen=pen)
+    fast_pixels, plain_pixels = painted(fast), painted(plain)
+    assert plain_pixels.sum() > 400
+    for part in range(3):
+        columns = slice(110 * part, 110 * part + 80)
+        assert fast_pixels[:, columns].sum() == pytest.approx(
+            plain_pixels[:, columns].sum(), rel=0.3
+        )

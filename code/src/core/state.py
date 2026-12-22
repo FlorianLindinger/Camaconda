@@ -188,6 +188,7 @@ class Status:
     max_percent: float | None = None
     fps: float | None = None
     fps_limit: str = ""  # what limits the frame rate: camera or processing
+    missing_frames: int | None = None  # see FrameTiming.missing_frames
     fit_fps: float | None = None
     fit_summary: FitSummary | None = None
     fit_limits: tuple[str, ...] = ()

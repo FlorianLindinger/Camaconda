@@ -1,57 +1,14 @@
 # App TODO
 
-split acquisition.py for better code strucure as far as better
 
-does CITATION.cff have to be in root? should it?
-
-improve the performance on low end pcs
-
-- [ ] Add balanced, maximum FPS and low-power presets alongside Reduce analysis load.
- with chekcmark to auto enable on battery and alwways auto disabled again on plugged in. manual setting overririees this
-
-what means "- [ ] Extend contextual help."?
-
-what means "- [ ] Reopen unfinished CSVs, summarize valid samples and flag incomplete rows."?
-
-do for me: "test Aravis with pointgray"
-
-do for me: "Before the release: open the 3D tab once in the built .exe. PyOpenGL 4 needs its plug-ins packed into the build, and I did not build one."
-
-add a move zoom center to peak button. defuatl not in bar
-
-what do i have to do for signing
-
-waht do i ahve to do for Zenodo DOI
-
-sometimes exopser scaling or resetting or whatever is curretn work on exposrue change and sometimes not. cpould it be that it somehw sees a value from before change for an instant?
-
-do for me: "- [ ] Run the exact Windows executable from the build artifact with a real camera. Verify that it
-  opens the camera, shows a live image, and captures a frame. Attach the tested executable as an
-  optional release asset and keep the ZIP as the recommended download."
-
-what means: "- [ ] Keep each measurement linked to its source frame and capture time as it passes between threads. Include ROI, exposure, gain, calibration and processing settings so a later settings change cannot alter the recorded context.
-"
-
-can you do: "- [ ] Test video encoder failures on target PCs. Verify that existing files survive, the error is clear and recording works with an alternative format."?
-
-is this still open or needed:_ "- [ ] Extend tooltip coverage to controls created after selecting a camera or opening a dialog."
-
-are more tests needed?
-
-are there tools i could add for people who want to add a camera?
-
-the highlighting for changing exposure looks weird style wise. what are alternavives?
-
-is it supposted to run
-PyApp app checks (.github/workflows/pyapp-app-checks.yml at bc34fe8)->
-Process completed with exit code 1.
-Can i get a more descripive name in template?
 
 -------------
 
-flir stuff with profile agiants line and suqare nad cirlce? or just power in curlce and so on. roi kind of does that
-battery saving mode
+should i add the center button to bar?
 
+flir stuff with profile agiants line and suqare nad cirlce? or just power in curlce and so on. roi kind of does that
+battery saving mode:
+  Several measuring shapes (circle, box, line), each with its own mean, max and sum. FLIR has spot, box, line and ellipse tools. A circle for power in an aperture and a profile along a tilted line fit your TODO.
 
 
 -------------
@@ -71,14 +28,16 @@ ask 6.3 to make good readme
 
 -------------
 
-## Release and sharing
-
-- do full ai check again
-- Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
-- [ ] Send to KL.
-
 ## Manual validation
 
+- do i want that much expensive for metrics default? i guess i could just have size,peak,sum
+- test screenshot result
+- test snapshot result
+- Test flir Beamprofiler
+- test IDS
+- test basler
+- test wincam
+- test boson. Think about gain mode if needed and default correct
 - cheklc if it prompts to updaett
 - [ ] Test adding a camera manually and review the camera implementations.
 - [ ] Fill in the [device test record](../cameras/README.md#device-test-record) for each camera.
@@ -95,3 +54,6 @@ ask 6.3 to make good readme
 ## Future
 
 - [ ] Add named camera settings profiles.
+- do full ai check again
+- Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
+- [ ] Send to KL.

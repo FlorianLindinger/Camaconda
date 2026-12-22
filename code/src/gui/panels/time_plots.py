@@ -54,7 +54,7 @@ class MetricTimePlot(LivePlot):
         #: values repeat after this much, e.g. 180 for the angle of an axis; 0: never
         self.average_period = 0.0
         self._average_breaks = np.empty(0, dtype=np.intp)
-        self.average_curve = self.plot([], [], connect="finite")
+        self.average_curve = self._add_line(connect="finite")
         self.average_curve.setZValue(5)  # over the samples, below the max/min lines
         # invisible points at the pin/max/min values: the y range always shows them
         self._marker_bounds = self.plot([], [], pen=pg.mkPen(0, 0, 0, 0))

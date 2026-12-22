@@ -9,7 +9,7 @@ from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
 from src.gui.panels.metrics import (
-    DEFAULT_METRIC_COLUMNS,
+    DEFAULT_METRICS,
     METRIC_HELP,
     METRIC_LABELS,
     MaxOnExposure,
@@ -104,7 +104,6 @@ class MetricsControls:
         self.average_line_selector.setToolTip(
             "Total duration in seconds, split equally before and after each sample."
         )
-        default_plots = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
             checkbox = Checkbox(
@@ -112,7 +111,7 @@ class MetricsControls:
                     key, visible
                 ),
                 label,
-                start_value=key in default_plots,
+                start_value=key in DEFAULT_METRICS,
             )
             checkbox.setObjectName(f"metric_visible_{key}")
             checkbox.setToolTip(METRIC_HELP[key])

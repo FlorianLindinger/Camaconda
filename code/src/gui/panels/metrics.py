@@ -69,7 +69,8 @@ METRIC_LABELS = {
     **ANGLE_PLOT_LABELS,
 }
 
-DEFAULT_METRIC_COLUMNS = (("max", "mean", "sum"), ("width", "fit_x", "fit_y"))
+#: shown at first, below each other: the first gets half of the height
+DEFAULT_METRICS = ("max", "sum", "width")
 
 #: related plots, placed next to each other by "Arrange"
 METRIC_GROUPS = (
@@ -272,7 +273,7 @@ class MetricsTimePlots(LazyPlotPanel):
         layout.addWidget(header)
         # no tabs: a plot dropped onto another as a tab couldn't be dragged out again
         self.plot_area = DockArea(tabs=False)
-        self._shown_keys = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
+        self._shown_keys = set(DEFAULT_METRICS)
         self._empty_label = QLabel("Choose metrics in the sidebar.")
         self._empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._empty_label.hide()
@@ -779,11 +780,9 @@ class MetricsTimePlots(LazyPlotPanel):
             return
         self.build_plots()
         docks = [self._plot_docks[self._metric_plots[key]] for key in shown]
-        default_plots = shown == [
-            key for column in DEFAULT_METRIC_COLUMNS for key in column
-        ]
+        default_plots = shown == list(DEFAULT_METRICS)
         if default_plots:
-            starts = (0, len(DEFAULT_METRIC_COLUMNS[0]), len(shown))
+            starts = (0, len(shown))
         else:
             # The plot area itself grows with the plots stacked in it.
             visible = self.plot_scroll.viewport()
@@ -815,14 +814,11 @@ class MetricsTimePlots(LazyPlotPanel):
         width, height = area.width(), area.height()
         tops = [group[0] for group in groups]
         if default_plots:
-            left = round(0.61 * width)
-            top = round(0.56 * height)
-            rest = height - top
-            area.resizeDocks(tops, [left, width - left], Qt.Orientation.Horizontal)
-            for group in groups:
-                area.resizeDocks(
-                    group, [top, rest // 2, (rest + 1) // 2], Qt.Orientation.Vertical
-                )
+            area.resizeDocks(
+                groups[0],
+                [height // 2, height // 4, height // 4],
+                Qt.Orientation.Vertical,
+            )
         else:
             area.resizeDocks(
                 tops, [width // len(tops)] * len(tops), Qt.Orientation.Horizontal

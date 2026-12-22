@@ -14,6 +14,9 @@ README under [Supported cameras](../../README.md#supported-cameras) and
 | `sdk_camera.py` | `SdkCamera`: shared base for cameras reached through a vendor SDK. One dropdown entry per camera, keyed by serial number, and the "SDK missing" message. |
 | `discovery.py` | Finding devices: video device names and paths (Windows DirectShow), USB vendor IDs and arrival order, FLIR COM ports. |
 | `check.py` | The camera test, see [Test a camera](#test-a-camera). |
+| `Test a camera.cmd` | Double-click: shows the connected cameras and tests the one you pick. |
+| `Test performance.cmd` | Double-click: how many frames per second Camaconda reaches on this computer, without a camera. |
+| `Test camera code without cameras.cmd` | Double-click: the automatic tests of the camera types. |
 | `__init__.py` | Imports every type folder. A new folder must be added to its list. |
 | `template_company_series/` | The folder to copy for a new camera, with the full list of what to implement ([its README](template_company_series/README.md)). |
 | `<company>_<series>/` | One camera type: `camera.py` (the class) and `settings.py` (its fixed values: pixel values for 0/100 %, resolution, timeouts, SDK paths). |
@@ -45,7 +48,11 @@ DataRay, HIKMICRO and Seek types) were written from the vendors' documentation a
 ## Test a camera
 
 `check.py` tests any camera type the way Camaconda uses it. Close Camaconda and other programs that
-use the camera, then run it in the `code` folder:
+use the camera, then double-click `Test a camera.cmd` and pick the camera by its number.
+`Test this camera.cmd` in `template_company_series/` does the same for the cameras of the folder it is
+in, also before the type is registered. Copied with the template, it tests your new type.
+
+Or run it in the `code` folder:
 
 ```powershell
 $python = ".\pyapp\generated\.venv\Scripts\python.exe"

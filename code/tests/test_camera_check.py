@@ -209,3 +209,57 @@ def test_command_tests_the_simulated_beam(capsys: pytest.CaptureFixture[str]):
     output = capsys.readouterr().out
     assert "Camera type: simulated beam" in output
     assert "[ok] Reopening" in output and "Result: 0 failed" in output
+
+
+def _answers(monkeypatch: pytest.MonkeyPatch, *answers: str) -> None:
+    left = iter(answers)
+
+    def answer(_prompt: str) -> str:
+        return next(left)
+
+    monkeypatch.setattr("builtins.input", answer)
+
+
+def test_command_asks_for_the_camera(
+    camera_type: type[FakeCamera],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    monkeypatch.setattr(camera_type, "control_settling_frames", 2)
+    _answers(monkeypatch, "7", "", "1", "n")  # not in the list, search again, camera
+    assert check.main(["--choose", "--seconds", "0.5"]) == 0
+    output = capsys.readouterr().out
+    assert '"7" is not in the list' in output
+    assert output.count("[1] Fake") == 3
+    assert "[ok] Reopening" in output and "Dark image" not in output
+
+    _answers(monkeypatch, "q")
+    tested = len(camera_type.instances)
+    assert check.main(["--choose"]) == 2
+    assert len(camera_type.instances) == tested
+
+
+def test_command_finds_cameras_of_a_folder_that_is_not_registered(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from cameras import base
+    from cameras.template_company_series.camera import YourCompanyYourSeriesCamera
+
+    monkeypatch.setattr(base, "_camera_types", list(base._camera_types))
+    devices = [("Webcam", "path a"), ("New Beam Camera", "path b")]
+    monkeypatch.setattr(base, "list_video_device_paths", returns(devices))
+    monkeypatch.setattr(base, "list_video_devices", returns([n for n, _ in devices]))
+    monkeypatch.setattr(check, "list_network_sources", dict)
+
+    folder = "template_company_series"
+    _answers(monkeypatch, "q")
+    assert check.main(["--type", folder]) == 2
+    output = capsys.readouterr().out
+    assert "No camera found" in output and "DEVICE_NAME_HINTS" in output
+
+    monkeypatch.setattr(YourCompanyYourSeriesCamera, "device_name_hints", ("beam",))
+    assert check.main(["--type", folder, "--list"]) == 0
+    output = capsys.readouterr().out
+    assert "New Beam Camera" in output and "Webcam" not in output
+
+    assert check.main(["--type", "no_such_folder"]) == 2

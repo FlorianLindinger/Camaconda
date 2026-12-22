@@ -505,9 +505,9 @@ def _draw_labelled_marker(
         )
     font = painter.font()
     font.setBold(True)
-    # largest font (7 pt down to 5 pt) that fits the bar; else a word's first letter
+    # largest font (9 pt down to 5 pt) that fits the bar; else a word's first letter
     lines = label.splitlines()
-    for point_size in (7, 6, 5):
+    for point_size in (9, 8, 7, 6, 5):
         font.setPointSize(point_size)
         painter.setFont(font)
         metrics = painter.fontMetrics()

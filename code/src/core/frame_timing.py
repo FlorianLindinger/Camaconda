@@ -3,6 +3,7 @@
 import time
 from collections import deque
 from collections.abc import Iterable
+from statistics import median
 
 from src import config
 
@@ -24,6 +25,25 @@ class FrameTiming:
         self._counter = 0
         self._clock = time.perf_counter()
         self.measured_fps: float | None = None  # over the last full sample
+        self._missing = _MissingFrames()
+
+    @property
+    def missing_frames(self) -> int | None:
+        """About how many camera frames never arrived since the camera connected.
+
+        Estimated from gaps between the frames. None while the user's frame rate limit
+        leaves out frames on purpose. A processing that is always slower than the
+        camera leaves no gaps: see ``limit``.
+        """
+        return None if self.max_fps else self._missing.count
+
+    def forget_missing_frames(self) -> None:
+        """Count from 0 again, for a new connection."""
+        self._missing = _MissingFrames()
+
+    def expect_new_rate(self) -> None:
+        """The camera may send at another rate now, e.g. with a new exposure time."""
+        self._missing.restart()
 
     @property
     def intervals(self) -> tuple[float, ...]:
@@ -62,6 +82,8 @@ class FrameTiming:
             self._read_waits.append(read_wait)
             if was_waiting is not None:
                 self._frames_waiting.append(was_waiting)
+            if not self.max_fps:
+                self._missing.add(period)
         self.last_read = captured_at
         self._capped = self.cap_waited
         self.cap_waited = False
@@ -76,6 +98,7 @@ class FrameTiming:
         self._intervals.clear()
         self._read_waits.clear()
         self._frames_waiting.clear()
+        self._missing.restart()
         self.measured_fps = None
         self._counter = 0
         self.cap_waited = False
@@ -139,3 +162,44 @@ def frame_rate_limit(
 # --- Private helpers ---
 
 _MIN_FRAMES_FOR_WAITING_SHARE = 10  # read-ahead frames before judging by them
+_USUAL_FRAMES = 30  # the usual time between frames is their median
+_MIN_USUAL_FRAMES = 10
+_STEADY_FRAMES = 3  # in a row at the usual rate: the gap is over
+_MAX_GAP_FRAMES = 30  # not steady by then: the camera has a new rate
+
+
+class _MissingFrames:
+    """Counts the frames that fit into gaps between the others.
+
+    Frames can also just arrive late, in quick succession after a gap: a gap is judged
+    only once the frames come at the usual rate again.
+    """
+
+    def __init__(self) -> None:
+        self.count = 0
+        self._usual: deque[float] = deque(maxlen=_USUAL_FRAMES)
+        self._gap: list[float] = []  # the times between frames since it began
+
+    def restart(self) -> None:
+        """Learn the usual rate again; the count stays."""
+        self._usual.clear()
+        self._gap.clear()
+
+    def add(self, interval: float) -> None:
+        usual = median(self._usual) if len(self._usual) >= _MIN_USUAL_FRAMES else None
+        if usual is None or (not self._gap and interval <= 1.5 * usual):
+            self._usual.append(interval)
+            return
+        self._gap.append(interval)
+        # 0.7 of a frame, not 0.5: a single late frame shifts all after it a little
+        missing = int(sum(self._gap) / usual - len(self._gap) + 0.3)
+        steady = len(self._gap) > _STEADY_FRAMES and all(
+            0.6 * usual <= time <= 1.5 * usual for time in self._gap[-_STEADY_FRAMES:]
+        )
+        if missing <= 0 or steady:
+            self.count += max(0, missing)
+            self._gap.clear()
+        elif len(self._gap) >= _MAX_GAP_FRAMES:
+            recent = self._gap[-_MIN_USUAL_FRAMES:]
+            self.restart()
+            self._usual.extend(recent)

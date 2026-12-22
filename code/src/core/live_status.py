@@ -27,6 +27,7 @@ def frame_status(
     peak_hold: float | None,
     fps: float | None,
     fps_limit: str,
+    missing_frames: int | None = None,
     clipped_pixels: tuple[int, int] | None = None,
     frame_height: int | None = None,
 ) -> Status:
@@ -81,6 +82,7 @@ def frame_status(
         max_percent=max_percent,
         fps=fps,
         fps_limit=fps_limit,
+        missing_frames=missing_frames,
         fit_fps=shared.fit_fps.get() if settings.fit_enabled else None,
         fit_summary=fit_summary,
         fit_limits=fit_limits,

@@ -1,11 +1,13 @@
 """Test a camera: connection, frames and controls, with a report for a bug report.
 
 Run it from the ``code`` folder: ``python -m cameras.check --list``, then
-``python -m cameras.check --camera KEY``. Close other programs that use the camera.
-Camaconda runs the same test under Advanced → Debug → Test camera.
+``python -m cameras.check --camera KEY``, or ``--choose`` to pick it by number. Close
+other programs that use the camera. ``Test a camera.cmd`` here does this on a
+double-click. Camaconda runs the same test under Advanced → Debug → Test camera.
 """
 
 import argparse
+import importlib
 import io
 import logging
 import math
@@ -24,7 +26,14 @@ import cv2
 import numpy as np
 import pyapp_api
 
-from cameras import Camera, create_camera, list_network_sources, list_sources
+from cameras import (
+    Camera,
+    Source,
+    create_camera,
+    list_network_sources,
+    list_sources,
+    register_camera,
+)
 from cameras.simulated import SIMULATED_KEY
 
 OK, WARNING, FAILED, SKIPPED = "ok", "warning", "FAILED", "skipped"
@@ -574,6 +583,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--camera", metavar="KEY", help="key of the camera, from --list"
     )
     parser.add_argument(
+        "--choose", action="store_true", help="show the cameras and ask for one"
+    )
+    parser.add_argument(
+        "--type",
+        metavar="FOLDER",
+        help="like --choose, only for the cameras of this folder in code/cameras; "
+        "works before the type is registered",
+    )
+    parser.add_argument(
         "--simulate", action="store_true", help="use the simulated beam, for a try"
     )
     parser.add_argument(
@@ -592,9 +610,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--seconds must be between 0.5 and 3600")
     if isinstance(sys.stdout, io.TextIOWrapper):
         sys.stdout.reconfigure(encoding="utf-8")  # also into a file
-    key = SIMULATED_KEY if args.simulate else args.camera
+    if args.type is not None and not _register_folder(args.type):
+        return 2
+    key, guided = SIMULATED_KEY if args.simulate else args.camera, args.guided
+    if key is None and not args.list and (args.choose or args.type is not None):
+        key = _choose_camera(args.type)
+        if key is None:
+            return 2
+        guided = guided or _confirmed(
+            "Also test darkness, saturation and unplugging, with your help?"
+        )
     if args.list or key is None:
-        _print_sources()
+        for source in _camera_sources(args.type):
+            print(f"{source.key}    {source.description}")
         if not args.list:
             print("\nChoose one with --camera KEY.", file=sys.stderr)
         return 0 if args.list else 2
@@ -602,7 +630,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     test = CameraTest(
         key,
         report=lambda finding: print(finding, flush=True),
-        ask=_ask_in_console if args.guided else None,
+        ask=_ask_in_console if guided else None,
         stream_s=args.seconds,
     )
     try:
@@ -676,11 +704,76 @@ def _test_values(
     return base, base - step if base - step >= low else base + step
 
 
-def _print_sources() -> None:
-    network = list_network_sources()
-    for source in list_sources(network=network):
-        if not (source.install_packages or source.setup_for or source.driver_for):
-            print(f"{source.key}    {source.description}")
+def _camera_sources(folder: str | None = None) -> list[Source]:
+    """The cameras that can be opened, of all types or of the type in ``folder``."""
+    return [
+        source
+        for source in list_sources(network=list_network_sources())
+        if not (source.install_packages or source.setup_for or source.driver_for)
+        and (folder is None or _is_from_folder(source, folder))
+    ]
+
+
+def _is_from_folder(source: Source, folder: str) -> bool:
+    try:
+        camera = create_camera(source.key)
+    except (ConnectionError, OSError, ValueError):  # just unplugged
+        return False
+    return type(camera).__module__.startswith(f"cameras.{folder}.")
+
+
+def _register_folder(folder: str) -> bool:
+    """Make the types in ``folder`` known for this run, if they are not registered yet."""
+    name = f"cameras.{folder}.camera"
+    if not (Path(__file__).parent / folder / "camera.py").is_file():
+        print(f"There is no camera.py in code/cameras/{folder}.", file=sys.stderr)
+        return False
+    module = importlib.import_module(name)
+    for cls in vars(module).values():
+        if (
+            isinstance(cls, type)
+            and issubclass(cls, Camera)
+            and cls.__module__ == name
+            and not cls.__name__.startswith("_")
+        ):
+            register_camera(cls)
+    return True
+
+
+def _choose_camera(folder: str | None) -> str | None:
+    """The key of the camera that the user picks by number; None: none."""
+    while True:
+        print("Searching for cameras...", flush=True)
+        sources = _camera_sources(folder)
+        for number, source in enumerate(sources, start=1):
+            print(f"  [{number}] {source.description}")
+        if not sources:
+            print("  No camera found.")
+            if folder is not None:
+                print(
+                    f"  Is it plugged in, and does the code in code/cameras/{folder} find "
+                    "it?\n  See DEVICE_NAME_HINTS in its settings.py or list_sources() in "
+                    "its camera.py."
+                )
+        answer = _input("\n>>> Number of the camera (Enter: search again, q: quit)  ")
+        if answer is None or answer.lower() == "q":
+            return None
+        if answer.isdecimal() and 1 <= int(answer) <= len(sources):
+            return sources[int(answer) - 1].key
+        if answer:
+            print(f'"{answer}" is not in the list.\n')
+
+
+def _confirmed(question: str) -> bool:
+    return (_input(f"\n>>> {question} (y/N)  ") or "").lower().startswith("y")
+
+
+def _input(prompt: str) -> str | None:
+    """The answer without spaces around it; None: there is no console or it was closed."""
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        return None
 
 
 def _ask_in_console(instruction: str) -> bool:

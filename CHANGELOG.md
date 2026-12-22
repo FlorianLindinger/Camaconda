@@ -98,6 +98,21 @@
 - After you connect a camera, Metrics and the fit wait until the analyzed region is that of its own
   image. The first values came from a dark corner of the image before, for as long as the image tab
   was hidden.
+- A message warns when a recording lost frames: from slow saving, on the way from the camera, or because
+  Camaconda was slower than the camera.
+- The new readout **Missed camera frames** estimates how many frames did not arrive since you connected
+  the camera. It is off by default. Turn it on under **Top & bottom bars**.
+- The average line in **Metrics** starts with a window of 1 s instead of 0.5 s: 0.5 s before and
+  after each time. A window that you saved stays.
+- The mark at half of the peak in the power bar reads 1/2 in larger digits instead of a tiny ½.
+- The plots in **Metrics** are drawn about three times faster when they show a long, noisy history. The
+  window reacts faster while a camera runs.
+- **For developers**, `code/cameras` has files to double-click: `Test a camera.cmd`,
+  `Test performance.cmd` and `Test camera code without cameras.cmd`. The template folder has
+  `Test this camera.cmd`, which tests a new camera type before it is registered.
+- **Metrics** starts with three plots instead of six, so the window reacts faster: peak power in the
+  upper half, ROI sum and average fit width below. Your own choice of plots stays. Turn the others on
+  under **Metrics → Plots**.
 - When a video encoder fails, the message names recording formats that do not need it.
 - Update the bundled PyApp-Template launcher to 2.1.0. Run Setup once after updating.
 

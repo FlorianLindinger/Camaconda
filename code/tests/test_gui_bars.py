@@ -446,6 +446,7 @@ def test_bottom_readouts_are_built_without_a_window():
         marker_positions={"x_marker": (4.4, 5.6)},
     )
     assert "fit_fps" not in values and "quality" not in values
+    assert "missing_frames" not in values  # not counted
     assert values["d80"] == ("D80", 20.0, "µm")
     assert values["x_marker"] == ("X H/V", "9/11", "µm")  # positions in µm too
     segments = readout_segments(
@@ -456,6 +457,15 @@ def test_bottom_readouts_are_built_without_a_window():
         "Clipped: 3 px (1 %)",
         "D80: 20.0 µm",
     ]
+    counted = readout_values(
+        Status(missing_frames=1234),
+        fit_enabled=False,
+        pixel_size_um=None,
+        normalize_d80=False,
+        marker_positions={},
+    )
+    missed = readout_segments(counted, ["missing_frames"], {"missing_frames"})
+    assert [text for text, *_ in missed.general] == ["Missed: 1234"]
     assert [text for text, *_ in segments.rates] == ["FPS: 30"]
     # each readout has its own hover text
     assert segments.general[2][3] == "D80: 20.0 µm"

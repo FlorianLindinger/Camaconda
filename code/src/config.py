@@ -92,7 +92,7 @@ SATURATED_COLOR = (255, 255, 255)
 # measured beam contours: (fraction of the peak above the baseline, RGB)
 BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
 FIT_CENTER_COLOR_3D = (255, 60, 255)  # the lines of the 3D fit through its center
-CONTOUR_LABELS = {0.5: "½", 0.135: "1/e²"}  # their marks on the power bar
+CONTOUR_LABELS = {0.5: "1/2", 0.135: "1/e²"}  # their marks on the power bar
 # Widths of the lines drawn into the image, by the shorter side of its part on screen
 # (start values): below this, every pixel is shown doubled, so lines can be half a camera pixel wide
 HALF_PIXEL_LINES_BELOW_PX = 100
@@ -164,7 +164,7 @@ D80_MAX_RATE_HZ = 5.0
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 1 / 30
 METRICS_DEFAULT_HISTORY_S = 60
-METRICS_AVERAGE_LINE_S = 0.5  # default window of the average line in the plots
+METRICS_AVERAGE_LINE_S = 1.0  # default window of the average line in the plots
 METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
 # points kept per metric (~0.3 MB each); longer histories are sampled less often
 # (20 min: every 1/30 s, 24 h: every 2.4 s)

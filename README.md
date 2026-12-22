@@ -358,7 +358,9 @@ Hover over a setting for help. The sidebar search matches setting names and tool
 
 Tabs can be rearranged, split and hidden. The readouts and buttons of the top and bottom bars
 are chosen under **Top & bottom bars**. To copy readouts, drag over them or double-click a
-number and press Ctrl+C; they stand still for up to 10 s while selected. Settings and layout are remembered; **Advanced**
+number and press Ctrl+C; they stand still for up to 10 s while selected. The optional readout
+**Missed camera frames** counts gaps between the camera's frames. It is an estimate and hidden while
+**Camera → Max framerate** leaves out frames on purpose. Settings and layout are remembered; **Advanced**
 exports and imports them as profiles. Right-click the image for overlays, measurement
 and snapshots. Right-click a plot for its axes and local controls. The sidebar holds
 shared settings such as the background, fit limits and image colors.
@@ -424,7 +426,7 @@ saved images always use every pixel.
 **Peak/noise**, an optional readout and part of the hover text of D4σ, is the brightest pixel above the
 background divided by the noise. If it is low, D4σ depends on the noise.
 
-The 50 % and 13.5 % contours outline the measured beam without a model. The marks ½ and 1/e² on the
+The 50 % and 13.5 % contours outline the measured beam without a model. The marks 1/2 and 1/e² on the
 power bar show their signal levels in the same colors. **Quality problems**
 appears beside the fit values at the bottom by default when clipping, a missing background or a large fit
 error could make a measurement unreliable. The fit error is the difference between the shape of
@@ -438,7 +440,7 @@ If a value is missing, set that control and take a new background to check the m
 ### Tabs
 
 - **Metrics** plots widths, power and positions over time, with up to 24 h of history.
-  A second line shows the average over 0.5 s around each time, without delay (**Metrics →
+  A second line shows the average over 1 s around each time, without delay (**Metrics →
   Average line** in the sidebar).
   Vertical dashed lines mark changes of the exposure (orange) and, for mean power and ROI sum,
   of the ROI size (gray).
@@ -500,7 +502,8 @@ camera calibrations are there too, in `gui-state.json` and `cameras`.
   elapsed capture time in seconds and cumulative queue drops. The video plays at a fixed
   rate. Use the timestamps for measurements. The recording status estimates free space
   and remaining minutes from observed writes. The recording average has a separate 256 MiB
-  budget for buffered frames and running sums. If the requested interval is too long,
+  budget for buffered frames and running sums. A message warns if the recording lost frames, from
+  slow saving or on the way from the camera. If the requested interval is too long,
   reduce **Average over [s]** using the frame limit in the message and the camera FPS.
   **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
 

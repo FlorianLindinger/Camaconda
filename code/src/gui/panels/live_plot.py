@@ -6,7 +6,7 @@ import numpy as np
 import pyqtgraph as pg
 from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QPalette, QPen, QWheelEvent
+from PySide6.QtGui import QPainter, QPalette, QPen, QTransform, QWheelEvent
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
 PLOT_HELP = (
@@ -69,8 +69,17 @@ class LivePlot(pg.PlotWidget):
 
     def _add_metric_curve(self, colors: str | tuple[str, str]) -> pg.PlotDataItem:
         self._curve_colors = colors
-        self._metric_curve = self.plot([], [], pen=self._metric_pen())
+        self._metric_curve = self._add_line(pen=self._metric_pen())
         return self._metric_curve
+
+    def _add_line(self, **options: object) -> pg.PlotDataItem:
+        """An empty curve, like ``plot`` makes one, that paints a wide pen fast."""
+        item = self.plot([], [], **options)
+        item.scene().removeItem(item.curve)
+        item.curve = _FastCurve()
+        item.curve.setParentItem(item)
+        item.curve.sigClicked.connect(item.sigClicked)
+        return item
 
     def _metric_pen(self) -> QPen:
         colors = self._curve_colors
@@ -176,6 +185,44 @@ class LazyPlotPanel(QWidget):
 
 
 # --- Private helpers ---
+
+
+class _FastCurve(pg.PlotCurveItem):
+    """Curve that paints a two-pixel pen as three strokes of one pixel.
+
+    Qt has a fast path only for lines of one pixel: with noisy data, wider ones took
+    most of the time of the window's thread.
+    """
+
+    def paint(self, *args: object, **kwds: object) -> None:
+        p = args[0]
+        assert isinstance(p, QPainter)
+        pen = self.opts["pen"]
+        fast = (
+            isinstance(pen, QPen)
+            and 1 < pen.widthF() <= 2
+            and pen.isCosmetic()
+            and pen.style() == Qt.PenStyle.SolidLine
+            and pen.color().alpha() == 255
+            and not self.opts["antialias"]
+            and self._exportOpts is False
+        )
+        if not fast:
+            super().paint(*args, **kwds)
+            return
+        thin = QPen(pen)
+        thin.setWidth(1)
+        transform = p.transform()
+        half = 0.5 / p.device().devicePixelRatioF()  # of a pixel of the screen
+        self.opts["pen"] = thin
+        try:
+            # two strokes would leave gaps or thin parts along one of the diagonals
+            for dx, dy in ((-half, -half), (half, -half), (-half, half)):
+                p.setTransform(transform * QTransform.fromTranslate(dx, dy))
+                super().paint(*args, **kwds)
+        finally:
+            self.opts["pen"] = pen
+            p.setTransform(transform)
 
 
 class _ManualRangeViewBox(pg.ViewBox):

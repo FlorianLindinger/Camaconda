@@ -97,6 +97,7 @@ class Diagnostics(CollapsibleSection):
             backend, "pixel_format", ""
         )
         serial = camera.serial_number
+        missing = loop.timing.missing_frames
         lines = [
             f"Device: {camera.type_name} {model}".rstrip(),
             f"Serial: {serial if serial is not None else 'unavailable'}",
@@ -115,6 +116,7 @@ class Diagnostics(CollapsibleSection):
             f"Limited by: {loop.fps_limit}",
             f"Last frame: {now - frame.captured:.2f} s ago",
             f"Read failures (session): {loop.camera.read_failures}",
+            f"Missed frames (estimate): {'not counted' if missing is None else missing}",
             f"Recording drops: {loop.recorder.frames_dropped}",
         ]
         for key in ("exposure", "gain"):

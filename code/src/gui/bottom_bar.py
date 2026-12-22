@@ -71,6 +71,7 @@ BOTTOM_READOUTS = {
     "peak_y": "Peak pixel vertical",
     "fit_fps": "Fit FPS",
     "fps": "Camera FPS",
+    "missing_frames": "Missed camera frames since connecting (estimate)",
     "x_marker": "X marker position (horizontal, vertical)",
     "circle_marker": "Circle marker position (horizontal, vertical)",
 }
@@ -154,6 +155,10 @@ BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
 #: combined into one readout ("ROI: max: ... · mean: ...") when more than one is shown
 ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
+MISSING_FRAMES_HELP = (
+    "Counted from gaps between the frames. A busy computer, the cable or USB port, or "
+    "the camera can cause them."
+)
 QUALITY_ISSUE_COLOR = "#e5484d"
 QUALITY_TITLE = "Measurement quality"  # starts the hover text of that readout
 QUALITY_NAME = "Quality problems"
@@ -282,6 +287,8 @@ def readout_values(
             power_values[key] = (text, f"{x * scale:.0f}/{y * scale:.0f}", unit)
     if quality is not None:
         power_values["quality"] = (QUALITY_NAME, quality[0], "")
+    if status.missing_frames is not None:
+        power_values["missing_frames"] = ("Missed", str(status.missing_frames), "")
     rates: dict[str, Readout] = {"fps": ("FPS", status.fps, "")}
     if fit_enabled:
         rates["fit_fps"] = ("Fit FPS", status.fit_fps, "")
@@ -363,6 +370,12 @@ def readout_segments(
         tooltip = f"{BOTTOM_READOUTS[key]}: {reading}{note}"
         if key == "roi_sum":
             tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
+        if key == "missing_frames":
+            tooltip += f"\n{MISSING_FRAMES_HELP}"
+            if fps_limit.startswith("processing"):
+                tooltip += (
+                    "\nCamaconda is slower than the camera now: more are left out."
+                )
         if key == "d4s_peak_noise":
             tooltip += (
                 "\nBrightest pixel above the background, divided by the noise (1σ). "

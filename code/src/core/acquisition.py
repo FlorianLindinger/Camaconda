@@ -193,6 +193,7 @@ class AcquisitionLoop:
         # Count on the camera thread so even events between saved samples survive.
         self._clipped_frames = 0
         self._interruptions = 0
+        self._recording_losses = _RecordingLosses()
         self._clipped_until = 0
         self.frame_info: FrameInfo | None = None
         #: the last camera frame before the dead pixel correction (unoriented)
@@ -437,6 +438,7 @@ class AcquisitionLoop:
             if period is not None and period > longest:
                 self._interruptions += 1
         if restoring or self.controls.skip_frame():
+            timing.expect_new_rate()
             return None
         return _Reading(
             camera,
@@ -789,6 +791,7 @@ class AcquisitionLoop:
                     peak_hold=self.power.peak,
                     fps=self.timing.measured_fps,
                     fps_limit=self.fps_limit,
+                    missing_frames=(None if offline else self.timing.missing_frames),
                     clipped_pixels=(reading.clipped, image.raw.size),
                     frame_height=height,
                 )
@@ -812,6 +815,10 @@ class AcquisitionLoop:
         )
         self.recording_signature = signature
         if self.recorder.is_recording:
+            if self.recorder.recording_id != self._recording_losses.recording_id:
+                self._recording_losses = _RecordingLosses(self.recorder.recording_id)
+            if reading.offline is None:
+                self._recording_losses.note_frame(self.timing)
             self.recorder.add(
                 image.oriented_raw,
                 rgb,
@@ -1312,6 +1319,7 @@ class AcquisitionLoop:
             # camera's own settings: send exposure and gain again
             self._connect_failures = 0
             self.controls.connected()
+            self.timing.forget_missing_frames()
             self._measurement_state += 1
             self.reset_display()
             if self._last_connected_source == source and not isinstance(
@@ -1469,6 +1477,28 @@ class AcquisitionLoop:
             self.signals.status.emit(status)
             self._last_status = status
 
+    def _warn_about_lost_frames(self) -> None:
+        recorder, losses = self.recorder, self._recording_losses
+        reasons = []
+        if recorder.frames_dropped:
+            reasons.append(
+                f"{recorder.frames_dropped} were not saved, because compressing or the "
+                "disk was too slow"
+            )
+        known = losses.recording_id == recorder.recording_id
+        if known and losses.missing:
+            reasons.append(
+                f"about {losses.missing} from the camera did not arrive, "
+                "because of a busy computer, the cable or USB port, or the camera"
+            )
+        if reasons:
+            log.warning(f"The recording lost frames: {'; '.join(reasons)}.")
+        if known and losses.mostly_slow:
+            log.warning(
+                "The recording can miss more frames than counted: Camaconda was slower "
+                "than the camera. See the hover text of the camera FPS."
+            )
+
     def _on_recording_finished(self, path: Path) -> None:
         recorder = self.recorder
         dropped = (
@@ -1483,6 +1513,7 @@ class AcquisitionLoop:
             )
         else:
             log.info(f"Recorded {recorder.frames_written} frames{dropped}")
+        self._warn_about_lost_frames()
         if recorder.error is None and recorder.frames_written and path.is_file():
             self.signals.print_html.emit(saved_path_html(path))
         # a system notification only for a recording that ended by itself (max length)
@@ -1505,6 +1536,34 @@ class AcquisitionLoop:
 
 
 _CONNECTING = ("Connecting...", "")
+
+_FRAMES_PER_SPEED_CHECK = 30
+
+
+@dataclass
+class _RecordingLosses:
+    """Camera frames that one recording never got. Written by the camera thread only."""
+
+    recording_id: int | None = None
+    missing: int = 0  # about, see FrameTiming.missing_frames
+    _last_count: int | None = None
+    _frames: int = 0
+    _slow_checks: int = 0
+
+    def note_frame(self, timing: FrameTiming) -> None:
+        count = timing.missing_frames
+        if count is not None and self._last_count is not None:
+            self.missing += max(0, count - self._last_count)
+        self._last_count = count
+        self._frames += 1
+        if self._frames % _FRAMES_PER_SPEED_CHECK == 0:
+            self._slow_checks += timing.limit.startswith("processing")
+
+    @property
+    def mostly_slow(self) -> bool:
+        """Processing took longer than a frame lasts: that leaves no gaps to count."""
+        checks = self._frames // _FRAMES_PER_SPEED_CHECK
+        return checks > 0 and self._slow_checks >= 0.5 * checks
 
 
 def _replace_dead_pixels(
