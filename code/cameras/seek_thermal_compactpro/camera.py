@@ -59,7 +59,7 @@ class SeekCamera(Camera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
-        if try_call(_find_device) is None:
+        if cls.missing_packages() or _find_device() is None:
             return []
         return [Source(SEEK_KEY, "Seek Thermal CompactPRO (USB, needs pyusb + WinUSB)")]
 

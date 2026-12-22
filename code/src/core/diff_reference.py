@@ -1,6 +1,8 @@
 """Pixel comparisons and the local TIFF copy of the active reference."""
 
 import json
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -90,9 +92,22 @@ def snapshot_planes(
     return raw, corrected
 
 
+@contextmanager
+def open_tiff(path: Path) -> Generator[tifffile.TiffFile, None, None]:
+    """``tifffile.TiffFile`` that raises ValueError for a damaged file.
+
+    The ``TiffFileError`` of the tifffile versions for Python 3.10 is not a ValueError.
+    """
+    try:
+        with tifffile.TiffFile(path) as tif:
+            yield tif
+    except tifffile.TiffFileError as error:
+        raise ValueError(str(error)) from error
+
+
 def read_diff_tiff(path: Path) -> DiffReference:
     """Read a local reference copy, Camaconda snapshot, or single grayscale image."""
-    with tifffile.TiffFile(path) as tif:
+    with open_tiff(path) as tif:
         description = tiff_metadata(tif)
         if description:
             local = description.get("camaconda_diff_reference")

@@ -76,7 +76,7 @@ class PointGreyCamera(Camera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
-        names = list_spinnaker_cameras()
+        names = _connected_names()
         return [
             Source(
                 f"{POINTGREY_PREFIX}sn:{serial}"
@@ -226,11 +226,7 @@ class PointGreyCamera(Camera):
 
 def list_spinnaker_cameras() -> list[str]:
     """Model names of the connected cameras; empty without PySpin/FlyCapture2."""
-    try:
-        cls = backend_class()
-    except (ImportError, ValueError):
-        return []
-    return try_call(cls.camera_names, [])
+    return try_call(_connected_names, [])
 
 
 def flycapture_diagnostics() -> str:
@@ -267,6 +263,15 @@ def flycapture_diagnostics() -> str:
 
 
 # --- Private helpers ---
+
+
+def _connected_names() -> list[str]:
+    """Like ``list_spinnaker_cameras``, but SDK errors are raised."""
+    try:
+        cls = backend_class()
+    except (ImportError, ValueError):
+        return []
+    return cls.camera_names()
 
 
 def _known_pixel_size_um(model: str) -> float | None:

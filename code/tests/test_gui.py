@@ -1031,7 +1031,7 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
     window._on_record_click()
     assert window.settings.capture_active
     window.settings.window_minimized = True
-    deadline = time.monotonic() + 5
+    deadline = time.monotonic() + 30  # the fit process starts first
     while window.settings.capture_active and time.monotonic() < deadline:
         run_events_for(0.1)
     assert calls == [True, False]
@@ -5121,6 +5121,27 @@ def test_long_term_run_is_saved_without_blocking_the_window(
     assert len(list(tmp_path.rglob("long_term_*.csv"))) == 1
 
 
+def test_long_term_run_keeps_only_its_quantities_and_tells_its_memory(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    panel = window.stability_panel
+    with caplog.at_level("INFO", logger="src.gui.panels"):
+        for minutes, shown in ((1.0, False), (7 * 24 * 60.0, True)):
+            caplog.clear()
+            panel.set_quantities(("max", "mean"))  # a finished run resets them
+            panel.duration_selector.set(minutes)
+            panel.toggle()
+            assert ("of memory" in caplog.text) is shown
+            panel.run.add(panel.run.start_time, {"max": 10.0, "mean": 5.0, "fps": 9.0})
+            assert set(panel.run._samples.series()) == {"t", "max", "mean"}
+            panel.toggle()
+            panel.wait_until_saved()
+
+
 def test_unfinished_long_term_run_is_on_disk_until_it_is_saved(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -6746,6 +6767,11 @@ def test_driver_diagnostics_work_without_an_open_camera(
         qapp.processEvents()
         text = panel.report.toPlainText()
         assert "USB unplugged" in text and "Camera busy" not in text
+        monkeypatch.setattr(
+            diagnostics, "discovery_errors", returns({"PCO": "OSError: no DLL"})
+        )
+        panel.refresh()
+        assert "PCO: OSError: no DLL" in panel.report.toPlainText()
     finally:
         panel.close()
         loop.shutdown()

@@ -278,7 +278,18 @@ class StabilityPanel(LazyPlotPanel):
             return
         self._pixel_size_um = self._settings.pixel_size_um
         self._update_titles()
-        self.run.start(self.duration_selector.get() * 60, self.sample_every())
+        duration_s, every_s = self.duration_selector.get() * 60, self.sample_every()
+        memory = stability.memory_text(
+            len(self.quantities),
+            duration_s,
+            max(every_s, config.METRICS_COLLECT_PERIOD_S),
+        )
+        if memory:
+            log.info(
+                f"This long-term run can need up to {memory} of memory. Fewer quantities "
+                "or a longer time between samples need less."
+            )
+        self.run.start(duration_s, every_s, self.quantities)
         self._backup = _RunBackup(
             self._target[0], self.quantities, self._pixel_size_um, self.run.start_time
         )

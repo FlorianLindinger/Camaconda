@@ -299,14 +299,14 @@ def list_sources(
 
     Install and setup entries follow for camera types with a connected USB camera, or
     for every type missing software if ``all_installs``. An error in one type is
-    logged and leaves the entries of the others. Alternate backends are discovered
-    when requested.
+    logged and leaves the entries of the others, see also ``discovery_errors``. Alternate
+    backends are discovered when requested.
     """
     sources = []
     devices = list_video_device_paths()
     arrivals = usb_arrival_order([path for _, path in devices if path])
     own_sources: dict[type[Camera], list[Source]] = {
-        cls: _ask_type(cls, cls.list_sources, [])
+        cls: _own_sources(cls)
         if include_alternate_backends or not cls.is_alternate_backend
         else []
         for cls in camera_types()
@@ -375,6 +375,11 @@ def list_sources(
             ]
         sources += own
     return sources + _install_sources(all_installs)
+
+
+def discovery_errors() -> dict[str, str]:
+    """Why the last ``list_sources`` could not look for cameras, by type name."""
+    return dict(_discovery_errors)
 
 
 def create_camera(key: str) -> Camera:
@@ -457,8 +462,23 @@ def try_call(function: Callable[[], T], default: D | None = None) -> T | D | Non
 _camera_types: list[type[Camera]] = []
 #: errors of camera types already logged: the dropdown lists the cameras often
 _logged_errors: set[tuple[str, str]] = set()
+#: errors of the last search, by type name; none for types that were searched
+_discovery_errors: dict[str, str] = {}
 #: device paths of cameras that a program provides, e.g. for a phone's camera
 _SOFTWARE_DEVICE_PATH = "\\\\?\\root#"
+
+
+def _own_sources(cls: type[Camera]) -> list[Source]:
+    def search() -> list[Source]:
+        try:
+            sources = cls.list_sources()
+        except Exception as error:
+            _discovery_errors[cls.type_name] = f"{type(error).__name__}: {error}"
+            raise
+        _discovery_errors.pop(cls.type_name, None)
+        return sources
+
+    return _ask_type(cls, search, [])
 
 
 def _ask_type(cls: type[Camera], function: Callable[[], T], default: D) -> T | D:
@@ -469,7 +489,12 @@ def _ask_type(cls: type[Camera], function: Callable[[], T], default: D) -> T | D
         problem = (cls.type_name, repr(error))
         if problem not in _logged_errors:
             _logged_errors.add(problem)
-            log.exception(f"Could not look for {cls.type_name} cameras")
+            message = f"Could not look for {cls.type_name} cameras"
+            if isinstance(error, (ImportError, OSError)):
+                # a missing DLL or driver, not a bug: a traceback would not help
+                log.warning(f"{message}: {error}")
+            else:
+                log.exception(message)
         return default
 
 

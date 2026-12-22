@@ -1106,6 +1106,35 @@ def test_one_boson_has_one_entry(monkeypatch: pytest.MonkeyPatch):
     assert keys() == ["COM5", "COM7"]
 
 
+def test_sdk_errors_are_logged_once_and_reported_until_the_search_works(
+    fake_pylon: _FakeBaslerCamera,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+):
+    from cameras import base, discovery_errors
+    from cameras.basler import BaslerCamera
+
+    def fail() -> None:
+        raise OSError("driver DLL missing")
+
+    monkeypatch.setattr(base, "list_video_device_paths", list)
+    monkeypatch.setattr(base, "_logged_errors", set())
+    monkeypatch.setattr(base, "_discovery_errors", {})
+    find = BaslerCamera._find_cameras
+    monkeypatch.setattr(BaslerCamera, "_find_cameras", fail)
+    with caplog.at_level(logging.WARNING, logger="cameras.base"):
+        for _ in range(2):
+            assert not any(s.key.startswith("basler:") for s in list_sources())
+    name = BaslerCamera.type_name
+    assert [(r.getMessage(), r.exc_info) for r in caplog.records] == [
+        (f"Could not look for {name} cameras: driver DLL missing", None)
+    ]
+    assert discovery_errors() == {name: "OSError: driver DLL missing"}
+    monkeypatch.setattr(BaslerCamera, "_find_cameras", find)
+    assert any(s.key.startswith("basler:") for s in list_sources())
+    assert discovery_errors() == {}
+
+
 def test_genicam_leaves_out_cameras_of_other_types(
     fake_pylon: _FakeBaslerCamera, monkeypatch: pytest.MonkeyPatch
 ):

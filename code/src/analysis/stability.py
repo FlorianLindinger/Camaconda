@@ -75,6 +75,26 @@ def sample_key(key: str) -> str:
     return f"{key}_px" if unit == LENGTH else key
 
 
+def memory_text(quantities: int, duration_s: float, every_s: float) -> str:
+    """Memory that a run may need, e.g. "300 MB", or "" if it is negligible.
+
+    Parameters
+    ----------
+    quantities
+        Number of recorded quantities.
+    duration_s
+        Length of the run; 0 (until stopped) gives the memory per day.
+    every_s
+        Seconds between samples.
+    """
+    samples = (duration_s or _DAY_S) / every_s
+    # three times the samples: growing the array briefly needs the old and a larger one
+    megabytes = samples * (quantities + 1) * 8 * 3 / 1e6
+    if megabytes < _SHOWN_MEMORY_MB:
+        return ""
+    return f"{megabytes:,.0f} MB" + ("" if duration_s else " per day")
+
+
 def convert(
     samples: Mapping[str, np.ndarray], keys: Iterable[str], pixel_size_um: float | None
 ) -> tuple[dict[str, np.ndarray], dict[str, str]]:
@@ -299,6 +319,9 @@ def append_csv(
 
 # --- Private helpers ---
 
+_DAY_S = 24 * 60 * 60
+_SHOWN_MEMORY_MB = 100
+
 
 def _table(
     series: Mapping[str, np.ndarray],
@@ -311,7 +334,8 @@ def _table(
     columns: list[Iterable[object]] = [series[k] for k in keys]
     if start_time is not None and len(series.get("t", ())):
         header.insert(0, "date and time")
-        columns.insert(0, [_local_time(start_time + t) for t in series["t"]])
+        # one at a time: the texts of a long run need more memory than its samples
+        columns.insert(0, (_local_time(start_time + t) for t in series["t"]))
     return header, columns
 
 

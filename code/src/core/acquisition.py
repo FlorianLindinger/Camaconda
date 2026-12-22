@@ -49,7 +49,7 @@ from src.analysis.processing import (
     valid_fit_geometry,
 )
 from src.analysis.second_moments import encircled_power_d80_circle, second_moment_widths
-from src.analysis.stability import QUANTITIES, sample_key
+from src.analysis.stability import LABELS, sample_key
 from src.core.annotation import annotate_image, detail_lines, enlarged, fit_line
 from src.core.diff_reference import DiffFrame
 from src.core.log import PROBLEM
@@ -2914,15 +2914,18 @@ class StabilityRun:
         self.start_time = 0.0  # time.time() at the start
         self._start_clock = 0.0
         self.completed = False  # ended by its duration, not stopped
-        self._samples = _MetricsHistory(
-            ("t", *(sample_key(key) for key, _label, _unit in QUANTITIES))
-        )
+        self._samples = _MetricsHistory(("t", *map(sample_key, LABELS)))
         self._last_t: float | None = None  # of the last kept sample
         # beam sizes are measured less often: kept until the next kept sample
         self._late_sizes: MetricSample = {}
         self._lock = threading.Lock()
 
-    def start(self, duration_s: float, every_s: float = 0.0) -> None:
+    def start(
+        self,
+        duration_s: float,
+        every_s: float = 0.0,
+        quantities: Iterable[str] | None = None,
+    ) -> None:
         """Record from now on for ``duration_s`` (0: until stopped).
 
         Parameters
@@ -2931,9 +2934,13 @@ class StabilityRun:
             Length of the run in seconds; 0 records until `stop`.
         every_s
             Keep at most one sample per this many seconds; 0 keeps every sample.
+        quantities
+            Keep only these keys of ``stability.QUANTITIES``; None keeps all.
         """
+        if quantities is None:
+            quantities = LABELS
         with self._lock:
-            self._samples.clear()
+            self._samples = _MetricsHistory(("t", *map(sample_key, quantities)))
             self._last_t = None
             self._late_sizes = {}
             self.duration_s = float(duration_s)

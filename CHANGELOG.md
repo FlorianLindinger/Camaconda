@@ -11,6 +11,13 @@
 - D4σ, D80 and M² are no longer far too large with camera noise. A small beam in a large region could
   measure several times too wide. Expect smaller values than in earlier versions. Beams that are
   too weak to measure give no value.
+- A snapshot that fails, for example because the disk is full, no longer leaves a broken file or
+  destroys the file it should replace.
+- Long-term runs keep only the quantities you record in memory. The start of a large run says how
+  much memory it can need.
+- **Camera diagnostics** and the terminal say why an SDK could not look for its cameras, for example
+  because of a missing DLL. The camera list only stayed empty before.
+- In your own Python 3.10 environment, a damaged background file no longer stops the live image.
 - PNG snapshots work in folders and with labels that contain characters such as `ü` or `µ`.
 - Two running copies of Camaconda no longer overwrite each other's saved settings.
 - The start no longer prints "Failed to create a precise timer".

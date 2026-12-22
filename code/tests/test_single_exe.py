@@ -23,7 +23,7 @@ def test_license_text_covers_qt_python_and_the_packages():
         "GNU GENERAL PUBLIC LICENSE",
         "PYTHON SOFTWARE FOUNDATION LICENSE",
         "Chris Liechti",  # pyserial's wheel has no license file
-        "Copyright (c) 2005-2025, NumPy Developers",
+        "NumPy Developers",  # the years depend on the version
     ):
         assert expected in text, expected
     assert "Qt Commercial License" not in text

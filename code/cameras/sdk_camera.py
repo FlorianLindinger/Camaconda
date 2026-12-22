@@ -48,10 +48,9 @@ class SdkCamera(Camera):
     def list_sources(cls) -> list[Source]:
         if not cls.sdk_installed():
             return []
-        cameras = try_call(cls._find_cameras) or []
         return [
             Source(f"{cls.key_prefix}{serial}", f"{model} {serial} ({cls.type_name})")
-            for serial, model in cameras
+            for serial, model in cls._find_cameras()
         ]
 
     @classmethod
@@ -62,7 +61,10 @@ class SdkCamera(Camera):
 
     @classmethod
     def _find_cameras(cls) -> list[tuple[str, str]]:
-        """(serial number, model) of every connected camera."""
+        """(serial number, model) of every connected camera.
+
+        An error is logged and shown in the camera diagnostics.
+        """
         raise NotImplementedError
 
     def exposure_limits(self) -> tuple[float, float] | None:

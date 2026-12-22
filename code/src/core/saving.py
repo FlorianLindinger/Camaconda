@@ -25,6 +25,7 @@ import numpy as np
 import tifffile
 from src import config
 from src.analysis.processing import PowerScale, RollingAverage
+from src.core.diff_reference import open_tiff
 from src.core.session import captures_folder
 from src.outputs import Overwrite, publish_numbered, staged_outputs, unique_path
 
@@ -134,53 +135,75 @@ def save_snapshot(
         Values the analysis used, for CSV; by default those without corrections
         beyond the background.
     """
-    path = unique_path(path_without_ending, fmt.ending, overwrite, fmt.endings[1:])
-    path.parent.mkdir(parents=True, exist_ok=True)
+    base = path_without_ending
+    base.parent.mkdir(parents=True, exist_ok=True)
     description = json.dumps({"camaconda_snapshot": info}, default=str)
-    if fmt in (SnapshotFormat.TIFF, SnapshotFormat.TIFF_PNG, SnapshotFormat.RAW_TIFF):
-        pages = [] if fmt is SnapshotFormat.RAW_TIFF else [(rgb, "rgb", "Color")]
-        pages.append((raw, "minisblack", "Raw"))
-        if raw_minus_background is not None:
-            pages.append((raw_minus_background, "minisblack", "Raw minus background"))
-        description = json.dumps(
-            {"camaconda_snapshot": info, "planes": [title for _, _, title in pages]},
-            default=str,
-        )
-        with tifffile.TiffWriter(path) as tif:
-            for i, (data, photometric, title) in enumerate(pages):
-                tif.write(
-                    data,
-                    photometric=photometric,
-                    compression="zlib",
-                    compressionargs={"level": 1},
-                    predictor=data.dtype.kind in "iu",
-                    description=description if i == 0 else title,
-                    metadata=None,
-                    extratags=(
-                        _windows_info("Camaconda snapshot", _SNAPSHOT_COMMENT)
-                        if i == 0 and fmt is not SnapshotFormat.RAW_TIFF
-                        else ()
-                    ),
+    path = base
+
+    def publish(drafts: list[Path]) -> None:
+        nonlocal path
+        path = publish_numbered(drafts, base, fmt.endings, overwrite)
+
+    # complete files only: a failed save leaves nothing behind and keeps the files it
+    # would have replaced
+    names = [base.with_name(base.name + ending) for ending in fmt.endings]
+    with staged_outputs(*names, publish=publish) as drafts:
+        main, beside = drafts[0], drafts[-1]
+        if fmt in (
+            SnapshotFormat.TIFF,
+            SnapshotFormat.TIFF_PNG,
+            SnapshotFormat.RAW_TIFF,
+        ):
+            pages = [] if fmt is SnapshotFormat.RAW_TIFF else [(rgb, "rgb", "Color")]
+            pages.append((raw, "minisblack", "Raw"))
+            if raw_minus_background is not None:
+                pages.append(
+                    (raw_minus_background, "minisblack", "Raw minus background")
                 )
-    if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
-        png = path.with_suffix(".png")
-        # not imwrite: on Windows it cannot open paths with characters such as "ü"
-        encoded, content = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
-        if not encoded:
-            raise OSError(f"Could not write PNG image to {png}")
-        png.write_bytes(content.tobytes())
-    if fmt is SnapshotFormat.NUMPY:
-        arrays = {"raw": raw}
-        if raw_minus_background is not None:
-            arrays["raw_minus_background"] = raw_minus_background
-        with path.open("wb") as file:
-            np.savez_compressed(file, **arrays)
-    elif fmt is SnapshotFormat.CSV:
-        if analyzed is None:
-            analyzed = raw if raw_minus_background is None else raw_minus_background
-        np.savetxt(path, analyzed, delimiter=",", fmt="%.6g")
-    if fmt in (SnapshotFormat.PNG, SnapshotFormat.NUMPY, SnapshotFormat.CSV):
-        path.with_name(path.name + ".json").write_text(description, encoding="utf-8")
+            description = json.dumps(
+                {
+                    "camaconda_snapshot": info,
+                    "planes": [title for _, _, title in pages],
+                },
+                default=str,
+            )
+            with tifffile.TiffWriter(main) as tif:
+                for i, (data, photometric, title) in enumerate(pages):
+                    tif.write(
+                        data,
+                        photometric=photometric,
+                        compression="zlib",
+                        compressionargs={"level": 1},
+                        predictor=data.dtype.kind in "iu",
+                        description=description if i == 0 else title,
+                        metadata=None,
+                        extratags=(
+                            _windows_info("Camaconda snapshot", _SNAPSHOT_COMMENT)
+                            if i == 0 and fmt is not SnapshotFormat.RAW_TIFF
+                            else ()
+                        ),
+                    )
+        if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
+            png = beside if fmt is SnapshotFormat.TIFF_PNG else main
+            # not imwrite: on Windows it cannot open paths with characters such as "ü"
+            encoded, content = cv2.imencode(
+                ".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            )
+            if not encoded:
+                raise OSError(f"Could not write PNG image to {base}")
+            png.write_bytes(content.tobytes())
+        if fmt is SnapshotFormat.NUMPY:
+            arrays = {"raw": raw}
+            if raw_minus_background is not None:
+                arrays["raw_minus_background"] = raw_minus_background
+            with main.open("wb") as file:
+                np.savez_compressed(file, **arrays)
+        elif fmt is SnapshotFormat.CSV:
+            if analyzed is None:
+                analyzed = raw if raw_minus_background is None else raw_minus_background
+            np.savetxt(main, analyzed, delimiter=",", fmt="%.6g")
+        if fmt in (SnapshotFormat.PNG, SnapshotFormat.NUMPY, SnapshotFormat.CSV):
+            beside.write_text(description, encoding="utf-8")
     return path
 
 
@@ -370,12 +393,12 @@ def read_background(
     Raises
     ------
     OSError, ValueError
-        If the file can't be read (``tifffile.TiffFileError`` is a ValueError).
+        If the file can't be read.
     """
     path = background_path(camera)
     if not path.exists():
         return None
-    with tifffile.TiffFile(path) as tif:
+    with open_tiff(path) as tif:
         image = tif.asarray().astype(np.float32)
         page = tif.pages[0] if tif.pages else None
         description = page.description if isinstance(page, tifffile.TiffPage) else ""

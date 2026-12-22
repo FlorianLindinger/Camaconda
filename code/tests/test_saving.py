@@ -436,6 +436,46 @@ def test_failed_png_has_no_sidecar(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert not (tmp_path / "failed.png.json").exists()
 
 
+@pytest.mark.parametrize("fmt", list(SnapshotFormat))
+def test_failed_snapshot_keeps_the_replaced_files_and_leaves_no_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: SnapshotFormat
+):
+    from unittest.mock import Mock
+
+    for ending in fmt.endings:
+        (tmp_path / ("snap" + ending)).write_text("earlier")
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    full = Mock(side_effect=OSError("disk full"))
+    if SnapshotFormat(fmt) in (SnapshotFormat.TIFF, SnapshotFormat.RAW_TIFF):
+        monkeypatch.setattr(tifffile.TiffWriter, "write", full)
+    elif fmt is SnapshotFormat.TIFF_PNG:  # after the TIFF was written
+        monkeypatch.setattr(Path, "write_bytes", full)
+    else:  # after the main file was written
+        monkeypatch.setattr(Path, "write_text", full)
+    for overwrite in (True, False):
+        with pytest.raises(OSError, match="disk full"):
+            save_snapshot(tmp_path / "snap", fmt, RGB, RAW, MINUS, {}, overwrite)
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_damaged_tiff_is_a_value_error_with_old_tifffile_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    from src.core.diff_reference import read_diff_tiff
+
+    class OldTiffFileError(Exception):
+        """As in the tifffile versions for Python 3.10."""
+
+    monkeypatch.setattr(tifffile, "TiffFileError", OldTiffFileError)
+    monkeypatch.setattr(
+        tifffile, "TiffFile", Mock(side_effect=OldTiffFileError("not a TIFF"))
+    )
+    with pytest.raises(ValueError, match="not a TIFF"):
+        read_diff_tiff(tmp_path / "damaged.tif")
+
+
 @pytest.mark.parametrize("frame", [RAW.T, RAW.astype(np.float32)])
 def test_recording_drains_only_compatible_frames(tmp_path: Path, frame: np.ndarray):
     recorder = VideoRecorder()

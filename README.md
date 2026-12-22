@@ -442,7 +442,8 @@ and M² measurements. The folder also gets `session.json` with the cameras and t
 
 - **Advanced → Debug → Camera diagnostics** reports the received format, value range, timing and
   whether the camera or the processing limits the frame rate. On Windows it also checks
-  [Point Grey USB drivers and FlyCapture2](#flycapture2-usb-on-windows) without a live image.
+  [Point Grey USB drivers and FlyCapture2](#flycapture2-usb-on-windows) without a live image. If an
+  SDK could not look for its cameras, for example because of a missing DLL, it shows the error.
 - **Advanced → Report a Problem or Request a Feature** opens a prefilled GitHub issue. Review
   it for private information before submitting.
 

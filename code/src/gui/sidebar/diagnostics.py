@@ -5,6 +5,7 @@ import time
 from statistics import mean, pstdev
 
 import cv2
+from cameras import discovery_errors
 from cameras.file_source import FileCamera
 from cameras.flir_pointgrey.camera import POINTGREY_PREFIX, flycapture_diagnostics
 from PySide6.QtCore import QThreadPool, QTimer, Signal, Slot
@@ -153,6 +154,10 @@ class Diagnostics(CollapsibleSection):
         self.refresh()
 
     def _show(self, text: str) -> None:
+        problems = discovery_errors()
+        if problems:
+            text += "\n\nCould not look for these cameras (check driver and SDK)\n"
+            text += "\n".join(f"{name}: {error}" for name, error in problems.items())
         if self._snapshot:
             text += "\n\n" + self._snapshot
         if self.report.toPlainText() == text:
