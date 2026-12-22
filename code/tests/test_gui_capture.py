@@ -335,7 +335,7 @@ def test_failed_auto_background_capture_leaves_subtraction_off(
         raise OSError("simulated write failure")
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
-    monkeypatch.setattr("src.core.acquisition.save_background_image", fail_save)
+    monkeypatch.setattr("src.core.background.save_background_image", fail_save)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.0)
     window.camera_controls.bg_seconds_selector.set(0.0)

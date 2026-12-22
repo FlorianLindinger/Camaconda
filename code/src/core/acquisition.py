@@ -1,51 +1,36 @@
-"""The worker loops: camera acquisition, Gaussian fit and metrics history.
+"""The camera thread: takes the frames and hands them to everything else.
 
-Each loop object has a ``step()`` method that ``LoopThread`` calls over and over
-in its own thread. They talk to the GUI only through ``state.Settings`` (read),
-``state.SharedData`` (mailboxes) and ``state.AppSignals`` (notifications).
+Each worker loop (here, ``fit_loop`` and ``metrics_loop``) has a ``step()`` method that
+``LoopThread`` calls over and over in its own thread. They talk to the GUI only through
+``state.Settings`` (read), ``state.SharedData`` (mailboxes) and ``state.AppSignals``
+(notifications).
 """
 
-import copy
 import logging
 import math
-import threading
 import time
-from collections import deque
-from collections.abc import Callable, Iterable, Mapping
-from collections.abc import Set as AbstractSet
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 import cv2
 import numpy as np
 from cameras import Camera
-from cameras.base import try_call
 from cameras.file_source import FileCamera
 from src import config
 from src.analysis.processing import (
     ColormapMode,
-    FitSummary,
     FrameAccumulator,
     PowerScale,
     RollingAverage,
     apply_colormap,
-    beam_contours_and_levels,
     colormap_limits,
-    draw_beam_contours,
-    draw_crosshairs,
-    draw_fit_ellipse,
-    draw_fit_guides,
-    draw_size_overlays,
     draw_text_box_multiline,
-    find_peak,
     linearize_two_photon,
     orient,
-    overlay_thickness,
-    parse_color_to_rgb,
-    valid_fit_geometry,
 )
-from src.core.annotation import annotate_image, detail_lines, enlarged, fit_line
+from src.core.background import Background
 from src.core.camera_handler import CameraHandler
 from src.core.capture_requests import (
     BackgroundRequest,
@@ -56,31 +41,33 @@ from src.core.capture_requests import (
     SnapshotRequest,
     averaging_bytes,
 )
+from src.core.control_writer import ControlWriter
 from src.core.diff_reference import DiffFrame
-from src.core.fit_loop import (
-    fit_info,
-    fit_problems,
-    fit_region_bounds,
-    make_fit_job,
-    near_fit_limits,
-)
+from src.core.fit_loop import fit_info, fit_problems, fit_region_bounds, make_fit_job
+from src.core.frame_timing import FrameTiming
+from src.core.live_status import frame_status
 from src.core.log import PROBLEM
-from src.core.metrics_loop import measure_beam_sizes
+from src.core.message_image import no_camera_image, no_camera_message
+from src.core.overlays import (
+    LiveContours,
+    OverlayPainter,
+    crosshair_peak,
+    shape_on_screen,
+)
+from src.core.power_watch import PowerWatch
 from src.core.regions import RoiBounds, roi_bounds, roi_bounds_from_shape
+from src.core.saved_image import FitFunction, saved_image_function, size_flags
 from src.core.saving import (
     SnapshotFormat,
     VideoRecorder,
     background_path,
     notify_saved,
-    read_background,
-    save_background_image,
     save_snapshot,
     saved_path_html,
     timestamp,
 )
 from src.core.state import (
     AppSignals,
-    FitJob,
     FitResult,
     ImageAnnotations,
     MetricSample,
@@ -92,11 +79,52 @@ from src.outputs import Overwrite
 
 log = logging.getLogger(__name__)
 
-NO_CAMERA_IMAGE_SHAPE = (512, 640, 3)
-
 _AnalysisScope = tuple[int, bool, int, bool]
 
 _ProfileScope = tuple[_AnalysisScope | None, int | None, RoiBounds, tuple[int, ...]]
+
+
+@dataclass(frozen=True, eq=False)
+class _Reading:
+    """One frame as the camera gave it."""
+
+    camera: Camera
+    offline: FileCamera | None  # the camera, if it plays a file
+    raw: np.ndarray
+    raw_max: float
+    max_percent: float
+    clipped: int  # pixels at full scale
+    conditions: FrameConditions
+    captured_at: float  # time.perf_counter()
+    acquired_at: float  # time.time()
+
+    @property
+    def scale(self) -> PowerScale:
+        return self.conditions.scale
+
+
+@dataclass(frozen=True, eq=False)
+class _LiveImage:
+    """The images made from a reading and the camera average."""
+
+    raw: np.ndarray  # this frame alone, without the dead pixels, not oriented
+    oriented_raw: np.ndarray  # averaged
+    corrected: np.ndarray | None  # the same minus the background, if subtracted
+    shown: np.ndarray  # what is analyzed and shown
+    rotation: int
+    mirror: bool
+    two_photon: bool
+    averaged_frames: int
+    analysis_scope: _AnalysisScope
+
+    @property
+    def subtracted(self) -> bool:
+        return self.corrected is not None
+
+    @property
+    def signal(self) -> np.ndarray:
+        """``shown`` before the two-photon correction."""
+        return self.oriented_raw if self.corrected is None else self.corrected
 
 
 class AcquisitionLoop:
@@ -107,7 +135,7 @@ class AcquisitionLoop:
         settings: Settings,
         shared: SharedData,
         signals: AppSignals,
-        fit: Callable[[FitJob], FitResult | None] | None = None,
+        fit: FitFunction | None = None,
     ):
         """``fit`` fits saved images (``FitLoop.fit``); None: they are saved without."""
         self.settings = settings
@@ -119,95 +147,67 @@ class AcquisitionLoop:
         self._save_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="snapshot-save"
         )
-        self._restored_camera: Camera | None = None  # see controls_restored
-        self._restore_deadline = 0.0  # time.monotonic()
+        self.controls = ControlWriter(
+            settings,
+            self.camera,
+            on_change=self._restart_measurements,
+            on_exposure_change=self._before_new_exposure,
+        )
+        self.background = Background(
+            settings, signals, self.camera, self._save_executor
+        )
+        self.power = PowerWatch(signals)
+        self.timing = FrameTiming()
+        self.contours = LiveContours(settings)
+        self._overlays = OverlayPainter()
+
         self._reconnect_requested = True
         self._connect_failures = 0  # failed tries in a row; retries slow down
         self._next_connect_try = 0.0  # time.monotonic()
         self._next_minimized_check = 0.0  # time.monotonic()
+        self._last_connected_source = ""
         self._shown_message: tuple[str, str] | None = None  # no-camera image text
         self._display_rgb: np.ndarray | None = None  # last colored image
-        self._last_connected_source = ""
-        self._requested_controls: dict[str, float] = {}  # accepted by the camera
-        self._applied_controls: dict[str, float] = {}
-        self._verified_controls: set[str] = set()
-        # name -> (value, perf_counter time of the next try) after a failed write
-        self._failed_controls: dict[str, tuple[float, float]] = {}
-        self._exposure_changes = 0  # counted, so Metrics knows which samples are newer
-        self._peak_lock = threading.Lock()
-        self._peak_hold: float | None = None
-        self._background: np.ndarray | None = None
-        self._background_conditions: dict[str, float | str] = {}
-        self._background_rejected = False
+
         self._camera_average = RollingAverage()
+        self._camera_average_length: int | None = None
         self._analysis_average = RollingAverage()  # of the fit region only
         self._fit_region: tuple[int, int, int, int] | None = None
         self._metrics_average = RollingAverage()
         self._metrics_average_length: int | None = None
         self._profile_averages: dict[str, tuple[int, RollingAverage]] = {}
         self._profile_scope: _ProfileScope | None = None
-        self._background_request: BackgroundRequest | None = None
-        self._snapshot_request: SnapshotRequest | None = None
-        self.recording_signature: tuple[object, ...] | None = None
-        self._measurement_state = 0
-        self._settling = 0
-        self._hold_controls_until = 0.0  # time.perf_counter()
-        self._sequence = 0
-        # Count on the camera thread so even events between saved samples survive.
-        self._clipped_frames = 0
-        self._background_rejections = 0
-        self._interruptions = 0
-        self.frame_info: FrameInfo | None = None
-        #: the last camera frame before the dead pixel correction (unoriented)
-        self.last_raw: np.ndarray | None = None
-        self.intervals: tuple[float, ...] = ()
-        self._intervals: deque[float] = deque(maxlen=120)
-        # time spent inside camera.read() per frame: shows whether the camera or the
-        # processing limits the frame rate (diagnostics)
-        self.read_waits: tuple[float, ...] = ()
-        self._read_waits: deque[float] = deque(maxlen=120)
-        #: per frame read ahead: it had arrived before the loop asked for it
-        self.frames_waiting: tuple[bool, ...] = ()
-        self._frames_waiting: deque[bool] = deque(maxlen=120)
-        self._last_read: float | None = None
-        self._max_fps = 0
-        self._cap_waited = False
-        self._frame_rate_capped = False
-        self._background_problem = ""
-        self._clipped_until = 0
 
-        self._overlay_failed = False
+        self._snapshot_request: SnapshotRequest | None = None
         self._frame_capture: FrameCapture | None = None
         self._diff_capture: FrameAccumulator | None = None
         self._diff_until = 0.0  # end of a timed diff reference (perf_counter)
-        self._saturation_notified = False
-        # start time, peak %, limit, below the limit since (None: still above)
-        self._power_episode: tuple[float, float, float, float | None] | None = None
-        self._fps_counter = 0
-        self._fps_clock = time.perf_counter()
-        self._fps: float | None = None
+        self.recording_signature: tuple[object, ...] | None = None
+
+        self._sequence = 0
+        self._measurement_state = 0  # counts the changes that end an average
+        self._analysis_scope: _AnalysisScope | None = None
+        self._fit_scope: tuple[object, ...] | None = None
+        self._corrected_pixels: tuple[tuple[int, int], ...] = ()
+        # Count on the camera thread so even events between saved samples survive.
+        self._clipped_frames = 0
+        self._interruptions = 0
+        self._clipped_until = 0
+        self.frame_info: FrameInfo | None = None
+        #: the last camera frame before the dead pixel correction (unoriented)
+        self.last_raw: np.ndarray | None = None
+
         self._last_status_time = float("-inf")
         self._last_status: Status | None = None
         self._last_fit_submit = float("-inf")
         self._last_fit_key: tuple[object, ...] | None = None
-        self._contours: tuple[tuple[np.ndarray, ...], ...] = ()
-        self._contour_levels: tuple[tuple[float, float], ...] = ()  # (fraction, value)
-        self._contours_scope: tuple[object, ...] | None = None  # what they belong to
-        self._contours_due = 0.0  # time.perf_counter() of the next ones
-        self._camera_average_length: int | None = None
-        self._analysis_scope: _AnalysisScope | None = None
-        self._fit_scope: tuple[object, ...] | None = None
-        self._corrected_pixels: tuple[tuple[int, int], ...] = ()
-        rim, dashes = config.FIT_ELLIPSE_COLORS
-        self._fit_colors = (parse_color_to_rgb(rim), parse_color_to_rgb(dashes))
         self.reset_display()
 
     # --- requests from the GUI thread ---
 
     def reset_peak_hold(self) -> None:
         """Reset the highest signal bar reading for this camera session."""
-        with self._peak_lock:
-            self._peak_hold = None
+        self.power.reset_peak()
 
     @property
     def averaging_capture(self) -> bool:
@@ -217,7 +217,7 @@ class AcquisitionLoop:
             for request in (
                 self._snapshot_request,
                 self._frame_capture,
-                self._background_request,
+                self.background.request,
                 self._diff_capture,
             )
         )
@@ -230,7 +230,7 @@ class AcquisitionLoop:
 
         Needed after each connection with ``Settings.wait_for_controls``.
         """
-        self._restored_camera = camera
+        self.controls.restored(camera)
 
     def request_snapshot(
         self,
@@ -288,71 +288,43 @@ class AcquisitionLoop:
         camera = self.camera.camera
         if camera is None or isinstance(camera, FileCamera):
             return None
-        if self._failed_controls:
+        if self.controls.failed:
             log.log(PROBLEM, "Cannot take background: camera controls unconfirmed")
             return None
         request = BackgroundRequest(
             camera,
             time.perf_counter() + max(0.0, float(seconds)),
-            self._current_conditions(camera).stored(),
+            self.controls.conditions(camera).stored(),
         )
-        self._background_request = request
+        self.background.request = request
         return request
 
     def background_status(self) -> tuple[str, tuple[str, ...]]:
         """Return the correction summary and warnings for unchecked controls."""
         camera = self.camera.camera
-        if camera is None or not self.shared.background_subtracted.get():
-            return "Background subtraction off", ()
-        if isinstance(camera, FileCamera):
-            return "Recorded background correction in use", ()
-        details = []
-        unchecked = []
-        stored = self._background_conditions
-        current = self._current_conditions(camera).stored()
-        for key, unit in (
-            ("exposure", camera.exposure_unit),
-            ("gain", camera.gain_unit),
-        ):
-            if unit is None:
-                continue
-            value = current.get(key)
-            if (
-                not isinstance(stored.get(key), (int, float))
-                or not isinstance(value, (int, float))
-                or stored.get(f"{key}_unit") is None
-            ):
-                unchecked.append(key)
-            else:
-                details.append(f"{key} {value:g} {unit}")
-        title = "Background subtracted" + (
-            " — " + ", ".join(details) if details else ""
+        return self.background.status(
+            camera,
+            self.controls.conditions(camera) if camera is not None else None,
+            self.shared.background_subtracted.get(),
         )
-        if unchecked:
-            controls = " and ".join(unchecked)
-            return title, (
-                f"Set {controls} and retake the background to verify the match",
-            )
-        return title, ()
 
     def background_exists(self) -> bool:
         camera = self.camera.camera
         return camera is not None and background_path(camera).exists()
 
     @property
-    def fps(self):
-        if self._fps is None:
-            intervals = tuple(self._intervals)
-            if intervals and sum(intervals) > 0:
-                return len(intervals) / sum(intervals)
-        return self._fps
+    def fps(self) -> float | None:
+        return self.timing.fps
 
     @property
     def fps_limit(self) -> str:
         """What held back the latest live frames."""
-        if self._frame_rate_capped:
-            return f"Camera → Max framerate ({self._max_fps:g} FPS)"
-        return frame_rate_limit(self._intervals, self._read_waits, self._frames_waiting)
+        return self.timing.limit
+
+    @property
+    def intervals(self) -> tuple[float, ...]:
+        """The latest times between frames [s]."""
+        return self.timing.intervals
 
     def shutdown(self) -> None:
         self.recorder.stop()
@@ -362,55 +334,68 @@ class AcquisitionLoop:
     # --- the loop ---
 
     def step(self) -> None:
+        if self._pause_while_minimized():
+            return
+        if not self._connect_if_needed():
+            time.sleep(0.1)
+            return
+        reading = self._read_frame()
+        if reading is None:
+            return
+        image = self._live_image(reading)
+        if image is None:
+            return
+        # Compare the actual ROI too: two crops can have the same padded fit bounds.
         settings = self.settings
-        if settings.window_minimized and not (
+        roi_rect = settings.roi_rect if settings.use_roi else None
+        bounds = roi_bounds(image.shown, roi_rect)
+        # Invalidate before any capture can attach a result from a different crop.
+        self._forget_outdated_results(reading, image, bounds)
+        self._collect_captures(reading, image)
+        self._hand_over_for_analysis(reading, image)
+        self.power.hold_peak(reading.max_percent)
+        self._show(reading, image, bounds, roi_rect)
+
+    def _pause_while_minimized(self) -> bool:
+        """Without a use for the frames, only check the connection now and then."""
+        settings = self.settings
+        if not settings.window_minimized or (
             settings.capture_active
             or settings.metrics_in_background
             or self.recorder.is_recording
         ):
-            self.camera.reset_run_reminder()
-            self._reset_frame_timing()
-            self._last_read = None
-            self._clear_metrics_frame()
-            self.camera.forget_read_failures()  # not reading is no camera failure
-            now = time.monotonic()
-            if now >= self._next_minimized_check:
-                # still notice a lost camera and reconnect it, but rarely
-                self._next_minimized_check = now + config.MINIMIZED_CONNECTION_CHECK_S
-                if self._reconnect_requested or not self.camera.check_connection():
-                    self._connect_if_needed()
-            time.sleep(config.MINIMIZED_SLEEP_S)
-            return
+            return False
+        self.camera.reset_run_reminder()
+        self.timing.forget_last_frame()
+        self._clear_metrics_frame()
+        self.camera.forget_read_failures()  # not reading is no camera failure
+        now = time.monotonic()
+        if now >= self._next_minimized_check:
+            # still notice a lost camera and reconnect it, but rarely
+            self._next_minimized_check = now + config.MINIMIZED_CONNECTION_CHECK_S
+            if self._reconnect_requested or not self.camera.check_connection():
+                self._connect_if_needed()
+        time.sleep(config.MINIMIZED_SLEEP_S)
+        return True
 
-        if not self._connect_if_needed():
-            time.sleep(0.1)
-            return
-
+    def _read_frame(self) -> _Reading | None:
+        """The next frame; None if there is none yet or it must not be used."""
+        settings, timing = self.settings, self.timing
         camera = self.camera.camera
         offline = camera if isinstance(camera, FileCamera) else None
         max_fps = settings.camera_max_fps if offline is None else 0
-        if max_fps != self._max_fps:
-            if max_fps:
-                # A prefetched frame would already be old after the deliberate wait.
-                self.camera.stop_read_ahead()
-            self._max_fps = max_fps
-            self._reset_frame_timing()
-        if max_fps and self._last_read is not None:
-            wait = self._last_read + 1 / max_fps - time.perf_counter()
-            if wait > 0:
-                self._cap_waited = True
-                # Check for source, settings and shutdown changes during long waits.
-                time.sleep(min(wait, 0.02))
-                return
+        if self._held_back(max_fps):
+            return None
 
         self.camera.run_self_correction_if_due()
         camera = self.camera.camera
         # looked up first: an exposure set just before the answer is applied below
-        restoring = self._restoring_controls(camera)
+        restoring = self.controls.restoring(camera)
         if camera is not None:
-            self._apply_camera_controls(camera)
+            # a capture needs the new value at once
+            self.controls.apply(camera, at_once=self.averaging_capture)
         # a frame read ahead is from after the last change as well: see stop_read_ahead
-        conditions = self._current_conditions(camera) if camera is not None else None
+        conditions = self.controls.conditions(camera) if camera is not None else None
         read_started = time.perf_counter()
         raw = self.camera.read(read_ahead=not max_fps)
         captured_at = time.perf_counter()
@@ -419,7 +404,7 @@ class AcquisitionLoop:
             if not self.camera.connected:
                 self._stop_camera_recording()
             time.sleep(0.005)  # don't spin at 100 % CPU while a camera sends nothing
-            return
+            return None
         if offline is None or offline.fresh:
             self._sequence += 1
         if offline is None:
@@ -433,7 +418,7 @@ class AcquisitionLoop:
             if raw_max >= scale.full_scale
             else 0
         )
-        self._track_power(
+        self.power.track(
             max_percent,
             camera.max_power_allowed_percent,
             enabled=camera.power_warning_enabled,
@@ -442,44 +427,67 @@ class AcquisitionLoop:
         if offline is None:
             if clipped:
                 self._clipped_frames += 1
-            if self._last_read is not None:
-                period = captured_at - self._last_read
-                intentional_wait = 1 / max_fps if self._cap_waited and max_fps else 0.0
-                if period > camera.warn_after_no_frames_s + intentional_wait:
-                    self._interruptions += 1
-                self._intervals.append(period)
-                self._read_waits.append(captured_at - read_started)
-                if self.camera.frame_was_waiting is not None:
-                    self._frames_waiting.append(self.camera.frame_was_waiting)
-            self._last_read = captured_at
-            self._frame_rate_capped = self._cap_waited
-            self._cap_waited = False
-        if restoring:
-            return
-        if self._settling:
-            self._settling -= 1
-            return
-        self._hold_controls_until = 0.0
-        minimum = None
-        if settings.diagnostics_visible:
-            minimum = float(raw.min())
-            self.intervals = tuple(self._intervals)
-            self.read_waits = tuple(self._read_waits)
-            self.frames_waiting = tuple(self._frames_waiting)
-        self.shared.power_scale.set(scale)
+            longest = camera.warn_after_no_frames_s + timing.intentional_wait
+            period = timing.note_frame(
+                captured_at,
+                captured_at - read_started,
+                was_waiting=self.camera.frame_was_waiting,
+            )
+            if period is not None and period > longest:
+                self._interruptions += 1
+        if restoring or self.controls.skip_frame():
+            return None
+        return _Reading(
+            camera,
+            offline,
+            raw,
+            raw_max,
+            max_percent,
+            clipped,
+            conditions,
+            captured_at,
+            acquired_at,
+        )
+
+    def _held_back(self, max_fps: int) -> bool:
+        """Wait a little if the frame rate limit does not allow the next frame yet."""
+        timing = self.timing
+        if max_fps != timing.max_fps:
+            if max_fps:
+                # A prefetched frame would already be old after the deliberate wait.
+                self.camera.stop_read_ahead()
+            timing.max_fps = max_fps
+            timing.reset()
+        if not max_fps or timing.last_read is None:
+            return False
+        wait = timing.last_read + 1 / max_fps - time.perf_counter()
+        if wait <= 0:
+            return False
+        timing.cap_waited = True
+        # Check for source, settings and shutdown changes during long waits.
+        time.sleep(min(wait, 0.02))
+        return True
+
+    def _live_image(self, reading: _Reading) -> _LiveImage | None:
+        """Correct, average and orient a frame; None if averaging needs too much memory."""
+        settings, offline = self.settings, reading.offline
+        raw = reading.raw
+        self.shared.power_scale.set(reading.scale)
         if offline is None:
             self.last_raw = raw  # before the correction, for its preview
-            pixels = camera.dead_pixels if settings.correct_dead_pixels else ()
+            pixels = reading.camera.dead_pixels if settings.correct_dead_pixels else ()
             if pixels != self._corrected_pixels:
                 self._corrected_pixels = pixels
                 self._measurement_state += 1
                 self._camera_average_length = None
                 self._profile_averages.clear()
             raw = _replace_dead_pixels(raw, pixels)
-        camera_average_frames = 1 if offline else settings.camera_average_frames
-        metrics_count = 1 if offline else settings.metrics_average_frames
-        fit_count = 1 if offline else settings.analysis_average_frames
-        lengths = (camera_average_frames, metrics_count, fit_count)
+        frames = 1 if offline else settings.camera_average_frames
+        lengths = (
+            frames,
+            1 if offline else settings.metrics_average_frames,
+            1 if offline else settings.analysis_average_frames,
+        )
         if (
             max(lengths) > 1
             and averaging_bytes(
@@ -493,14 +501,14 @@ class AcquisitionLoop:
         ):
             # Settings restored before the first frame or a new camera resolution.
             self.signals.averaging_over_budget.emit(lengths)
-            return
-        if camera_average_frames != self._camera_average_length:
+            return None
+        if frames != self._camera_average_length:
             self._camera_average.reset()
             self._analysis_average.reset()
             self._metrics_average.reset()
-            self._camera_average_length = camera_average_frames
+            self._camera_average_length = frames
             self._clipped_until = 0
-        averaged = self._camera_average.add(raw, camera_average_frames, fractional=True)
+        averaged = self._camera_average.add(raw, frames, fractional=True)
         rotation, mirror = settings.rotation_deg, settings.mirror
         two_photon = settings.two_photon_correction
         if offline is not None:
@@ -510,9 +518,13 @@ class AcquisitionLoop:
             corrected = offline.corrected if offline.use_corrected else None
             background_id = id(corrected)
         else:
-            background = self._valid_background(averaged, conditions)
+            background = self.background.valid_for(
+                averaged, reading.conditions, self.controls.requested
+            )
             background_id = id(background)
-            self._collect_background_frame(raw, camera_average_frames, conditions)
+            self.background.collect(
+                raw, frames, reading.conditions, self._measurement_state
+            )
             oriented_raw = orient(averaged, rotation, mirror)
             corrected = (
                 orient(
@@ -523,26 +535,40 @@ class AcquisitionLoop:
                 if background is not None
                 else None
             )
-        display_frame = corrected if corrected is not None else oriented_raw
         subtracted = corrected is not None
         self.shared.background_subtracted.set(subtracted)
-        analysis_scope = (rotation, mirror, background_id, two_photon)
-        if analysis_scope != self._analysis_scope:
+        shown = corrected if corrected is not None else oriented_raw
+        if two_photon:
+            shown = linearize_two_photon(shown, reading.scale, subtracted)
+        return _LiveImage(
+            raw,
+            oriented_raw,
+            corrected,
+            shown,
+            rotation,
+            mirror,
+            two_photon,
+            frames,
+            (rotation, mirror, background_id, two_photon),
+        )
+
+    def _forget_outdated_results(
+        self, reading: _Reading, image: _LiveImage, bounds: RoiBounds | None
+    ) -> None:
+        """Restart averages, fit and beam sizes when the frames changed their meaning."""
+        if image.analysis_scope != self._analysis_scope:
             self._analysis_average.reset()
             self._metrics_average.reset()
-            self._analysis_scope = analysis_scope
-        # Invalidate before any capture can attach a result from a different crop.
-        # Compare the actual ROI too: two crops can have the same padded fit bounds.
-        roi_rect = settings.roi_rect if settings.use_roi else None
-        analyzed_bounds = roi_bounds(display_frame, roi_rect)
+            self._analysis_scope = image.analysis_scope
+        scale, offline = reading.scale, reading.offline
         fit_scope = (
-            analysis_scope,
+            image.analysis_scope,
             self._measurement_state,
-            camera_average_frames,
-            settings.analysis_average_frames,
-            analyzed_bounds,
-            display_frame.shape,
-            raw.dtype,
+            image.averaged_frames,
+            self.settings.analysis_average_frames,
+            bounds,
+            image.shown.shape,
+            image.raw.dtype,
             scale.zero_level,
             scale.full_scale,
         )
@@ -552,204 +578,179 @@ class AcquisitionLoop:
             self.shared.beam_sizes.set(None)
             self._analysis_average.reset()
             self._last_fit_submit = float("-inf")
+
+    def _collect_captures(self, reading: _Reading, image: _LiveImage) -> None:
+        """Describe the frame and add it to the requested images."""
+        settings, scale = self.settings, reading.scale
+        frames, raw = image.averaged_frames, image.raw
         diff_frame = DiffFrame(
-            oriented_raw,
-            display_frame if subtracted else None,
+            image.oriented_raw,
+            image.corrected,
             {
-                "camera": camera.description,
-                "rotation_deg": rotation,
-                "mirror": mirror,
+                "camera": reading.camera.description,
+                "rotation_deg": image.rotation,
+                "mirror": image.mirror,
                 "power_zero_level": scale.zero_level,
                 "power_full_scale": scale.full_scale,
-                **conditions.stored(),
+                **reading.conditions.stored(),
             },
         )
-        if clipped:
-            self._clipped_until = self._sequence + camera_average_frames
+        if reading.clipped:
+            self._clipped_until = self._sequence + frames
         self.frame_info = FrameInfo(
-            captured_at,
+            reading.captured_at,
             self._sequence,
             raw.shape,
             str(raw.dtype),
-            minimum,
-            raw_max,
-            clipped,
-            rotation,
-            mirror,
+            float(reading.raw.min()) if settings.diagnostics_visible else None,
+            reading.raw_max,
+            reading.clipped,
+            image.rotation,
+            image.mirror,
             max(1, self._camera_average.buffered_frames),
-            oriented_raw.shape,
+            image.oriented_raw.shape,
             self._sequence < self._clipped_until,
-            conditions,
+            reading.conditions,
         )
         self.shared.diff_frame.set(diff_frame)
         scope = (
             self._measurement_state,
             raw.dtype,
-            camera_average_frames,
-            analysis_scope,
+            frames,
+            image.analysis_scope,
             scale.zero_level,
             scale.full_scale,
         )
         if self._diff_capture is not None:
             self._collect_diff_reference(self._diff_capture, diff_frame, scope)
-        self._collect_snapshot_frame(oriented_raw, corrected, settings, scope)
-        self._collect_capture_frame(
-            oriented_raw, corrected, settings, scope, raw, rotation, mirror
+        self._collect_snapshot_frame(
+            image.oriented_raw, image.corrected, settings, scope
         )
-        camera_signal = display_frame
-        if two_photon:
-            display_frame = linearize_two_photon(display_frame, scale, subtracted)
-        fit_region = self._average_fit_region(display_frame, fit_count)
-        self.shared.analysis_frame.set(display_frame)
+        self._collect_capture_frame(
+            image.oriented_raw,
+            image.corrected,
+            settings,
+            scope,
+            raw,
+            image.rotation,
+            image.mirror,
+        )
+
+    def _hand_over_for_analysis(self, reading: _Reading, image: _LiveImage) -> None:
+        """Give the frame to the metrics and fit threads and the profiles."""
+        settings, offline = self.settings, reading.offline
+        frame = image.shown
+        fit_region = self._average_fit_region(
+            frame, 1 if offline else settings.analysis_average_frames
+        )
+        self.shared.analysis_frame.set(frame)
         if (
             settings.metrics_history_active
             or settings.stability_enabled
             or settings.alignment_shown
             or settings.visible_size_readouts
         ):
-            count = metrics_count
+            count = 1 if offline else settings.metrics_average_frames
             if count != self._metrics_average_length:
                 self._metrics_average.reset()
                 self._metrics_average_length = count
-            metrics_frame = self._metrics_average.add(display_frame, count)
-            metadata: MetricSample = {
-                "sequence": self._sequence,
-                "acquired_at": acquired_at,
-                "frame_max_percent": max_percent,
-                "measurement_state": self._measurement_state,
-                "exposure_changes": self._exposure_changes,
-                # NaN unless the signal is proportional to it
-                "exposure_time": (
-                    conditions.exposure_time
-                    if subtracted and not two_photon and not offline
-                    else np.nan
-                ),
-                "clipped": float(self.frame_info.clipped_window),
-                "background_subtracted": float(subtracted),
-                "clipped_frames": self._clipped_frames if not offline else np.nan,
-                "background_rejections": self._background_rejections
-                if not offline
-                else np.nan,
-                "interruptions": self._interruptions if not offline else np.nan,
-                "fps": np.nan if self._fps is None else self._fps,
-            }
-            if self._fps is not None:
-                metadata["fps"] = self._fps
-            if offline:
-                metadata["file_frame"] = offline.index + 1
-            metadata["captured_at"] = captured_at
-            self.shared.metrics_frame.set((captured_at, metrics_frame, metadata))
+            self.shared.metrics_frame.set(
+                (
+                    reading.captured_at,
+                    self._metrics_average.add(frame, count),
+                    self._metrics_metadata(reading, image),
+                )
+            )
         else:
             self._clear_metrics_frame()
-        self.shared.display_frame.set(display_frame)
+        self.shared.display_frame.set(frame)
         if fit_region is not None and not (
             offline is not None and self._keep_offline_fit()
         ):
             self._submit_fit_job(
-                display_frame, fit_region, source=(self._sequence, captured_at)
+                frame, fit_region, source=(self._sequence, reading.captured_at)
             )
-        self._collect_profiles(
-            display_frame, analysis_scope, single=offline is not None
-        )
+        self._collect_profiles(frame, image.analysis_scope, single=offline is not None)
 
-        self._track_power_peak(max_percent)
-        bounds = analyzed_bounds
-        height, width = display_frame.shape
+    def _metrics_metadata(self, reading: _Reading, image: _LiveImage) -> MetricSample:
+        """What the metrics store about the frame besides their own values."""
+        offline, info = reading.offline, self.frame_info
+        fps = self.timing.measured_fps
+        metadata: MetricSample = {
+            "sequence": self._sequence,
+            "acquired_at": reading.acquired_at,
+            "captured_at": reading.captured_at,
+            "frame_max_percent": reading.max_percent,
+            "measurement_state": self._measurement_state,
+            "exposure_changes": self.controls.exposure_changes,
+            # NaN unless the signal is proportional to it
+            "exposure_time": (
+                reading.conditions.exposure_time
+                if image.subtracted and not image.two_photon and not offline
+                else np.nan
+            ),
+            "clipped": float(info is not None and info.clipped_window),
+            "background_subtracted": float(image.subtracted),
+            "clipped_frames": np.nan if offline else self._clipped_frames,
+            "background_rejections": np.nan if offline else self.background.rejections,
+            "interruptions": np.nan if offline else self._interruptions,
+            "fps": np.nan if fps is None else fps,
+        }
+        if offline:
+            metadata["file_frame"] = offline.index + 1
+        return metadata
+
+    def _show(
+        self,
+        reading: _Reading,
+        image: _LiveImage,
+        bounds: RoiBounds | None,
+        roi_rect: RoiBounds | None,
+    ) -> None:
+        """Color the frame for the screen and the recording, and report its values."""
+        settings, scale, offline = self.settings, reading.scale, reading.offline
+        frame = image.shown
+        height, width = frame.shape
         if bounds is None or bounds == (0, 0, width, height):
-            roi = display_frame
-            power_roi = camera_signal
+            roi, power_roi = frame, image.signal
         else:
             x1, y1, x2, y2 = bounds
-            roi = display_frame[y1:y2, x1:x2]
-            power_roi = camera_signal[y1:y2, x1:x2] if two_photon else roi
+            roi = frame[y1:y2, x1:x2]
+            power_roi = image.signal[y1:y2, x1:x2] if image.two_photon else roi
         now = time.perf_counter()
         status_due = now - self._last_status_time >= config.STATUS_UPDATE_PERIOD_S
         mode = settings.colormap_mode
-        image_range = None
         shown = settings.image_shown and not self.shared.display_rgb.unread(
             self._display_rgb
         )
-        recording = self.recorder.is_recording
-        needs_rgb = shown or (recording and self.recorder.needs_color)
+        needs_rgb = shown or (self.recorder.is_recording and self.recorder.needs_color)
+        image_range = None
         if status_due or (needs_rgb and mode == ColormapMode.RELATIVE):
-            image_range = float(display_frame.min()), float(display_frame.max())
+            image_range = float(frame.min()), float(frame.max())
         limits = None
         if status_due or needs_rgb:
             limits = colormap_limits(
-                display_frame,
+                frame,
                 mode,
                 scale,
-                subtracted,
+                image.subtracted,
                 settings.colormap_custom_percent,
                 image_range=image_range,
                 digital_gain=settings.digital_gain,
             )
         colormap = settings.colormap
         rgb = (
-            apply_colormap(display_frame, limits, colormap, settings.colormap_log)
+            apply_colormap(frame, limits, colormap, settings.colormap_log)
             if needs_rgb and limits is not None
             else None
         )
-        signature = (
-            camera.calibration_key,
-            self._measurement_state,
-            rotation,
-            mirror,
-            scale.zero_level,
-            scale.full_scale,
-            oriented_raw.shape,
-            oriented_raw.dtype,
-            raw.dtype,
-            camera_average_frames,
-        )
-        self.recording_signature = signature
-        if recording:
-            self.recorder.add(
-                oriented_raw, rgb, signature=signature, captured_at=captured_at
-            )
+        self._record(reading, image, rgb)
         if shown and rgb is not None:
-            saturation_raw = float(scale.to_raw(settings.saturation_percent))
-            annotations = ImageAnnotations(
-                peak_xy=self._crosshair_peak(power_roi, bounds, settings),
-                contours=self._beam_contours(display_frame, bounds),
-                saturated=(
-                    (
-                        raw >= saturation_raw
-                        if offline
-                        else orient(raw >= saturation_raw, rotation, mirror)
-                    )
-                    if settings.highlight_saturated and raw_max >= saturation_raw
-                    else None
-                ),
-            )
-            self.shared.annotations.set(annotations)
-            if annotations.saturated is not None:
-                rgb[annotations.saturated] = config.SATURATED_COLOR
-            # drawn pixels per camera pixel: lines are one drawn pixel wide or more
-            shown_side = min(_shape_on_screen(rgb, settings))
-            zoom = 2 if shown_side < settings.half_pixel_lines_below_px else 1
-            if zoom > 1:  # several times faster than np.repeat
-                rgb = cv2.resize(
-                    rgb, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST
-                )
-            self._draw_overlays(
-                rgb,
-                annotations,
-                settings,
-                self.shared.beam_sizes.get() or {},
-                self.shared.fit_result.get(),
-                zoom,
-            )
-            if camera.is_simulated:
-                draw_text_box_multiline(
-                    rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6
-                )
-            self.shared.display_rgb.set(rgb)
-            self._display_rgb = rgb
+            self._draw_and_show(reading, image, rgb, power_roi, bounds)
 
         if offline:
             offline.fresh = False
-            self._fps = offline.fps if offline.recording else None
+            self.timing.measured_fps = offline.fps if offline.recording else None
             # Re-render for ROI and fit edits, without recording duplicate samples.
             time.sleep(
                 min(0.01, 0.1 / (offline.fps * offline.speed))
@@ -757,24 +758,100 @@ class AcquisitionLoop:
                 else 0.05
             )
         else:
-            self._count_fps()
+            self.timing.count_frame()
         if status_due and image_range is not None and limits is not None:
+            self._last_status_time = now
             self._emit_status(
-                now,
-                max_percent,
-                image_range,
-                scale,
-                subtracted,
-                roi,
-                roi is display_frame,
-                roi_rect,
-                color_limits=limits,
-                colormap=colormap,
-                two_photon=two_photon,
-                power_roi=power_roi,
-                clipped_pixels=(clipped, raw.size),
-                frame_height=display_frame.shape[0],
+                frame_status(
+                    settings,
+                    self.shared,
+                    max_percent=reading.max_percent,
+                    image_range=image_range,
+                    scale=scale,
+                    background_subtracted=image.subtracted,
+                    roi=roi,
+                    full_frame=roi is frame,
+                    roi_rect=roi_rect,
+                    color_limits=limits,
+                    colormap=colormap,
+                    two_photon=image.two_photon,
+                    power_roi=power_roi,
+                    contour_levels=self.contours.levels,
+                    peak_hold=self.power.peak,
+                    fps=self.timing.measured_fps,
+                    fps_limit=self.fps_limit,
+                    clipped_pixels=(reading.clipped, image.raw.size),
+                    frame_height=height,
+                )
             )
+
+    def _record(
+        self, reading: _Reading, image: _LiveImage, rgb: np.ndarray | None
+    ) -> None:
+        scale = reading.scale
+        signature = (
+            reading.camera.calibration_key,
+            self._measurement_state,
+            image.rotation,
+            image.mirror,
+            scale.zero_level,
+            scale.full_scale,
+            image.oriented_raw.shape,
+            image.oriented_raw.dtype,
+            image.raw.dtype,
+            image.averaged_frames,
+        )
+        self.recording_signature = signature
+        if self.recorder.is_recording:
+            self.recorder.add(
+                image.oriented_raw,
+                rgb,
+                signature=signature,
+                captured_at=reading.captured_at,
+            )
+
+    def _draw_and_show(
+        self,
+        reading: _Reading,
+        image: _LiveImage,
+        rgb: np.ndarray,
+        power_roi: np.ndarray,
+        bounds: RoiBounds | None,
+    ) -> None:
+        settings = self.settings
+        saturation_raw = float(reading.scale.to_raw(settings.saturation_percent))
+        saturated = None
+        if settings.highlight_saturated and reading.raw_max >= saturation_raw:
+            saturated = image.raw >= saturation_raw
+            if reading.offline is None:
+                saturated = orient(saturated, image.rotation, image.mirror)
+        annotations = ImageAnnotations(
+            peak_xy=crosshair_peak(power_roi, bounds, settings),
+            contours=self.contours.measure(image.shown, bounds, self._analysis_scope),
+            saturated=saturated,
+        )
+        self.shared.annotations.set(annotations)
+        if annotations.saturated is not None:
+            rgb[annotations.saturated] = config.SATURATED_COLOR
+        # drawn pixels per camera pixel: lines are one drawn pixel wide or more
+        shown_side = min(shape_on_screen(rgb, settings))
+        zoom = 2 if shown_side < settings.half_pixel_lines_below_px else 1
+        if zoom > 1:  # several times faster than np.repeat
+            rgb = cv2.resize(
+                rgb, None, fx=zoom, fy=zoom, interpolation=cv2.INTER_NEAREST
+            )
+        self._overlays.draw(
+            rgb,
+            annotations,
+            settings,
+            self.shared.beam_sizes.get() or {},
+            self.shared.fit_result.get(),
+            zoom,
+        )
+        if reading.camera.is_simulated:
+            draw_text_box_multiline(rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6)
+        self.shared.display_rgb.set(rgb)
+        self._display_rgb = rgb
 
     def reset_display(self, title: str = "", detail: str = "") -> None:
         """Forget everything that belongs to the previous camera or connection.
@@ -783,26 +860,20 @@ class AcquisitionLoop:
         """
         self._stop_camera_recording()
         if not title:
-            title, detail = _no_camera_message(self.settings.source, False)
+            title, detail = no_camera_message(self.settings.source, False)
         self._shown_message = (title, detail)
-        self._contours_scope = None
-        self._contour_levels = ()
-        self._background = None
-        self._background_conditions = {}
-        self._background_rejected = False
+        self.contours.reset()
+        self.background.reset()
         self._camera_average.reset()
         self.frame_info = None
-        self._reset_frame_timing()
-        self._last_read = None
-        self._background_problem = ""
+        self.timing.forget_last_frame()
         self._camera_average_length = None
         self._analysis_average.reset()
         self._analysis_scope = None
         self._fit_scope = None
         self._corrected_pixels = ()
         self._clear_metrics_frame()
-        self._saturation_notified = False
-        self._peak_hold = None
+        self.power.reset()
         self.shared.display_rgb.set(no_camera_image(title, detail))
         self.shared.analysis_frame.set(None)
         self.shared.beam_sizes.set(None)
@@ -811,18 +882,13 @@ class AcquisitionLoop:
         self.shared.profiles.set(None)
         self._profile_averages.clear()
         self.shared.invalidate_fit()
-        self._power_episode = None
         self._last_status = None
-        request = self._background_request
-        if self._snapshot_request is not None or request is not None:
+        if self._snapshot_request is not None or self.background.request is not None:
             log.log(PROBLEM, "Snapshot/background cancelled: the camera changed")
         if self._snapshot_request is not None:
             self._snapshot_request = None
             self.signals.action_finished.emit("snapshot")
-        if request is not None:
-            self._background_request = None
-            request.cancel()
-            self.signals.background_finished.emit(request, False)
+        self.background.cancel_request()
         capture = self._frame_capture
         if capture is not None:
             self._frame_capture = None
@@ -844,111 +910,6 @@ class AcquisitionLoop:
         if self.recorder.is_recording:
             self.recorder.stop(wait=False)
             log.warning("Recording stopped: camera disconnected or changed")
-
-    def _valid_background(
-        self, raw: np.ndarray, conditions: FrameConditions
-    ) -> np.ndarray | None:
-        if not self.settings.subtract_background:
-            self._background_rejected = False
-            return None
-        if self._background_rejected or self._failed_controls:
-            return None
-        camera = self.camera.camera
-        if camera is None:
-            return None
-        problem = self._load_background(camera) if self._background is None else None
-        background = self._background
-        if problem is None and background is not None:
-            if background.shape != raw.shape:
-                problem = (
-                    "The background has a different size than the image. Retake it"
-                )
-                self._background = None
-            else:
-                current = conditions.stored()
-                problem = _conditions_mismatch(self._background_conditions, current)
-                # Legacy backgrounds may store requested values. Units still apply.
-                if problem and not _conditions_mismatch(
-                    self._background_conditions, {**current, **self._requested_controls}
-                ):
-                    problem = None
-        if problem:
-            log.log(PROBLEM, f"{problem}")
-            self._background_problem = problem
-            self._background_rejections += 1
-            self._background_rejected = True
-            self.signals.background_switched_off.emit()
-            return None
-        self._background_problem = ""
-        return self._background
-
-    def _load_background(self, camera: Camera) -> str | None:
-        """Load this camera's saved background; the problem if there is none."""
-        try:
-            loaded = read_background(camera)
-        except (OSError, ValueError) as error:
-            return f"Could not read the background ({error}). Retake it"
-        if loaded is None:
-            return "Take a background first"
-        self._background, self._background_conditions = loaded
-        return None
-
-    def _collect_background_frame(
-        self,
-        raw: np.ndarray,
-        camera_average_frames: int,
-        frame_conditions: FrameConditions,
-    ) -> None:
-        request = self._background_request
-        if request is None:
-            return
-        # Keep a separate rolling window so pre-request light cannot enter the background.
-        frame = request.rolling.add(raw, camera_average_frames, fractional=True)
-        average = request.average
-        scope = (self._measurement_state, raw.dtype, camera_average_frames)
-        if not average.add(frame, scope, last=time.perf_counter() >= request.until):
-            self._background_request = None
-            request.rolling.reset()
-            log.log(
-                PROBLEM, "Background cancelled: frame format or camera settings changed"
-            )
-            self.signals.background_finished.emit(request, False)
-            return
-        if not average.complete:
-            return
-        self._background_request = None
-        request.rolling.reset()
-        camera = request.camera
-        conditions = request.conditions
-        changed = _conditions_mismatch(conditions, frame_conditions.stored())
-        if changed is not None:
-            request.cancel()
-            log.log(
-                PROBLEM,
-                "Background not saved: the camera settings changed "
-                "during the capture. Take it again",
-            )
-            self.signals.background_finished.emit(request, False)
-            return
-
-        def job():
-            saved = False
-            try:
-                mean, _ = average.finish()
-                background = save_background_image(mean, camera, conditions)
-                if self.camera.camera is camera:
-                    self._background = background
-                    self._background_conditions = dict(conditions)
-                    self._background_rejected = False
-                    self._background_problem = ""
-                saved = True
-                log.info("Saved background")
-            except Exception:
-                log.exception("Error saving the background")
-            finally:
-                self.signals.background_finished.emit(request, saved)
-
-        self._save_executor.submit(job)
 
     def _collect_snapshot_frame(
         self,
@@ -1011,129 +972,13 @@ class AcquisitionLoop:
     def _saved_image_function(
         self, settings: Settings, scale: PowerScale, info: dict[str, object]
     ) -> Callable[[np.ndarray, bool, np.ndarray], np.ndarray]:
-        """Measures and colors a saved image with the settings of now (save thread).
-
-        The returned function takes the image, whether its background is subtracted, and
-        the raw image. It replaces the fit and its quality flags in ``info``, which come
-        from the live image, with those of the saved image, and returns the color image.
-        """
-        settings = copy.copy(settings)  # they may change before the image is saved
-        settings.visible_shape = None  # line widths for the whole image
-        settings.window_minimized = False  # the overlays still belong on the image
-        mode = settings.colormap_mode
-        custom = settings.colormap_custom_percent
-        gain = settings.digital_gain
-        colormap, log_colors = settings.colormap, settings.colormap_log
-        annotated = settings.annotate_color_image
-        roi = settings.roi_rect if settings.use_roi else None
-        pixel_size_um = settings.pixel_size_um
-        live_sizes = self.shared.beam_sizes.get() or {}
-        requested = settings.visible_size_readouts | {
-            key for key in ("d80", "d4s_average") if f"{key}_px" in live_sizes
-        }
-        hidden = settings.hidden_annotations
-
-        def color(shown: np.ndarray, subtracted: bool, raw: np.ndarray) -> np.ndarray:
-            fit, sizes = self._measure_saved_image(
-                shown, subtracted, settings, scale, requested, info
-            )
-            limits = colormap_limits(
-                shown, mode, scale, subtracted, custom, digital_gain=gain
-            )
-            rgb = apply_colormap(shown, limits, colormap, log_colors)
-            if not annotated:
-                return rgb
-            bounds = roi_bounds(shown, roi)
-            region = shown
-            if bounds is not None:
-                x0, y0, x1, y1 = bounds
-                region = shown[y0:y1, x0:x1]
-            contour_percents: list[tuple[float, float]] = []
-            if "overlays" not in hidden:
-                if settings.highlight_saturated:
-                    limit = float(scale.to_raw(settings.saturation_percent))
-                    rgb[raw >= limit] = config.SATURATED_COLOR
-                contours, levels = _region_contours(shown, bounds, settings)
-                annotations = ImageAnnotations(
-                    peak_xy=self._crosshair_peak(region, bounds, settings),
-                    contours=contours,
-                )
-                contour_percents = [
-                    (fraction, float(scale.to_percent(level, subtracted)))
-                    for fraction, level in levels
-                ]
-                rgb, zoom = enlarged(rgb)
-                rgb = np.ascontiguousarray(rgb)  # for OpenCV
-                self._draw_overlays(rgb, annotations, settings, sizes, fit, zoom)
-            low, high = (float(v) for v in scale.to_percent(limits, subtracted))
-            fit_text = (
-                fit_line(fit, pixel_size_um, scale, subtracted, shown.shape[0], hidden)
-                if fit is not None
-                else ""
-            )
-            return annotate_image(
-                rgb,
-                scale.to_percent(region, subtracted),
-                (low, high),
-                colormap,
-                log_colors,
-                detail_lines(info, fit_text, sizes, shown.shape[:2], hidden),
-                hidden,
-                contour_percents,
-            )
-
-        return color
-
-    def _measure_saved_image(
-        self,
-        shown: np.ndarray,
-        subtracted: bool,
-        settings: Settings,
-        scale: PowerScale,
-        requested: AbstractSet[str],
-        info: dict[str, object],
-    ) -> tuple[FitResult | None, dict[str, float]]:
-        """Fit and beam sizes of a saved image, also written to its ``info``."""
-        rect = settings.roi_rect if settings.use_roi else None
-        bounds = roi_bounds(shown, rect)
-        sizes: dict[str, float] = {}
-        if bounds is not None:
-            x0, y0, x1, y1 = bounds
-            sizes = measure_beam_sizes(
-                shown[y0:y1, x0:x1].astype(np.float32),
-                requested,
-                settings.pixel_size_um,
-                (x0, y0),
-            )
-        flags = info["quality_flags"]
-        assert isinstance(flags, dict)
-        for name in ("Gaussian", "D4σ", "D80"):
-            flags.pop(name, None)
-        info.pop("fit", None)
-        fit = None
-        if settings.fit_enabled and self._fit_saved_image is not None:
-            problems = ["No fit of the saved image — check ROI"]
-            job = None
-            region = fit_region_bounds(shown, settings)
-            if region is not None:
-                x0, y0, x1, y1 = region
-                crop = shown[y0:y1, x0:x1], x0, y0
-                job = make_fit_job(shown.shape, crop, settings, scale, subtracted)
-            if job is not None:
-                try:
-                    fit = self._fit_saved_image(job)
-                except Exception:  # the image is still worth saving
-                    log.exception("Error fitting the saved image")
-                if fit is not None and not all(math.isfinite(v) for v in fit):
-                    fit = None
-                if fit is not None:
-                    limits = near_fit_limits(job, fit)
-                    problems = fit_problems(fit, limits, bounds, settings)
-                    info["fit"] = fit_info(fit, settings.pixel_size_um)
-            if problems:
-                flags["Gaussian"] = problems
-        flags.update(_size_flags(sizes))
-        return fit, sizes
+        return saved_image_function(
+            settings,
+            scale,
+            info,
+            live_sizes=self.shared.beam_sizes.get() or {},
+            fit=self._fit_saved_image,
+        )
 
     def _collect_capture_frame(
         self,
@@ -1260,16 +1105,18 @@ class AcquisitionLoop:
         camera = self.camera.camera
         if camera is None:
             return {"General": ["Camera disconnected"]}
-        if frame is None or self._settling or self._camera_average_length is None:
+        if (
+            frame is None
+            or self.controls.settling
+            or self._camera_average_length is None
+        ):
             return {"General": ["Waiting for a frame after camera changes"]}
         settings = self.settings
         general: list[str] = []
         gaussian: list[str] = []
         flags: dict[str, list[str]] = {}
-        max_fps = self._max_fps
-        intentional_wait = 1 / max_fps if self._cap_waited and max_fps else 0.0
         if time.perf_counter() - frame.captured > (
-            camera.warn_after_no_frames_s + intentional_wait
+            camera.warn_after_no_frames_s + self.timing.intentional_wait
         ):
             general.append("No recent frame — check acquisition")
         failed = frame.conditions.failed
@@ -1277,8 +1124,8 @@ class AcquisitionLoop:
             general.append("Camera write failed: " + ", ".join(failed))
         if clipped or frame.clipped_window:
             general.append("Full frame reached 100% — check exposure")
-        if self._background_problem:
-            general.append(self._background_problem)
+        if self.background.problem:
+            general.append(self.background.problem)
         elif (
             settings.subtract_background
             and not self.shared.background_subtracted.get()
@@ -1315,7 +1162,7 @@ class AcquisitionLoop:
             flags["General"] = general
         if gaussian:
             flags["Gaussian"] = gaussian
-        flags.update(_size_flags(self.shared.beam_sizes.get() or {}))
+        flags.update(size_flags(self.shared.beam_sizes.get() or {}))
         return flags
 
     def snapshot_info(self, *, clipped: bool = False) -> dict[str, object]:
@@ -1329,7 +1176,7 @@ class AcquisitionLoop:
         if frame is not None:
             used = frame.conditions
         elif camera is not None:  # no frame yet
-            used = self._current_conditions(camera)
+            used = self.controls.conditions(camera)
         controls = used.controls if used is not None else {}
         info: dict[str, object] = {
             "time": timestamp(),
@@ -1404,104 +1251,21 @@ class AcquisitionLoop:
                 return None
             return self.shared.fit_result.get()
 
-    def _apply_camera_controls(self, camera: Camera) -> None:
-        """Send changed exposure/gain to the camera (always from this thread).
-
-        Only successful writes count as applied; a failed one is retried every
-        ``config.CAMERA_CONTROL_RETRY_S`` and reported once per value.
-        """
-        now = time.perf_counter()
-        # Each change restarts the wait for valid frames: one per frame, from a dragged
-        # slider, would hold back every frame. A capture needs the new value at once.
-        if now < self._hold_controls_until and not self.averaging_capture:
-            return
-        for name, unit in (
-            ("exposure", camera.exposure_unit),
-            ("gain", camera.gain_unit),
-        ):
-            value = getattr(self.settings, name)
-            if (
-                unit is None
-                or value is None
-                or self._requested_controls.get(name) == value
-            ):
-                continue
-            failed = self._failed_controls.get(name)
-            if failed is not None and failed[0] == value and now < failed[1]:
-                continue
-            self.camera.stop_read_ahead()  # frames from before the write: dropped
-            # not for the first value a newly connected camera gets
-            if name == "exposure" and (name in self._requested_controls or failed):
-                self._exposure_changes += 1
-                if self.settings.reset_peak_on_exposure:
-                    self.reset_peak_hold()
-            try:
-                getattr(camera, f"set_{name}")(value)
-            except Exception as e:  # noqa: BLE001
-                self._control_changed(camera)
-                # the camera's actual value is unknown now
-                self._requested_controls.pop(name, None)
-                self._applied_controls.pop(name, None)
-                self._verified_controls.discard(name)
-                self._failed_controls[name] = (
-                    value,
-                    now + config.CAMERA_CONTROL_RETRY_S,
-                )
-                if failed is None or failed[0] != value:
-                    log.log(PROBLEM, f"Could not set the {name} to {value} {unit}: {e}")
-                continue
-            self._control_changed(camera)
-            self._requested_controls[name] = value
-            actual = try_call(getattr(camera, f"actual_{name}"))
-            if actual is None:
-                self._verified_controls.discard(name)
-                actual = camera.nearest_exposure(value) if name == "exposure" else value
-            else:
-                self._verified_controls.add(name)
-            self._applied_controls[name] = actual
-            self._failed_controls.pop(name, None)
-
-    def _restoring_controls(self, camera: Camera | None) -> bool:
-        """Whether frames may still have the camera's own exposure and gain."""
-        return (
-            self.settings.wait_for_controls
-            and camera is not None
-            and not isinstance(camera, FileCamera)
-            and (camera.exposure_unit is not None or camera.gain_unit is not None)
-            and self._restored_camera is not camera
-            and time.monotonic() < self._restore_deadline
-        )
-
-    def _control_changed(self, camera: Camera) -> None:
+    def _restart_measurements(self) -> None:
+        """After an exposure or gain write: nothing from before it counts."""
         self._measurement_state += 1
-        self._settling = max(0, camera.control_settling_frames)
-        if self._settling:
-            self._hold_controls_until = (
-                time.perf_counter() + config.CAMERA_CONTROL_HOLD_S
-            )
         self._camera_average_length = None
         self._profile_averages.clear()
         self._clear_metrics_frame()
         self.shared.latest_metrics.set(None)
         self.shared.beam_sizes.set(None)
         self.shared.invalidate_fit()
-        request = self._background_request
-        if request is not None:
-            self._background_request = None
-            request.cancel()
+        if self.background.cancel_request():
             log.log(PROBLEM, "Background cancelled: camera controls changed")
-            self.signals.background_finished.emit(request, False)
 
-    def _current_conditions(self, camera: Camera) -> FrameConditions:
-        """What the next frame is taken with, using camera readback where available."""
-        units = {"exposure": camera.exposure_unit, "gain": camera.gain_unit}
-        return FrameConditions(
-            PowerScale(camera.zero_level, camera.full_scale),
-            self._applied_controls.copy(),
-            {name: unit for name, unit in units.items() if unit is not None},
-            frozenset(self._verified_controls),
-            tuple(self._failed_controls),
-        )
+    def _before_new_exposure(self) -> None:
+        if self.settings.reset_peak_on_exposure:
+            self.power.reset_peak()
 
     def correct_dead_pixels(
         self, raw: np.ndarray, *, force: bool = False
@@ -1534,14 +1298,8 @@ class AcquisitionLoop:
             # a new connection (also an automatic reconnect) starts with the
             # camera's own settings: send exposure and gain again
             self._connect_failures = 0
-            self._settling = 0
-            self._hold_controls_until = 0.0
-            self._restore_deadline = time.monotonic() + config.CAMERA_RESTORE_TIMEOUT_S
+            self.controls.connected()
             self._measurement_state += 1
-            self._requested_controls = {}
-            self._applied_controls = {}
-            self._verified_controls.clear()
-            self._failed_controls = {}
             self.reset_display()
             if self._last_connected_source == source and not isinstance(
                 self.camera.camera, FileCamera
@@ -1555,7 +1313,7 @@ class AcquisitionLoop:
         self._next_connect_try = now + min(
             config.CAMERA_RETRY_MAX_S, config.CAMERA_RETRY_START_S * 2**doublings
         )
-        message = _no_camera_message(
+        message = no_camera_message(
             source, source == self._last_connected_source, self.camera.last_error
         )
         if message != self._shown_message:
@@ -1693,340 +1451,7 @@ class AcquisitionLoop:
                 )  # still describes the image
         return True
 
-    def _crosshair_peak(
-        self,
-        power_roi: np.ndarray,
-        bounds: tuple[int, int, int, int] | None,
-        settings: Settings,
-    ) -> tuple[int, int] | None:
-        """Brightest pixel of the analyzed region (frame x, y) for its crosshair."""
-        if not settings.crosshair_peak:
-            return None
-        x, y = find_peak(power_roi, settings.peak_blur_px)
-        if bounds is not None:
-            x, y = x + bounds[0], y + bounds[1]
-        return x, y
-
-    def _beam_contours(
-        self, display_frame: np.ndarray, bounds: tuple[int, int, int, int] | None
-    ) -> tuple[tuple[np.ndarray, ...], ...]:
-        """Measured beam outlines in the analyzed region (frame pixel coordinates).
-
-        Those of the last frame while ``Settings.contour_rate_hz`` allows no new ones.
-        """
-        settings = self.settings
-        shown = settings.shown_contours
-        if not shown:
-            self._contour_levels = ()
-            return ()
-        scope = (
-            shown,
-            bounds,
-            display_frame.shape,
-            settings.contours_of_region,
-            self._analysis_scope,
-        )
-        now = time.perf_counter()
-        rate = settings.contour_rate_hz
-        if rate > 0 and scope == self._contours_scope and now < self._contours_due:
-            return self._contours
-        # from the planned time, so frame times that don't fit the rate average out
-        period = 1 / rate if rate > 0 else 0.0
-        self._contours_due = max(self._contours_due + period, now + period / 2)
-        self._contours_scope = scope
-        self._contours, self._contour_levels = _region_contours(
-            display_frame, bounds, settings
-        )
-        return self._contours
-
-    def _draw_overlays(
-        self,
-        rgb: np.ndarray,
-        annotations: ImageAnnotations,
-        settings: Settings,
-        sizes: Mapping[str, float],
-        fit: FitResult | None,
-        scale: int = 1,
-    ) -> None:
-        """Every overlay that is on, on the full image enlarged by ``scale``."""
-        thickness = _line_width(rgb, scale, settings)
-        if annotations.contours:
-            draw_beam_contours(
-                rgb,
-                annotations.contours,
-                [color for _fraction, color in config.BEAM_CONTOURS],
-                scale=(scale, scale),
-                thickness=_line_width(rgb, scale, settings, outline=True),
-            )
-        points = annotations.crosshairs(settings, sizes, fit)
-        if points:
-            draw_crosshairs(
-                rgb,
-                points,
-                config.CROSSHAIR_STYLES,
-                scale=(scale, scale),
-                thickness=thickness,
-            )
-        if settings.show_d4s_ellipse or settings.show_d80_circle:
-            draw_size_overlays(
-                rgb,
-                sizes,
-                d4s=settings.show_d4s_ellipse,
-                d80=settings.show_d80_circle,
-                scale=(scale, scale),
-                thickness=thickness,
-            )
-        if settings.fit_enabled and fit is not None:
-            self._draw_fit_overlay(rgb, fit, settings, scale)
-
-    def _draw_fit_overlay(
-        self, rgb: np.ndarray, fit: FitResult, settings: Settings, scale: int = 1
-    ) -> None:
-        try:
-            if not self._render_fit(rgb, fit, settings, scale):
-                return  # no clear beam: an implausible fit is expected, not an error
-        except (ValueError, OverflowError, TypeError, cv2.error) as error:
-            if not self._overlay_failed:  # a plausible fit that failed to draw: a bug
-                log.warning(
-                    "Couldn't draw the fit overlay (x, y, dx, dy, angle %s): %s",
-                    fit[1:6],
-                    error,
-                )
-            self._overlay_failed = True
-        else:
-            self._overlay_failed = False
-
-    def _render_fit(
-        self, rgb: np.ndarray, fit: FitResult, settings: Settings, scale: int = 1
-    ) -> bool:
-        """Draw the fit into ``rgb``; False, drawing nothing, for an implausible fit."""
-        _amp, x, y, d_x, d_y, angle_rad, *_ = fit
-        x, y = (x + 0.5) * scale - 0.5, (y + 0.5) * scale - 0.5
-        d_x, d_y = d_x * scale, d_y * scale
-        angle_deg = math.degrees(angle_rad)
-        if not valid_fit_geometry(rgb.shape, x, y, d_x / 2, d_y / 2, angle_deg):
-            return False
-        thickness = _line_width(rgb, scale, settings)
-        if (
-            settings.show_fit_minor
-            or settings.show_fit_major
-            or settings.show_fit_center
-        ):
-            draw_fit_guides(
-                rgb,
-                x,
-                y,
-                d_x,
-                d_y,
-                angle_rad,
-                minor=settings.show_fit_minor,
-                major=settings.show_fit_major,
-                center=settings.show_fit_center,
-                thickness=thickness,
-                center_radius=max(7, 3 * thickness),
-            )
-        if settings.show_fit:
-            draw_fit_ellipse(
-                rgb,
-                x,
-                y,
-                d_x / 2,
-                d_y / 2,
-                angle_deg,
-                self._fit_colors,
-                thickness=_line_width(rgb, scale, settings, outline=True),
-            )
-        return True
-
-    def _track_power(
-        self,
-        max_percent: float,
-        limit: float,
-        *,
-        enabled: bool = True,
-        messages: bool = True,
-    ) -> None:
-        """Report signal above the allowed maximum.
-
-        ``enabled``: the camera's high signal banner and alert are on. ``messages``:
-        its "Power above ... %" messages in the output (independent of ``enabled``).
-        """
-        if not enabled:
-            self._saturation_notified = False
-        elif max_percent >= 100 and not self._saturation_notified:
-            self._saturation_notified = True
-            self.signals.power_saturated.emit(max_percent)
-        elif max_percent < 99:
-            self._saturation_notified = False
-        if not messages:
-            self._power_episode = None  # a later episode starts with a message again
-            return
-        now = time.time()
-        episode = self._power_episode
-        if episode is not None and episode[2] != limit:
-            self._end_power_episode(now)  # the limit was changed: report the old one
-            episode = None
-        if max_percent > limit:
-            if episode is None:
-                self._power_episode = (now, max_percent, limit, None)
-                log.warning(f"Power above {limit:g} %: {max_percent:.1f} %")
-            else:
-                start, peak, _limit, _below = episode
-                self._power_episode = (start, max(peak, max_percent), limit, None)
-        elif episode is not None:
-            # short dips (like the banner's) don't end the episode
-            start, peak, _limit, below_since = episode
-            if below_since is None:
-                below_since = now
-                self._power_episode = (start, peak, limit, now)
-            if now - below_since >= config.BANNER_HOLD_S:
-                self._end_power_episode(below_since)
-
-    def _end_power_episode(self, end: float) -> None:
-        episode, self._power_episode = self._power_episode, None
-        if episode is None:
-            return
-        start, peak, limit, below_since = episode
-        end = below_since if below_since is not None else end
-        log.warning(
-            f"Power was above {limit:g} % for {end - start:.1f} s, "
-            f"highest: {peak:.1f} %"
-        )
-
-    def _reset_frame_timing(self) -> None:
-        self.intervals = ()
-        self.read_waits = ()
-        self.frames_waiting = ()
-        self._intervals.clear()
-        self._read_waits.clear()
-        self._frames_waiting.clear()
-        self._fps = None
-        self._fps_counter = 0
-        self._cap_waited = False
-        self._frame_rate_capped = False
-
-    def _count_fps(self) -> None:
-        self._fps_counter += 1
-        frames = config.FPS_AVERAGING_FRAMES
-        if self._max_fps:
-            # At low limits a 60-frame sample would take a minute.
-            frames = min(frames, max(2, self._max_fps))
-        if self._fps_counter >= frames:
-            now = time.perf_counter()
-            intervals = self._fps_counter - (self._fps is None)
-            self._fps = intervals / max(now - self._fps_clock, 1e-9)
-            self._fps_clock = now
-            self._fps_counter = 0
-        elif self._fps_counter == 1 and self._fps is None:
-            self._fps_clock = time.perf_counter()
-
-    def _track_power_peak(self, percent: float) -> None:
-        # The held peak and the bar fill use the same unaveraged full-frame signal.
-        with self._peak_lock:
-            if self._peak_hold is None or percent > self._peak_hold:
-                self._peak_hold = percent
-
-    def _emit_status(
-        self,
-        now: float,
-        max_percent: float,
-        image_range: tuple[float, float],
-        scale: PowerScale,
-        background_subtracted: bool,
-        roi: np.ndarray,
-        full_frame: bool,
-        roi_rect: RoiBounds | None,
-        *,
-        color_limits: tuple[float, float],
-        colormap: str,
-        two_photon: bool,
-        power_roi: np.ndarray,
-        clipped_pixels: tuple[int, int] | None = None,
-        frame_height: int | None = None,
-    ) -> None:
-        fit_summary = None
-        fit_limits = ()
-        fit = self.shared.fit_result.get()
-        if self.settings.fit_enabled and fit is not None:
-            settings = self.settings
-            fit_summary = FitSummary.from_fit(fit, settings.pixel_size_um)
-            fit_limit_result = self.shared.fit_limit_result.get()
-            if fit_limit_result is not None and fit_limit_result[0] is fit:
-                fit_limits = fit_limit_result[1]
-        low, high = scale.to_percent(image_range, background_subtracted)
-        roi_low, roi_high = (
-            (low, high)
-            if full_frame
-            else scale.to_percent((roi.min(), roi.max()), background_subtracted)
-        )
-        power_low, power_high = (roi_low, roi_high)
-        if power_roi is not roi:
-            power_low, power_high = scale.to_percent(
-                (power_roi.min(), power_roi.max()), background_subtracted
-            )
-        # marks on the power bar: about 130,000 pixels of a large region are plenty
-        step = 4 if full_frame else max(1, int((power_roi.size / 130_000) ** 0.5))
-        sample = power_roi[::step, ::step]
-        p05, p50, p95 = scale.to_percent(
-            np.percentile(sample, (5, 50, 95)), background_subtracted
-        )
-        histogram = None
-        if self.settings.power_histogram:
-            histogram = _level_histogram(sample, scale, background_subtracted)
-        sizes = self.shared.beam_sizes.get() or {}
-        mean = float(
-            scale.to_percent(power_roi.mean(dtype=np.float64), background_subtracted)
-        )
-        peak_x, peak_y = find_peak(power_roi, self.settings.peak_blur_px)
-        if not full_frame and roi_rect is not None:
-            x, y, *_ = roi_rect
-            peak_x += max(0, x)
-            peak_y += max(0, y)
-        color_low, color_high = scale.to_percent(color_limits, background_subtracted)
-        contour_percents = []
-        for fraction, level in (
-            self._contour_levels if self.settings.image_shown else ()
-        ):
-            percent = float(scale.to_percent(level, background_subtracted))
-            if two_photon:  # the bar shows the camera signal, the image its square root
-                percent = max(0.0, percent) ** 2 / 100
-            contour_percents.append((fraction, percent))
-        status = Status(
-            max_percent=max_percent,
-            fps=self._fps,
-            fps_limit=self.fps_limit,
-            fit_fps=self.shared.fit_fps.get() if self.settings.fit_enabled else None,
-            fit_summary=fit_summary,
-            fit_limits=fit_limits,
-            image_range_percent=(float(low), float(high)),
-            roi_range_percent=(float(roi_low), float(roi_high)),
-            low_percent=float(p05),
-            high_percent=float(p95),
-            mean_percent=mean,
-            roi_sum_percent=mean * power_roi.size,
-            peak_xy_px=(peak_x, peak_y),
-            frame_height_px=frame_height,
-            peak_hold_percent=self._peak_hold,
-            d4s_px=(
-                sizes["d4s_minor_px"],
-                sizes["d4s_major_px"],
-                sizes["d4s_angle_deg"],
-            )
-            if "d4s_minor_px" in sizes
-            else None,
-            d80_px=sizes.get("d80_px"),
-            d4s_peak_noise=sizes.get("d4s_peak_noise"),
-            roi_power_range_percent=(float(power_low), float(power_high)),
-            colormap_limits_percent=(float(color_low), float(color_high)),
-            colormap_name=colormap,
-            colormap_log=self.settings.colormap_log,
-            two_photon_corrected=two_photon,
-            clipped_pixels=clipped_pixels,
-            median_percent=float(p50),
-            histogram=histogram,
-            contour_percents=tuple(contour_percents),
-        )
-        self._last_status_time = now
+    def _emit_status(self, status: Status) -> None:
         if status != self._last_status:
             self.signals.status.emit(status)
             self._last_status = status
@@ -2063,78 +1488,10 @@ class AcquisitionLoop:
         self.signals.action_finished.emit("recording")
 
 
-def no_camera_image(title: str = "No Camera Selected", detail: str = "") -> np.ndarray:
-    """Black image with ``title`` and smaller ``detail`` text below it.
-
-    ``detail`` lines (separated by newlines) wrap at word boundaries to fit the image.
-    """
-    image = np.zeros(NO_CAMERA_IMAGE_SHAPE, dtype=np.uint8)
-    font = cv2.FONT_HERSHEY_SIMPLEX
-    lines = [(title, 1.6, 4, (255, 255, 255))]
-    max_width = image.shape[1] - 40
-    for paragraph in detail.splitlines():
-        lines += [
-            (text, 0.6, 1, (190, 190, 190))
-            for text in _wrap_text(paragraph, font, 0.6, 1, max_width)
-        ]
-    sizes = [
-        cv2.getTextSize(text, font, size, width)[0] for text, size, width, _ in lines
-    ]
-    gap = 14
-    y = (image.shape[0] - sum(h for _, h in sizes) - gap * (len(lines) - 1)) // 2
-    for (text, size, width, color), (text_w, text_h) in zip(lines, sizes):
-        y += text_h
-        origin = ((image.shape[1] - text_w) // 2, y)
-        cv2.putText(image, text, origin, font, size, color, width, cv2.LINE_AA)
-        y += gap if text != title else 2 * gap
-    return image
-
-
-def frame_rate_limit(
-    intervals: Iterable[float],
-    read_waits: Iterable[float],
-    frames_waiting: Iterable[bool] = (),
-) -> str:
-    """Whether the camera or the processing limits the frame rate, with the numbers.
-
-    Parameters
-    ----------
-    intervals
-        Recent times between frames [s].
-    read_waits
-        Time spent waiting inside the camera's ``read()`` for those frames [s].
-    frames_waiting
-        Per frame read ahead: whether it had already arrived when the loop asked.
-
-    Notes
-    -----
-    A frame that already waits when the loop is ready for it means the processing
-    is slower than the camera. Cameras without read-ahead fall back to the share of
-    each frame period spent waiting inside ``read()``.
-    """
-    intervals, read_waits = list(intervals), list(read_waits)
-    waiting = list(frames_waiting)
-    if not intervals or not read_waits:
-        return "waiting for frames"
-    period = sum(intervals) / len(intervals)
-    wait = sum(read_waits) / len(read_waits)
-    numbers = (
-        f"{1000 * wait:.0f} of {1000 * period:.0f} ms per frame waiting for the camera"
-    )
-    if len(waiting) >= _MIN_FRAMES_FOR_WAITING_SHARE:
-        share = sum(waiting) / len(waiting)
-        numbers = f"{share:.0%} of frames were already waiting, {numbers}"
-        return f"processing ({numbers})" if share >= 0.5 else f"camera ({numbers})"
-    # reading blocks for a good share of each frame only when the camera is slower
-    return f"camera ({numbers})" if wait >= 0.3 * period else f"processing ({numbers})"
-
-
 # --- Private helpers ---
 
 
 _CONNECTING = ("Connecting...", "")
-
-_MIN_FRAMES_FOR_WAITING_SHARE = 10  # read-ahead frames before judging by them
 
 
 def _replace_dead_pixels(
@@ -2151,154 +1508,3 @@ def _replace_dead_pixels(
     source = raw if raw.dtype in (np.uint8, np.uint16) else raw.astype(np.float32)
     corrected[rows, cols] = cv2.medianBlur(source, 3)[rows, cols]
     return corrected
-
-
-def _conditions_mismatch(
-    stored: dict[str, float | str], current: dict[str, float | str]
-) -> str | None:
-    """Why a background taken under ``stored`` doesn't fit ``current``, or None.
-
-    Settings missing on either side (old backgrounds, cameras without the control)
-    are not compared.
-    """
-    for name in ("exposure", "gain"):
-        then, now = stored.get(name), current.get(name)
-        if not isinstance(then, (int, float)) or not isinstance(now, (int, float)):
-            continue
-        unit = current.get(f"{name}_unit", "")
-        old_unit = stored.get(f"{name}_unit")
-        microseconds = ("µs", "μs", "us")
-        equivalent = (
-            name == "exposure" and old_unit in microseconds and unit in microseconds
-        )
-        if old_unit and unit and old_unit != unit and not equivalent:
-            return (
-                f"Background {name} unit changed from {old_unit} to {unit}. Retake it"
-            )
-        if not math.isclose(float(then), float(now), rel_tol=1e-6, abs_tol=1e-12):
-            return (
-                f"The background was taken at {name} {then:g} {unit}, now it is "
-                f"{now:g} {unit}. Retake it"
-            ).replace("  ", " ")
-    return None
-
-
-def _no_camera_message(
-    source: str, was_connected: bool, error: str = ""
-) -> tuple[str, str]:
-    """Text of the image shown without frames: why there are none, what to do."""
-    if not source:
-        return (
-            "No Camera Selected",
-            "Choose a camera under Camera in the sidebar, or press Connect.",
-        )
-    reason = f"{error}\n" if error else ""
-    if was_connected:
-        hint = (
-            "Reconnecting automatically when it is back. "
-            "Check the cable and that no other program uses the camera."
-        )
-        return "Camera Disconnected", reason + hint
-    hint = (
-        "Retrying automatically. Close other programs using the camera, "
-        "check the cable, or choose another camera."
-    )
-    return "Can't Open Camera", reason + hint
-
-
-def _wrap_text(
-    text: str, font: int, size: float, width: int, max_width: int
-) -> list[str]:
-    lines: list[str] = []
-    for word in text.split():
-        candidate = f"{lines[-1]} {word}" if lines else word
-        if lines and cv2.getTextSize(candidate, font, size, width)[0][0] <= max_width:
-            lines[-1] = candidate
-        else:
-            lines.append(word)
-    return lines
-
-
-def _region_contours(
-    image: np.ndarray, bounds: tuple[int, int, int, int] | None, settings: Settings
-) -> tuple[tuple[tuple[np.ndarray, ...], ...], tuple[tuple[float, float], ...]]:
-    """Beam outlines in the analyzed region (image pixel coordinates) and their values.
-
-    The outlines have one entry per ``config.BEAM_CONTOURS`` level, empty when hidden, so
-    that colors stay matched. The values are (fraction, image value) of the shown ones.
-    """
-    region = image
-    x1, y1 = 0, 0
-    if bounds is not None:
-        x1, y1, x2, y2 = bounds
-        region = image[y1:y2, x1:x2]
-    fractions = [fraction for fraction, _color in config.BEAM_CONTOURS]
-    wanted = [fraction for fraction in fractions if fraction in settings.shown_contours]
-    if not wanted:
-        return (), ()
-    own_levels = region.shape == image.shape or settings.contours_of_region
-    contours, levels = beam_contours_and_levels(
-        region, wanted, reference=None if own_levels else image
-    )
-    found = dict(zip(wanted, contours))
-    offset = np.array([[[x1, y1]]], dtype=np.int32)
-    outlines = tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
-    return outlines, tuple(zip(wanted, levels))
-
-
-def _shape_on_screen(rgb: np.ndarray, settings: Settings) -> tuple[int, int]:
-    """(height, width) of the part of the image the view shows."""
-    height, width = rgb.shape[:2]
-    visible = settings.visible_shape or (height, width)
-    return min(visible[0], height), min(visible[1], width)
-
-
-def _line_width(
-    rgb: np.ndarray, zoom: int, settings: Settings, *, outline: bool = False
-) -> int:
-    """Stroke width [image px] for the part on screen: zooming in magnifies it.
-
-    Images drawn enlarged by ``zoom`` always get the thinnest lines.
-    """
-    if zoom > 1:
-        return 1
-    return overlay_thickness(
-        _shape_on_screen(rgb, settings),
-        settings.double_outlines_from_px if outline else settings.double_lines_from_px,
-    )
-
-
-_WEAK_PEAK_TO_NOISE = 20.0  # below: noise clearly changes D4σ
-
-
-def _size_flags(sizes: Mapping[str, float]) -> dict[str, list[str]]:
-    """Quality flags of measured D4σ and D80 sizes."""
-    flags = {}
-    hidden = "Noise hides the beam size — use a smaller ROI or average frames"
-    if sizes.get("d4s_hidden"):
-        flags["D4σ"] = [hidden]
-    elif sizes.get("d4s_truncated"):
-        # a larger ROI would add noise to a weak beam
-        weak = sizes.get("d4s_peak_noise", math.inf) < _WEAK_PEAK_TO_NOISE
-        advice = "average frames, then enlarge ROI" if weak else "enlarge ROI"
-        flags["D4σ"] = [f"Three-diameter window crosses ROI edge — {advice}"]
-    if sizes.get("d80_hidden"):
-        flags["D80"] = [hidden]
-    elif sizes.get("d80_truncated"):
-        flags["D80"] = ["D80 circle reaches ROI edge — enlarge ROI"]
-    return flags
-
-
-def _level_histogram(
-    pixels: np.ndarray, scale: PowerScale, background_subtracted: bool
-) -> tuple[int, ...]:
-    """Pixels per level from 0 to 100 % signal; those beyond count at the ends."""
-    bins = config.POWER_HISTOGRAM_BINS
-    zero = np.float32(scale.to_raw(0, background_subtracted))
-    levels = np.subtract(pixels, zero, dtype=np.float32)
-    levels *= np.float32(bins / scale.span)
-    np.clip(levels, 0, bins - 0.5, out=levels)
-    levels[np.isnan(levels)] = -1  # outside the histogram: not counted
-    # several times faster than np.histogram
-    counts = cv2.calcHist([np.ascontiguousarray(levels)], [0], None, [bins], [0, bins])
-    return tuple(counts.ravel().astype(int).tolist())

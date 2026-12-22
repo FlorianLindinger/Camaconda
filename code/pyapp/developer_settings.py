@@ -77,7 +77,7 @@ python_version = "3.12"  # vendor camera SDK wheels (PySpin, ...) lag behind new
 packages = """
 PySide6-Essentials  # Camaconda uses no Qt add-on module (WebEngine, Charts, ...)
 pyqtgraph
-PyOpenGL  # 3D height map
+PyOpenGL<4  # 3D height map. The release build (Nuitka 4.4.4) stops with an error at PyOpenGL 4
 numpy
 scipy
 numba

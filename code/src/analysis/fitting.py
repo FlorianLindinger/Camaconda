@@ -3,7 +3,7 @@
 Model: ``A * exp(-8 * ((x'/D_x)^2 + (y'/D_y)^2)) + offset`` with ``x', y'`` rotated by ``phi``,
 so ``D_x`` and ``D_y`` are the 1/e² diameters.
 
-``fit_2d_gaussian`` runs in a separate process (see ``acquisition.FitLoop``); this module keeps
+``fit_2d_gaussian`` runs in a separate process (see ``core.fit_loop``); this module keeps
 its imports light (no Qt) so the worker process starts quickly.
 """
 

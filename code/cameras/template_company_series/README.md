@@ -39,6 +39,7 @@ The template is disabled until those registration steps are done.
 | `pixel_size_um` | unset | The pixel pitch is known (users can still change it). |
 | `exposure_unit` + `set_exposure()` + `exposure_limits()` + `minimum_exposure()` | no control | The camera has an exposure time. Needed for the exposure slider and for *Auto exposure*. |
 | `gain_unit` + `set_gain()` + `gain_limits()` | no control | The camera has an analog gain. |
+| `control_settling_frames` | 3 in the template | Another number of frames after an exposure or gain change still has the old value. They are discarded: one of them would show and measure the brightness from before. |
 | `actual_exposure()`, `actual_gain()` | `None` | The camera reports the values it really uses (it may round the requested ones): the app then shows and saves those. |
 | `choose_bit_depth()` in `open()` | no choice | The camera can send several bit depths: pass the offered ones, switch to the returned one and set `full_scale` and `raw_calibration_suffix` for it. |
 | `max_power_allowed_percent` | 99 | A lower warning level protects the sensor. |

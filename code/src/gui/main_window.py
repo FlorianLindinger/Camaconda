@@ -68,6 +68,7 @@ from src.gui.sidebar.dead_pixels import DeadPixelControls
 from src.gui.sidebar.display import DisplayControls
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
+from src.gui.sidebar.performance import PerformanceControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
 from src.gui.widgets.image_window import ImageWindow
 from src.gui.widgets.item_order import complete_order, edit_item_order
@@ -194,6 +195,7 @@ class MainWindow(ImageWindow):
         self._disconnected_source: str | None = None
         self._last_status = Status()
         self._last_frame_id: int | None = None  # the analyzed frame last repainted
+        self._next_image_update = 0.0  # time.perf_counter(), see display_max_fps
         self._last_bottom_update = float("-inf")
         self._last_range_update = float("-inf")
         self._grid_lines = 0
@@ -387,6 +389,7 @@ class MainWindow(ImageWindow):
         save.record_format_dropdown.widget.currentTextChanged.connect(
             save.record_path_selector.show_target
         )
+        self.performance = PerformanceControls(self)
         self.advanced_controls = AdvancedControls(self)
         self.camera_views.mark_camera_settings()
         camera = self.camera_controls
@@ -759,13 +762,26 @@ class MainWindow(ImageWindow):
         self.drawing.repaint_image()
 
     def update_image(self) -> None:
+        now = time.perf_counter()
+        if now < self._next_image_update:
+            return  # the image not taken yet also keeps the loop from coloring others
         # Side panels follow every analyzed frame, also while no panel shows the colored
         # image (the loop then skips coloring and the image stays the same object).
+        # Otherwise wait for its colors: the last image again would be drawn in vain.
         frame_id = id(self.shared.display_frame.get())
-        if frame_id != self._last_frame_id:
+        if frame_id != self._last_frame_id and not self.settings.image_shown:
             self._last_frame_id = frame_id
             self._last_image_id = None
+        shown = self._last_image_id
         super().update_image()
+        limit = self.settings.display_max_fps
+        if limit <= 0:
+            self._next_image_update = 0.0
+        elif self._last_image_id != shown:
+            # from the planned time, so timer steps that don't fit the rate average out
+            self._next_image_update = max(
+                self._next_image_update + 1 / limit, now + 0.5 / limit
+            )
 
     def changeEvent(self, event: QEvent) -> None:
         if event.type() == event.Type.WindowStateChange:
@@ -808,6 +824,7 @@ class MainWindow(ImageWindow):
                 log.error(f"Could not save the stability run: {error}")
             self.save_controls.session.end()
             self.camera_views.save_camera_view()
+            self.performance.restore()  # save the rates for a plugged-in computer
             super().closeEvent(event)  # saves the GUI state and stops the loop threads
             self.acquisition.shutdown()
             self.fit_loop.shutdown()

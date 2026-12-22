@@ -20,12 +20,22 @@ from src.analysis.processing import (
     apply_colormap,
     overlay_thickness,
 )
-from src.core import acquisition, camera_handler, fit_loop, metrics_loop
+from src.core import (
+    acquisition,
+    camera_handler,
+    fit_loop,
+    frame_timing,
+    metrics_loop,
+    power_watch,
+    saved_image,
+)
 from src.core.acquisition import AcquisitionLoop
 from src.core.camera_handler import CameraHandler
 from src.core.capture_requests import FrameCaptureResult
 from src.core.fit_loop import FitLoop
+from src.core.live_status import level_histogram
 from src.core.metrics_loop import MetricsLoop
+from src.core.saving import read_background
 from src.core.stability_run import StabilityRun
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
 
@@ -448,17 +458,12 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     loop, _settings, _shared = make_loop(monkeypatch, [])
     clock = [0.0]
     monkeypatch.setattr(
-        acquisition,
-        "time",
-        types.SimpleNamespace(
-            time=lambda: clock[0], perf_counter=time.perf_counter,
-            monotonic=time.monotonic, sleep=time.sleep,
-        ),
-    )  # fmt: skip
+        power_watch, "time", types.SimpleNamespace(time=lambda: clock[0])
+    )
 
     def frame(percent: float, limit: float, at: float) -> None:
         clock[0] = at
-        loop._track_power(percent, limit)
+        loop.power.track(percent, limit)
 
     frame(60, 56, 0.0)
     frame(55, 56, 0.1)  # brief dip
@@ -483,12 +488,12 @@ def test_power_banner_and_power_messages_are_disabled_separately(
     loop, _settings, _shared = make_loop(monkeypatch, [])
     alerts: list[float] = []
     loop.signals.power_saturated.connect(alerts.append)
-    loop._track_power(101, 99, enabled=False)  # banner off: the message stays
+    loop.power.track(101, 99, enabled=False)  # banner off: the message stays
     assert not alerts
     assert "Power above 99 %" in capsys.readouterr().out
 
-    loop._power_episode = None
-    loop._track_power(101, 99, enabled=True, messages=False)  # the alert stays
+    loop.power._episode = None
+    loop.power.track(101, 99, enabled=True, messages=False)  # the alert stays
     assert alerts == [101]
     assert "Power above" not in capsys.readouterr().out
     loop.shutdown()
@@ -603,14 +608,14 @@ def test_snapshot_measurements_belong_to_the_saved_average(
     monkeypatch.setattr(fitter, "_run", _fit_in_process)
     loop._fit_saved_image = fitter.fit
     texts: list[str] = []
-    detail_lines = acquisition.detail_lines
+    detail_lines = saved_image.detail_lines
 
     def record_lines(*args: Any) -> list[str]:
         lines = detail_lines(*args)
         texts.extend(lines)
         return lines
 
-    monkeypatch.setattr(acquisition, "detail_lines", record_lines)
+    monkeypatch.setattr(saved_image, "detail_lines", record_lines)
     loop.step()
     # live results of an earlier beam, as after it moved
     old = (8.0, 20.0, 30.0, 12.0, 12.0, 0.0, 10.0, 0.5)
@@ -918,11 +923,13 @@ def test_exposure_read_back_from_the_camera_is_stored(
     assert (info["exposure"], info["requested_exposure"]) == (50, 52.0)
     settings.subtract_background = True
     for stored, accepted in ((50.0, True), (52.0, True), (60.0, False)):
-        loop._background = np.zeros((4, 5), np.float32)
-        loop._background_conditions = {"exposure": stored, "exposure_unit": "us"}
-        loop._background_rejected = False
-        valid = loop._valid_background(
-            np.zeros((4, 5), np.uint16), loop._current_conditions(camera)
+        loop.background.image = np.zeros((4, 5), np.float32)
+        loop.background.conditions = {"exposure": stored, "exposure_unit": "us"}
+        loop.background.rejected = False
+        valid = loop.background.valid_for(
+            np.zeros((4, 5), np.uint16),
+            loop.controls.conditions(camera),
+            loop.controls.requested,
         )
         assert (valid is not None) == accepted
     loop.shutdown()
@@ -960,7 +967,7 @@ def test_background_averages_frames_as_before(
     loop._save_executor.shutdown(wait=True)
     # the earlier calculation: mean over the stacked frames in float64
     expected = np.mean(np.stack(frames[1:]).astype(np.float64), axis=0)
-    saved = acquisition.read_background(request.camera)
+    saved = read_background(request.camera)
     assert saved is not None
     np.testing.assert_array_equal(saved[0], expected.astype(np.float32))
     loop.shutdown()
@@ -1026,20 +1033,20 @@ def test_background_compares_units_and_reports_missing_conditions(
     try:
         loop.step()
         settings.subtract_background = True
-        loop._background = np.zeros((4, 4), np.float32)
-        loop._background_conditions = {"exposure": 100.0, "exposure_unit": "ms"}
+        loop.background.image = np.zeros((4, 4), np.float32)
+        loop.background.conditions = {"exposure": 100.0, "exposure_unit": "ms"}
         loop.step()
         assert not loop.shared.background_subtracted.get()
-        assert "ms" in loop._background_problem and "us" in loop._background_problem
+        assert "ms" in loop.background.problem and "us" in loop.background.problem
         sample = loop.shared.metrics_frame.get()
         assert sample is not None and sample[2]["background_subtracted"] == 0
-        loop._background_rejected = False
-        loop._background_conditions["exposure_unit"] = "µs"
+        loop.background.rejected = False
+        loop.background.conditions["exposure_unit"] = "µs"
         loop.step()
         sample = loop.shared.metrics_frame.get()
         assert sample is not None and sample[2]["background_subtracted"] == 1
         assert not loop.background_status()[1]
-        loop._background_conditions = {}
+        loop.background.conditions = {}
         loop.step()
         assert loop.shared.background_subtracted.get()
         _, warnings = loop.background_status()
@@ -1076,7 +1083,7 @@ def test_long_term_quality_survives_skipped_frames(
         loop.step()
         loop.step()
         settings.subtract_background = False
-        loop._last_read = time.perf_counter() - camera.warn_after_no_frames_s - 1
+        loop.timing.last_read = time.perf_counter() - camera.warn_after_no_frames_s - 1
         loop.step()
         metrics.step()
         loop.request_reconnect()
@@ -1115,7 +1122,7 @@ def test_saved_details_belong_to_the_frame_not_to_later_settings(
     monkeypatch.setattr(config, "CAMERA_READ_AHEAD", False)
     loop.step()
     settings.rotation_deg, settings.mirror = 90, True
-    loop._applied_controls["exposure"] = 200.0  # for the next frame
+    loop.controls.applied["exposure"] = 200.0  # for the next frame
     info = loop.snapshot_info()
     assert info["exposure"] == 100
     assert info["power_full_scale"] == before != camera.full_scale
@@ -1133,7 +1140,7 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
     loop = AcquisitionLoop(settings, SharedData(), AppSignals())
     loop.step()  # connects; the first write fails
     assert camera.exposures == [100.0]
-    assert "exposure" not in loop._applied_controls
+    assert "exposure" not in loop.controls.applied
     info = loop.snapshot_info()
     assert info["exposure"] is None and info["requested_exposure"] == 100
     loop.step()  # retried
@@ -1141,19 +1148,19 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
     assert camera.exposures == [100.0, 100.0]
     for reset in (True, False):
         settings.reset_peak_on_exposure = reset
-        with loop._peak_lock:
-            loop._peak_hold = 99.0
-        changes = loop._exposure_changes
+        with loop.power._peak_lock:
+            loop.power.peak = 99.0
+        changes = loop.controls.exposure_changes
         settings.exposure = float(present(settings.exposure)) + 1
-        loop._apply_camera_controls(present(loop.camera.camera))
-        assert loop._peak_hold == (None if reset else 99)
-        assert loop._exposure_changes == changes + 1
-        assert loop._current_conditions(camera).exposure_time == settings.exposure
+        loop.controls.apply(present(loop.camera.camera))
+        assert loop.power.peak == (None if reset else 99)
+        assert loop.controls.exposure_changes == changes + 1
+        assert loop.controls.conditions(camera).exposure_time == settings.exposure
     camera.exposure_unit = "OpenCV units"  # no time
-    assert np.isnan(loop._current_conditions(camera).exposure_time)
+    assert np.isnan(loop.controls.conditions(camera).exposure_time)
     camera.exposure_unit = "us"
     settings.exposure = 100.0
-    loop._apply_camera_controls(present(loop.camera.camera))
+    loop.controls.apply(present(loop.camera.camera))
     camera.exposures = [100.0, 100.0]
     loop.camera.disconnect()  # e.g. an automatic reconnect after lost frames
     loop.step()  # reconnects and sends it again
@@ -1223,7 +1230,7 @@ def test_contours_are_reused_up_to_the_chosen_rate(
 
     def left_edge(center: int, bounds: tuple[int, int, int, int] | None = None) -> int:
         beam = 100 * np.exp(-((x - center) ** 2 + (y - 30) ** 2) / 50)
-        return int(loop._beam_contours(beam, bounds)[0][0][:, 0, 0].min())
+        return int(loop.contours.measure(beam, bounds, None)[0][0][:, 0, 0].min())
 
     first = left_edge(30)
     now += 0.04
@@ -1793,9 +1800,9 @@ def test_power_peak_uses_unaveraged_full_frame_even_with_roi(
     try:
         for _ in range(3):
             loop.step()
-        assert loop._peak_hold == 90
+        assert loop.power.peak == 90
         loop.reset_peak_hold()
-        assert loop._peak_hold is None
+        assert loop.power.peak is None
     finally:
         loop.shutdown()
 
@@ -1987,7 +1994,7 @@ def test_a_new_connection_is_measured_with_the_restored_exposure(
     loop = AcquisitionLoop(settings, shared, AppSignals())
     for _ in range(3):
         loop.step()  # its own exposure: the saved one is not restored yet
-    assert shared.analysis_frame.get() is None and loop._peak_hold is None
+    assert shared.analysis_frame.get() is None and loop.power.peak is None
     settings.exposure = 12
     loop.controls_restored(camera)
     loop.step()
@@ -1996,6 +2003,31 @@ def test_a_new_connection_is_measured_with_the_restored_exposure(
     loop.step()
     np.testing.assert_array_equal(shared.analysis_frame.get(), 12)
     loop.shutdown()
+
+
+def test_sizes_from_before_an_exposure_change_are_measured_again(qapp: QApplication):
+    """Also if a sample taken before the change was still being measured then."""
+    y, x = np.mgrid[:60, :80]
+    small, large = (
+        (1000 * np.exp(-8 * ((x - 40) ** 2 + (y - 30) ** 2) / d**2)).astype(np.float32)
+        for d in (10, 20)
+    )
+    settings = Settings(show_d80_circle=True, d80_rate_hz=0.001)
+    loop = MetricsLoop(settings, SharedData())
+    before = present(loop._sample(small, state=1))["d80_px"]
+    assert present(loop._sample(large, state=1))["d80_px"] == before  # not due yet
+    assert present(loop._sample(large, state=2))["d80_px"] > 1.5 * before
+
+
+def test_cameras_with_an_exposure_control_skip_the_frames_from_before():
+    """Drivers queue frames: some with the old exposure arrive after a change."""
+    from cameras.aravis.camera import AravisCamera
+    from cameras.flir_pointgrey.camera import PointGreyCamera
+    from cameras.generic.camera import GenericCamera
+    from cameras.sdk_camera import SdkCamera
+
+    for kind in (AravisCamera, PointGreyCamera, GenericCamera, SdkCamera):
+        assert kind.control_settling_frames == 3
 
 
 @pytest.mark.parametrize("hold_s", [60.0, 0.0])
@@ -2099,11 +2131,11 @@ def test_fit_overlay_contains_drawing_errors(
 
     with monkeypatch.context() as patch:
         patch.setattr(cv2, "polylines", fail)
-        loop._draw_fit_overlay(image, fit, settings)
-        loop._draw_fit_overlay(image, fit, settings)
+        loop._overlays.draw_fit(image, fit, settings)
+        loop._overlays.draw_fit(image, fit, settings)
     assert caplog.text.count("Couldn't draw the fit overlay") == 1
     assert shared.fit_result.get() == fit
-    loop._draw_fit_overlay(image, fit, settings)
+    loop._overlays.draw_fit(image, fit, settings)
     assert image.any()
     # Without a clear beam the fit is implausible: no overlay and no warning.
     caplog.clear()
@@ -2113,7 +2145,7 @@ def test_fit_overlay_contains_drawing_errors(
         (1, float("nan"), 32, 20, 30, 0, 0, 0),
         (1, 32, 32, 0.1, 30, 0, 0, 0),
     ):
-        loop._draw_fit_overlay(blank, implausible, settings)
+        loop._overlays.draw_fit(blank, implausible, settings)
     assert not blank.any()
     assert "fit overlay" not in caplog.text
     loop.shutdown()
@@ -2253,11 +2285,11 @@ def test_quality_flags_are_method_specific(
 
 def test_level_histogram_counts_pixels_between_0_and_100_percent():
     scale = PowerScale(0, 255)
-    counts = acquisition._level_histogram(np.arange(256, dtype=np.uint8), scale, False)
+    counts = level_histogram(np.arange(256, dtype=np.uint8), scale, False)
     assert len(counts) == config.POWER_HISTOGRAM_BINS
     assert set(counts) == {2}  # 8 bit: no gaps or spikes between the levels
     pixels = np.array([-20, 0, 127, 300, np.nan], np.float32)
-    counts = acquisition._level_histogram(pixels, scale, True)
+    counts = level_histogram(pixels, scale, True)
     assert (counts[0], counts[63], counts[-1], sum(counts)) == (2, 1, 1, 4)
 
 
@@ -2355,7 +2387,7 @@ def test_background_starts_its_own_rolling_mean(
     request.until = 0
     loop.step()
     loop.shutdown()
-    saved = present(acquisition.read_background(request.camera))
+    saved = present(read_background(request.camera))
     # Only the two post-request means (10 and 11.5) contribute.
     np.testing.assert_array_equal(saved[0], np.full((4, 4), 10.75, np.float32))
 
@@ -2527,7 +2559,8 @@ def test_max_framerate_limits_live_frames_and_can_be_changed(
     settings.camera_max_fps = 1
     clock = Mock(wraps=time)
     clock.sleep = Mock()
-    monkeypatch.setattr(acquisition, "time", clock)
+    for module in (acquisition, frame_timing):
+        monkeypatch.setattr(module, "time", clock)
     try:
         clock.perf_counter.return_value = 10.0
         loop.step()
@@ -2572,7 +2605,8 @@ def test_resumed_fps_excludes_minimized_pause(
 
     loop, settings, _ = make_loop(monkeypatch, [np.full((8, 8), 12, np.uint16)] * 6)
     clock = Mock(wraps=time)
-    monkeypatch.setattr(acquisition, "time", clock)
+    for module in (acquisition, frame_timing):
+        monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(config, "FPS_AVERAGING_FRAMES", 3)
     for offset in (0, 60):
         for i in range(3):

@@ -106,7 +106,9 @@ class MetricsLoop:
             if key == self._file_key and self.shared.beam_sizes.get() is not None:
                 return
             self._file_key = key
-        sample = self._sample(frame, every_size=offline)
+        sample = self._sample(
+            frame, every_size=offline, state=metadata.get("measurement_state")
+        )
         if sample is None:
             return
         sample.update(metadata)
@@ -208,11 +210,12 @@ class MetricsLoop:
         return requested
 
     def _sample(
-        self, frame: np.ndarray, *, every_size: bool = False
+        self, frame: np.ndarray, *, every_size: bool = False, state: object = None
     ) -> MetricSample | None:
         """Sample ROI signal, brightest pixel, centroid and any fresh fit.
 
         ``every_size``: measure the beam sizes regardless of their maximum rates.
+        ``state``: changes with the camera settings, as in ``_update_sizes``.
         """
         settings = self.settings
         bounds = roi_bounds(frame, settings.roi_rect if settings.use_roi else None)
@@ -289,7 +292,7 @@ class MetricsLoop:
                 sample["fit_ellipticity"] = summary.ellipticity
                 sample["fit_angle_deg"] = summary.angle_deg
                 sample["fit_error_percent"] = summary.error_percent
-        sizes = self._update_sizes(roi, um, (x1, y1), every_size)
+        sizes = self._update_sizes(roi, um, (x1, y1), every_size, state)
         self.shared.beam_sizes.set(sizes)
         sample.update(sizes)
         return sample
@@ -300,12 +303,16 @@ class MetricsLoop:
         pixel_size_um: float | None,
         origin: tuple[int, int],
         all_due: bool,
+        state: object = None,
     ) -> dict[str, float]:
-        """The requested beam sizes: new ones if due, else the last ones."""
+        """The requested beam sizes: new ones if due, else the last ones.
+
+        ``state`` changes with the camera settings: sizes from before are not kept.
+        """
         settings = self.settings
         now = time.perf_counter()
         requested = self._requested_sizes()
-        scope = (origin, roi.shape, pixel_size_um, requested)
+        scope = (origin, roi.shape, pixel_size_um, requested, state)
         held = self.shared.beam_sizes.get()
         if held is None or scope != self._sizes_scope:
             held, all_due = dict[str, float](), True

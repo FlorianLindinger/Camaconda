@@ -26,6 +26,7 @@ from src.gui.label_field import LabelField
 from src.gui.per_camera import camera_icon, with_note
 from src.gui.sidebar.advanced import REPORT_TEXT
 from src.gui.sidebar.display import RoiMode
+from src.gui.sidebar.performance import SHORT_NAMES
 from src.gui.widgets.buttons import Button
 from src.gui.widgets.choices import Checkbox
 from src.gui.widgets.item_order import edit_item_order
@@ -198,6 +199,15 @@ class Bars(QObject):
             button.widget.setAccessibleName(name)
             zoom_layout.addWidget(button)
             self._zoom_buttons.append(button)
+        self.status_center_button = Button(
+            self.window.camera_views.center_on_peak,
+            "⌖",
+            tooltip="Center on the brightest pixel of the whole image: moves the ROI in "
+            "ROI mode, the view in Zoomed mode",
+        )
+        self.status_center_button.widget.setAccessibleName("Center on peak")
+        self.status_performance_button = Button(self._cycle_performance, "")
+        self.status_performance_button.widget.setAccessibleName("Performance preset")
         # widths and icons grow with the font size chosen for their bar
         self._bar_base_point_size = max(1, status_bar.font().pointSize())
         self.status_controls = {
@@ -217,6 +227,8 @@ class Bars(QObject):
             "conditions": self.status_conditions_button,
             "measure": self.status_measure_button,
             "zoom": self.status_zoom_controls,
+            "center_peak": self.status_center_button,
+            "performance": self.status_performance_button,
         }
         for control in self.status_controls.values():
             status_bar.addWidget(control)
@@ -283,6 +295,12 @@ class Bars(QObject):
         auto.setEnabled(camera.auto_exposure_checkbox.isEnabled())
         if auto.get() != camera.auto_exposure_checkbox.get():
             auto.set(camera.auto_exposure_checkbox.get())
+        performance = self.window.performance
+        preset = performance.preset_dropdown.get()
+        self.status_performance_button.widget.setText(f"⚡ {SHORT_NAMES[preset]}")
+        self.status_performance_button.widget.setToolTip(
+            f"Performance: {preset}. Click for {performance.next_preset}."
+        )
         selected = set()
         for key, control in self.status_controls.items():
             place = self.window.bar_controls.button_places[key].get()
@@ -296,7 +314,7 @@ class Bars(QObject):
                 enabled = (
                     enabled and self.window.advanced_controls.report_button.isEnabled()
                 )
-            elif key == "zoom":  # nothing to zoom while the whole image is shown
+            elif key in ("zoom", "center_peak"):  # not for the whole image
                 enabled = (
                     enabled
                     and self.window.display_controls.roi_mode_radio.get()
@@ -314,6 +332,10 @@ class Bars(QObject):
                 if button.width() != width or button.minimumWidth() != width:
                     button.setFixedWidth(width)
         return selected
+
+    def _cycle_performance(self) -> None:
+        self.window.performance.cycle()
+        self.refresh_bottom_bar()
 
     def set_snapshot_icons(self) -> None:
         icon = camera_icon(self.window.palette().buttonText().color())

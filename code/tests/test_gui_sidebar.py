@@ -514,7 +514,8 @@ def test_contour_levels_use_the_whole_image_unless_chosen(window: "MainWindow"):
     weak, strong = (np.exp(-((xx - x) ** 2 + (yy - 50) ** 2) / 200) for x in (50, 150))
     frame = (100 * weak + 1000 * strong).astype(np.float32)
     bounds = (0, 0, 100, 100)  # only the weak beam
-    contours = window.acquisition._beam_contours
+    live = window.acquisition.contours
+    contours = partial(live.measure, analysis_scope=None)
     assert contours(frame, bounds) == ((), ())
     assert all(contours(frame, None))
     window.display_controls.contours_of_region_checkbox.set_and_trigger(True)

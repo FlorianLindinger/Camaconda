@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING, Any
 
 from cameras import Camera
 from cameras.file_source import FileCamera
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QPointF
 from PySide6.QtWidgets import QLabel
-from src.analysis.processing import ColormapMode
+from src.analysis.processing import ColormapMode, find_peak
 from src.gui.image_view import XMarkerItem
 from src.gui.panels.alignment import Position
 from src.gui.per_camera import mark_per_camera
@@ -245,6 +245,35 @@ class CameraViews(QObject):
                 bounds.bottom() - height,
             )
             view.set_roi_rect((x, y, width, height))
+            view.viewport().update()
+
+    def center_on_peak(self) -> None:
+        """Move the ROI (ROI mode) or the zoomed view to the brightest pixel.
+
+        Searched in the whole image: the beam may have left the analyzed region.
+        """
+        frame = self.window.shared.display_frame.get()
+        if frame is None or not self.window._camera_image_shown:
+            return
+        view = self.window.image_view
+        x, y = find_peak(frame, self.window.settings.peak_blur_px)
+        peak = QPointF(x + 0.5, y + 0.5)  # the middle of the pixel
+        mode = RoiMode(self.window.display_controls.roi_mode_radio.get())
+        if mode == RoiMode.ZOOMED:
+            view.center_on(peak)
+        elif mode == RoiMode.ROI:
+            height, width = frame.shape
+            roi = view.current_roi()
+            left = round(peak.x() - roi.width() / 2)
+            top = round(peak.y() - roi.height() / 2)
+            view.set_roi_rect(
+                (
+                    max(0, min(left, width - roi.width())),
+                    max(0, min(top, height - roi.height())),
+                    roi.width(),
+                    roi.height(),
+                )
+            )
             view.viewport().update()
 
     def save_camera_view(self) -> None:

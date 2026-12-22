@@ -21,6 +21,7 @@ class SdkCamera(Camera):
     tested_on_hardware = False
     exposure_unit = "µs"
     gain_unit = "dB"
+    control_settling_frames = 3
     #: Python module that must be importable, e.g. "pypylon".
     sdk_module: ClassVar[str] = ""
     #: What to install, shown in the dropdown and the error message.

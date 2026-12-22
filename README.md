@@ -379,6 +379,13 @@ camera. The limit is saved per camera. Enter 0 for unlimited (the default). Expo
 camera's hardware rate stay unchanged. At lower rates, measurements, recordings and power
 warnings can miss short peaks. Saved TIFFs have their own playback speed.
 
+On a slow computer, choose a preset under **Advanced → Performance**. **Maximum FPS** leaves more
+time for camera frames and recording, **Low power** does the least work. **Low power on battery**
+switches to that preset on battery and back when plugged in, except for rates you changed
+meanwhile. To switch with one click, put **Performance preset** on a bar under **Top & bottom
+bars → Buttons**. The presets limit the image on screen, the plots and the measurement rates, not the
+camera or recordings.
+
 ### Background and corrections
 
 - **Background:** block the beam, click **Take Background**, then enable **Subtract
@@ -432,7 +439,7 @@ If a value is missing, set that control and take a new background to check the m
   default all of them every 0.1 s, and reports mean, standard deviation, peak-to-peak, drift
   and pointing stability. The sidebar chooses what is recorded and what the tab plots. D4σ and
   D80 have separate rate limits and achieved rates under **Metrics**. **Reduce analysis load**
-  caps them at 2 Hz and 1 Hz and limits Metrics redraw to 5 FPS.
+  under **Advanced → Performance** caps them at 2 Hz and 1 Hz and limits Metrics redraw to 5 FPS.
   A saved row uses the newest size measurement since the previous row, or `nan` if none arrived.
   Frame numbers and ages in seconds identify the source of each measurement. Online Gaussian
   fits older than 0.75 s are excluded. Angle means use the 180° axis period. An ambiguous

@@ -70,6 +70,19 @@
 - **Check for updates** in the taskbar menu can install a newer Camaconda release. **Change version**
   lists all releases, also older ones. Settings, camera calibrations and captures stay.
 - The single `.exe` can download a newer release and replace itself after asking.
+- **Advanced → Performance** has presets for the update rates of the image, contours, fit, beam sizes
+  and plots: **Balanced**, **Maximum FPS** and **Low power**. **Low power on battery** switches to
+  that preset on battery and back when plugged in. Rates that you change meanwhile stay. **Reduce
+  analysis load** moved there from **Metrics**, and **Max screen FPS** is new. A **⚡** button for
+  the bars switches to the next preset. It is off by default (**Top & bottom bars → Buttons**).
+- Camaconda needs less CPU time, with 1920 × 1200 pixels at 40 FPS about a third less. Images are no
+  longer drawn twice and OpenCV uses at most 4 threads.
+- A **⌖** button centers the ROI or the zoomed view on the brightest pixel of the image. It is off
+  by default. Turn it on under **Top & bottom bars → Buttons**.
+- Webcams and all SDK cameras (Basler, Allied Vision, IDS, Thorlabs, GenTL and pylablib cameras) also
+  skip the 3 frames after an exposure or gain change. A frame with the old exposure could bring the
+  old peak line and maximum back.
+- When a video encoder fails, the message names recording formats that do not need it.
 - Update the bundled PyApp-Template launcher to 2.1.0. Run Setup once after updating.
 
 ## 1.1.1 - 2026-12-20

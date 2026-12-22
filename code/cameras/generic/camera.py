@@ -26,6 +26,7 @@ class GenericCamera(Camera):
     exposure_unit = "OpenCV units"
     gain_unit = "OpenCV units"
     is_fallback = True
+    control_settling_frames = 3
 
     def __init__(
         self,

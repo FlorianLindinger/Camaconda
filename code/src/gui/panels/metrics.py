@@ -864,7 +864,7 @@ class MetricsTimePlots(LazyPlotPanel):
         seconds_back: float | None = None,
         pixel_size_um: float | None = None,
     ) -> None:
-        """``series``: dict of arrays from ``acquisition.MetricsLoop`` (signal in %)."""
+        """``series``: dict of arrays from ``metrics_loop.MetricsLoop`` (signal in %)."""
         t = series["t"]
         if len(t) == 0:
             return

@@ -191,6 +191,7 @@ class AdvancedControls:
                 self.disable_power_messages_checkbox,
                 self.power_notification_checkbox,
             ),
+            window.performance.section(),
             CollapsibleSection(
                 "Camera list",
                 self.hide_integrated_camera,

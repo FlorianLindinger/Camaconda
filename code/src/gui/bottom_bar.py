@@ -137,6 +137,8 @@ BOTTOM_BUTTONS = {
     "conditions": "Check conditions",
     "measure": "Measure distance",
     "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
+    "center_peak": "Center ROI or view on the peak (hidden in Full mode)",
+    "performance": "Performance preset (click for the next one)",
 }
 #: object names of the sidebar settings the bar buttons stand for: the Important
 #: section leaves out those shown on a bar

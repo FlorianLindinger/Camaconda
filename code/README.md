@@ -14,7 +14,10 @@ code/
   src/
     config.py          developer settings (paths, colors, update rates)
     core/              state, one module per worker thread (acquisition, fit_loop,
-                       metrics_loop, camera_handler), saving, utilities
+                       metrics_loop, camera_handler), saving, utilities; the parts of
+                       acquisition: control_writer (exposure, gain), background,
+                       frame_timing, power_watch, overlays, live_status, saved_image,
+                       message_image
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     licenses/          license texts that the packages do not include
     gui/               main window, image view, docks, power bar,

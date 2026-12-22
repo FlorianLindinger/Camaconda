@@ -4,6 +4,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QImage
@@ -286,7 +287,7 @@ def test_peak_hold_and_reset(window: "MainWindow"):
     assert window._last_status.peak_hold_percent is not None
     message = window.bars.status_message.text()
     window.status_reports.reset_peak_hold()
-    assert window.acquisition._peak_hold is None
+    assert window.acquisition.power.peak is None
     assert window.bars.status_message.text() == message
 
 
@@ -1037,8 +1038,41 @@ def test_bottom_zoom_buttons_zoom_roi_or_view_and_hide_in_full(window: "MainWind
     assert window.bars.status_zoom_controls.isHidden()
 
 
+def test_center_on_peak_moves_the_roi_or_the_zoomed_view(window: "MainWindow"):
+    view, mode = window.image_view, window.display_controls.roi_mode_radio
+    window.resize(1400, 900)
+    window.docks["full"].raise_()
+    run_events_for(0.2)
+    assert "center_peak" not in window.bars._update_bottom_controls()  # off by default
+    window.bar_controls.button_places["center_peak"].set_and_trigger(BarPlacement.TOP)
+    window.camera_views.center_on_peak()  # no camera: nothing happens
+    frame = np.zeros((512, 640), np.uint8)
+    frame[300, 400] = 200
+    window.shared.display_frame.set(frame)
+    window._camera_image_shown = True
+
+    mode.set_and_trigger(0)  # ROI
+    assert "center_peak" in window.bars._update_bottom_controls()
+    view.set_roi_rect((10, 20, 100, 80))
+    window.bars.status_center_button.widget.click()
+    assert view.get_roi_rect() == (350, 260, 100, 80)
+    frame[300, 400], frame[5, 635] = 0, 200
+    window.camera_views.center_on_peak()  # the ROI stays inside the image
+    assert view.get_roi_rect() == (540, 0, 100, 80)
+
+    mode.set_and_trigger(2)  # Zoomed
+    run_events_for(0.1)
+    frame[5, 635], frame[300, 400] = 0, 200
+    view.zoom_by(5)
+    window.camera_views.center_on_peak()
+    center = view.visible_image_rect().center()
+    assert (center.x(), center.y()) == pytest.approx((400.5, 300.5), abs=1)
+    mode.set_and_trigger(1)  # Full
+    assert "center_peak" not in window.bars._update_bottom_controls()
+
+
 def test_diagnostics_names_what_limits_the_frame_rate():
-    from src.core.acquisition import frame_rate_limit as _rate_limit
+    from src.core.frame_timing import frame_rate_limit as _rate_limit
 
     assert _rate_limit((), ()) == "waiting for frames"
     assert _rate_limit((0.04, 0.04), (0.03, 0.03)).startswith("camera (30 of 40 ms")

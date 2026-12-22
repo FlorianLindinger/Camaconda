@@ -49,6 +49,7 @@ class Settings:
     bit_depth: int = 8  # the deepest offered one up to this, see Camera.bit_depths
     subtract_background: bool = False
     camera_max_fps: int = 0  # live acquisition limit; 0: unlimited
+    display_max_fps: int = 0  # of the shown image only; 0: unlimited
     camera_average_frames: int = 1  # moving average before display, analysis and saving
     analysis_average_frames: int = 1  # additional moving average of the fit region
     rotation_deg: int = 0

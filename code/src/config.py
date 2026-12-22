@@ -169,6 +169,10 @@ METRICS_HISTORY_POINTS = 36_000
 METRICS_PLOT_REFRESH_S = 1 / 30  # default refresh interval of the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
 
+# Threads of OpenCV: with one per core they cost several times the CPU time and are
+# hardly faster, because most images are small for them.
+OPENCV_THREADS = 4
+
 # screen updates
 PROFILE_PLOT_REFRESH_S = 1 / 30  # default redraw limit of the profile tabs
 HEIGHT_MAP_REFRESH_S = 1 / 15  # default 3D redraw interval (the 3D tab changes it)

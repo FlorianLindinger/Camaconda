@@ -813,6 +813,13 @@ class ImageView(QGraphicsView):
         after = self.mapToScene(anchor.toPoint())
         self._scroll_by_scene(before - after)
 
+    def center_on(self, point: QPointF) -> None:
+        """Move the zoomed view to an image position, as far as the image reaches."""
+        if self._zoom_enabled:
+            self._scroll_by_scene(
+                point - self.mapToScene(self.viewport().rect()).boundingRect().center()
+            )
+
     def visible_image_rect(self) -> QRectF:
         """Part of the image inside the viewport, in image pixels."""
         shown = self.mapToScene(self.viewport().rect()).boundingRect()

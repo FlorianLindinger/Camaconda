@@ -18,9 +18,13 @@ if TYPE_CHECKING:
 def test_m2_tab_captures_points_at_entered_positions(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    from cameras.simulated import camera as simulated
     from src import config
 
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    # a steady beam: on a slow computer the captures would reach the scenario's dark part
+    steady = simulated.scenario_beams(0)
+    monkeypatch.setattr(simulated, "scenario_beams", returns(steady))
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["m2"].raise_()
     panel = window.m2_panel

@@ -168,7 +168,6 @@ class MetricsControls:
             self.d4s_rate_selector,
             self.d80_rate_selector,
             self.size_rate_label,
-            self.low_rate_button,
             self.max_on_exposure,
             CollapsibleSection(
                 "Plots", *self.metric_checkboxes.values(), self.normalize_d80

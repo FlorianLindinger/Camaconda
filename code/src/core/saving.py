@@ -780,9 +780,12 @@ class VideoRecorder:
                 if self.error or not self.frames_written:
                     raise OSError(self.error or "No frames recorded")
                 if paired or not fmt.raw:
-                    _verify_video(
-                        drafts[-1] if paired else drafts[0], self.frames_written
-                    )
+                    try:
+                        _verify_video(
+                            drafts[-1] if paired else drafts[0], self.frames_written
+                        )
+                    except OSError as error:
+                        raise OSError(f"{error} {_other_format(fmt)}") from error
         except Exception as e:  # noqa: BLE001
             self.error = str(e) or type(e).__name__
         finally:
@@ -857,7 +860,8 @@ class VideoRecorder:
                         resources.callback(video.release)
                         if not video.isOpened():
                             raise OSError(
-                                f"could not open the {codec} video encoder at {encoded_fps:g} fps"
+                                f"Could not open the {codec} video encoder at "
+                                f"{encoded_fps:g} fps. {_other_format(fmt)}"
                             )
                         if fmt.raw:  # ends before the encoder is released
                             video_worker = resources.enter_context(
@@ -970,6 +974,16 @@ _RECORDING_COMMENT = (
 )
 # Windows "XP" tags: UTF-16 text stored as BYTE values
 _XP_TITLE_TAG, _XP_COMMENT_TAG, _XP_SUBJECT_TAG = 0x9C9B, 0x9C9C, 0x9C9F
+
+
+def _other_format(fmt: RecordingFormat) -> str:
+    """Advice after an encoder failed: a format that does not need it."""
+    video = (
+        RecordingFormat.COLOR_MP4
+        if fmt is RecordingFormat.COLOR_AVI
+        else RecordingFormat.COLOR_AVI
+    )
+    return f"Record {RecordingFormat.RAW_TIFF.label} or {video.label} instead."
 
 
 def _verify_video(path: Path, expected: int) -> None:

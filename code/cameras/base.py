@@ -104,7 +104,9 @@ class Camera:
 
     #: Pixel pitch in µm if known (the GUI remembers a value per camera unit).
     pixel_size_um: float | None = None
-    control_settling_frames: ClassVar[int] = 0  # discard after exposure/gain writes
+    #: Frames after an exposure or gain change that can still have the old value (the
+    #: camera had already taken or queued them): the app discards them.
+    control_settling_frames: ClassVar[int] = 0
     #: Read the next frame on a helper thread while the current one is processed.
     #: Turn off for SDKs that must be called from the thread that opened the camera.
     read_ahead: ClassVar[bool] = True

@@ -182,7 +182,10 @@ def test_dead_pixel_ctrl_click_maps_to_raw(
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 15  # looking for real cameras can take seconds
-    while window._camera is None and time.monotonic() < deadline:
+    # a frame too: its size tells which camera pixel a click means
+    while (
+        window._camera is None or window.shared.display_frame.get() is None
+    ) and time.monotonic() < deadline:
         run_events_for(0.1)
     window.dead_pixel_controls.toggle_pixel(10, 20)  # x, y in the shown image
     assert (20, 10) in present(window._camera).dead_pixels

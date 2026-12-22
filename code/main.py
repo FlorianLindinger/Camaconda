@@ -9,16 +9,18 @@ from pathlib import Path
 
 
 def main() -> int:
+    import cv2
     import pyapp_api
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
-    from src.config import COMPILED
+    from src.config import COMPILED, OPENCV_THREADS
     from src.core.log import hide_harmless_qt_messages, setup_logging
     from src.gui.main_window import MainWindow
     from src.gui.saved_state import prepare_saved_data
 
     setup_logging()
     hide_harmless_qt_messages()
+    cv2.setNumThreads(min(OPENCV_THREADS, cv2.getNumberOfCPUs()))
     app = QApplication(sys.argv)
     # Always dark:
     if hasattr(app.styleHints(), "setColorScheme"):
