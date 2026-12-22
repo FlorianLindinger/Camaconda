@@ -552,25 +552,67 @@ def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
     )
 
 
+@pytest.mark.parametrize(
+    ("diameter", "peak", "noise", "dtype"),
+    [
+        (40, 300, 1, np.float32),
+        (100, 100, 1, np.float32),
+        (200, 30, 1, np.float32),
+        (100, 200, 0.4, np.uint8),  # less than one count of noise
+        (100, 200, 1, np.uint16),
+    ],
+)
+def test_noise_does_not_widen_d4s_and_d80(
+    diameter: float, peak: float, noise: float, dtype: type
+):
+    from src.analysis.second_moments import (
+        D80_TO_GAUSSIAN_DIAMETER,
+        encircled_power_d80,
+        second_moment_widths,
+    )
+
+    rng = np.random.default_rng(0)
+    rows, columns = np.ogrid[:400, :400]
+    radius_sq = (columns - 210) ** 2 + (rows - 190) ** 2
+    beam = peak * np.exp(-8 * radius_sq / diameter**2) + 8.3
+    image = beam + rng.normal(0, noise, beam.shape)
+    if np.issubdtype(dtype, np.integer):
+        image = np.round(image)
+    image = image.astype(dtype)
+    moments = second_moment_widths(image)
+    assert moments is not None
+    assert moments.d_major == pytest.approx(diameter, rel=0.05)
+    assert moments.d_minor == pytest.approx(diameter, rel=0.05)
+    d80 = encircled_power_d80(image)
+    assert d80 is not None
+    assert d80 * D80_TO_GAUSSIAN_DIAMETER == pytest.approx(diameter, rel=0.02)
+
+
+@pytest.mark.parametrize("peak", [0, 10])
+def test_a_beam_hidden_by_noise_has_no_width(peak: float):
+    from src.analysis.second_moments import encircled_power_d80, second_moment_widths
+
+    rng = np.random.default_rng(0)
+    rows, columns = np.ogrid[:400, :400]
+    beam = peak * np.exp(-8 * ((columns - 210) ** 2 + (rows - 190) ** 2) / 10**2)
+    for _ in range(5):
+        image = beam + rng.normal(0, 1, beam.shape)
+        assert second_moment_widths(image) is None
+        assert encircled_power_d80(image) is None
+
+
 def test_d80_encloses_80_percent_of_the_signal():
     from src.analysis.second_moments import encircled_power_d80_circle
 
-    rng = np.random.default_rng(0)
     rows, columns = np.ogrid[:120, :160]
-    beam = 100 * np.exp(-((columns - 90) ** 2 + (rows - 50) ** 2) / 300)
-    image = beam + rng.normal(0, 1, beam.shape)
+    image = 100 * np.exp(-((columns - 90) ** 2 + (rows - 50) ** 2) / 300)
     image[0, 0] = np.nan  # ignored
-    border = np.concatenate(
-        [image[:6], image[-6:], image[:, :6].T, image[:, -6:].T], axis=None
-    )
-    weights = np.nan_to_num(np.maximum(image - np.nanmedian(border), 0))
     x, y, diameter = encircled_power_d80_circle(image) or (0, 0, 0)
-    assert x == pytest.approx((weights * columns).sum() / weights.sum())
-    assert y == pytest.approx((weights * rows).sum() / weights.sum())
+    assert (x, y) == (pytest.approx(90, abs=0.01), pytest.approx(50, abs=0.01))
     distance = np.hypot(columns - x, rows - y)
-    limit = 0.8 * weights.sum()
-    assert weights[distance <= diameter / 2 + 1e-9].sum() >= limit * (1 - 1e-12)
-    assert weights[distance < diameter / 2 - 1e-9].sum() < limit
+    limit = 0.8 * np.nansum(image)
+    assert np.nansum(image[distance <= diameter / 2 + 0.05]) >= limit
+    assert np.nansum(image[distance < diameter / 2 - 0.05]) < limit
     assert encircled_power_d80_circle(np.ones((20, 20))) is None  # no signal
 
 

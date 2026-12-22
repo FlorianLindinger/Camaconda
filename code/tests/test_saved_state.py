@@ -84,6 +84,42 @@ def test_data_of_earlier_versions_is_imported_once(
     assert not (new / pixels).exists()
 
 
+def test_data_of_an_older_folder_is_imported_on_request(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    old, new = tmp_path / "Camaconda-1.1.1", tmp_path / "new"
+    data = old / "code/src/local_data"
+    ini = QSettings(str(data / "gui_state.ini"), QSettings.Format.IniFormat)
+    for key, value in VALUES.items():
+        ini.setValue(key, value)
+    ini.setValue("window/state", QByteArray(b"\x01"))
+    ini.sync()
+    (data / "gui_state.diff.tiff").write_bytes(b"reference")
+    for camera in ("known", "unknown"):
+        (data / "cameras/generic" / camera).mkdir(parents=True)
+        (data / "cameras/generic" / camera / "limits.json").write_text("{}")
+    (new / "cameras/generic/known").mkdir(parents=True)
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", new / "cameras")
+
+    store = saved_state.CamacondaStateStore(
+        saved_in(new), SidebarWindow(open_profile=saved_in(tmp_path / "unused"))
+    )
+    store.setValue("display/only_here", 1)
+    with pytest.raises(FileNotFoundError, match=r"1\.1\.1"):
+        saved_state.import_old_version(tmp_path, store)
+    skipped = saved_state.import_old_version(old, store)
+    assert skipped == [data / "cameras/generic/known"]
+    assert not (new / "cameras/generic/known/limits.json").exists()
+    assert (new / "cameras/generic/unknown/limits.json").is_file()
+    assert (new / "gui-state.diff.tiff").read_bytes() == b"reference"
+
+    window = SidebarWindow(open_profile=saved_in(tmp_path / "unused"))
+    again = saved_state.CamacondaStateStore(saved_in(new), window)
+    assert again.value("camera/A / B/units/1/exposure", type=float) == 12.5
+    assert again.value("window/geometry") == VALUES["window/geometry"]
+    assert not again.contains("display/only_here")
+
+
 def test_an_unreadable_profile_is_kept_and_does_not_stop_the_start(
     qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):

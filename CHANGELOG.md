@@ -5,7 +5,13 @@
 - Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
   Existing files stay in the `captures`, `logs` and `crash logs` folders of the Camaconda folder.
 - Settings, window layout and camera calibrations are saved in `Documents\Camaconda` too, so they
-  are kept when you update, move or replace Camaconda. The first start copies the existing ones.
+  are kept when you update, move or replace Camaconda. The first start copies the existing ones if
+  you extracted this version over the old folder. Otherwise choose the old folder in **Advanced →
+  Interface → Import from Old Version**.
+- D4σ, D80 and M² are no longer far too large with camera noise. A small beam in a large region could
+  measure several times too wide. Expect smaller values than in earlier versions. Beams that are
+  too weak to measure give no value.
+- PNG snapshots work in folders and with labels that contain characters such as `ü` or `µ`.
 - Two running copies of Camaconda no longer overwrite each other's saved settings.
 - The start no longer prints "Failed to create a precise timer".
 - After closing a maximized window, the dividers between the image, Metrics and the other panels
@@ -15,7 +21,7 @@
 - Snapshot TIFFs are compressed without loss. They are often many times smaller.
 - After a camera reconnects, the first frames taken before your exposure and gain are restored no
   longer count in Metrics, the peak line and recordings. FLIR/Point Grey cameras also skip the
-  3 frames after each exposure or gain change.
+  3 frames after each exposure or gain change, also while you drag the slider.
 - The max and min lines in Metrics take every sample. They missed samples between two redraws, so a
   sample could lie above the max line.
 - Moving and zooming the image is smoother. The other panels update once per second meanwhile.

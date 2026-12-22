@@ -496,6 +496,7 @@ class AcquisitionLoop:
         self.recording_signature: tuple[object, ...] | None = None
         self._measurement_state = 0
         self._settling = 0
+        self._hold_controls_until = 0.0  # time.perf_counter()
         self._sequence = 0
         # Count on the camera thread so even events between saved samples survive.
         self._clipped_frames = 0
@@ -801,6 +802,7 @@ class AcquisitionLoop:
         if self._settling:
             self._settling -= 1
             return
+        self._hold_controls_until = 0.0
         minimum = None
         if settings.diagnostics_visible:
             minimum = float(raw.min())
@@ -1740,6 +1742,10 @@ class AcquisitionLoop:
         ``config.CAMERA_CONTROL_RETRY_S`` and reported once per value.
         """
         now = time.perf_counter()
+        # Each change restarts the wait for valid frames: one per frame, from a dragged
+        # slider, would hold back every frame. A capture needs the new value at once.
+        if now < self._hold_controls_until and not self.averaging_capture:
+            return
         for name, unit in (
             ("exposure", camera.exposure_unit),
             ("gain", camera.gain_unit),
@@ -1799,8 +1805,11 @@ class AcquisitionLoop:
 
     def _control_changed(self, camera: Camera) -> None:
         self._measurement_state += 1
-        # not restarted: a dragged slider would hold back every frame
-        self._settling = self._settling or max(0, camera.control_settling_frames)
+        self._settling = max(0, camera.control_settling_frames)
+        if self._settling:
+            self._hold_controls_until = (
+                time.perf_counter() + config.CAMERA_CONTROL_HOLD_S
+            )
         self._camera_average_length = None
         self._profile_averages.clear()
         self._clear_metrics_frame()
@@ -1864,6 +1873,7 @@ class AcquisitionLoop:
             # camera's own settings: send exposure and gain again
             self._connect_failures = 0
             self._settling = 0
+            self._hold_controls_until = 0.0
             self._restore_deadline = time.monotonic() + config.CAMERA_RESTORE_TIMEOUT_S
             self._measurement_state += 1
             self._requested_controls = {}

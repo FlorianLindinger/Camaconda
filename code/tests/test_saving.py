@@ -2,6 +2,7 @@ import json
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 import tifffile
@@ -411,10 +412,25 @@ def test_background_keeps_capture_conditions(
     assert loaded[1] == conditions
 
 
+@pytest.mark.parametrize("fmt", list(SnapshotFormat))
+def test_snapshots_save_to_paths_with_special_characters(
+    tmp_path: Path, fmt: SnapshotFormat
+):
+    path = save_snapshot(
+        tmp_path / "Müller" / "beam_50µm", fmt, RGB + 7, RAW, MINUS, {}
+    )
+    assert path.is_file()
+    if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
+        png = np.frombuffer(path.with_suffix(".png").read_bytes(), np.uint8)
+        np.testing.assert_array_equal(cv2.imdecode(png, cv2.IMREAD_COLOR), RGB + 7)
+
+
 def test_failed_png_has_no_sidecar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from unittest.mock import Mock
 
-    monkeypatch.setattr("src.core.saving.cv2.imwrite", Mock(return_value=False))
+    monkeypatch.setattr(
+        "src.core.saving.cv2.imencode", Mock(return_value=(False, None))
+    )
     with pytest.raises(OSError, match="PNG"):
         save_snapshot(tmp_path / "failed", SnapshotFormat.PNG, RGB, RAW, MINUS, {})
     assert not (tmp_path / "failed.png.json").exists()

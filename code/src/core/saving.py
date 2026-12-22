@@ -164,8 +164,11 @@ def save_snapshot(
                 )
     if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
         png = path.with_suffix(".png")
-        if not cv2.imwrite(str(png), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
+        # not imwrite: on Windows it cannot open paths with characters such as "ü"
+        encoded, content = cv2.imencode(".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+        if not encoded:
             raise OSError(f"Could not write PNG image to {png}")
+        png.write_bytes(content.tobytes())
     if fmt is SnapshotFormat.NUMPY:
         arrays = {"raw": raw}
         if raw_minus_background is not None:

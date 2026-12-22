@@ -19,6 +19,9 @@ APP_NAME = "Camaconda"
 CAMERA_RUN_REMINDER_S = 24 * 60 * 60
 # wait before sending a camera-rejected exposure or gain again
 CAMERA_CONTROL_RETRY_S = 1.0
+# while a camera still sends frames from before an exposure or gain change, the next change
+# waits for one valid frame, at most this long
+CAMERA_CONTROL_HOLD_S = 0.5
 # a new connection is measured once the GUI restored its exposure and gain, at the latest
 # after this
 CAMERA_RESTORE_TIMEOUT_S = 5.0

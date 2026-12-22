@@ -213,7 +213,10 @@ class GuiStateStore(QObject):
 
     def load_profile(self, path: Path) -> None:
         """Validate and queue a portable GUI profile for the next start."""
-        document = path.read_text(encoding="utf-8-sig")
+        self.queue_profile(path.read_text(encoding="utf-8-sig"))
+
+    def queue_profile(self, document: str) -> None:
+        """Validate the text of a GUI profile and queue it for the next start."""
         self._decode_profile(document)
         self.setValue(self._PENDING_PROFILE, document)
         if not self.sync():

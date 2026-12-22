@@ -335,7 +335,7 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | Width | Definition | Suited for |
 | --- | --- | --- |
 | Gaussian fit | 1/e² diameters of a fitted Gaussian | Near-Gaussian beams; robust against noise and background offsets |
-| D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small |
+| D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
 The 50 % and 13.5 % contours outline the measured beam without a model. The marks ½ and 1/e² on the
@@ -402,7 +402,10 @@ Files are saved in `Documents\Camaconda` unless another folder is selected. **Op
 in the sidebar opens it. Logs and crash logs are in its `logs` and `crash logs` folders. Up to version
 1.1.1, captures and logs were in the Camaconda folder; files that are already there stay there.
 Settings and camera calibrations are there too, in `gui-state.json` and `cameras`. The first start
-copies those of version 1.1.1 and older.
+copies those of version 1.1.1 and older if you extracted the new version over the old folder. If it
+is in another folder, choose the old folder in **Advanced → Interface → Import from Old Version**
+and restart Camaconda. Settings changed in the new version are replaced. A camera that already has
+calibrations in the new version keeps them.
 
 - **Snapshot** (Ctrl+S) averages the image over a set time. The default TIFF contains a color
   preview, the raw camera values, an optional background-subtracted image and the settings as

@@ -10,6 +10,7 @@ import pyapp_api
 from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from src import config
+from src.gui.saved_state import import_old_version
 from src.gui.sidebar.diagnostics import Diagnostics
 from src.gui.widgets.buttons import Button
 from src.gui.widgets.choices import Checkbox
@@ -186,6 +187,12 @@ class AdvancedControls:
                 Button(window._edit_sidebar_order, "Sidebar section order…"),
                 Button(self.save_gui_profile, "Save GUI Settings…"),
                 Button(self.load_gui_profile, "Load GUI Settings…"),
+                Button(
+                    self.import_old_version,
+                    "Import from Old Version…",
+                    tooltip="Settings and camera calibrations of Camaconda 1.1.1 or "
+                    "older from another folder",
+                ),
                 self.reset_gui_button,
             ),
             CollapsibleSection(
@@ -247,3 +254,26 @@ class AdvancedControls:
             message = "GUI settings will apply the next time Camaconda starts."
             log.info(message)
             QMessageBox.information(window, "Load GUI Settings", message)
+
+    def import_old_version(self) -> None:
+        """Ask for the folder of version 1.1.1 or older and import what it saved."""
+        window = self._window
+        title = "Import from Old Version"
+        selected = QFileDialog.getExistingDirectory(
+            window, "Choose the folder of Camaconda 1.1.1 or older"
+        )
+        if not selected:
+            return
+        try:
+            skipped = import_old_version(Path(selected), window.gui_state)
+        except (OSError, TypeError, ValueError) as error:
+            QMessageBox.warning(window, title, str(error))
+            return
+        message = "The imported data will apply the next time Camaconda starts."
+        if skipped:
+            message += (
+                "\n\nThese camera calibrations were not copied, usually because the camera "
+                "already has one here:\n" + "\n".join(map(str, skipped))
+            )
+        log.info(message)
+        QMessageBox.information(window, title, message)

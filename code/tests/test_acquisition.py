@@ -1964,11 +1964,54 @@ def test_a_new_connection_is_measured_with_the_restored_exposure(
     settings.exposure = 12
     loop.controls_restored(camera)
     loop.step()
-    settings.exposure = 13  # dragged further: the wait does not start again
     loop.step()
     assert shared.analysis_frame.get() is None
     loop.step()
-    np.testing.assert_array_equal(shared.analysis_frame.get(), 13)
+    np.testing.assert_array_equal(shared.analysis_frame.get(), 12)
+    loop.shutdown()
+
+
+@pytest.mark.parametrize("hold_s", [60.0, 0.0])
+def test_dragged_exposure_never_labels_frames_of_an_earlier_one(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, hold_s: float
+):
+    class DelayedCamera(ExposureCamera):
+        """Applies each exposure three frames late, like FLIR/Point Grey."""
+
+        control_settling_frames = 3
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.pipeline = [0.0, 0.0, 0.0]
+
+        def read(self):
+            self.pipeline.append(self.exposures[-1])
+            return np.full((6, 8), self.pipeline.pop(0), np.uint16)
+
+    monkeypatch.setattr(config, "CAMERA_CONTROL_HOLD_S", hold_s)
+    monkeypatch.setattr(config, "CAMERA_READ_AHEAD", False)
+    patch_camera(monkeypatch, DelayedCamera())
+    settings = Settings(source="COM9", exposure=10)
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+
+    def measured_frames(steps: int, *, dragged: bool) -> int:
+        count = 0
+        for _ in range(steps):
+            if dragged:
+                settings.exposure = present(settings.exposure) + 1
+            shared.analysis_frame.set(None)
+            loop.step()
+            frame = shared.analysis_frame.get()
+            if frame is not None:
+                count += 1
+                np.testing.assert_array_equal(frame, loop.snapshot_info()["exposure"])
+        return count
+
+    # the image still updates while dragging, unless a camera is slower than the hold
+    assert measured_frames(20, dragged=True) == (5 if hold_s else 0)
+    assert measured_frames(8, dragged=False)
+    np.testing.assert_array_equal(shared.analysis_frame.get(), settings.exposure)
     loop.shutdown()
 
 
