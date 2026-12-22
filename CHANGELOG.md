@@ -1,6 +1,6 @@
 # App changelog
 
-## unreleased
+## 1.2.0 - 2026-12-23
 
 - Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
   Existing files stay in the Camaconda folder.
@@ -61,7 +61,7 @@
 - The max and min lines in Metrics take every sample. They missed samples between two redraws, so a
   sample could lie above the max line.
 - Moving and zooming the image is smoother. The other panels update once per second meanwhile.
-- The power bar and saved color images mark the levels of the beam contours (½ and 1/e²) in the
+- The power bar and saved color images mark the levels of the beam contours (1/2 and 1/e²) in the
   colors of the contours. The median mark is now pink instead of white.
 - The 3D view shows the beam contours. The lines of the Gaussian fit through its center are magenta.
 - The Peak power plot shades 95 to 100 %, where the signal is close to clipping.
@@ -104,7 +104,6 @@
   the camera. It is off by default. Turn it on under **Top & bottom bars**.
 - The average line in **Metrics** starts with a window of 1 s instead of 0.5 s: 0.5 s before and
   after each time. A window that you saved stays.
-- The mark at half of the peak in the power bar reads 1/2 in larger digits instead of a tiny ½.
 - The plots in **Metrics** are drawn about three times faster when they show a long, noisy history. The
   window reacts faster while a camera runs.
 - **For developers**, `code/cameras` has files to double-click: `Test a camera.cmd`,
