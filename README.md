@@ -338,7 +338,8 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
-The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems**
+The 50 % and 13.5 % contours outline the measured beam without a model. The marks ½ and 1/e² on the
+power bar show their signal levels in the same colors. **Quality problems**
 appears beside the fit values at the bottom by default when clipping, a missing background or a large fit
 error could make a measurement unreliable. The fit error is the difference between the shape of
 the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams give 40 % or more. Hover over the warning for details. Click it, or
@@ -376,7 +377,8 @@ If a value is missing, set that control and take a new background to check the m
   The counters include events between saved rows and can start above zero. Interruptions
   count reconnects to the same camera and gaps beyond its warning interval when frames
   resume. Offline playback leaves these three counters unavailable (`nan`).
-- **3D** shows the analyzed region as a rotatable surface.
+- **3D** shows the analyzed region as a rotatable surface with the beam contours of the image. The
+  lines of the Gaussian fit through its center are magenta. Turn both on or off under **Options**.
 - **M²** fits a caustic to widths captured at several positions and gives M², waist, Rayleigh
   length, divergence and astigmatism. It reports how many more positions ISO 11146 requires.
   Opening a session restores the saved axis mode. Edits update the selected CSV, its

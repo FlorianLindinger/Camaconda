@@ -19,6 +19,9 @@ APP_NAME = "Camaconda"
 CAMERA_RUN_REMINDER_S = 24 * 60 * 60
 # wait before sending a camera-rejected exposure or gain again
 CAMERA_CONTROL_RETRY_S = 1.0
+# a new connection is measured once the GUI restored its exposure and gain, at the latest
+# after this
+CAMERA_RESTORE_TIMEOUT_S = 5.0
 # connection retries start this often and slow down (doubling) to at most every MAX
 CAMERA_RETRY_START_S = 0.1
 CAMERA_RETRY_MAX_S = 2.0
@@ -89,6 +92,8 @@ D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
 SATURATED_COLOR = (255, 255, 255)
 # measured beam contours: (fraction of the peak above the baseline, RGB)
 BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
+FIT_CENTER_COLOR_3D = (255, 60, 255)  # the lines of the 3D fit through its center
+CONTOUR_LABELS = {0.5: "½", 0.135: "1/e²"}  # their marks on the power bar
 # Widths of the lines drawn into the image, by the shorter side of its part on screen
 # (start values): below this, every pixel is shown doubled, so lines can be half a camera pixel wide
 HALF_PIXEL_LINES_BELOW_PX = 100
@@ -102,11 +107,12 @@ MAX_CONTOURS = 50
 # per level of BEAM_CONTOURS: smaller islands are left out [camera px]. After the blur
 # even a beam of one pixel has at least this size; a Gaussian's 13.5 % area is 2.9 x as large
 MIN_CONTOUR_PIXELS = {0.5: 4, 0.135: 12}
+HIGH_SIGNAL_PERCENT = 95.0  # signal near clipping: hints and shading in Metrics
 # marks of the signal statistics on the power bar and on saved color images
 STATISTIC_COLORS = {
     "min": "#4f8fff",
     "low": "#7cf2c8",  # 5th percentile
-    "median": "#ffffff",
+    "median": "#ff8ad8",  # white and orange are the beam contours
     "mean": "#9454ed",
     "high": "#ffda44",  # 95th percentile
     "peak": "#ff3b30",
@@ -174,6 +180,7 @@ STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
 QUALITY_UPDATE_PERIOD_S = 2.0  # measurement quality problems in the bars
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
 INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
+ZOOM_SIDE_PANEL_REFRESH_S = 1.0  # side panels while the image is zoomed or moved
 # main image while the 3D view is dragged (other panels wait until it is let go)
 DRAG_3D_IMAGE_REFRESH_S = 0.1
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement

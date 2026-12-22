@@ -425,6 +425,9 @@ class HeightMapPanel(QWidget):
         self._lut = np.zeros((256, 4), dtype=np.float32)  # RGBA
         self._fit_segments = np.empty((0, 2, 3))  # image pixels, percent
         self._fit_above = np.empty(0, dtype=bool)
+        self._fit_central = np.empty(0, dtype=bool)  # segments through the fit center
+        self._contour_segments = np.empty((0, 2, 3))  # image pixels, percent
+        self._contour_colors = np.empty((0, 4))  # RGBA (0..1) per segment
         self._axes_key: tuple[int, int, float, float, str] | None = None
         self._text: QColor | None = None  # axis text color, from apply_theme
         self.view_angles = self.DEFAULT_VIEW
@@ -499,6 +502,14 @@ class HeightMapPanel(QWidget):
         self.show_fit.setToolTip(
             "Draw the fitted Gaussian over the measured surface to compare their shapes."
         )
+        self.show_contours = Checkbox(
+            lambda _value: self._draw_contours(), "Beam contours", start_value=True
+        )
+        self.show_contours.setObjectName("height_map_show_contours")
+        self.show_contours.setToolTip(
+            "Draw the measured beam contours that are on in the image on the surface, "
+            "in the same colors."
+        )
         self.depth_colors = Checkbox(
             lambda _value: self._draw_fit_wire(),
             label="Distinguish below surface",
@@ -506,7 +517,8 @@ class HeightMapPanel(QWidget):
         )
         self.depth_colors.setObjectName("height_map_depth_colors")
         self.depth_colors.setToolTip(
-            "White above the measured surface. Black below it, drawn through the surface."
+            "White above the measured surface. Black below it, drawn through the surface. "
+            "The lines through the center are magenta, darker below."
         )
         self.shading = Checkbox(
             lambda _value: self._draw_surface(), label="Shading", start_value=True
@@ -516,7 +528,8 @@ class HeightMapPanel(QWidget):
             "Light the surface from the upper left so slopes and small bumps stand out."
         )
         for control in (
-            self.match_full_colors, self.show_fit, self.depth_colors, self.shading,
+            self.match_full_colors, self.show_fit, self.show_contours,
+            self.depth_colors, self.shading,
         ):  # fmt: skip
             control.setParent(self)
             control.hide()
@@ -601,6 +614,7 @@ class HeightMapPanel(QWidget):
         self._set_view(*self.view_angles)
         self.apply_theme()
         self._draw_surface()
+        self._draw_contours()
         self._draw_fit_wire()
 
     def showEvent(self, event: QShowEvent) -> None:
@@ -670,8 +684,27 @@ class HeightMapPanel(QWidget):
         *,
         fit: FitResult | None = None,
         origin: tuple[int, int] = (0, 0),
+        contours: Sequence[tuple[tuple[int, int, int], np.ndarray]] = (),
     ) -> None:
-        """``frame``: the ROI (raw values); ``limits``: the image's color map limits."""
+        """Show a new surface; does nothing while the view is dragged.
+
+        Parameters
+        ----------
+        frame
+            The ROI (raw values).
+        limits
+            The image's color map limits.
+        colormap
+            Name of the color map.
+        to_percent
+            Converts raw values to signal [%].
+        fit
+            Gaussian fit in pixels of the whole image; None hides its lines.
+        origin
+            Column and row of the ROI in the whole image, for ``fit``.
+        contours
+            (RGB color, OpenCV contour in ROI pixels) of each beam contour.
+        """
         if self._dragging or frame is None or min(np.shape(frame)[:2], default=0) < 2:
             return
         if frame.shape != self._shape:
@@ -698,10 +731,13 @@ class HeightMapPanel(QWidget):
         self._colors = self._lut.take(colormap_indices(levels, colormap), axis=0)
 
         width, height = int(self._columns[-1]), int(self._rows[-1])
-        self._fit_segments, self._fit_above = _gaussian_fit_wire(
+        self._fit_segments, self._fit_above, self._fit_central = _gaussian_fit_wire(
             fit, origin, z, self._columns, self._rows, to_percent,
             (0, width), (0, height),
         )  # fmt: skip
+        self._contour_segments, self._contour_colors = _contours_on_surface(
+            contours, self._heights, self._columns, self._rows
+        )
         finite = self._heights[np.isfinite(self._heights)]
         values = [finite] if finite.size else [np.zeros(1)]
         if self._fit_segments.size:
@@ -811,6 +847,7 @@ class HeightMapPanel(QWidget):
             if field.get() != shown:
                 field.set(shown)
         self._draw_surface()
+        self._draw_contours()
         self._draw_fit_wire()
         self._draw_axes()
 
@@ -851,6 +888,20 @@ class HeightMapPanel(QWidget):
         self._items.surface.setVisible(True)
         self._frame_pending_since = time.monotonic()
 
+    def _draw_contours(self) -> None:
+        if self._items is None:
+            return
+        shown = self.show_contours.get() and len(self._contour_segments)
+        self._items.contours.setVisible(bool(shown))
+        if shown:
+            points = np.column_stack(
+                self._to_world(*self._contour_segments.reshape(-1, 3).T)
+            )
+            points[:, 2] += _CONTOUR_LIFT * self.BOX_HEIGHT  # clear of the surface
+            self._items.contours.setData(
+                pos=points, color=self._contour_colors.repeat(2, axis=0)
+            )
+
     def _draw_fit_wire(self):
         if self._items is None:
             return
@@ -861,15 +912,18 @@ class HeightMapPanel(QWidget):
             if self.depth_colors.get()
             else np.ones(len(segments), dtype=bool)
         )
-        for item, part in (
-            (self._items.wire, above),
-            (self._items.hidden_wire, ~above),
+        central = self._fit_central[visible]
+        center_color = np.array((*config.FIT_CENTER_COLOR_3D, 255)) / 255
+        for item, part, color, center in (
+            (self._items.wire, above, (1, 1, 1, 1), center_color),
+            (self._items.hidden_wire, ~above, (0, 0, 0, 1), center_color * _BELOW),
         ):
             points = segments[part].reshape(-1, 3)
             if not len(points):
                 item.setData(pos=np.zeros((0, 3)))
                 continue
-            item.setData(pos=np.column_stack(self._to_world(*points.T)))
+            colors = np.where(central[part][:, None], center, color).repeat(2, axis=0)
+            item.setData(pos=np.column_stack(self._to_world(*points.T)), color=colors)
         # without the distinction, every line stays visible through the surface
         self._items.wire.setGLOptions(
             "opaque"
@@ -1755,11 +1809,12 @@ def _gaussian_fit_wire(
     to_percent: Callable[[np.ndarray], ArrayLike],
     xlim: tuple[float, float],
     ylim: tuple[float, float],
-) -> tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Line segments of the fit; which are above the surface, and which central."""
     from scipy.ndimage import map_coordinates  # slow to import: only when drawn
 
     if fit is None or not np.isfinite(fit[:7]).all() or min(fit[3:5]) <= 0:
-        return np.empty((0, 2, 3)), np.empty(0, dtype=bool)
+        return np.empty((0, 2, 3)), np.empty(0, dtype=bool), np.empty(0, dtype=bool)
     amplitude, center_x, center_y, width_x, width_y, angle, offset = fit[:7]
     center_x -= origin[0]
     center_y -= origin[1]
@@ -1788,6 +1843,9 @@ def _gaussian_fit_wire(
             grid_segments(*np.meshgrid(x_lines, y, indexing="ij")),
         )
     )
+    central = (segments[:, :, 0] == center_x).all(axis=1) | (
+        segments[:, :, 1] == center_y
+    ).all(axis=1)
     x, y, height = segments.mean(axis=1).T
     within_surface = (
         (x >= columns[0]) & (x <= columns[-1]) & (y >= rows[0]) & (y <= rows[-1])
@@ -1801,7 +1859,37 @@ def _gaussian_fit_wire(
         order=1,
     )
     segments[:, :, 2] = to_percent(segments[:, :, 2])
-    return segments, ~within_surface | (height >= measured)
+    return segments, ~within_surface | (height >= measured), central
+
+
+def _contours_on_surface(
+    contours: Sequence[tuple[tuple[int, int, int], np.ndarray]],
+    heights: np.ndarray,
+    columns: np.ndarray,
+    rows: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Closed outlines as segments at the height of the surface, and their colors."""
+    from scipy.ndimage import map_coordinates  # slow to import: only when drawn
+
+    if not contours:
+        return np.empty((0, 2, 3)), np.empty((0, 4))
+    outlines = [outline.reshape(-1, 2) for _color, outline in contours]
+    points = np.concatenate(outlines).astype(np.float64)
+    height = map_coordinates(
+        np.nan_to_num(heights),
+        (
+            np.interp(points[:, 1], rows, np.arange(len(rows))),
+            np.interp(points[:, 0], columns, np.arange(len(columns))),
+        ),
+        order=1,
+    )
+    start = np.column_stack((points, height))
+    lengths = [len(outline) for outline in outlines]
+    end = np.concatenate(
+        [np.roll(part, -1, axis=0) for part in np.split(start, np.cumsum(lengths)[:-1])]
+    )
+    colors = np.array([(*color, 255) for color, _outline in contours]) / 255
+    return np.stack((start, end), axis=1), colors.repeat(lengths, axis=0)
 
 
 def _clip_wire_heights(
@@ -1825,6 +1913,8 @@ def _clip_wire_heights(
     return clipped, visible
 
 
+_CONTOUR_LIFT = 0.015  # of the box height
+_BELOW = np.array((0.5, 0.5, 0.5, 1))  # dims a color below the surface
 _AMBIENT = 0.4  # brightness of surfaces facing away from the light
 
 

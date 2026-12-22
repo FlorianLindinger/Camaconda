@@ -665,6 +665,8 @@ class ImageView(QGraphicsView):
     measure_mode_changed = Signal(bool)
     #: right click on the image (not while measuring): global position for a menu
     context_menu_requested = Signal(QPoint)
+    #: zoomed or panned
+    view_moved = Signal()
 
     def __init__(self, pixmap: QPixmap):
         super().__init__()
@@ -898,6 +900,7 @@ class ImageView(QGraphicsView):
             (self.verticalScrollBar(), shift.y()),
         ):
             bar.setValue(bar.value() + round(value * scale))
+        self.view_moved.emit()
 
     def setPixmap(self, pixmap: QPixmap):
         self.img_item.setPixmap(pixmap)

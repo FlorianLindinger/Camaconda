@@ -41,6 +41,7 @@ def annotate_image(
     log_scale: bool,
     lines: Sequence[str],
     hidden: Container[str] = (),
+    contour_percents: Sequence[tuple[float, float]] = (),
 ) -> np.ndarray:
     """``rgb`` with a color bar at its right and ``lines`` of text below it.
 
@@ -58,6 +59,9 @@ def annotate_image(
         Text for below the image; long lines are wrapped.
     hidden
         Keys of ``ANNOTATIONS`` to leave out. Without the color bar there are no marks.
+    contour_percents
+        (fraction in ``config.BEAM_CONTOURS``, signal [%]) of the drawn beam contours,
+        marked beside the color bar too.
     """
     rgb = np.ascontiguousarray(enlarged(rgb)[0])
     height, width = rgb.shape[:2]
@@ -69,6 +73,15 @@ def annotate_image(
 
     low, high = limits_percent
     marks = _statistics(percent, hidden)
+    contour_colors = dict(config.BEAM_CONTOURS)
+    marks += [
+        (
+            value,
+            f"{config.CONTOUR_LABELS[fraction]} contour: {value:.1f}",
+            QColor(*contour_colors[fraction]).name(),
+        )
+        for fraction, value in contour_percents
+    ]
     ticks = [(value, f"{value:.4g}") for value in np.linspace(low, high, 6)]
     tick_width = max(metrics.horizontalAdvance(text) for _, text in ticks)
     mark_width = max((metrics.horizontalAdvance(m[1]) for m in marks), default=0)
@@ -76,7 +89,7 @@ def annotate_image(
     bar_left = width + pad + tick_width + pad
     marks_left = bar_left + bar_width + line
     total_width = marks_left + mark_width + pad
-    body_height = max(height, (len(_STATISTICS) + 3) * line)
+    body_height = max(height, (len(_STATISTICS) + len(contour_percents) + 3) * line)
     if "color_bar" in hidden:
         total_width, body_height = width, height
     wrap = Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignLeft

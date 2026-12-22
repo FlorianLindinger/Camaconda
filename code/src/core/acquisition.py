@@ -31,7 +31,7 @@ from src.analysis.processing import (
     PowerScale,
     RollingAverage,
     apply_colormap,
-    beam_contours,
+    beam_contours_and_levels,
     colormap_limits,
     downscaled_to_full_px,
     draw_beam_contours,
@@ -464,6 +464,8 @@ class AcquisitionLoop:
         self._save_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="snapshot-save"
         )
+        self._restored_camera: Camera | None = None  # see controls_restored
+        self._restore_deadline = 0.0  # time.monotonic()
         self._reconnect_requested = True
         self._connect_failures = 0  # failed tries in a row; retries slow down
         self._next_connect_try = 0.0  # time.monotonic()
@@ -533,6 +535,7 @@ class AcquisitionLoop:
         self._last_fit_submit = float("-inf")
         self._last_fit_key: tuple[object, ...] | None = None
         self._contours: tuple[tuple[np.ndarray, ...], ...] = ()
+        self._contour_levels: tuple[tuple[float, float], ...] = ()  # (fraction, value)
         self._contours_scope: tuple[object, ...] | None = None  # what they belong to
         self._contours_due = 0.0  # time.perf_counter() of the next ones
         self._camera_average_length: int | None = None
@@ -565,6 +568,13 @@ class AcquisitionLoop:
 
     def request_reconnect(self) -> None:
         self._reconnect_requested = True
+
+    def controls_restored(self, camera: Camera) -> None:
+        """The settings hold the exposure and gain for ``camera``: measure from now on.
+
+        Needed after each connection with ``Settings.wait_for_controls``.
+        """
+        self._restored_camera = camera
 
     def request_snapshot(
         self,
@@ -739,6 +749,8 @@ class AcquisitionLoop:
 
         self.camera.run_self_correction_if_due()
         camera = self.camera.camera
+        # looked up first: an exposure set just before the answer is applied below
+        restoring = self._restoring_controls(camera)
         if camera is not None:
             self._apply_camera_controls(camera)
         read_started = time.perf_counter()
@@ -784,6 +796,8 @@ class AcquisitionLoop:
             self._last_read = captured_at
             self._frame_rate_capped = self._cap_waited
             self._cap_waited = False
+        if restoring:
+            return
         if self._settling:
             self._settling -= 1
             return
@@ -1114,6 +1128,7 @@ class AcquisitionLoop:
             title, detail = _no_camera_message(self.settings.source, False)
         self._shown_message = (title, detail)
         self._contours_scope = None
+        self._contour_levels = ()
         self._background = None
         self._background_conditions = {}
         self._background_rejected = False
@@ -1370,14 +1385,20 @@ class AcquisitionLoop:
             if bounds is not None:
                 x0, y0, x1, y1 = bounds
                 region = shown[y0:y1, x0:x1]
+            contour_percents: list[tuple[float, float]] = []
             if "overlays" not in hidden:
                 if settings.highlight_saturated:
                     limit = float(scale.to_raw(settings.saturation_percent))
                     rgb[raw >= limit] = config.SATURATED_COLOR
+                contours, levels = _region_contours(shown, bounds, settings)
                 annotations = ImageAnnotations(
                     peak_xy=self._crosshair_peak(region, bounds, settings),
-                    contours=_region_contours(shown, bounds, settings),
+                    contours=contours,
                 )
+                contour_percents = [
+                    (fraction, float(scale.to_percent(level, subtracted)))
+                    for fraction, level in levels
+                ]
                 rgb, zoom = enlarged(rgb)
                 rgb = np.ascontiguousarray(rgb)  # for OpenCV
                 self._draw_overlays(rgb, annotations, settings, sizes, fit, zoom)
@@ -1395,6 +1416,7 @@ class AcquisitionLoop:
                 log_colors,
                 detail_lines(info, fit_text, sizes, shown.shape[:2], hidden),
                 hidden,
+                contour_percents,
             )
 
         return color
@@ -1764,9 +1786,21 @@ class AcquisitionLoop:
             self._applied_controls[name] = actual
             self._failed_controls.pop(name, None)
 
+    def _restoring_controls(self, camera: Camera | None) -> bool:
+        """Whether frames may still have the camera's own exposure and gain."""
+        return (
+            self.settings.wait_for_controls
+            and camera is not None
+            and not isinstance(camera, FileCamera)
+            and (camera.exposure_unit is not None or camera.gain_unit is not None)
+            and self._restored_camera is not camera
+            and time.monotonic() < self._restore_deadline
+        )
+
     def _control_changed(self, camera: Camera) -> None:
         self._measurement_state += 1
-        self._settling = max(0, camera.control_settling_frames)
+        # not restarted: a dragged slider would hold back every frame
+        self._settling = self._settling or max(0, camera.control_settling_frames)
         self._camera_average_length = None
         self._profile_averages.clear()
         self._clear_metrics_frame()
@@ -1830,6 +1864,7 @@ class AcquisitionLoop:
             # camera's own settings: send exposure and gain again
             self._connect_failures = 0
             self._settling = 0
+            self._restore_deadline = time.monotonic() + config.CAMERA_RESTORE_TIMEOUT_S
             self._measurement_state += 1
             self._requested_controls = {}
             self._applied_controls = {}
@@ -2010,6 +2045,7 @@ class AcquisitionLoop:
         settings = self.settings
         shown = settings.shown_contours
         if not shown:
+            self._contour_levels = ()
             return ()
         scope = (
             shown,
@@ -2026,7 +2062,9 @@ class AcquisitionLoop:
         period = 1 / rate if rate > 0 else 0.0
         self._contours_due = max(self._contours_due + period, now + period / 2)
         self._contours_scope = scope
-        self._contours = _region_contours(display_frame, bounds, settings)
+        self._contours, self._contour_levels = _region_contours(
+            display_frame, bounds, settings
+        )
         return self._contours
 
     def _draw_overlays(
@@ -2273,6 +2311,14 @@ class AcquisitionLoop:
             peak_x += max(0, x)
             peak_y += max(0, y)
         color_low, color_high = scale.to_percent(color_limits, background_subtracted)
+        contour_percents = []
+        for fraction, level in (
+            self._contour_levels if self.settings.image_shown else ()
+        ):
+            percent = float(scale.to_percent(level, background_subtracted))
+            if two_photon:  # the bar shows the camera signal, the image its square root
+                percent = max(0.0, percent) ** 2 / 100
+            contour_percents.append((fraction, percent))
         status = Status(
             max_percent=max_percent,
             fps=self._fps,
@@ -2305,6 +2351,7 @@ class AcquisitionLoop:
             clipped_pixels=clipped_pixels,
             median_percent=float(p50),
             histogram=histogram,
+            contour_percents=tuple(contour_percents),
         )
         self._last_status_time = now
         if status != self._last_status:
@@ -2314,7 +2361,7 @@ class AcquisitionLoop:
     def _on_recording_finished(self, path: Path) -> None:
         recorder = self.recorder
         dropped = (
-            f", {recorder.frames_dropped} dropped (disk too slow)"
+            f", {recorder.frames_dropped} dropped (saving too slow)"
             if recorder.frames_dropped
             else ""
         )
@@ -3262,11 +3309,11 @@ def _fit_intensity_bounds_counts(
 
 def _region_contours(
     image: np.ndarray, bounds: tuple[int, int, int, int] | None, settings: Settings
-) -> tuple[tuple[np.ndarray, ...], ...]:
-    """Beam outlines in the analyzed region (image pixel coordinates).
+) -> tuple[tuple[tuple[np.ndarray, ...], ...], tuple[tuple[float, float], ...]]:
+    """Beam outlines in the analyzed region (image pixel coordinates) and their values.
 
-    One entry per ``config.BEAM_CONTOURS`` level, empty when hidden, so that colors
-    stay matched.
+    The outlines have one entry per ``config.BEAM_CONTOURS`` level, empty when hidden, so
+    that colors stay matched. The values are (fraction, image value) of the shown ones.
     """
     region = image
     x1, y1 = 0, 0
@@ -3276,12 +3323,15 @@ def _region_contours(
     fractions = [fraction for fraction, _color in config.BEAM_CONTOURS]
     wanted = [fraction for fraction in fractions if fraction in settings.shown_contours]
     if not wanted:
-        return ()
+        return (), ()
     own_levels = region.shape == image.shape or settings.contours_of_region
-    contours = beam_contours(region, wanted, reference=None if own_levels else image)
+    contours, levels = beam_contours_and_levels(
+        region, wanted, reference=None if own_levels else image
+    )
     found = dict(zip(wanted, contours))
     offset = np.array([[[x1, y1]]], dtype=np.int32)
-    return tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
+    outlines = tuple(tuple(c + offset for c in found.get(f, ())) for f in fractions)
+    return outlines, tuple(zip(wanted, levels))
 
 
 def _shape_on_screen(rgb: np.ndarray, settings: Settings) -> tuple[int, int]:

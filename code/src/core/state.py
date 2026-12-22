@@ -41,6 +41,8 @@ def _box() -> LockedValue[_T | None]:
 @dataclass
 class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
+    #: measure a new connection only after ``AcquisitionLoop.controls_restored``
+    wait_for_controls: bool = False
     annotate_color_image: bool = True  # color bar and details beside saved color images
     #: keys of annotation.ANNOTATIONS left out of saved color images
     hidden_annotations: frozenset[str] = frozenset()
@@ -203,6 +205,8 @@ class Status:
 
     #: sampled pixels per level from 0 to 100 % signal; None: not shown
     histogram: tuple[int, ...] | None = None
+    #: (fraction in config.BEAM_CONTOURS, signal [%]) of each beam contour shown
+    contour_percents: tuple[tuple[float, float], ...] = ()
     roi_power_range_percent: tuple[float, float] | None = None
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""

@@ -53,6 +53,8 @@ class PointGreyCamera(Camera):
     exposure_unit = "µs"
     gain_unit = "dB"
     prefer_device_path = True
+    # waiting, in transfer and being exposed: these still have the old exposure
+    control_settling_frames = 3
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
 

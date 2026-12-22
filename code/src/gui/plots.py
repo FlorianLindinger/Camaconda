@@ -358,7 +358,8 @@ class MetricTimePlot(LivePlot):
         self._t = np.empty(0)
         self._y = np.empty(0)
         self._max_from = 0  # index of the first sample the max line may take
-        self._exposure = np.nan  # of the newest sample
+        self._exposure: np.ndarray | None = None  # of each sample
+        self._seen_until: float | None = None  # the max/min lines know samples up to it
         self._drawn_view: tuple[float, float, int] | None = None  # None: every sample
         # a later event: pyqtgraph changes the range while it paints
         self._detail_timer = QTimer(self, singleShot=True, interval=0)
@@ -387,7 +388,8 @@ class MetricTimePlot(LivePlot):
         *,
         max_from: int = 0,
         breaks: np.ndarray | None = None,
-        exposure: float = np.nan,
+        exposure: np.ndarray | None = None,
+        time_origin: float | None = None,
     ) -> None:
         """Show ``y``.
 
@@ -405,7 +407,10 @@ class MetricTimePlot(LivePlot):
             Indices of samples that start new conditions: the average line does not mix
             the values before and after. None: no breaks.
         exposure
-            Exposure time of the newest sample, for `scale_max`; NaN: not to be scaled.
+            Exposure time of each sample, for `scale_max`; NaN or None: not to be scaled.
+        time_origin
+            Time of ``t = 0`` on a clock that keeps running: the max and min lines then
+            take every sample since the last call. None: only the newest one.
         """
         self._exposure = exposure
         self._max_from = max_from
@@ -413,7 +418,16 @@ class MetricTimePlot(LivePlot):
         t = np.asarray(t, dtype=np.float64)
         y = np.asarray(y, dtype=np.float64)
         self._t, self._y = t, y
-        self._update_extremes()
+        first_new = None
+        if time_origin is not None and t.size:
+            if self._seen_until is not None:
+                seen = self._seen_until - time_origin
+                # a clock that went back belongs to a new history: all of it is new
+                first_new = (
+                    int(np.searchsorted(t, seen, side="right")) if seen <= t[-1] else 0
+                )
+            self._seen_until = time_origin + float(t[-1])
+        self._update_extremes(first_new)
         markers = self._marker_values()
         if self._metrics_controls:
             self.set_signal_limits(None, (y, markers))
@@ -516,6 +530,7 @@ class MetricTimePlot(LivePlot):
         self.curve.setData([], [])
         self.average_curve.setData([], [])
         self._t = self._y = np.empty(0)
+        self._seen_until = None
         self._drawn_view = None
         self.clear_pin()
         self.mark_changes(np.empty(0), np.empty(0))
@@ -627,13 +642,21 @@ class MetricTimePlot(LivePlot):
         ends = np.array([np.nanmin(t), np.nanmax(t)])
         self._marker_bounds.setData(np.tile(ends, markers.size), np.repeat(markers, 2))
 
-    def _update_extremes(self) -> None:
-        value = self.get_current_value()
-        if value is None:
+    def _update_extremes(self, first_new: int | None = None) -> None:
+        """Move the lines to the samples from ``first_new`` on; None: the newest."""
+        finite = np.flatnonzero(np.isfinite(self._y))
+        if not finite.size:
             return
-        self.include_in_extreme("min", value)
-        if np.isfinite(self._y[self._max_from :]).any():
-            self.include_in_extreme("max", value, self._exposure)
+        newest = int(finite[-1])
+        new = finite[
+            finite >= (newest if first_new is None else min(first_new, newest))
+        ]
+        self.include_in_extreme("min", float(self._y[new].min()))
+        new = new[new >= self._max_from]
+        if new.size:
+            highest = new[np.argmax(self._y[new])]
+            exposure = np.nan if self._exposure is None else self._exposure[highest]
+            self.include_in_extreme("max", float(self._y[highest]), float(exposure))
 
     def restart_max(self) -> None:
         """Let the max line start again with the next samples."""
@@ -876,6 +899,16 @@ class MetricsTimePlots(LazyPlotPanel):
         self.fit_error_plot.set_thresholds(self._fit_error_thresholds)
         self._signal_plots = {self.max_plot, self.mean_plot, self.int_plot}
         self._region_plots = {self.mean_plot, self.int_plot}
+        near_clipping = pg.LinearRegionItem(
+            (config.HIGH_SIGNAL_PERCENT, 100.0),
+            orientation="horizontal",
+            brush=_NEAR_CLIPPING_BRUSH,
+            pen=pg.mkPen(None),
+            movable=False,
+        )
+        near_clipping.setZValue(-10)  # behind the samples
+        # ignored by the automatic range: a weak signal still fills the plot
+        self.max_plot.plot_item.addItem(near_clipping, ignoreBounds=True)
         for key, title, plot in (
             ("width", "Avg width [µm]", self.avg_plot),
             ("max", "Peak power [%]", self.max_plot),
@@ -1447,8 +1480,12 @@ class MetricsTimePlots(LazyPlotPanel):
         exposure_times = _change_times(t, exposures) - t[-1]
         region_times = _change_times(t, pixels) - t[-1]
         unknown = np.full(t.size, np.nan)
-        exposure_time = float(series.get("exposure_time", unknown)[-1])
-        clipped = series.get("clipped", unknown)[-1] > 0
+        sample_exposures = series.get("exposure_time", unknown)
+        exposure_time = float(sample_exposures[-1])
+        # a clipped value was higher in truth: no base for another exposure
+        scalable = np.where(
+            series.get("clipped", unknown) > 0, np.nan, sample_exposures
+        )
         self._renew_max_lines(
             float(t[-1]), float(exposures[-1]), float(pixels[-1]), exposure_time
         )
@@ -1475,8 +1512,8 @@ class MetricsTimePlots(LazyPlotPanel):
                 breaks=np.flatnonzero(
                     (new_region if by_region else new_exposure)[shown]
                 ),
-                # a clipped value was higher in truth: no base for another exposure
-                exposure=np.nan if clipped else exposure_time,
+                exposure=scalable[shown],
+                time_origin=float(t[-1]),
             )
             start = t_past[shown][0] if shown.any() else 0.0
             plot.mark_changes(
@@ -1996,6 +2033,7 @@ def _column_breaks(keys: Sequence[str], columns: int) -> tuple[int, ...]:
 
 # a new camera's remembered ROI and exposure are set in this time: no change by the user
 _CONDITIONS_SETTLE_S = 1.0
+_NEAR_CLIPPING_BRUSH = (255, 59, 48, 50)  # red, as the MAX mark of the power bar
 # changes that follow each other faster, as while dragging, count as one
 _CHANGE_BURST_S = 0.5
 

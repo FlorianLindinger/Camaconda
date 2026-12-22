@@ -13,11 +13,12 @@ def screenshot_lines(
     camera: str,
     x_marker: tuple[float, float] | None = None,
     circle: tuple[float, float, float] | None = None,
+    exposure: str = "",
 ) -> list[str]:
     """The text below a screenshot: app, time, camera, fit and the main settings.
 
     ``x_marker`` (x, y) and ``circle`` (x, y, diameter) are in image pixels, as shown
-    in the app; None: not shown.
+    in the app; None: not shown. ``exposure`` has its unit; empty: unknown.
     """
     pixel = settings.pixel_size_um
     scale, unit = (pixel, "µm") if pixel else (1.0, "px")
@@ -39,6 +40,7 @@ def screenshot_lines(
         ),
         "   ".join(markers),
         (
+            f"{f'Exposure: {exposure}   ' if exposure else ''}"
             f"FPS: {status.fps}   Background subtracted: "
             f"{settings.subtract_background}   Avgs. camera/fit: "
             f"{settings.camera_average_frames}/"

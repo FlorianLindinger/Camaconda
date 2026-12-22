@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime
 from enum import Enum
@@ -150,6 +151,9 @@ def save_snapshot(
                 tif.write(
                     data,
                     photometric=photometric,
+                    compression="zlib",
+                    compressionargs={"level": 1},
+                    predictor=data.dtype.kind in "iu",
                     description=description if i == 0 else title,
                     metadata=None,
                     extratags=(
@@ -691,7 +695,8 @@ class VideoRecorder:
                 self._high_since = now
             elif not self._warned_buffer and now - self._high_since >= 2:
                 log.warning(
-                    "Recording buffer at least 90% full for 2 s. Reduce the recording rate or use a faster disk."
+                    "Recording buffer at least 90% full for 2 s: compressing or the disk "
+                    "is too slow. Record fewer frames or only one file, or use a faster disk."
                 )
                 self._warned_buffer = True
         else:
@@ -792,7 +797,14 @@ class VideoRecorder:
             )
             tif = None
             video = None
+            # encodes the color frame while this thread writes the raw one
+            video_worker = None
+            encoding = None
             dropped = 0
+
+            def write_color(target: cv2.VideoWriter, rgb: np.ndarray) -> None:
+                target.write(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+
             for frame, extra, number, captured, dropped in self._queued_frames():
                 if fmt.raw and tif is None:
                     tif = tifffile.TiffWriter(drafts[0], bigtiff=True)
@@ -821,7 +833,14 @@ class VideoRecorder:
                             raise OSError(
                                 f"could not open the {codec} video encoder at {encoded_fps:g} fps"
                             )
-                    video.write(cv2.cvtColor(color, cv2.COLOR_RGB2BGR))
+                        if fmt.raw:  # ends before the encoder is released
+                            video_worker = resources.enter_context(
+                                ThreadPoolExecutor(1, "video-encoder")
+                            )
+                    if video_worker is None:
+                        write_color(video, color)
+                    else:
+                        encoding = video_worker.submit(write_color, video, color)
                 if tif is not None:
                     first = self.frames_written == 0
                     tif.write(
@@ -842,6 +861,8 @@ class VideoRecorder:
                         if first
                         else (),
                     )
+                if encoding is not None:
+                    encoding.result()  # both files have this frame; raises its errors
                 self.frames_written += 1
                 timing.writerow(
                     [self.frames_written, number, captured - self._start_time, dropped]

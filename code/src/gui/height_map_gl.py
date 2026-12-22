@@ -153,11 +153,15 @@ class GLItems:
             mode="lines", color=(0, 0, 0, 1), width=1.5, antialias=True,
             glOptions=ALWAYS_ON_TOP,
         )  # fmt: skip
+        self.contours = gl.GLLinePlotItem(
+            mode="lines", width=3, antialias=True, glOptions="opaque"
+        )
         for depth, item in enumerate(
             (
                 self.grid_lines,
                 self.surface,
                 self.axis_lines,
+                self.contours,
                 self.wire,
                 self.hidden_wire,
             )

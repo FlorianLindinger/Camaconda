@@ -68,6 +68,7 @@ from src import config
 from src.analysis.processing import (
     COLORMAPS,
     ColormapMode,
+    beam_contours,
     colormap_limits,
     gaussian_image,
     strip_html,
@@ -260,7 +261,9 @@ class MainWindow(ImageWindow):
         )
         QLocale.setDefault(locale)
         self.settings = Settings(
-            colormap=config.DEFAULT_COLORMAP, digital_gain=config.DEFAULT_VISUAL_GAIN
+            colormap=config.DEFAULT_COLORMAP,
+            digital_gain=config.DEFAULT_VISUAL_GAIN,
+            wait_for_controls=True,
         )
         self.shared = SharedData()
         self.signals = AppSignals()
@@ -292,6 +295,7 @@ class MainWindow(ImageWindow):
         self._committed_colormap: str | None = None
         self._colormap_preview_changed = False
         self._layout_interaction_deadline = 0.0
+        self._view_moving_until = 0.0  # time.perf_counter()
         self._last_interaction_display_t = 0.0
         self._last_interaction_aux_t = 0.0
 
@@ -404,6 +408,8 @@ class MainWindow(ImageWindow):
             self.dead_pixel_controls.toggle_pixel
         )
         self.image_view.distance_measured.connect(self._on_distance_measured)
+        # side panels redraw less often meanwhile, so the image follows the mouse
+        self.image_view.view_moved.connect(self._on_view_moved)
         self.image_view.measure_mode_changed.connect(self._on_measure_mode_changed)
         self.image_view.context_menu_requested.connect(self.plot_menus.show_image_menu)
         self.power_bar.progress.level_moved.connect(self._on_power_arrow_moved)
@@ -1053,7 +1059,7 @@ class MainWindow(ImageWindow):
         self.status_average_selector.setFixedWidth(round(90 * scale("averaging")))
         # shrinks in a narrow window
         self.status_label_field.setMinimumWidth(round(100 * scale("label")))
-        self.status_label_field.setMaximumWidth(round(190 * scale("label")))
+        self.status_label_field.setMaximumWidth(round(420 * scale("label")))
         for key, button in (
             ("background", self.status_bg_button),
             ("snapshot", self.status_snapshot_button),
@@ -1985,14 +1991,20 @@ class MainWindow(ImageWindow):
 
     def _placeholder_values(self) -> dict[str, str]:
         """What the placeholders in file names stand for now."""
-        camera, exposure = self._camera, self.settings.exposure
-        shown = ""
-        if camera is not None and exposure is not None:
-            unit, divisor = _exposure_display_units(camera.exposure_unit)
-            shown = f"{exposure / divisor:.4g}{unit or ''}"
+        camera = self._camera
         return placeholder_values(
-            self.settings.label, camera.type_name if camera else "", shown
+            self.settings.label,
+            camera.type_name if camera else "",
+            self._exposure_text(),
         )
+
+    def _exposure_text(self, space: str = "") -> str:
+        """The set exposure with its unit, ``space`` between them; empty if unknown."""
+        camera, exposure = self._camera, self.settings.exposure
+        if camera is None or exposure is None:
+            return ""
+        unit, divisor = _exposure_display_units(camera.exposure_unit)
+        return f"{exposure / divisor:.4g}{space}{unit or ''}".rstrip()
 
     def _on_label_change(self, label: str) -> None:
         self.settings.label = label
@@ -2229,6 +2241,8 @@ class MainWindow(ImageWindow):
         self.metrics_loop.request_reset()
         self.shared.metrics_series.set(None)
         self._load_camera_settings(camera)
+        if camera is not None:
+            self.acquisition.controls_restored(camera)
         if new_camera:
             self._camera_view_pending = _remembers_view(camera)
             if camera is not None and self._camera_view_pending:
@@ -2536,7 +2550,7 @@ class MainWindow(ImageWindow):
             and isfinite(exposure)
             and peak is not None
             and isfinite(peak)
-            and (peak < 5 or peak > 95)
+            and (peak < 5 or peak > config.HIGH_SIGNAL_PERCENT)
         ):
             limits = camera.exposure_limits()
             if limits is not None:
@@ -2547,7 +2561,7 @@ class MainWindow(ImageWindow):
                             "Exp. ↑",
                             "Increase exposure. The signal peak is below 5%.",
                         )
-                    elif peak > 95 and exposure > low:
+                    elif peak > config.HIGH_SIGNAL_PERCENT and exposure > low:
                         text, hint = (
                             "Exp. ↓",
                             "Decrease exposure. The signal peak is above 95%.",
@@ -2635,6 +2649,10 @@ class MainWindow(ImageWindow):
             + 5
             for control in (self.status_controls[key] for key in shown)
         )
+        if "label" in shown:  # what it got beyond its usual width is still available
+            field = self.status_label_field
+            wide = min(field.sizeHint().width(), field.maximumWidth())
+            controls -= max(0, wide - field.sizeHint().width() + field.extra_width)
         activity = (
             self.status_activity.sizeHint().width()
             if place == BarPlacement.BOTTOM and self.status_activity.text()
@@ -2684,6 +2702,11 @@ class MainWindow(ImageWindow):
         label.set_segments(fit_segments, general_segments)
         segments = fit_segments + general_segments
         label.setVisible(bool(segments))
+        if "label" in shown:
+            used = label.segment_width(segments) + (message if show_message else 0)
+            field = self.status_label_field
+            usual = field.sizeHint().width() - field.extra_width
+            field.offer_width(min(available - used, field.maximumWidth() - usual))
         if place == BarPlacement.TOP:
             bar.setVisible(
                 bool(segments)
@@ -2819,7 +2842,11 @@ class MainWindow(ImageWindow):
         if dragging_3d or (
             interacting
             and now - self._last_interaction_aux_t
-            < config.INTERACTIVE_SIDE_PANEL_REFRESH_S
+            < (
+                config.ZOOM_SIDE_PANEL_REFRESH_S
+                if now < self._view_moving_until
+                else config.INTERACTIVE_SIDE_PANEL_REFRESH_S
+            )
         ):
             return
         self._last_interaction_aux_t = now
@@ -2899,7 +2926,31 @@ class MainWindow(ImageWindow):
             self._to_percent,
             fit=fit,
             origin=(x, y),
+            contours=self._height_map_contours(crop, frame),
         )
+
+    def _height_map_contours(
+        self, region: np.ndarray, frame: np.ndarray
+    ) -> list[tuple[tuple[int, int, int], np.ndarray]]:
+        """(color, outline) of the beam contours that are on, for the 3D view."""
+        levels = [
+            level
+            for level in config.BEAM_CONTOURS
+            if level[0] in self.settings.shown_contours
+        ]
+        if not levels or not self.height_map_panel.show_contours.get():
+            return []
+        own_levels = region.shape == frame.shape or self.settings.contours_of_region
+        found = beam_contours(
+            region,
+            [fraction for fraction, _color in levels],
+            reference=None if own_levels else frame,
+        )
+        return [
+            (color, outline)
+            for (_fraction, color), outlines in zip(levels, found)
+            for outline in outlines
+        ]
 
     # --- Helpers ---
 
@@ -2916,6 +2967,7 @@ class MainWindow(ImageWindow):
             (*self._marker_position(circle), 2 * circle.half_size_in_image())
             if circle.isVisible()
             else None,
+            self._exposure_text(" "),
         )
         image = annotate(shot, lines, self.font())
         controls = self.save_controls
@@ -3794,6 +3846,10 @@ class MainWindow(ImageWindow):
         self._layout_interaction_deadline = (
             time.perf_counter() + config.INTERACTION_HOLD_S
         )
+
+    def _on_view_moved(self) -> None:
+        self._mark_layout_interaction()
+        self._view_moving_until = self._layout_interaction_deadline
 
     def _ui_interaction_active(self):
         return (

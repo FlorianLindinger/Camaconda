@@ -10,6 +10,21 @@
 - The start no longer prints "Failed to create a precise timer".
 - After closing a maximized window, the dividers between the image, Metrics and the other panels
   come back exactly where they were.
+- Recording raw TIFF and color MP4 together is faster: about 65 instead of 43 frames per second with
+  1920 × 1200 pixels, so fewer frames are dropped.
+- Snapshot TIFFs are compressed without loss. They are often many times smaller.
+- After a camera reconnects, the first frames taken before your exposure and gain are restored no
+  longer count in Metrics, the peak line and recordings. FLIR/Point Grey cameras also skip the
+  3 frames after each exposure or gain change.
+- The max and min lines in Metrics take every sample. They missed samples between two redraws, so a
+  sample could lie above the max line.
+- Moving and zooming the image is smoother. The other panels update once per second meanwhile.
+- The power bar and saved color images mark the levels of the beam contours (½ and 1/e²) in the
+  colors of the contours. The median mark is now pink instead of white.
+- The 3D view shows the beam contours. The lines of the Gaussian fit through its center are magenta.
+- The Peak power plot shades 95 to 100 %, where the signal is close to clipping.
+- Screenshots show the exposure below the image.
+- The label field in the bar grows when there is free space.
 - **Check for updates** in the taskbar menu can install a newer Camaconda release. **Change version**
   lists all releases, also older ones. Settings, camera calibrations and captures stay.
 - The single `.exe` can download a newer release and replace itself after asking.

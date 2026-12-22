@@ -772,6 +772,39 @@ def test_parts_of_the_annotations_can_be_left_out(qapp: QApplication):
     assert annotated({"min_max", "percentiles", "mean_median"}, []).shape[1] > 800
 
 
+@pytest.mark.parametrize("two_photon", [False, True])
+def test_contour_levels_are_marked_in_percent_of_the_camera_signal(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, two_photon: bool
+):
+    monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
+    y, x = np.mgrid[:120, :160]
+    beam = np.exp(-((x - 80) ** 2 + (y - 60) ** 2) / 400)
+    loop, settings, _shared = make_loop(monkeypatch, [10 + 8 * beam] * 2)  # 80 % peak
+    settings.two_photon_correction = two_photon
+    loop.step()
+    loop.step()
+    levels = dict(present(loop._last_status).contour_percents)
+    # of the peak; the correction takes the root, so its half is a quarter of the signal
+    expected = {0.5: 20, 0.135: 1.458} if two_photon else {0.5: 40, 0.135: 10.8}
+    assert levels == pytest.approx(expected, rel=0.03)
+    settings.shown_contours = frozenset()
+    loop.shutdown()
+
+
+def test_contour_marks_beside_the_color_bar_of_a_saved_image(qapp: QApplication):
+    from src.core.annotation import annotate_image
+
+    rgb = np.zeros((700, 800, 3), np.uint8)
+    percent = np.full((70, 80), 90.0)
+    image = annotate_image(
+        rgb, percent, (0, 100), "gray", False, [], contour_percents=[(0.135, 20.0)]
+    )
+    orange = dict(config.BEAM_CONTOURS)[0.135]
+    # a line across the bar; single pixels are the smoothed edges of letters
+    rows = np.flatnonzero((image == orange).all(axis=2).sum(axis=1) > 10)
+    assert rows.max() > 500  # low on the bar, below the same color of the color map
+
+
 def test_diff_reference_averages_raw_and_signed_background_subtracted_frames(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
 ):
@@ -1909,6 +1942,48 @@ def test_control_changes_isolate_frames_and_cancel_averages(
         np.testing.assert_array_equal(present(shared.metrics_frame.get())[1], expected)
     loop.shutdown()
     assert not (tmp_path / "mixed.tif").exists()
+
+
+def test_a_new_connection_is_measured_with_the_restored_exposure(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    class ReconnectedCamera(ExposureCamera):
+        control_settling_frames = 2
+
+        def read(self):
+            return np.full((6, 8), self.exposures[-1] if self.exposures else 99)
+
+    camera = ReconnectedCamera()
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", wait_for_controls=True)
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+    for _ in range(3):
+        loop.step()  # its own exposure: the saved one is not restored yet
+    assert shared.analysis_frame.get() is None and loop._peak_hold is None
+    settings.exposure = 12
+    loop.controls_restored(camera)
+    loop.step()
+    settings.exposure = 13  # dragged further: the wait does not start again
+    loop.step()
+    assert shared.analysis_frame.get() is None
+    loop.step()
+    np.testing.assert_array_equal(shared.analysis_frame.get(), 13)
+    loop.shutdown()
+
+
+def test_a_connection_is_measured_when_no_controls_are_restored(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    monkeypatch.setattr(config, "CAMERA_RESTORE_TIMEOUT_S", 0.0)
+    patch_camera(monkeypatch, ExposureCamera([np.full((6, 8), 15, np.uint16)]))
+    shared = SharedData()
+    loop = AcquisitionLoop(
+        Settings(source="COM9", wait_for_controls=True), shared, AppSignals()
+    )
+    loop.step()
+    assert shared.analysis_frame.get() is not None
+    loop.shutdown()
 
 
 def test_capture_peak_includes_first_rolling_window_and_later_frames(

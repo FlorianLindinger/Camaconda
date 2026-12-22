@@ -549,9 +549,19 @@ def beam_contours(
         ``config.MIN_CONTOUR_PIXELS`` are left out. Empty when the peak is within
         8 noise σ (of the border) of the baseline: no beam.
     """
+    return beam_contours_and_levels(image, fractions, baseline, reference)[0]
+
+
+def beam_contours_and_levels(
+    image: ArrayLike,
+    fractions: Sequence[float],
+    baseline: float | None = None,
+    reference: ArrayLike | None = None,
+) -> tuple[tuple[tuple[np.ndarray, ...], ...], tuple[float, ...]]:
+    """`beam_contours` and the image value of each outline; no values without a beam."""
     data = np.asarray(image, dtype=np.float32)
     if min(data.shape[:2], default=0) < 3:
-        return tuple(() for _ in fractions)
+        return tuple(() for _ in fractions), ()
     smooth, step = _smoothed(data)
     source = smooth if reference is None else _smoothed(reference)[0]
     border = np.concatenate((source[0], source[-1], source[1:-1, 0], source[1:-1, -1]))
@@ -562,7 +572,7 @@ def beam_contours(
     # float32 blurring also leaves a flat image a few ulps above its value
     noise = 1.4826 * float(np.median(np.abs(border - np.median(border))))
     if peak - baseline <= max(8 * noise, 1e-5 * max(1.0, abs(peak))):
-        return tuple(() for _ in fractions)
+        return tuple(() for _ in fractions), ()
     result = []
     for fraction in fractions:
         height = fraction * (peak - baseline)
@@ -589,7 +599,8 @@ def beam_contours(
                 if sizes[i] >= smallest
             )
         )
-    return tuple(result)
+    levels = tuple(baseline + fraction * (peak - baseline) for fraction in fractions)
+    return tuple(result), levels
 
 
 def draw_beam_contours(

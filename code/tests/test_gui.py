@@ -1552,6 +1552,18 @@ def test_label_names_the_files_saved_with_it(
         assert items == ["b", "GaSe 45°/2"]
 
 
+def test_label_field_uses_free_space_in_its_bar(window: "MainWindow"):
+    field = window.status_label_field
+    widths: list[int] = []
+    for width in (2400, 700, 2400):
+        window.resize(width, 700)
+        run_events_for(0.2)
+        window._refresh_bottom_bar()
+        run_events_for(0.1)
+        widths.append(field.width())
+    assert widths[0] == widths[2] > 1.5 * widths[1]
+
+
 def test_label_is_kept_after_a_restart(window: "MainWindow", tmp_path: Path):
     from src.gui.main_window import MainWindow
 
@@ -1729,6 +1741,8 @@ def test_screenshot_without_camera_saves_a_standalone_png(
 def test_screenshot_text_has_the_shown_markers(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    from cameras.simulated import SimulatedBeamCamera
+
     texts: list[list[str]] = []
 
     def record(shot: QImage, lines: list[str], _font: object) -> QImage:
@@ -1743,9 +1757,13 @@ def test_screenshot_text_has_the_shown_markers(
     controls.show_circle_checkbox.set_and_trigger(True)
     view.circle_marker.set_diameter(40)
     window.settings.pixel_size_um = 5.0
+    camera = SimulatedBeamCamera()
+    camera.exposure_unit = "µs"
+    window._camera, window.settings.exposure = camera, 2500.0
     window.status_screenshot_button.widget.click()
     hidden, shown = ("\n".join(lines) for lines in texts)
     assert "marker" not in hidden and "Circle" not in hidden
+    assert "Exposure" not in hidden and "Exposure: 2.5 ms" in shown
     x, y = window._marker_position(view.circle_marker)
     assert f"Circle: H {5 * x:.1f}, V {5 * y:.1f}, diameter 200.0 µm" in shown
     x, y = window._marker_position(view.x_marker)
@@ -3244,6 +3262,29 @@ def test_metrics_max_lines_scale_with_the_exposure(window: "MainWindow"):
     assert line() == (30, "MAX")
 
 
+def test_metrics_lines_take_the_samples_between_two_redraws(window: "MainWindow"):
+    metrics = window.roi_metrics_plot_widget
+    metrics.track_max_button.setChecked(True)
+    metrics.track_min_button.setChecked(True)
+    powers = np.array([99.0, 50.0, 90.0, 10.0, 40.0, 95.0, 30.0])
+    changes = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0])
+
+    def lines(count: int) -> tuple[float | None, float | None]:
+        keys = ("mean", "pixels", "fit_d_short_px", "fit_d_long_px")
+        keys += tuple(f"{key}_px" for key in metrics.position_plots)
+        series = {key: np.ones(count) for key in keys}
+        series |= {"t": np.arange(float(count)), "max": powers[:count]}
+        metrics.update_plot(series | {"exposure_changes": changes[:count]})
+        plot = metrics.max_plot
+        return plot.extreme_value("max"), plot.extreme_value("min")
+
+    assert lines(2) == (50, 50)  # the lines start with the newest sample
+    assert lines(5) == (90, 10)
+    assert lines(7) == (30, 10)  # 95 % was measured with another exposure
+    metrics.reset_history()
+    assert lines(7) == (30, 30)
+
+
 def test_exposure_change_restarts_the_metrics_max_lines(window: "MainWindow"):
     from src.gui.plots import MaxOnExposure
 
@@ -4703,6 +4744,13 @@ def test_dragging_the_3d_view_pauses_the_side_panels(
     window._last_interaction_aux_t = 0.0
     window._repaint_image()
     assert len(shown) == 1
+    window.image_view.set_zoom_enabled(True)
+    window.image_view.zoom_by(2)  # moving the image: a rare redraw is enough
+    now = time.perf_counter()
+    window._last_interaction_display_t = 0.0
+    window._last_interaction_aux_t = now - 2 * config.INTERACTIVE_SIDE_PANEL_REFRESH_S
+    window._repaint_image()
+    assert len(shown) == 1
 
 
 def test_height_map_follows_new_frames_and_keeps_the_view(window: "MainWindow"):
@@ -5479,8 +5527,19 @@ def test_3d_fit_wire_has_segments_above_and_below_measured_surface(
     assert 0 < panel._fit_above.sum() < len(panel._fit_above)
     assert panel.height_limits[1] >= 75
     assert panel._fit_segments.shape[1:] == (2, 3)
-    panel.update_map(surface, (0, 100), "Default", lambda image: image)
-    assert not panel._fit_segments.size
+    central = panel._fit_segments[panel._fit_central]
+    through_center = (central[:, :, 0] == 20) | (central[:, :, 1] == 20)
+    assert len(central) and through_center.all()
+    outline = np.array([[[10, 10]], [[20, 10]], [[20, 30]]], np.int32)
+    panel.update_map(
+        surface, (0, 100), "Default", lambda image: image,
+        contours=[((255, 160, 0), outline)],
+    )  # fmt: skip
+    assert not panel._fit_segments.size and not panel._fit_central.size
+    closing = [[20, 30, 30], [10, 10, 30]]  # the last segment closes the outline
+    assert panel._contour_segments.shape == (3, 2, 3)
+    assert panel._contour_segments[-1].tolist() == closing
+    assert panel._contour_colors[0] == pytest.approx((1, 160 / 255, 0, 1))
 
 
 def test_bar_readouts_stay_in_place_and_can_be_copied(

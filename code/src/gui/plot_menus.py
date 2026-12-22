@@ -124,6 +124,7 @@ class PlotMenus:
         for control in (
             height_map.match_full_colors,
             height_map.show_fit,
+            height_map.show_contours,
             height_map.depth_colors,
             height_map.shading,
         ):
