@@ -126,10 +126,12 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
         self.trigger_function = on_change
         self.empty_text = empty_text
         self._last_triggered: str | None = None
+        #: called when the list opens, e.g. to start a slow search in the background
+        self.on_open: Callable[[], object] | None = None
         self.widget = _PopupComboBox()
         self.widget.setMaxVisibleItems(20)
         self.widget.activated.connect(self.trigger)
-        self.widget.before_popup = self._list_entries
+        self.widget.before_popup = self._before_opening
         self.set("")
         self.label = place_label(self, self.widget, label, "top")
 
@@ -156,6 +158,17 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
             self._last_triggered = value
             if self.trigger_function is not None:
                 self.trigger_function(value)
+
+    def refresh_if_open(self) -> None:
+        """Show new entries in the open list."""
+        if self.widget.view().isVisible():
+            self.widget.hidePopup()
+            self.widget.showPopup()
+
+    def _before_opening(self) -> None:
+        self._list_entries()
+        if self.on_open is not None:
+            self.on_open()
 
     def _entries(self) -> list[tuple[str, str]]:
         try:

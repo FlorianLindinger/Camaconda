@@ -26,7 +26,7 @@ from tests.helpers import (
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
-    from src.gui.metrics_panel import MetricsTimePlots
+    from src.gui.panels.metrics import MetricsTimePlots
 
 
 def test_completed_long_term_run_links_to_saved_data(
@@ -34,7 +34,7 @@ def test_completed_long_term_run_links_to_saved_data(
 ):
     notices: list[tuple[object, ...]] = []
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    monkeypatch.setattr("src.gui.stability_panel.notify_saved", records(notices))
+    monkeypatch.setattr("src.gui.panels.stability.notify_saved", records(notices))
     panel = window.stability_panel
     panel.toggle()  # stopped by hand: saved, but no notification
     panel.run.add(panel.run.start_time, {"max": 10.0})
@@ -76,8 +76,8 @@ def test_keep_awake_for_stability_without_camera_frames(
 def test_plots_are_made_when_their_tab_is_first_shown(
     qapp: QApplication, tmp_path: Path
 ):
-    from src.gui.live_plot import LazyPlotPanel
     from src.gui.main_window import MainWindow
+    from src.gui.panels.live_plot import LazyPlotPanel
 
     def made(win: "MainWindow") -> set[str]:
         panels = {key: dock.widget() for key, dock in win.docks.items()}
@@ -507,7 +507,7 @@ def test_metrics_arrange_groups_related_plots_in_equal_sizes(window: "MainWindow
 
 
 def test_profile_y_range_keeps_still_for_small_changes(qapp: QApplication):
-    from src.gui.profile_plot import ProfilePlot
+    from src.gui.panels.profile_plot import ProfilePlot
 
     plot = ProfilePlot()
     plot.resize(400, 300)
@@ -527,7 +527,7 @@ def test_profile_y_range_keeps_still_for_small_changes(qapp: QApplication):
 
 
 def test_metrics_max_lines_scale_with_the_exposure(window: "MainWindow"):
-    from src.gui.metrics_panel import MaxOnExposure
+    from src.gui.panels.metrics import MaxOnExposure
 
     metrics = window.roi_metrics_plot_widget
     assert window.metrics_controls.max_on_exposure.get() == MaxOnExposure.SCALE
@@ -588,7 +588,7 @@ def test_metrics_lines_take_the_samples_between_two_redraws(window: "MainWindow"
 
 
 def test_exposure_change_restarts_the_metrics_max_lines(window: "MainWindow"):
-    from src.gui.metrics_panel import MaxOnExposure
+    from src.gui.panels.metrics import MaxOnExposure
 
     metrics = window.roi_metrics_plot_widget
     metrics.track_max_button.setChecked(True)
@@ -670,7 +670,7 @@ def test_sum_max_line_at_a_smaller_roi(window: "MainWindow", subtracted: bool):
 
 
 def test_metrics_lines_are_remembered(window: "MainWindow"):
-    from src.gui.metrics_panel import MetricsTimePlots
+    from src.gui.panels.metrics import MetricsTimePlots
 
     def update(metrics: MetricsTimePlots, peak: float) -> None:
         series = {"t": np.arange(3.0), "pixels": np.ones(3), "max": np.full(3, peak)}
@@ -967,8 +967,8 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window: "MainWi
 
 def test_steady_metric_y_range_and_symmetric_plot_columns():
     from src.core.utils import flip_y
-    from src.gui.live_plot import _steady_range
-    from src.gui.metrics_panel import _plot_columns
+    from src.gui.panels.live_plot import _steady_range
+    from src.gui.panels.metrics import _plot_columns
 
     assert _steady_range((0, 10), (2, 8)) == (0, 10)  # small change: kept
     assert _steady_range((0, 100), (2, 8)) == pytest.approx((1.4, 8.6))
@@ -1104,7 +1104,7 @@ def test_metrics_average_line_is_centered(window: "MainWindow"):
 def test_long_time_plots_draw_what_the_screen_can_show(
     qapp: QApplication, preserve_gaps: bool
 ):
-    from src.gui.time_plots import MetricTimePlot
+    from src.gui.panels.time_plots import MetricTimePlot
 
     count = 50_000
     t = np.arange(count) / 10.0
@@ -1404,7 +1404,7 @@ def test_long_term_run_is_saved_without_blocking_the_window(
         written.wait(10)
         return base.with_name(base.name + ending)
 
-    monkeypatch.setattr("src.gui.stability_panel.unique_path", slow_path)
+    monkeypatch.setattr("src.gui.panels.stability.unique_path", slow_path)
     panel = window.stability_panel
     panel.toggle()
     panel.run.add(panel.run.start_time, {"max": 10.0})
@@ -1423,7 +1423,7 @@ def test_long_term_run_keeps_only_its_quantities_and_tells_its_memory(
 ):
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     panel = window.stability_panel
-    with caplog.at_level("INFO", logger="src.gui.stability_panel"):
+    with caplog.at_level("INFO", logger="src.gui.panels.stability"):
         for minutes, shown in ((1.0, False), (7 * 24 * 60.0, True)):
             caplog.clear()
             panel.set_quantities(("max", "mean"))  # a finished run resets them
@@ -1440,7 +1440,7 @@ def test_unfinished_long_term_run_is_on_disk_until_it_is_saved(
     window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
-    monkeypatch.setattr("src.gui.stability_panel.BACKUP_PERIOD_S", 0.0)
+    monkeypatch.setattr("src.gui.panels.stability.BACKUP_PERIOD_S", 0.0)
     window.metrics_controls.run_every_selector.set(0)  # every sample
     panel = window.stability_panel
     folder = tmp_path / "long-term"
@@ -1469,7 +1469,7 @@ def test_unfinished_long_term_run_is_on_disk_until_it_is_saved(
     panel.toggle()
     record(20.0)
     panel._save_executor.submit(int).result()
-    monkeypatch.setattr("src.gui.stability_panel.stability.save_csv", disk_full)
+    monkeypatch.setattr("src.gui.panels.stability.stability.save_csv", disk_full)
     panel.run.add(panel.run.start_time, {"max": 21.0})
     panel.toggle()
     panel.wait_until_saved()

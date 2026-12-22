@@ -63,6 +63,7 @@ class Aravis:
         self._glib.g_error_free.restype = None
         self._glib.g_free.argtypes = [ptr]
         self._glib.g_free.restype = None
+        self._last_devices: list[Device] = []  # USB cameras of the last search
         self.unref = self._gobject.g_object_unref
         self.unref.argtypes = [ptr]
         self.unref.restype = None
@@ -127,7 +128,7 @@ class Aravis:
             lib = self.lib
             self.enable_network(network)
             lib.arv_update_device_list()
-            return [
+            devices = [
                 Device(
                     _text(lib.arv_get_device_id(index)),
                     _text(lib.arv_get_device_vendor(index)),
@@ -137,6 +138,15 @@ class Aravis:
                 )
                 for index in range(lib.arv_get_n_devices())
             ]
+        if not network:
+            self._last_devices = devices
+        return devices
+
+    def discover_unless_busy(self) -> list[Device]:
+        """Like ``discover()``, but the last result while another search is running."""
+        if _DISCOVERY_LOCK.locked():
+            return list(self._last_devices)
+        return self.discover()
 
     def enable_network(self, enabled: bool) -> None:
         """Include GigE cameras in searches. Call with ``_DISCOVERY_LOCK`` held."""

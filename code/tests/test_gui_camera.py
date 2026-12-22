@@ -152,7 +152,7 @@ def test_open_source_list_keeps_all_entries_without_the_selected_camera(
 
     monkeypatch.setattr(
         "src.gui.window.camera.list_sources",
-        lambda all_installs=False, search_network=False: [
+        lambda all_installs=False, network=None: [
             Source("video:0", "Webcam", "0"),
             Source("video:1", "Integrated Camera", "1", integrated=True),
         ],
@@ -302,7 +302,7 @@ def test_camera_menu_usb_and_success_order(
     ]
     monkeypatch.setattr(
         "src.gui.window.camera.list_sources",
-        lambda all_installs=False, search_network=False: sources.copy(),
+        lambda all_installs=False, network=None: sources.copy(),
     )
     assert not window.advanced_controls.hide_integrated_camera.get()  # shown by default
     window.advanced_controls.hide_integrated_camera.set_and_trigger(True)
@@ -440,7 +440,7 @@ def test_camera_source_restores_after_debug_is_turned_off(
     # Preserve the prior selection even when the physical camera is unplugged.
     monkeypatch.setattr(
         "src.gui.window.camera.list_sources",
-        lambda all_installs=False, search_network=False: [],
+        lambda all_installs=False, network=None: [],
     )
     monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", returns(False))
     path = tmp_path / "state"
@@ -1236,3 +1236,67 @@ def test_driver_entry_asks_first_and_keeps_the_current_camera(
     assert changes == [(usb_driver.INSTALL, "X")]
     assert warnings == [usb_driver.NO_PERMISSION_TEXT]
     assert window.settings.source == previous
+
+
+def test_opening_the_list_adds_network_cameras_when_they_are_found(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import AravisCamera
+    from cameras.base import Source
+
+    found = {AravisCamera: [Source("aravis:net", "GigE camera")]}
+    searches: list[None] = []
+
+    def search() -> dict[type[AravisCamera], list[Source]]:
+        searches.append(None)
+        return found
+
+    monkeypatch.setattr("src.gui.window.camera.list_network_sources", search)
+    monkeypatch.setattr("src.gui.window.camera._has_wired_network", returns(False))
+    dropdown = window.camera_controls.source_dropdown
+    dropdown.widget.showPopup()
+    dropdown.widget.hidePopup()
+    assert not searches
+    monkeypatch.setattr("src.gui.window.camera._has_wired_network", returns(True))
+    dropdown.widget.showPopup()
+    deadline = time.monotonic() + 5
+    while dropdown.widget.findData("aravis:net") < 0 and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert dropdown.widget.findData("aravis:net") > 0
+    assert dropdown.widget.view().isVisible()
+    dropdown.widget.hidePopup()
+    assert len(searches) == 1  # adding the camera to the list didn't search again
+
+
+def test_switching_the_driver_warns_and_disconnects_the_camera(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import usb_driver
+    from cameras.discovery import UsbDriver
+
+    device = UsbDriver("X", "PGRUSBCam", 0, 0x1E10)
+    changes: list[tuple[str, str]] = []
+    texts: list[str] = []
+
+    def change(action: str, instance: str) -> str:
+        changes.append((action, instance))
+        return ""
+
+    def answer(*args: object) -> QMessageBox.StandardButton:
+        texts.append(str(args[2]))
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(usb_driver, "change_driver", change)
+    monkeypatch.setattr(usb_driver, "cameras_to_switch", returns([device]))
+    monkeypatch.setattr(QMessageBox, "warning", answer)
+    monkeypatch.setattr(QMessageBox, "information", answer)
+    window.camera_manager.switch_usb_driver((0x2676,))  # another manufacturer
+    assert "No connected" in texts.pop()
+    window.settings.source = "pointgrey:sn:1"
+    window.camera_manager.switch_usb_driver()
+    assert window.settings.source == ""
+    assert "FLIR / Point Grey" in texts[0] and "no longer find" in texts[0]
+    deadline = time.monotonic() + 8
+    while window.camera_manager._driver_change_running and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert changes == [(usb_driver.SWITCH, "X")]

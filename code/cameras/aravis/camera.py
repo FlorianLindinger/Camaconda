@@ -36,7 +36,7 @@ class AravisCamera(SdkCamera):
 
     @classmethod
     def list_sources(cls) -> list[Source]:
-        return _sources(runtime().discover()) if cls.sdk_installed() else []
+        return _sources(runtime().discover_unless_busy()) if cls.sdk_installed() else []
 
     @classmethod
     def list_network_sources(cls) -> list[Source]:

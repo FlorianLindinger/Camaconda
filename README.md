@@ -190,7 +190,7 @@ redistribution. What you install yourself on Windows:
 | FLIR Boson, webcams and other video devices, HIKMICRO Mini2 | none |
 | GigE Vision through Aravis | none |
 | USB3 Vision through Aravis, including Point Grey | **Install USB driver** in the camera list (no download) |
-| Seek Thermal CompactPRO | **Install USB driver** in the camera list (no download) |
+| Seek Thermal CompactPRO | **Install USB driver and Python packages** in the camera list |
 | FLIR / Point Grey through their SDK | FlyCapture2 or Spinnaker |
 | Basler | pylon Software Suite (driver for USB cameras) |
 | Allied Vision | Vimba X |
@@ -245,8 +245,9 @@ its install folder, unzip *Scientific Camera Interfaces* and install the package
 
 **Hamamatsu.** Install the [DCAM-API](https://dcam-api.com/). It brings the driver.
 
-**Seek Thermal CompactPRO.** Choose **Install support: Seek Thermal CompactPRO** (`pyusb`,
-`libusb`) and **Install USB driver** in the camera list. If the driver entry is missing, use
+**Seek Thermal CompactPRO.** Choose **Install USB driver and Python packages: Seek Thermal
+CompactPRO** in the camera list. If the entry is missing, choose **Install support: Seek Thermal
+CompactPRO** (`pyusb`, `libusb`) and use
 [Zadig](https://zadig.akeo.ie/) (**Options → List All Devices**, USB ID 289D:0011) to install
 WinUSB. Both ways are untested with this camera.
 
@@ -263,8 +264,9 @@ the [driver for the camera's interface](https://www.excelitas.com/product/pco-in
 
 **Aravis (GigE Vision and USB3 Vision).** The Windows release includes the runtime.
 Select the camera entry marked **Aravis**. It needs no vendor software or account.
-GigE cameras need no driver, but turn on **Advanced → Camera list → Search for network
-cameras** first. USB3 cameras need the WinUSB driver, which is part of Windows:
+GigE cameras need no driver: opening the camera list searches the wired network and adds them
+after about a second. Windows may ask once whether Python may use the network.
+USB3 cameras need the WinUSB driver, which is part of Windows:
 
 - **No driver installed yet:** plug in the camera and choose **Install USB driver: ...** in the
   camera list. Camaconda assigns the driver to this camera only. The administrator prompt of
@@ -274,9 +276,11 @@ cameras** first. USB3 cameras need the WinUSB driver, which is part of Windows:
 - **No administrator rights:** nothing changes if the prompt is refused. Ask whoever manages the
   computer to do this step once with the camera plugged in. Camaconda then uses the camera
   without administrator rights. Zadig and the manufacturers' drivers need an administrator too.
-- **Manufacturer's driver installed:** Camaconda doesn't offer to replace it, because the
-  manufacturer's programs would no longer find the camera. To use Aravis anyway, change the
-  driver with Zadig:
+- **Manufacturer's driver installed:** Camaconda leaves it alone unless you choose **Advanced →
+  Camera list → Switch Camera to WinUSB…**. The manufacturer's programs then no longer find the
+  camera, and Camaconda treats it as a new camera with default settings. **Undo USB Driver
+  Install…** brings the manufacturer's driver back.
+- **Other cases:** use Zadig instead:
 
 1. Close all programs that use the camera and start [Zadig](https://zadig.akeo.ie/) (free,
    needs administrator rights).

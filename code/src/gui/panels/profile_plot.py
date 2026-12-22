@@ -8,7 +8,7 @@ from numpy.typing import ArrayLike
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
-from src.gui.live_plot import LivePlot
+from src.gui.panels.live_plot import LivePlot
 
 
 class ProfilePlot(LivePlot):

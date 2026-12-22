@@ -35,8 +35,14 @@
   Thermal camera without a driver the WinUSB driver of Windows. It needs no download, only an
   administrator's confirmation. **Advanced → Camera list → Undo USB Driver Install…** removes it.
   Tested with a Point Grey Blackfly only.
-- The camera list always shows USB cameras found through Aravis. **Show Aravis cameras** became **Search
-  for network cameras (GigE)**, which makes opening the list about a second slower.
+- **Advanced → Camera list → Switch Camera to WinUSB…** replaces the manufacturer's driver of such a
+  camera, so it works without the manufacturer's software. The same undo button brings the driver back.
+- Seek Thermal cameras get one entry that installs the driver and the Python packages.
+- The camera list always shows USB cameras found through Aravis, and looks for GigE cameras in the
+  background if a wired network is connected. **Show Aravis cameras** is gone.
+- The settings glide when you scroll with the mouse wheel, and the plots update less often meanwhile.
+- The reference image of the **Diff** tab is `cameras\diff-reference.tiff` in `Documents\Camaconda`.
+  **Licenses** opens a temporary file.
 - A damaged copy of the Aravis camera driver is repaired at the next start.
 - In your own Python 3.10 environment, a damaged background file no longer stops the live image.
 - PNG snapshots work in folders and with labels that contain characters such as `ü` or `µ`.

@@ -1,8 +1,8 @@
 """Give a USB camera without a driver the WinUSB driver that is part of Windows.
 
 Aravis (USB3 Vision cameras) and the Seek camera work with this driver. Changing a driver
-needs an administrator, so Camaconda starts itself again with ``INSTALL`` or ``UNDO``
-and the device as arguments (see ``main.py``) and Windows asks for permission.
+needs an administrator, so Camaconda starts itself again with one of ``ACTIONS`` and
+the device as arguments (see ``main.py``) and Windows asks for permission.
 """
 
 import os
@@ -15,7 +15,9 @@ from pathlib import Path
 from cameras.discovery import UsbDriver, windows_usb_drivers
 
 INSTALL = "--install-usb-driver"
+SWITCH = "--switch-usb-driver"
 UNDO = "--undo-usb-driver"
+ACTIONS = (INSTALL, SWITCH, UNDO)
 NO_PERMISSION_TEXT = (
     "Windows did not allow it. Only an administrator can change a driver. If you are "
     "not one, ask whoever manages this computer to do this step once with the camera "
@@ -53,6 +55,15 @@ def cameras_without_driver() -> list[UsbDriver]:
     ]
 
 
+def cameras_to_switch() -> list[UsbDriver]:
+    """Connected cameras that would work with WinUSB but have the vendor's driver."""
+    return [
+        device
+        for device in _supported_cameras()
+        if device.service and not _uses_winusb(device)
+    ]
+
+
 def cameras_to_undo() -> list[UsbDriver]:
     """Connected cameras whose WinUSB driver was installed by Camaconda."""
     return [
@@ -67,19 +78,25 @@ def aravis_ready_vendor_ids() -> set[int]:
     return {
         device.vendor_id
         for device in _supported_cameras()
-        if _uses_winusb(device) and _is_usb3_vision(device)
+        if _uses_winusb(device) and is_usb3_vision(device)
     }
 
 
+def is_usb3_vision(device: UsbDriver) -> bool:
+    """Whether the camera follows the USB3 Vision standard, which Aravis needs."""
+    return any(name.upper() == _USB3_VISION for name in device.compatible_ids)
+
+
 def change_driver(action: str, instance: str) -> str:
-    """Install or undo the driver of one camera; returns what went wrong, else "".
+    """Install, switch or undo the driver of one camera; returns what went wrong, else "".
 
     Shows the Windows administrator prompt and blocks until done: not for the GUI thread.
 
     Parameters
     ----------
     action
-        ``INSTALL`` or ``UNDO``.
+        ``INSTALL`` (only without a driver), ``SWITCH`` (replaces the vendor's driver)
+        or ``UNDO``.
     instance
         Windows device instance ID, e.g. from ``cameras_without_driver``.
     """
@@ -107,13 +124,18 @@ def change_driver(action: str, instance: str) -> str:
 def run_as_administrator_part(action: str, instance: str) -> int:
     """Change the driver of one camera in this (elevated) process; returns an exit code.
 
-    Checks the camera again, so that no other device and no existing driver is touched.
+    Checks the camera again, so that no other device is touched and only ``SWITCH``
+    replaces a driver.
     """
-    allowed = cameras_without_driver() if action == INSTALL else cameras_to_undo()
-    if instance not in [device.instance for device in allowed]:
+    find = {
+        INSTALL: cameras_without_driver,
+        SWITCH: cameras_to_switch,
+        UNDO: cameras_to_undo,
+    }[action]
+    if instance not in [device.instance for device in find()]:
         return _NOT_FOUND
     try:
-        restart = (_install_winusb if action == INSTALL else _remove)(instance)
+        restart = (_remove if action == UNDO else _install_winusb)(instance)
     except OSError as error:
         code = getattr(error, "winerror", None) or 1
         # sys.exit() takes only signed numbers
@@ -130,12 +152,8 @@ def _supported_cameras() -> list[UsbDriver]:
     return [
         device
         for device in windows_usb_drivers()
-        if _is_usb3_vision(device) or _is_seek(device)
+        if is_usb3_vision(device) or _is_seek(device)
     ]
-
-
-def _is_usb3_vision(device: UsbDriver) -> bool:
-    return any(name.upper() == _USB3_VISION for name in device.compatible_ids)
 
 
 def _is_seek(device: UsbDriver) -> bool:

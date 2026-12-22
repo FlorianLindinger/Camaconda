@@ -377,6 +377,7 @@ def _copy_important(original: _Important) -> tuple[QWidget, Callable[[], None]]:
         source = SourceDropdown(
             original.list_function, original.set_and_trigger, original.empty_text
         )
+        source.on_open = original.on_open
         return source, partial(_follow, source, original)
     return _copy_setting(original)
 

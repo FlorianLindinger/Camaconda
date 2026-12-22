@@ -37,7 +37,7 @@ def test_aravis_runtime_streams_through_camera_registry(
             sys.executable,
             "-c",
             """
-from cameras import create_camera, list_sources
+from cameras import create_camera, list_network_sources, list_sources
 from cameras.aravis import AravisCamera
 from cameras.aravis.native import runtime
 
@@ -47,7 +47,8 @@ device = next(item for item in api.discover() if item.protocol == 'Fake')
 key = 'aravis:' + device.id
 assert any(source.key == key for source in AravisCamera.list_sources())
 assert sum(source.key == key for source in list_sources()) == 1
-assert sum(source.key == key for source in list_sources(search_network=True)) == 1
+network = list_network_sources()
+assert sum(source.key == key for source in list_sources(network=network)) == 1
 for depth, dtype in ((8, 'uint8'), (16, 'uint16')):
     camera = create_camera(key)
     camera.requested_bit_depth = depth
@@ -1542,3 +1543,61 @@ def test_driver_change_says_what_went_wrong(
         monkeypatch.setattr(usb_driver, "_error_text", returns("0x490"))
     problem = usb_driver.change_driver(usb_driver.INSTALL, camera.instance)
     assert expected in problem and bool(problem) == bool(expected)
+
+
+def test_only_switching_replaces_the_driver_of_the_manufacturer(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras import usb_driver
+    from cameras.discovery import UsbDriver
+
+    monkeypatch.setattr(usb_driver.sys, "platform", "win32")
+    name = r"USB\VID_1E10&PID_3300&MI_00"
+    vendors = UsbDriver(name + r"\1", "PGRUSBCam", 0, 0x1E10, _U3V)
+    empty = UsbDriver(name + r"\2", None, 28, 0x1E10, _U3V)
+    winusb = UsbDriver(name + r"\3", "WINUSB", 0, 0x1E10, _U3V)
+    webcam = UsbDriver(r"USB\VID_1234&PID_0001\4", "usbvideo", 0, 0x1234)
+    devices = [vendors, empty, winusb, webcam]
+    monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns(devices))
+    assert usb_driver.cameras_to_switch() == [vendors]
+    installed: list[str] = []
+    monkeypatch.setattr(usb_driver, "_install_winusb", installed.append)
+    for device in devices:
+        usb_driver.run_as_administrator_part(usb_driver.SWITCH, device.instance)
+    assert installed == [vendors.instance]
+
+
+def test_seek_gets_one_entry_for_its_driver_and_packages(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras import base, usb_driver
+    from cameras.discovery import UsbDriver
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(usb_driver.sys, "platform", "win32")
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", lambda: {0x289D})
+    monkeypatch.setattr(base, "module_available", returns(False))
+    seek = UsbDriver(r"USB\VID_289D&PID_0011&MI_00\1", None, 28, 0x289D)
+    monkeypatch.setattr(usb_driver, "windows_usb_drivers", returns([seek]))
+    entries = [s for s in list_sources() if s.install_packages or s.driver_for]
+    assert len(entries) == 1
+    assert entries[0].driver_for == seek.instance
+    assert entries[0].install_packages == ("pyusb", "libusb")
+    monkeypatch.setattr(base, "module_available", returns(True))
+    entries = [s for s in list_sources() if s.install_packages or s.driver_for]
+    assert [s.install_packages for s in entries] == [()]
+
+
+def test_network_cameras_join_the_list(monkeypatch: pytest.MonkeyPatch):
+    from cameras import AravisCamera, base, list_network_sources
+    from cameras.base import Source
+
+    monkeypatch.setattr("cameras.base.list_video_device_paths", list)
+    monkeypatch.setattr(base, "connected_usb_vendor_ids", set)
+    camera = Source("aravis:net", "GigE camera")
+    monkeypatch.setattr(AravisCamera, "list_sources", classmethod(returns([])))
+    monkeypatch.setattr(
+        AravisCamera, "list_network_sources", classmethod(returns([camera]))
+    )
+    assert camera not in list_sources()
+    assert camera in list_sources(network=list_network_sources())

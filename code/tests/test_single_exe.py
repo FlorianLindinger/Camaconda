@@ -42,12 +42,10 @@ def test_citation_names_the_current_release():
     assert f"\n## {version} - {date}\n" in changelog
 
 
-def test_license_file_is_saved_with_the_local_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
+def test_license_file_is_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(licenses, "gettempdir", lambda: str(tmp_path))
     path = licenses.write_license_file()
-    assert path.parent == tmp_path / "data"
+    assert path.parent == tmp_path
     assert path.read_text(encoding="utf-8") == licenses.license_text()
 
 

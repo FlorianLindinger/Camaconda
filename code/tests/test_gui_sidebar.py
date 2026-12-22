@@ -524,7 +524,7 @@ def test_contour_levels_use_the_whole_image_unless_chosen(window: "MainWindow"):
 def test_no_setting_or_line_plot_changes_on_wheel(window: "MainWindow"):
     """The wheel scrolls: it never changes a setting or zooms a line plot."""
     from PySide6.QtWidgets import QAbstractSpinBox, QComboBox, QSlider
-    from src.gui.live_plot import LazyPlotPanel, LivePlot
+    from src.gui.panels.live_plot import LazyPlotPanel, LivePlot
 
     for section in window.findChildren(CollapsibleSection):
         section.set(True)
@@ -616,6 +616,7 @@ def test_sidebar_wheel_scrolls_without_changing_controls(window: "MainWindow"):
             False,
         )
         QApplication.sendEvent(widget, event)
+        run_events_for(0.2)  # it glides there
         assert get() == original
         assert scrollbar.value() > 0
 
@@ -817,3 +818,37 @@ def test_review_controls_have_hover_help(window: "MainWindow"):
 def _widget_at(layout: QLayout, index: int) -> QWidget:
     item = present(layout.itemAt(index))
     return present(item.widget())
+
+
+def test_a_wheel_notch_glides_and_quick_notches_add_up(window: "MainWindow"):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+
+    sidebar = window.sidebar
+    bar = sidebar.verticalScrollBar()
+    bar.setMaximum(2000)
+    bar.setValue(0)
+
+    def notch(angle: int) -> None:
+        event = QWheelEvent(
+            QPointF(5, 5),
+            QPointF(5, 5),
+            QPoint(),
+            QPoint(0, angle),
+            Qt.MouseButton.NoButton,
+            Qt.KeyboardModifier.NoModifier,
+            Qt.ScrollPhase.NoScrollPhase,
+            False,
+        )
+        sidebar.wheelEvent(event)
+
+    step = bar.singleStep() * QApplication.wheelScrollLines()
+    notch(-120)
+    notch(-120)
+    assert bar.value() < 2 * step
+    run_events_for(0.4)
+    assert bar.value() == 2 * step
+    notch(120)
+    notch(240)
+    run_events_for(0.4)
+    assert bar.value() == 0

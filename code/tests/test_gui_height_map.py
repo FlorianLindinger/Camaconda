@@ -130,7 +130,7 @@ def test_height_map_follows_new_frames_and_keeps_the_view(window: "MainWindow"):
 
 
 def test_height_map_shading_lights_slopes_facing_the_camera_light(window: "MainWindow"):
-    from src.gui.height_map_panel import _AMBIENT, _camera_light, _hillshade
+    from src.gui.panels.height_map import _AMBIENT, _camera_light, _hillshade
 
     panel = window.height_map_panel
     rows, cols = np.mgrid[0:41, 0:41]
@@ -229,7 +229,7 @@ def test_3d_tab_shows_its_redraw_rate_and_limit(window: "MainWindow"):
 
 
 def test_3d_tab_hides_controls_step_by_step_when_narrow(qapp: QApplication):
-    from src.gui.height_map_panel import HeightMapPanel
+    from src.gui.panels.height_map import HeightMapPanel
 
     panel = HeightMapPanel()
     panel.show()
@@ -289,7 +289,7 @@ def test_3d_fit_wire_has_segments_above_and_below_measured_surface(
 def test_3d_view_without_opengl_offers_the_install(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ):
-    from src.gui import height_map_panel
+    from src.gui.panels import height_map as height_map_panel
 
     monkeypatch.setattr(height_map_panel, "_gl_module", lambda: None)
     panel = height_map_panel.HeightMapPanel()
@@ -308,7 +308,7 @@ def test_3d_view_without_opengl_offers_the_install(
 def test_3d_view_without_an_opengl_display_says_so_instead_of_crashing(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ):
-    from src.gui import height_map_panel
+    from src.gui.panels import height_map as height_map_panel
 
     monkeypatch.setattr(
         height_map_panel, "_gl_module", object

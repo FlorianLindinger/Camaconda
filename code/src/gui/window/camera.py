@@ -12,13 +12,24 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from cameras import Camera, Source, camera_types, list_sources, usb_driver
+from cameras import (
+    Camera,
+    Source,
+    camera_types,
+    list_network_sources,
+    list_sources,
+    usb_camera_name,
+    usb_driver,
+)
+from cameras.base import VIDEO_DEVICE_PREFIX
 from cameras.file_source import FILE_PREFIX, FileCamera
 from cameras.flir_pointgrey.camera import PointGreyCamera
 from cameras.simulated import SIMULATED_KEY
 from PySide6.QtCore import QObject, QSignalBlocker, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
+from PySide6.QtNetwork import QNetworkInterface
 from PySide6.QtWidgets import QMessageBox
+from shiboken6 import isValid
 from src import config
 from src.core.capture_requests import averaging_bytes
 from src.core.log import PROBLEM
@@ -27,6 +38,7 @@ from src.core.saving import camera_data_path, save_camera_limits
 from src.core.state import Settings, Status
 from src.gui.per_camera import with_note
 from src.gui.sidebar.advanced import SIMULATED_LABEL, UNDO_USB_DRIVER_TEXT
+from src.gui.widgets.choices import SourceDropdown
 from src.gui.widgets.number_fields import FloatSelector, IntSelector
 from src.gui.window.camera_view import METRICS_LINES_PREFERENCE, remembers_view
 
@@ -38,6 +50,7 @@ log = logging.getLogger(__name__)
 #: per source key, as the depth is needed before the camera is open and tells its serial
 #: number; the keys of cameras that offer a choice contain it
 BIT_DEPTH_STATE = "camera/bit_depths/{}"
+NETWORK_SEARCH_PAUSE_S = 10  # opening the camera list sooner doesn't search again
 
 # Windows doesn't let programs explain themselves in its own prompt
 _ADMIN_PROMPT_TEXT = (
@@ -46,6 +59,21 @@ _ADMIN_PROMPT_TEXT = (
     "and not the reason: it is for this camera driver. Only an administrator can "
     "confirm it."
 )
+
+
+def _is_install_entry(source: Source) -> bool:
+    return bool(source.install_packages or source.setup_for or source.driver_for)
+
+
+def _has_wired_network() -> bool:
+    active = (
+        QNetworkInterface.InterfaceFlag.IsUp | QNetworkInterface.InterfaceFlag.IsRunning
+    )
+    return any(
+        interface.type() == QNetworkInterface.InterfaceType.Ethernet
+        and interface.flags() & active == active
+        for interface in QNetworkInterface.allInterfaces()
+    )
 
 
 def _with_links(text: str) -> str:
@@ -89,24 +117,30 @@ class CameraManager(QObject):
 
     #: from the driver thread: action, what went wrong (else "")
     _driver_changed = Signal(str, str)
+    #: from the search thread: what list_network_sources() found
+    _network_searched = Signal(object)
 
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
         self.window = window
         self._driver_change_running = False
         self._driver_changed.connect(self._on_driver_changed)
+        self._network_sources: dict[type[Camera], list[Source]] = {}
+        self._network_search_running = False
+        self._next_network_search = 0.0  # time.monotonic()
+        self._network_searched.connect(self._on_network_searched)
 
     def source_entries(self):
         sources = list_sources(
             all_installs=self.window.advanced_controls.offer_package_installs.get(),
-            search_network=self.window.advanced_controls.search_network_cameras.get(),
+            network=self._network_sources,
         )
         self.window._camera_sources = {source.key: source for source in sources}
         recency = {key: index for index, key in enumerate(self.window._recent_cameras)}
         sources.sort(
             key=lambda source: (
                 # after real cameras
-                bool(source.install_packages or source.setup_for or source.driver_for),
+                _is_install_entry(source),
                 source.integrated,
                 -source.usb_arrival,
                 recency.get(source.history_key, len(recency)),
@@ -145,6 +179,37 @@ class CameraManager(QObject):
 
     def toggle_simulated_beam(self, state: bool) -> None:
         self.on_source_selected(SIMULATED_KEY if state else self._last_camera_source)
+
+    def search_network_cameras(self) -> None:
+        """Look for network cameras in the background and add them to the open list."""
+        now = time.monotonic()
+        if self._network_search_running or now < self._next_network_search:
+            return
+        # GigE cameras are wired: don't send searches into other networks
+        if not (
+            _has_wired_network()
+            or self.window.advanced_controls.offer_package_installs.get()
+        ):
+            self._network_sources = {}
+            return
+        self._network_search_running = True
+
+        def search() -> None:
+            found = list_network_sources()
+            if isValid(self):  # else the window was closed meanwhile
+                self._network_searched.emit(found)
+
+        threading.Thread(target=search, daemon=True).start()
+
+    @Slot(object)
+    def _on_network_searched(self, found: dict[type[Camera], list[Source]]) -> None:
+        self._network_search_running = False
+        self._next_network_search = time.monotonic() + NETWORK_SEARCH_PAUSE_S
+        if found == self._network_sources:
+            return
+        self._network_sources = found
+        for dropdown in self.window.findChildren(SourceDropdown):
+            dropdown.refresh_if_open()
 
     def _apply_camera_selection(self, key: str) -> None:
         debug_enabled = key == SIMULATED_KEY
@@ -854,7 +919,7 @@ class CameraManager(QObject):
                     return
                 if "::" not in key:
                     self.window.gui_state.setValue(preference, True)
-        if source is not None and source.install_packages:
+        if source is not None and source.install_packages and not source.driver_for:
             # an "Install support" entry: keep the current camera, offer the install
             self.window.camera_controls.source_dropdown.set(self.window.settings.source)
             self.window.camera_controls.source_dropdown.forget_last_trigger()
@@ -889,13 +954,59 @@ class CameraManager(QObject):
             "Windows has no driver for this camera. Camaconda can assign the WinUSB "
             "driver that is part of Windows. Nothing is downloaded and only this camera "
             f"changes.\n\n{_ADMIN_PROMPT_TEXT}\n\n"
-            "The manufacturer's programs (such as FlyCapture2, Spinnaker or pylon) don't "
+            + (
+                f"Camaconda also installs {', '.join(source.install_packages)} from the "
+                "internet, which the camera needs.\n\n"
+                if source.install_packages
+                else ""
+            )
+            + "The manufacturer's programs (such as FlyCapture2, Spinnaker or pylon) don't "
             "find the camera while it uses this driver. If you want to use them, choose No "
             "and install the manufacturer's driver instead. You can undo this with "
             f"Advanced → Camera list → {UNDO_USB_DRIVER_TEXT}",
         )
         if answer == QMessageBox.StandardButton.Yes:
             self._change_usb_driver(usb_driver.INSTALL, source.driver_for)
+            if source.install_packages:
+                self._start_package_install(source.install_packages)
+
+    def switch_usb_driver(self, vendor_ids: tuple[int, ...] | None = None) -> None:
+        """Ask, then replace the vendor's driver of a connected camera by WinUSB.
+
+        ``vendor_ids`` limits it to the cameras of these USB vendors.
+        """
+        devices = [
+            device
+            for device in usb_driver.cameras_to_switch()
+            if vendor_ids is None or device.vendor_id in vendor_ids
+        ]
+        if not devices:
+            QMessageBox.information(
+                self.window,
+                "Switch to WinUSB",
+                "No connected USB3 Vision camera uses a manufacturer's driver. A camera "
+                "without any driver has the entry 'Install USB driver' in the camera "
+                "dropdown.",
+            )
+            return
+        for device in devices:
+            answer = QMessageBox.warning(
+                self.window,
+                "Switch to WinUSB",
+                f"Replace the driver of this camera?\n{usb_camera_name(device)}, driver "
+                f"{device.service}\n\n"
+                "The manufacturer's programs (such as FlyCapture2, Spinnaker or pylon) "
+                "will no longer find this camera. Camaconda then uses it without them, "
+                "through Aravis. It counts as a new camera there: its calibration and "
+                "settings start with the defaults.\n\n"
+                f"Advanced → Camera list → {UNDO_USB_DRIVER_TEXT} brings the "
+                f"manufacturer's driver back.\n\n{_ADMIN_PROMPT_TEXT}",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if answer == QMessageBox.StandardButton.Yes:
+                self._change_usb_driver(usb_driver.SWITCH, device.instance)
+                return
 
     def undo_usb_driver(self) -> None:
         """Ask, then remove the WinUSB driver that Camaconda gave a connected camera."""
@@ -905,14 +1016,6 @@ class CameraManager(QObject):
                 self.window,
                 "Undo USB driver",
                 "No connected camera uses a USB driver installed by Camaconda.",
-            )
-            return
-        if self.window.settings.source.startswith(("aravis:", "seek")):
-            QMessageBox.information(
-                self.window,
-                "Undo USB driver",
-                "The camera may be in use. Choose another camera or "
-                f"Advanced → Debug → {SIMULATED_LABEL} first.",
             )
             return
         for device in devices:
@@ -933,8 +1036,16 @@ class CameraManager(QObject):
             log.log(PROBLEM, "Another USB driver change is still running")
             return
         self._driver_change_running = True
+        source = self.window.settings.source
+        if source and not source.startswith(
+            (VIDEO_DEVICE_PREFIX, FILE_PREFIX, SIMULATED_KEY)
+        ):
+            self.toggle_connection()  # Windows can't change the driver of an open camera
 
         def change() -> None:
+            deadline = time.monotonic() + 5
+            while self.window._camera is not None and time.monotonic() < deadline:
+                time.sleep(0.05)  # until it is closed
             try:
                 problem = usb_driver.change_driver(action, instance)
             except OSError as error:
@@ -953,10 +1064,11 @@ class CameraManager(QObject):
         if problem:
             log.log(PROBLEM, f"USB driver: {problem}")
             QMessageBox.warning(self.window, "USB driver", problem)
-        elif action == usb_driver.INSTALL:
-            log.info("USB driver installed. Pick the camera in the camera dropdown.")
-        else:
-            log.info("USB driver removed.")
+            return
+        self.window._paused_source = ""  # has another entry with the other driver
+        self.update_connect_button()
+        done = "removed" if action == usb_driver.UNDO else "installed"
+        log.info(f"USB driver {done}. Pick the camera in the camera dropdown.")
 
     def _show_camera_setup(self, type_name: str) -> None:
         """Explain the vendor software a connected camera needs and where it goes."""
@@ -999,10 +1111,20 @@ class CameraManager(QObject):
                 "Open Settings Folder", QMessageBox.ButtonRole.ActionRole
             )
         )
+        switch_button = (
+            box.addButton("Use Without It…", QMessageBox.ButtonRole.ActionRole)
+            if any(
+                device.vendor_id in cls.usb_vendor_ids
+                for device in usb_driver.cameras_to_switch()
+            )
+            else None
+        )
         box.addButton(QMessageBox.StandardButton.Close)
         box.exec()
         clicked = box.clickedButton()
-        if download is not None and clicked is download:
+        if switch_button is not None and clicked is switch_button:
+            self.switch_usb_driver(cls.usb_vendor_ids)
+        elif download is not None and clicked is download:
             QDesktopServices.openUrl(QUrl(cls.setup_url))
         elif sdk_button is not None and clicked is sdk_button:
             sdk_folder = cls.not_synced_sdk_folder()
@@ -1028,7 +1150,10 @@ class CameraManager(QObject):
         )
         if answer != QMessageBox.StandardButton.Yes:
             return
-        if self.window.package_installer.install(tuple(packages)):
+        self._start_package_install(tuple(packages))
+
+    def _start_package_install(self, packages: tuple[str, ...]) -> None:
+        if self.window.package_installer.install(packages):
             log.info(f"Installing {' '.join(packages)} in the background...")
 
     def on_packages_installed(

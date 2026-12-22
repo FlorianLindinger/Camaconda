@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 import tifffile
 from PySide6.QtTest import QTest
+from src import config
 from src.analysis.processing import orient
 from src.core.diff_reference import DiffFrame, compare_frames, read_diff_tiff
 from src.core.saving import SnapshotFormat, save_snapshot
@@ -53,7 +54,7 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
 
     state = tmp_path / "state"
     source = tmp_path / "reference.tiff"
-    cache = state / "gui-state.diff.tiff"
+    cache = config.CAMERA_DATA_DIR / "diff-reference.tiff"
     frame = np.array([[-2.25, 1.5], [0.0, 3.25]], dtype=np.float32)
     tifffile.imwrite(source, frame, photometric="minisblack")
     first = MainWindow(open_profile=saved_in(state))
@@ -102,7 +103,7 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
     from src.gui.main_window import MainWindow
 
     state = tmp_path / "state"
-    cache = state / "gui-state.diff.tiff"
+    cache = config.CAMERA_DATA_DIR / "diff-reference.tiff"
     window = MainWindow(open_profile=saved_in(state))
     try:
         window.show()

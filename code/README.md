@@ -17,7 +17,8 @@ code/
                        metrics_loop, camera_handler), saving, utilities
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     licenses/          license texts that the packages do not include
-    gui/               main window, one module per panel and plot, image and ROI views, docks,
+    gui/               main window, image view, docks, power bar,
+                       panels/ (one module per tab, and their plots),
                        window/ (the main window's parts: camera, bars, image, captures, status),
                        sidebar/ (one module per sidebar section),
                        widgets/ (reusable Qt widgets by topic)

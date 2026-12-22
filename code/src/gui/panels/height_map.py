@@ -50,7 +50,7 @@ from src.gui.widgets.number_fields import FloatSelector, IntSelector
 from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
 
 if TYPE_CHECKING:
-    from src.gui.height_map_gl import GLItems, HeightMapView
+    from src.gui.panels.height_map_gl import GLItems, HeightMapView
 
 #: a point of the 3D view (scene units) and an axis label at one
 _Point3 = tuple[ArrayLike, ArrayLike, ArrayLike]
@@ -105,7 +105,7 @@ class HeightMapPanel(QWidget):
 
         # The 3D view itself is built when the panel is first shown (load_3d_view):
         # OpenGL costs start-up time and memory that most sessions never need.
-        self._gl: ModuleType | None = None  # src.gui.height_map_gl, once loaded
+        self._gl: ModuleType | None = None  # src.gui.panels.height_map_gl, once loaded
         self._gl_view: HeightMapView | None = None
         self._items: GLItems | None = None
         self._3d_view_loaded = False
@@ -887,9 +887,9 @@ def _missing_gl_widget(on_install: Callable[[], object] | None) -> QWidget:
 
 
 def _gl_module() -> ModuleType | None:
-    """src.gui.height_map_gl (the OpenGL part of the 3D view), or None without PyOpenGL."""
+    """src.gui.panels.height_map_gl (the OpenGL part of the 3D view), or None without PyOpenGL."""
     try:
-        from src.gui import height_map_gl
+        from src.gui.panels import height_map_gl
     except ImportError:
         return None
     return height_map_gl

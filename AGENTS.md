@@ -6,7 +6,7 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
 - **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
-  moments, processing), `code/src/gui` (main window and its parts in `window/`, panels, `sidebar/`
+  moments, processing), `code/src/gui` (main window and its parts in `window/`, the tabs in `panels/`, `sidebar/`
   sections, reusable widgets by topic in `widgets/`).
 - **Widgets and example:** `code/src/gui/widgets` must not import Camaconda's config, cameras or
   launcher (a test checks this), so other apps can copy it. `code/examples/small_gui` is a
@@ -18,7 +18,8 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Settings:** the app's own constants (paths, colors, update rates) are in `code/src/config.py`.
   There is no `code/settings.py` (`user_settings_path = ""`). GUI state and camera
   calibration are in `Documents\Camaconda` (`gui-state.json` and `cameras`), through
-  `code/src/gui/saved_state.py`.- **Saved files:** captures, logs and crash logs go to `Documents\Camaconda` (`CAPTURES_DIR` in
+  `code/src/gui/saved_state.py`.
+- **Saved files:** captures, logs and crash logs go to `Documents\Camaconda` (`CAPTURES_DIR` in
   `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests
   redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python

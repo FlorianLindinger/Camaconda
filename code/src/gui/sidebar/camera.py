@@ -23,6 +23,7 @@ class CameraControls:
             on_change=window.camera_manager.on_source_selected,
             empty_text="No camera selected",
         )
+        self.source_dropdown.on_open = window.camera_manager.search_network_cameras
         self.source_dropdown.setObjectName("camera_source")  # for its copies
         self.source_dropdown.restore_closed_state = False
         self.source_dropdown.setToolTip(

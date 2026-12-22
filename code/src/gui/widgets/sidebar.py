@@ -3,11 +3,20 @@
 from collections.abc import Iterable, Sequence
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QEvent, QObject, QPoint, Qt, QTimer
+from PySide6.QtCore import (
+    QEasingCurve,
+    QEvent,
+    QObject,
+    QPoint,
+    QPropertyAnimation,
+    Qt,
+    QTimer,
+)
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
+    QApplication,
     QComboBox,
     QFrame,
     QHBoxLayout,
@@ -164,6 +173,7 @@ class Sidebar(QScrollArea):
 
     _wheel_controls = (QComboBox, QAbstractSpinBox, QSlider)
     WHEEL_SPEED = 0.8  # of Qt's default scroll step per wheel notch
+    SCROLL_TIME_MS = 130  # to glide to the place a wheel notch scrolls to
 
     def __init__(
         self,
@@ -197,6 +207,9 @@ class Sidebar(QScrollArea):
         self.setWidgetResizable(True)
         bar = self.verticalScrollBar()
         bar.setSingleStep(max(1, round(bar.singleStep() * self.WHEEL_SPEED)))
+        self._scrolling = QPropertyAnimation(bar, b"value", self)
+        self._scrolling.setDuration(self.SCROLL_TIME_MS)
+        self._scrolling.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         # search box: stays above the scrolling settings
         self.search = QLineEdit()
@@ -274,6 +287,22 @@ class Sidebar(QScrollArea):
         divider.setFixedHeight(height)
         divider.setStyleSheet("background-color: palette(mid); border: none;")
         self._layout.insertWidget(self._layout.count() - self._stretch_at_end, divider)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        notches = event.angleDelta().y() / 120
+        if not notches.is_integer() or not notches or not event.pixelDelta().isNull():
+            super().wheelEvent(event)  # touchpads already scroll in small steps
+            return
+        bar = self.verticalScrollBar()
+        gliding = self._scrolling.state() == QPropertyAnimation.State.Running
+        start = self._scrolling.endValue() if gliding else bar.value()
+        step = bar.singleStep() * QApplication.wheelScrollLines()
+        target = min(bar.maximum(), max(bar.minimum(), start - round(notches * step)))
+        self._scrolling.stop()
+        self._scrolling.setStartValue(bar.value())
+        self._scrolling.setEndValue(target)
+        self._scrolling.start()
+        event.accept()
 
     def eventFilter(self, obj: QObject, event: QEvent) -> bool:
         if isinstance(event, QWheelEvent) and isinstance(obj, self._wheel_controls):
@@ -373,6 +402,7 @@ class Sidebar(QScrollArea):
             if not section.get():
                 section.set(True)
         if words:
+            self._scrolling.stop()
             self.verticalScrollBar().setValue(0)
 
     def _filter_section(

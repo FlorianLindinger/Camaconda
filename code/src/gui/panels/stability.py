@@ -17,8 +17,8 @@ from src.core.log import PROBLEM
 from src.core.metrics_loop import MetricsLoop
 from src.core.saving import notify_saved, unique_path
 from src.core.session import captures_folder
-from src.gui.live_plot import LazyPlotPanel
-from src.gui.time_plots import MetricTimePlot
+from src.gui.panels.live_plot import LazyPlotPanel
+from src.gui.panels.time_plots import MetricTimePlot
 from src.gui.widgets.buttons import Button
 from src.gui.widgets.live_label import LiveLabel
 from src.gui.widgets.number_fields import FloatSelector

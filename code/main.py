@@ -44,6 +44,6 @@ if __name__ == "__main__":
         # started by usb_driver.change_driver() with administrator rights
         from cameras import usb_driver
 
-        if sys.argv[1] in (usb_driver.INSTALL, usb_driver.UNDO):
+        if sys.argv[1] in usb_driver.ACTIONS:
             sys.exit(usb_driver.run_as_administrator_part(*sys.argv[1:]))
     sys.exit(main())

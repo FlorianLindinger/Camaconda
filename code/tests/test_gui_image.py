@@ -54,7 +54,7 @@ def test_roi_fit_strokes_scale_with_display_size_without_baked_overlay(
     qapp: QApplication, same_colors: bool
 ):
     from src.core.state import Settings, SharedData
-    from src.gui.roi_view import RoiView
+    from src.gui.panels.roi_view import RoiView
 
     # A live window's acquisition thread can clear the injected frame and fit
     # while it resets the display on startup.

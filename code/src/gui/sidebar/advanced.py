@@ -87,14 +87,6 @@ class AdvancedControls:
         self.hide_integrated_camera.setToolTip(
             "Hide built-in webcams from the camera list. Clear this to select one again."
         )
-        self.search_network_cameras = Checkbox(
-            label="Search for network cameras (GigE)", start_value=False
-        )
-        self.search_network_cameras.setObjectName("show_aravis_cameras")  # saved key
-        self.search_network_cameras.setToolTip(
-            "Also look for GigE Vision cameras when you open the camera list, which then "
-            "takes about a second longer. USB cameras are always listed."
-        )
         self.offer_package_installs = Checkbox(
             label="List installs for all camera types", start_value=False
         )
@@ -102,14 +94,26 @@ class AdvancedControls:
         self.offer_package_installs.setToolTip(
             "List 'Install support: ...' entries in the camera dropdown for every "
             "camera type whose Python package is missing. Off: only for cameras found "
-            "on USB (network cameras need this on)."
+            "on USB (network cameras need this on). Also looks for GigE Vision cameras "
+            "without a wired network connection."
         )
+        self.switch_usb_driver_button = Button(
+            lambda: window.camera_manager.switch_usb_driver(),
+            "Switch Camera to WinUSB…",
+        )
+        self.switch_usb_driver_button.setToolTip(
+            "Use a connected USB3 Vision camera without the manufacturer's software: "
+            "replaces its driver by the WinUSB driver of Windows. The manufacturer's "
+            "programs then no longer find it. Needs an administrator."
+        )
+        self.switch_usb_driver_button.setEnabled(sys.platform == "win32")
         self.undo_usb_driver_button = Button(
             window.camera_manager.undo_usb_driver, UNDO_USB_DRIVER_TEXT
         )
         self.undo_usb_driver_button.setToolTip(
             "Remove the WinUSB driver that Camaconda gave a camera through 'Install USB "
-            "driver' in the camera dropdown. Needs an administrator."
+            "driver' or 'Switch Camera to WinUSB'. Windows then uses the manufacturer's "
+            "driver again if it is installed. Needs an administrator."
         )
         self.undo_usb_driver_button.setEnabled(sys.platform == "win32")
         self.open_camera_types_button = Button(
@@ -190,7 +194,7 @@ class AdvancedControls:
                 "Camera list",
                 self.hide_integrated_camera,
                 self.offer_package_installs,
-                self.search_network_cameras,
+                self.switch_usb_driver_button,
                 self.undo_usb_driver_button,
             ),
             CollapsibleSection(

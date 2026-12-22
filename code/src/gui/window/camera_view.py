@@ -9,8 +9,8 @@ from cameras.file_source import FileCamera
 from PySide6.QtCore import QObject
 from PySide6.QtWidgets import QLabel
 from src.analysis.processing import ColormapMode
-from src.gui.alignment_panel import Position
 from src.gui.image_view import XMarkerItem
+from src.gui.panels.alignment import Position
 from src.gui.per_camera import mark_per_camera
 from src.gui.sidebar.display import START_ZOOM_CHOICES, RoiMode, StartZoom
 from src.gui.widgets.base import ValueWidget

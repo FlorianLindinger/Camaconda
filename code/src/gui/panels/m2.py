@@ -26,7 +26,7 @@ from src.core.capture_requests import FrameCapture, FrameCaptureResult
 from src.core.log import PROBLEM
 from src.core.session import captures_folder
 from src.core.state import Settings
-from src.gui.live_plot import LivePlot
+from src.gui.panels.live_plot import LivePlot
 from src.gui.widgets.buttons import Button
 from src.gui.widgets.choices import Checkbox
 from src.gui.widgets.live_label import LiveLabel

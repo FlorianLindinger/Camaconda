@@ -19,7 +19,7 @@ from src.analysis.processing import (
     gaussian_image,
 )
 from src.gui.bottom_bar import BarPlacement
-from src.gui.metrics_panel import SIZE_PLOT_LABELS, MaxOnExposure
+from src.gui.panels.metrics import SIZE_PLOT_LABELS, MaxOnExposure
 from src.gui.sidebar.display import RoiMode
 
 if TYPE_CHECKING:

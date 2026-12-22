@@ -1,4 +1,8 @@
-"""Discover and stream from a selected Aravis camera without changing its settings."""
+"""Discover and stream from a selected Aravis camera without changing its settings.
+
+Run it from the ``code`` folder: ``python -m cameras.aravis.check --list``. The README of
+the ``cameras`` folder describes the steps.
+"""
 
 import argparse
 import sys

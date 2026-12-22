@@ -24,8 +24,8 @@ from src.core.diff_reference import (
     tiff_signature,
     write_diff_reference,
 )
-from src.gui.comparison_dialog import ComparisonDialog
 from src.gui.image_view import ImageView
+from src.gui.panels.comparison_dialog import ComparisonDialog
 from src.gui.widgets.choices import Dropdown
 from src.gui.widgets.live_label import LiveLabel
 from src.gui.widgets.number_fields import FloatSelector

@@ -1,5 +1,9 @@
 # App TODO
 
+split acquisition.py for better code strucure as far as better
+
+does CITATION.cff have to be in root? should it?
+
 improve the performance on low end pcs
 
 - [ ] Add balanced, maximum FPS and low-power presets alongside Reduce analysis load.
@@ -36,6 +40,13 @@ are more tests needed?
 
 are there tools i could add for people who want to add a camera?
 
+the highlighting for changing exposure looks weird style wise. what are alternavives?
+
+is it supposted to run
+PyApp app checks (.github/workflows/pyapp-app-checks.yml at bc34fe8)->
+Process completed with exit code 1.
+Can i get a more descripive name in template?
+
 -------------
 
 flir stuff with profile agiants line and suqare nad cirlce? or just power in curlce and so on. roi kind of does that
@@ -45,29 +56,30 @@ battery saving mode
 
 -------------
 
-- [ ] Add an Among Us beam profile example to the README.
-
 ask 6.3 for nice video
+- [ ] Add an Among Us beam profile example to the README.
+- review video
+i want videos to be default cmap and not vids+still image
+comapre with current if somethings missing
+- make the video reverla amonguis pxiel thing but diguiested as raeldist beam profiel
 
 ask 6.3 to make good readme
 
-cheklc if it prompts to updaett
 
-i want videos to be default cmap and not vids+still image
 
-do full ai check again
 
-Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
+
+-------------
 
 ## Release and sharing
 
+- do full ai check again
+- Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
 - [ ] Send to KL.
-
-## Measurement integrity
-
 
 ## Manual validation
 
+- cheklc if it prompts to updaett
 - [ ] Test adding a camera manually and review the camera implementations.
 - [ ] Fill in the [device test record](../cameras/README.md#device-test-record) for each camera.
 - [ ] Test disconnect and reconnect on Boson, WinCam and Point Grey. Check the warning, the first resumed frame and the interruption count on each device.
@@ -77,12 +89,9 @@ Update github title "Live beam profiler for FLIR Boson, PointGrey and other came
 - [ ] Run an overnight recording and test sustained disk pressure.
 - [ ] Reset the GUI and check every tab, setting and default in a typical session.
 - [ ] Inspect an annotated snapshot and check the annotation numbers in Settings.
-
-## Interface and defaults
-
 - Are all right click option optimal
 - [ ] Review sidebar order and grouping. Move frequently used settings into tab headers where practical.
 
-## Optional improvements
+## Future
 
 - [ ] Add named camera settings profiles.

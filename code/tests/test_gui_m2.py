@@ -11,8 +11,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from tests.helpers import present, returns, run_events_for
 
 if TYPE_CHECKING:
-    from src.gui.m2_panel import M2Panel
     from src.gui.main_window import MainWindow
+    from src.gui.panels.m2 import M2Panel
 
 
 def test_m2_tab_captures_points_at_entered_positions(
@@ -79,7 +79,7 @@ def test_m2_measurements_started_in_same_second_are_independent(
 
     from src.analysis import m2
     from src.core.state import Settings
-    from src.gui.m2_panel import M2Panel
+    from src.gui.panels.m2 import M2Panel
 
     acquisition = Mock(fps=30)
     acquisition.camera.camera = None
@@ -87,8 +87,8 @@ def test_m2_measurements_started_in_same_second_are_independent(
     panel = M2Panel(Settings(), acquisition)
     panel.save_image_checkbox.set(False)
     with (
-        patch("src.gui.m2_panel.captures_folder", return_value=tmp_path),
-        patch("src.gui.m2_panel.datetime") as clock,
+        patch("src.gui.panels.m2.captures_folder", return_value=tmp_path),
+        patch("src.gui.panels.m2.datetime") as clock,
     ):
         clock.now.return_value = datetime(2026, 12, 18, 14, 30, 1)
         panel.capture()
@@ -257,7 +257,7 @@ def test_m2_save_as_and_explicit_calibration(
     panel.open_session(original)
     copy = tmp_path / "new.csv"
     monkeypatch.setattr(
-        "src.gui.m2_panel.QFileDialog.getSaveFileName", returns((str(copy), ""))
+        "src.gui.panels.m2.QFileDialog.getSaveFileName", returns((str(copy), ""))
     )
     panel.save_as()
     monkeypatch.setattr(panel, "_confirm", returns(True))
@@ -282,7 +282,7 @@ def _deliver_m2_point(
     """Hand ``panel`` a finished capture as the acquisition thread would."""
     from src.analysis.processing import PowerScale
     from src.core.capture_requests import FrameCapture, FrameCaptureResult
-    from src.gui.m2_panel import _CaptureContext
+    from src.gui.panels.m2 import _CaptureContext
 
     request = FrameCapture(1)
     panel._pending = request

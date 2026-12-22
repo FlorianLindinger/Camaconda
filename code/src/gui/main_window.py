@@ -41,23 +41,24 @@ from src.core.log import PROBLEM
 from src.core.metrics_loop import MetricsLoop
 from src.core.packages import PackageInstaller
 from src.core.state import AppSignals, Settings, SharedData, Status
-from src.gui.alignment_panel import AlignmentPanel
 from src.gui.bottom_bar import BOTTOM_READOUTS
 from src.gui.camera_preferences import CameraPreferences
-from src.gui.diff_panel import DiffPanel
 from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
-from src.gui.height_map_panel import HeightMapPanel
 from src.gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView
-from src.gui.live_plot import PLOT_HELP, LazyPlotPanel, LivePlot
-from src.gui.m2_panel import M2Panel
-from src.gui.metrics_panel import MetricsTimePlots
+from src.gui.panels.alignment import AlignmentPanel
+from src.gui.panels.diff import DiffPanel
+from src.gui.panels.height_map import HeightMapPanel
+from src.gui.panels.live_plot import PLOT_HELP, LazyPlotPanel, LivePlot
+from src.gui.panels.m2 import M2Panel
+from src.gui.panels.metrics import MetricsTimePlots
+from src.gui.panels.profile import ProfilePanel
+from src.gui.panels.roi_view import RoiView
+from src.gui.panels.stability import StabilityPanel
 from src.gui.plot_menus import PlotMenus
 from src.gui.power_column import PowerColumn
-from src.gui.profile_panel import ProfilePanel
 from src.gui.readiness import ReadinessDialog
 from src.gui.recent_settings import ImportantSettings, RecentSettings
-from src.gui.roi_view import RoiView
 from src.gui.saved_state import CamacondaStateStore, open_saved_profile
 from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import AdvancedControls
@@ -68,7 +69,6 @@ from src.gui.sidebar.display import DisplayControls
 from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
-from src.gui.stability_panel import StabilityPanel
 from src.gui.widgets.image_window import ImageWindow
 from src.gui.widgets.item_order import complete_order, edit_item_order
 from src.gui.widgets.saved_profile import SavedProfile
@@ -293,8 +293,7 @@ class MainWindow(ImageWindow):
         self.mode_banner = self.status_reports.build_mode_banner()
         self.start_zoom_banner = self.camera_views.build_start_zoom_banner()
         self._build_sidebar()
-        state_path = self.gui_state.path or config.DATA_DIR / "gui-state.json"
-        self._build_docks(state_path.with_suffix(".diff.tiff"))
+        self._build_docks(config.CAMERA_DATA_DIR / "diff-reference.tiff")
         self._build_shortcuts()
         self.bars.build_status_bar()
         self._finish_build()
@@ -312,9 +311,7 @@ class MainWindow(ImageWindow):
             splitter.splitterMoved.connect(self._mark_layout_interaction)
         # scrolling the settings: the side panels redraw less meanwhile, so the
         # scrolling stays smooth while busy plots (Metrics) are shown
-        self.sidebar.verticalScrollBar().valueChanged.connect(
-            self._mark_layout_interaction
-        )
+        self.sidebar.verticalScrollBar().valueChanged.connect(self._on_view_moved)
         # dragging a dock separator resizes docks without a splitter signal
         for dock in self.docks.values():
             dock.installEventFilter(self)

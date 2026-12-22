@@ -8,8 +8,8 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
-from src.gui.live_plot import LivePlot
-from src.gui.metrics_panel import METRIC_LABELS
+from src.gui.panels.live_plot import LivePlot
+from src.gui.panels.metrics import METRIC_LABELS
 from src.gui.sidebar.display import ROI_MODE_LABELS
 from src.gui.widgets.choices import RadioButtons
 from src.gui.widgets.toolbar import add_control_to_menu

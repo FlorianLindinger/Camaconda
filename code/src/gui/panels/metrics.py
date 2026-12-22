@@ -29,8 +29,8 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
-from src.gui.live_plot import LazyPlotPanel
-from src.gui.time_plots import FitErrorPlot, MetricTimePlot
+from src.gui.panels.live_plot import LazyPlotPanel
+from src.gui.panels.time_plots import FitErrorPlot, MetricTimePlot
 from src.gui.widgets.choices import Checkbox
 from src.gui.widgets.item_order import complete_order
 from src.gui.widgets.layouts import DockArea

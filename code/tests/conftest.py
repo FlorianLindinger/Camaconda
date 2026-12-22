@@ -35,9 +35,10 @@ def _data_in_a_temporary_folder(
 
 
 @pytest.fixture(autouse=True)
-def _no_connected_usb_cameras(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The drivers of cameras on this computer must not change the camera list."""
+def _no_connected_cameras(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This computer's USB drivers and network must not change the camera list."""
     monkeypatch.setattr("cameras.usb_driver.windows_usb_drivers", list)
+    monkeypatch.setattr("src.gui.window.camera.list_network_sources", dict)
 
 
 @pytest.fixture(scope="session")

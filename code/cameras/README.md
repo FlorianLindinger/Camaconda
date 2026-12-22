@@ -43,21 +43,20 @@ DataRay, HIKMICRO and Seek types) were written from the vendors' documentation a
 
 ## Test Aravis with a Point Grey camera on Windows
 
-Close other programs using the camera. From the repository root, run these with Camaconda's
+Close other programs using the camera. Run these in the `code` folder with Camaconda's
 Python environment after Setup:
 
 ```powershell
-$python = ".\code\pyapp\generated\.venv\Scripts\python.exe"
-& $python code\test_aravis_camera.py --list
-& $python code\test_aravis_camera.py --device "<serial or device ID>" --frames 60 --timeout 15
+$python = ".\pyapp\generated\.venv\Scripts\python.exe"
+& $python -m cameras.aravis.check --list
+& $python -m cameras.aravis.check --device "<serial or device ID>" --frames 60 --timeout 15
 ```
 
 The probe lists the camera and its transport, starts acquisition with the current camera
 settings, and prints the frame dimensions, dtype, range and measured FPS. Set the camera to
 continuous acquisition with an unpacked monochrome format before streaming. Use
 `--simulate` to exercise the runtime without a camera. To test Camaconda, select the camera's
-**Aravis** entry (for a GigE camera, first turn on **Advanced → Camera list → Search for network
-cameras**), and check live frames, exposure, gain and bit depth.
+**Aravis** entry, and check live frames, exposure, gain and bit depth.
 
 ## How a camera gets into the dropdown
 

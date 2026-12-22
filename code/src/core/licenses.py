@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from importlib import metadata
 from pathlib import Path
+from tempfile import gettempdir
 
 from src import config
 
@@ -44,9 +45,8 @@ def license_text() -> str:
 
 
 def write_license_file() -> Path:
-    """Save ``license_text()`` with this computer's data and return the file."""
-    path = config.DATA_DIR / "licenses.txt"
-    path.parent.mkdir(parents=True, exist_ok=True)
+    """Save ``license_text()`` in the temporary folder and return the file."""
+    path = Path(gettempdir()) / "Camaconda licenses.txt"
     path.write_text(license_text(), encoding="utf-8")
     return path
 

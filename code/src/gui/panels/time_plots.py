@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QPalette, QPen
 from PySide6.QtWidgets import QApplication
 from src import config
-from src.gui.live_plot import LivePlot
+from src.gui.panels.live_plot import LivePlot
 
 #: highest/lowest-value lines of the metric plots: (light theme, dark theme)
 # vertical lines at changes of the exposure and of the ROI size (light and dark theme)
