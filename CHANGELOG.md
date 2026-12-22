@@ -92,8 +92,9 @@
 - The window opens without waiting for the search for cameras. A slow camera SDK no longer delays it.
 - **Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ about 6 times faster. Widths change by up
   to about 0.5 %, so it is off by default.
-- More frames per second are possible, with 1920 × 1200 pixels about a third more at 8 bit and two
-  thirds more at 16 bit. Colors and measured values are the same.
+- Camaconda needs less time for each camera image. With 1920 × 1200 pixels, it can keep up with
+  cameras about a third faster at 8 bit and two thirds faster at 16 bit. The frame rate of your
+  camera stays the same, and so do colors and measured values.
 - After you connect a camera, Metrics and the fit wait until the analyzed region is that of its own
   image. The first values came from a dark corner of the image before, for as long as the image tab
   was hidden.
