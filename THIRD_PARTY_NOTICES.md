@@ -1,38 +1,13 @@
-# Licensing
+# Third-party notices
 
-This repository may contain components governed by different licenses. The sections below define which license applies to each part of the repository.
+Camaconda is released under the MIT License in [LICENSE](LICENSE). It covers all files in this repository
+except those described in Sections 2 and 3. This file names the parts that have other authors or licenses.
 
 ## 1. Main project files
 
-Except for the files described in Sections 2 and 3, all files in this repository are governed by the MIT License:
-
-```text
-MIT License
-
-Copyright (c) 2026 Florian Lindinger
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-```
-
 ### Adapted code in the Seek Thermal backend
 
-`code/cameras/seek_thermal_compactpro/` includes portions adapted from [libseek-thermal](https://github.com/OpenThermal/libseek-thermal). Those portions are also under the MIT License; the permission notice above applies to them together with their original copyright notice:
+`code/cameras/seek_thermal_compactpro/` includes portions adapted from [libseek-thermal](https://github.com/OpenThermal/libseek-thermal). Those portions are also under the MIT License; the permission notice in [LICENSE](LICENSE) applies to them together with their original copyright notice:
 
 ```text
 Copyright (c) 2017 Eavise Research Group

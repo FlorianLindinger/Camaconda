@@ -3,7 +3,7 @@
 [![App checks](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml/badge.svg?branch=main)](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml?query=branch%3Amain)
 [![Release](https://img.shields.io/github/v/release/FlorianLindinger/Camaconda)](https://github.com/FlorianLindinger/Camaconda/releases)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#vendor-sdks-and-drivers)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Pyrefly](https://img.shields.io/endpoint?url=https://pyrefly.org/badge.json)](https://github.com/facebook/pyrefly)
@@ -36,6 +36,7 @@ fit.*
 - [Saved data](#saved-data)
 - [Development](#development)
 - [Citing Camaconda](#citing-camaconda)
+- [Code signing policy](#code-signing-policy)
 - [License](#license)
 
 ## Features
@@ -97,7 +98,7 @@ When available as a release asset, `Camaconda-<version>-windows.exe` is an optio
 that runs without Setup. We attach it after testing that build with a real camera. The ZIP above
 is the recommended download. The executable takes about 10 seconds to start because it unpacks
 itself each time. Windows may warn about it
-because it is not signed. Captures, settings and camera calibration go to
+because it is not signed yet; see the [code signing policy](#code-signing-policy). Captures, settings and camera calibration go to
 `Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
@@ -661,11 +662,44 @@ packages and tests. To add a camera, follow [Adding a camera type](#adding-a-cam
 Cite the release used to produce your measurements and include its version number.
 See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+This applies to releases once SignPath Foundation has accepted Camaconda. Until then, the `.exe` is
+not signed.
+
+- Committers and reviewers: [Florian Lindinger](https://github.com/FlorianLindinger)
+- Approvers: [Florian Lindinger](https://github.com/FlorianLindinger)
+
+Only an approver can release a signed version, and each release is approved by hand.
+
+### Privacy
+
+Camaconda does not collect or send usage data, images or measurements. It connects to other
+systems only for:
+
+- **Update check:** at most once a day, it asks GitHub for the newest Camaconda release. The request
+  contains no data about you or your measurements, but GitHub sees your IP address, as with any
+  visit. An update is downloaded only when you agree to it.
+- **Installation:** Setup and **Install support** download Python and packages from GitHub and the
+  Python Package Index (PyPI).
+- **Problem reports:** a report opens in your browser as a GitHub form. Nothing is sent until you
+  submit it.
+- **Network cameras:** Camaconda searches your local network for cameras and connects to the one you
+  select.
+
+[GitHub's](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+and [PyPI's](https://policies.python.org/pypi.org/Privacy-Notice/) privacy policies apply to their
+services.
+
 ## License
 
-Camaconda is released under the MIT License; see [LICENSE.md](LICENSE.md), which also
-contains the libseek-thermal notice. **Advanced → Licenses…** shows it with the license texts of
-Qt, Python and all packages. The launcher in `code/pyapp/DONT_CHANGE` is
+Camaconda is released under the MIT License; see [LICENSE](LICENSE).
+[Third-party notices](THIRD_PARTY_NOTICES.md) names the parts by others, such as the code from
+libseek-thermal. **Advanced → Licenses…** shows both with the license texts of Qt, Python and all
+packages. The launcher in `code/pyapp/DONT_CHANGE` is
 PyApp-Template's, under the MIT License in `code/pyapp/DONT_CHANGE/LICENSE.md`. FLIR
 Spinnaker/PySpin and DataRay software are installed separately under their manufacturers'
 licenses.

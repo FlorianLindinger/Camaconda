@@ -24,7 +24,7 @@ cd code
 4. In `code/main.py`, pass `pyapp_api.open_user_state` to `MainWindow` (after
    `import pyapp_api`). Set `user_state_id` in `developer_settings.py`; the launcher then
    keeps the settings through updates.
-5. Replace `Worker.step` and the widgets. Camaconda's [license](../../../LICENSE.md) applies
+5. Replace `Worker.step` and the widgets. Camaconda's [license](../../../LICENSE) applies
    to the copied files.
 
 ## How it fits together

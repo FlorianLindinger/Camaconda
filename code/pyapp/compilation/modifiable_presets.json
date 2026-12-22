@@ -12,7 +12,8 @@
     "include_package_data": [],
     "include_data_files": [
       "pyapp/icons/icon.ico=icon.ico",
-      "../LICENSE.md=LICENSE.md",
+      "../LICENSE=LICENSE",
+      "../THIRD_PARTY_NOTICES.md=THIRD_PARTY_NOTICES.md",
       "cameras/aravis/aravis-win64.zip=cameras/aravis/aravis-win64.zip"
     ],
     "include_data_dirs": [

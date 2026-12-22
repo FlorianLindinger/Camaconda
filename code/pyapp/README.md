@@ -593,7 +593,7 @@ None of these is needed to run your app (paths from the project folder):
 | `code/pyapp/DONT_CHANGE/pyapp_tools` | Tools for maintaining the template (release, tests on all Pythons, leak check, Git hooks). It also holds the launcher's tests. Keep it for the Developer Tools app checks, `git_hooks`, or if a leak or app-check workflow is enabled in `github_actions`. |
 
 Anything deleted inside `DONT_CHANGE` returns when you update the launcher; delete it again then.
-Keep `LICENSE.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
+Keep `LICENSE`, `THIRD_PARTY_NOTICES.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
 
 ## DONT_CHANGE/
 

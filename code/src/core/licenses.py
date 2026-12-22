@@ -9,9 +9,8 @@ from src import config
 
 # texts the packages themselves do not include
 LICENSES_DIR = config.SRC_DIR / "licenses"
-OWN_LICENSE = (
-    config.CODE_DIR if config.COMPILED else config.CODE_DIR.parent
-) / "LICENSE.md"
+_OWN_DIR = config.CODE_DIR if config.COMPILED else config.CODE_DIR.parent
+OWN_LICENSES = (_OWN_DIR / "LICENSE", _OWN_DIR / "THIRD_PARTY_NOTICES.md")
 NAMES = ("LICEN", "COPYING", "NOTICE", "COPYRIGHT")
 INTRODUCTION = """Licenses of Camaconda and the software it uses
 
@@ -29,7 +28,10 @@ def license_text() -> str:
     """One text with Camaconda's introduction and every license, for people to read."""
     parts = [
         INTRODUCTION,
-        _section("Camaconda", OWN_LICENSE.read_text(encoding="utf-8")),
+        *(
+            _section("Camaconda", path.read_text(encoding="utf-8"))
+            for path in OWN_LICENSES
+        ),
     ]
     for package in sorted(metadata.distributions(), key=lambda item: item.name.lower()):
         title = f"{package.name} {package.version}"
