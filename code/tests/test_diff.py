@@ -116,6 +116,14 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
         ):
             QTest.qWait(100)
         assert window.diff_panel.use_live_button.isEnabled()
+        # The first frame makes the app import SciPy, which delays the second one by more
+        # than the averaging time. Start averaging once frames arrive steadily.
+        for _ in range(5):
+            shown = window.shared.diff_frame.get()
+            deadline = time.monotonic() + 10
+            while window.shared.diff_frame.get() is shown:
+                assert time.monotonic() < deadline, "no further frame"
+                QTest.qWait(10)
         window.diff_panel.use_live_button.click()
         deadline = time.monotonic() + 10
         while not cache.exists() and time.monotonic() < deadline:
