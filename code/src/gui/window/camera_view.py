@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from cameras import Camera
 from cameras.file_source import FileCamera
+from cameras.simulated import BenchmarkCamera
 from PySide6.QtCore import QObject, QPointF
 from PySide6.QtWidgets import QLabel
 from src.analysis.processing import ColormapMode, find_peak
@@ -46,7 +47,7 @@ START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
 
 
 def remembers_view(camera: Camera | None) -> bool:
-    return camera is not None and not isinstance(camera, FileCamera)
+    return camera is not None and not isinstance(camera, (FileCamera, BenchmarkCamera))
 
 
 class CameraViews(QObject):

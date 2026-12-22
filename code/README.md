@@ -10,17 +10,18 @@ code/
   README.md            this file
   main.py              application entry point
   cameras/             one folder per camera type (camera.py, settings.py);
-                       simulated/ provides the test beam
+                       check.py tests a camera, simulated/ provides the test beam
   src/
     config.py          developer settings (paths, colors, update rates)
     core/              state, one module per worker thread (acquisition, fit_loop,
                        metrics_loop, camera_handler), saving, utilities; the parts of
                        acquisition: control_writer (exposure, gain), background,
                        frame_timing, power_watch, overlays, live_status, saved_image,
-                       message_image
+                       message_image; freeze_recorder logs why the window hangs
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
+    performance_test.py  command: what limits the frame rate on this computer
     licenses/          license texts that the packages do not include
-    gui/               main window, image view, docks, power bar,
+    gui/               main window, image view, docks, power bar, test dialogs,
                        panels/ (one module per tab, and their plots),
                        window/ (the main window's parts: camera, bars, image, captures, status),
                        sidebar/ (one module per sidebar section),

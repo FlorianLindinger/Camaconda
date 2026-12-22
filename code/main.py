@@ -14,6 +14,7 @@ def main() -> int:
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from src.config import COMPILED, OPENCV_THREADS
+    from src.core.freeze_recorder import FreezeRecorder
     from src.core.log import hide_harmless_qt_messages, setup_logging
     from src.gui.main_window import MainWindow
     from src.gui.saved_state import prepare_saved_data
@@ -33,6 +34,9 @@ def main() -> int:
         message = prepare_saved_data()
     except pyapp_api.UserStateCancelled:
         return 0
+    freeze_recorder = FreezeRecorder()
+    app.aboutToQuit.connect(freeze_recorder.stop)
+    freeze_recorder.start()
     window = MainWindow()
     window.show()
     if message:

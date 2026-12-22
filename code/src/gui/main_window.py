@@ -43,6 +43,7 @@ from src.core.packages import PackageInstaller
 from src.core.state import AppSignals, Settings, SharedData, Status
 from src.gui.bottom_bar import BOTTOM_READOUTS
 from src.gui.camera_preferences import CameraPreferences
+from src.gui.camera_test import CameraTestDialog
 from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
 from src.gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView
@@ -55,6 +56,7 @@ from src.gui.panels.metrics import MetricsTimePlots
 from src.gui.panels.profile import ProfilePanel
 from src.gui.panels.roi_view import RoiView
 from src.gui.panels.stability import StabilityPanel
+from src.gui.performance_test import PerformanceTestDialog
 from src.gui.plot_menus import PlotMenus
 from src.gui.power_column import PowerColumn
 from src.gui.readiness import ReadinessDialog
@@ -191,6 +193,7 @@ class MainWindow(ImageWindow):
         self._awake_requested = False
         self._camera: Camera | None = None
         self._readiness_dialog: ReadinessDialog | None = None  # made when first opened
+        self._report_dialog: CameraTestDialog | PerformanceTestDialog | None = None
         self._camera_sources: dict[str, Source] = {}
         self._disconnected_source: str | None = None
         self._last_status = Status()
@@ -302,11 +305,18 @@ class MainWindow(ImageWindow):
         self.camera_manager.update_connect_button()
         self.camera_manager.restore_camera_selection()
 
+        # some camera SDKs can't be searched and opened at the same time
+        self._camera_waits = self.camera_manager.searching
         self.threads = [
-            LoopThread(self.acquisition.step),
+            LoopThread(self.acquisition.step, start_running=not self._camera_waits),
             LoopThread(self.fit_loop.step),
             LoopThread(self.metrics_loop.step),
         ]
+        if self._camera_waits:
+            self.camera_manager.search_finished.connect(self._start_camera)
+            QTimer.singleShot(
+                config.CAMERA_SEARCH_WAIT_MS, self, self._start_camera_during_search
+            )
         self._last_profile_plot_t = {}
         self._last_height_map_t = 0.0
         for splitter in self.findChildren(QSplitter):
@@ -330,6 +340,20 @@ class MainWindow(ImageWindow):
             self.status_reports.on_power_arrow_moved
         )
         self._sync_all()
+
+    def _start_camera(self) -> None:
+        """Let the camera thread connect, once the first search is over."""
+        if self._camera_waits:
+            self._camera_waits = False
+            self.threads[0].start()
+
+    def _start_camera_during_search(self) -> None:
+        if self._camera_waits:
+            log.log(
+                PROBLEM,
+                "The search for cameras takes longer than usual. Connecting meanwhile.",
+            )
+            self._start_camera()
 
     # --- Building ---
 
@@ -816,6 +840,8 @@ class MainWindow(ImageWindow):
 
     def closeEvent(self, event: QCloseEvent) -> None:
         try:
+            if self._report_dialog is not None:
+                self._report_dialog.wait_until_stopped()
             self.diff_panel.stop()
             self.alignment_panel.close_full_screen()
             try:
@@ -832,6 +858,29 @@ class MainWindow(ImageWindow):
         finally:
             self._active_operations.clear()
             self.status_reports.set_always_awake(False)
+
+    # --- Tests ---
+
+    def open_camera_test(self) -> None:
+        self._show_report_dialog(CameraTestDialog)
+
+    def open_performance_test(self) -> None:
+        self._show_report_dialog(PerformanceTestDialog)
+
+    def busy_reason(self) -> str:
+        """Why the camera must stay connected now; empty if it may be disconnected."""
+        if self._active_operations or self.acquisition.recorder.is_recording:
+            return "Stop the running capture or measurement first."
+        return ""
+
+    def _show_report_dialog(
+        self, kind: type[CameraTestDialog | PerformanceTestDialog]
+    ) -> None:
+        if self._report_dialog is None or not self._report_dialog.running:
+            if self._report_dialog is not None:
+                self._report_dialog.deleteLater()
+            self._report_dialog = kind(self)
+        self._report_dialog.show()  # a camera test that is still ending shows again
 
     # --- Helpers ---
 

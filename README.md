@@ -386,6 +386,11 @@ meanwhile. To switch with one click, put **Performance preset** on a bar under *
 bars → Buttons**. The presets limit the image on screen, the plots and the measurement rates, not the
 camera or recordings.
 
+**Advanced → Performance → Performance Test…** sends artificial frames through Camaconda with your
+present settings and tabs, then with each preset. It takes about 20 seconds, names what limits the frame
+rate on your computer and suggests a preset. If the window reacts slowly, first close Metrics plots
+you don't need or lower the redraw rate under **Metrics**.
+
 ### Background and corrections
 
 - **Background:** block the beam, click **Take Background**, then enable **Subtract
@@ -411,6 +416,10 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | Gaussian fit | 1/e² diameters of a fitted Gaussian | Near-Gaussian beams; robust against noise and background offsets |
 | D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam: use a smaller region or average frames |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
+
+**Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ on averages of 2 × 2 pixels. It is about
+6 times faster, and widths change by up to about 0.5 %. It is off by default. M² and the widths in
+saved images always use every pixel.
 
 **Peak/noise**, an optional readout and part of the hover text of D4σ, is the brightest pixel above the
 background divided by the noise. If it is low, D4σ depends on the noise.
@@ -516,6 +525,12 @@ and M² measurements. The folder also gets `session.json` with the cameras and t
   whether the camera or the processing limits the frame rate. On Windows it also checks
   [Point Grey USB drivers and FlyCapture2](#flycapture2-usb-on-windows) without a live image. If an
   SDK could not look for its cameras, for example because of a missing DLL, it shows the error.
+- **Advanced → Debug → Test Camera…** tests the selected camera: how it connects and opens again,
+  the frame format and rate, missing frames, and whether exposure and gain take effect. With the
+  option for guided steps it also checks darkness, saturation and unplugging. **Copy Report** copies
+  the result without the serial number, for a bug report.
+- If the window does not respond for 2 seconds, the log lists what each part of the program was
+  doing. Attach that log to a report about a freeze.
 - **Advanced → Report a Problem or Request a Feature** opens a prefilled GitHub issue. Review
   it for private information before submitting.
 

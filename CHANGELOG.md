@@ -82,6 +82,21 @@
 - Webcams and all SDK cameras (Basler, Allied Vision, IDS, Thorlabs, GenTL and pylablib cameras) also
   skip the 3 frames after an exposure or gain change. A frame with the old exposure could bring the
   old peak line and maximum back.
+- **Advanced → Debug → Test Camera…** checks the connection, frames, exposure and gain of a camera and
+  gives a report to copy into a bug report. Guided steps also check darkness, saturation and
+  unplugging. The command is `python -m cameras.check`.
+- **Advanced → Performance → Performance Test…** shows what limits the frame rate on your computer and
+  suggests a preset. The command is `python -m src.performance_test`.
+- If the window does not respond for 2 seconds, the log lists what each part of the program was
+  doing.
+- The window opens without waiting for the search for cameras. A slow camera SDK no longer delays it.
+- **Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ about 6 times faster. Widths change by up
+  to about 0.5 %, so it is off by default.
+- More frames per second are possible, with 1920 × 1200 pixels about a third more at 8 bit and two
+  thirds more at 16 bit. Colors and measured values are the same.
+- After you connect a camera, Metrics and the fit wait until the analyzed region is that of its own
+  image. The first values came from a dark corner of the image before, for as long as the image tab
+  was hidden.
 - When a video encoder fails, the message names recording formats that do not need it.
 - Update the bundled PyApp-Template launcher to 2.1.0. Run Setup once after updating.
 

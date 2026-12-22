@@ -1496,6 +1496,29 @@ def test_calibration_change_saves_run_without_overwriting_stats(
     assert "180.0" in (tmp_path / "run_0.csv").read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("image_hidden", [False, True])
+def test_metrics_of_a_new_camera_start_in_its_whole_image(
+    window: "MainWindow", image_hidden: bool
+):
+    window.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ZOOMED)
+    window.image_view.zoom_by(4)  # of the message image: must not count
+    if image_hidden:
+        window.docks["metrics"].raise_()
+        run_events_for(0.1)
+        assert not window.settings.image_shown
+    window.settings.metrics_enabled = True
+    window.camera_manager._apply_camera_selection("benchmark:900x700:8")
+    deadline = time.monotonic() + 15
+    series = None
+    while series is None or series["max"].size < 5:
+        assert time.monotonic() < deadline
+        run_events_for(0.05)
+        series = window.shared.metrics_series.get()
+    assert window.settings.roi_rect == (0, 0, 900, 700)
+    # the beam in the middle, not only a dark corner of the image
+    assert series["max"][np.isfinite(series["max"])].min() > 60
+
+
 def test_peak_only_run_and_independent_video(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):

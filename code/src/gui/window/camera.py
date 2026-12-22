@@ -25,6 +25,7 @@ from cameras.base import VIDEO_DEVICE_PREFIX
 from cameras.file_source import FILE_PREFIX, FileCamera
 from cameras.flir_pointgrey.camera import PointGreyCamera
 from cameras.simulated import SIMULATED_KEY
+from cameras.simulated.benchmark import BENCHMARK_PREFIX
 from PySide6.QtCore import QObject, QSignalBlocker, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkInterface
@@ -119,6 +120,10 @@ class CameraManager(QObject):
     _driver_changed = Signal(str, str)
     #: from the search thread: what list_network_sources() found
     _network_searched = Signal(object)
+    #: from the search thread: what list_sources() found, None after an error
+    _sources_searched = Signal(object)
+    #: after the search for the selected camera, also if it found nothing
+    search_finished = Signal()
 
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
@@ -129,13 +134,18 @@ class CameraManager(QObject):
         self._network_search_running = False
         self._next_network_search = 0.0  # time.monotonic()
         self._network_searched.connect(self._on_network_searched)
+        self.searching = False  # for the selected camera, in the background
+        self._sources_searched.connect(self._on_sources_searched)
 
     def source_entries(self):
-        sources = list_sources(
-            all_installs=self.window.advanced_controls.offer_package_installs.get(),
-            network=self._network_sources,
-        )
-        self.window._camera_sources = {source.key: source for source in sources}
+        if self.searching:  # one search at a time: the list updates when it is done
+            sources = list(self.window._camera_sources.values())
+        else:
+            sources = list_sources(
+                all_installs=self.window.advanced_controls.offer_package_installs.get(),
+                network=self._network_sources,
+            )
+            self.window._camera_sources = {source.key: source for source in sources}
         recency = {key: index for index, key in enumerate(self.window._recent_cameras)}
         sources.sort(
             key=lambda source: (
@@ -156,12 +166,23 @@ class CameraManager(QObject):
         ]
         selected = self.window.settings.source
         if selected.startswith(FILE_PREFIX):
-            entries.insert(
-                0, (selected, "Offline — " + Path(selected[len(FILE_PREFIX) :]).name)
-            )
+            entries.insert(0, (selected, self.source_text(selected)))
         if self.window.advanced_controls.simulated_beam_checkbox.get():
             entries.insert(0, (SIMULATED_KEY, SIMULATED_LABEL))
         return entries
+
+    def source_text(self, key: str) -> str:
+        """What the dropdown shows for a source, without looking for cameras."""
+        if key.startswith(FILE_PREFIX):
+            return "Offline — " + Path(key[len(FILE_PREFIX) :]).name
+        if key == SIMULATED_KEY:
+            return SIMULATED_LABEL
+        if key.startswith(BENCHMARK_PREFIX):
+            return "Performance test"
+        source = self.window._camera_sources.get(key)
+        if source is not None:
+            return source.description
+        return "Looking for the camera…" if self.searching else f"{key} (not found)"
 
     def restore_camera_selection(self):
         selection = self.window.gui_state.value("camera/source_selection")
@@ -211,6 +232,35 @@ class CameraManager(QObject):
         for dropdown in self.window.findChildren(SourceDropdown):
             dropdown.refresh_if_open()
 
+    def _search_sources(self) -> None:
+        """Look for cameras in the background, for the name of the selected one."""
+        if self.searching:
+            return
+        self.searching = True
+        all_installs = self.window.advanced_controls.offer_package_installs.get()
+        network = self._network_sources
+
+        def search() -> None:
+            found = None
+            try:
+                found = list_sources(all_installs=all_installs, network=network)
+            except Exception:
+                log.exception("Could not look for cameras")
+            if isValid(self):  # else the window was closed meanwhile
+                self._sources_searched.emit(found)
+
+        threading.Thread(target=search, name="camera-search", daemon=True).start()
+
+    @Slot(object)
+    def _on_sources_searched(self, found: list[Source] | None) -> None:
+        self.searching = False
+        if found is not None:
+            self.window._camera_sources = {source.key: source for source in found}
+        for dropdown in self.window.findChildren(SourceDropdown):
+            dropdown.update_text()
+            dropdown.refresh_if_open()
+        self.search_finished.emit()
+
     def _apply_camera_selection(self, key: str) -> None:
         debug_enabled = key == SIMULATED_KEY
         debug_changed = (
@@ -222,13 +272,13 @@ class CameraManager(QObject):
             or debug_changed
             or self.window.settings.source != key
         ):
+            if (
+                key
+                and not key.startswith((SIMULATED_KEY, FILE_PREFIX, BENCHMARK_PREFIX))
+                and key not in self.window._camera_sources
+            ):
+                self._search_sources()
             self.window.camera_controls.source_dropdown.set(key)
-            if key.startswith(FILE_PREFIX):
-                combo = self.window.camera_controls.source_dropdown.widget
-                combo.setItemText(
-                    combo.currentIndex(),
-                    "Offline — " + Path(key[len(FILE_PREFIX) :]).name,
-                )
             self.window.camera_controls.source_dropdown.forget_last_trigger()
         if self.window.settings.source != key:
             if self.window._ui_built and self.window.stability_panel.run.running:

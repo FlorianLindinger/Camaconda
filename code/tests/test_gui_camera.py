@@ -1,6 +1,7 @@
 """Choosing, setting up and controlling cameras."""
 
 import sys
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -464,6 +465,91 @@ def test_camera_source_restores_after_debug_is_turned_off(
         == "video:7"
     )
     second.close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_start_looks_for_the_camera_in_the_background(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+):
+    from cameras import Source
+    from src.gui.main_window import MainWindow
+
+    search_may_end = threading.Event()
+    threads: list[str] = []
+    connected: list[bool] = []
+
+    def slow_search(all_installs: bool = False, network: object = None) -> list[Source]:
+        threads.append(threading.current_thread().name)
+        assert search_may_end.wait(10)
+        if fails:
+            raise OSError("broken driver")
+        return [Source("video:7", "7: Lab camera", "7")]
+
+    def connect(*_args: object, **_kwargs: object) -> bool:
+        connected.append(search_may_end.is_set())
+        return False
+
+    monkeypatch.setattr("src.gui.window.camera.list_sources", slow_search)
+    monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", connect)
+    selection = {"active": "video:7", "last_camera": "video:7"}
+    save_values(tmp_path, {"camera/source_selection": selection})
+    window = MainWindow(open_profile=saved_in(tmp_path))
+    try:
+        dropdown = window.camera_controls.source_dropdown
+        assert window.settings.source == dropdown.get() == "video:7"
+        window.show()
+        run_events_for(0.6)  # the copies of the dropdown appear meanwhile
+        assert dropdown.widget.currentText() == "Looking for the camera…"
+        assert dict(window.camera_manager.source_entries()) == {}  # no second search
+        assert threads == ["camera-search"] and not connected
+        search_may_end.set()
+        run_events_for(0.6)
+        name = "video:7 (not found)" if fails else "7: Lab camera"
+        shown = {
+            each.widget.currentText()
+            for each in window.findChildren(SourceDropdown)
+            if each.get() == "video:7"
+        }
+        assert shown == {name}
+        assert connected and all(connected) and len(threads) == 1
+    finally:
+        search_may_end.set()
+        window.close()
+
+
+def test_camera_connects_although_the_search_hangs(
+    qapp: QApplication,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    from src import config
+    from src.gui.main_window import MainWindow
+
+    search_may_end = threading.Event()
+    connected = threading.Event()
+
+    def hang(all_installs: bool = False, network: object = None) -> list[object]:
+        search_may_end.wait(10)
+        return []
+
+    def connect(*_args: object, **_kwargs: object) -> bool:
+        connected.set()
+        return False
+
+    monkeypatch.setattr(config, "CAMERA_SEARCH_WAIT_MS", 200)
+    monkeypatch.setattr("src.gui.window.camera.list_sources", hang)
+    monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", connect)
+    selection = {"active": "video:7", "last_camera": "video:7"}
+    save_values(tmp_path, {"camera/source_selection": selection})
+    window = MainWindow(open_profile=saved_in(tmp_path))
+    try:
+        run_events_for(0.6)
+        assert connected.is_set()
+        assert "takes longer than usual" in capsys.readouterr().out
+    finally:
+        search_may_end.set()
+        window.close()
 
 
 def test_bit_depth_choice_is_offered_only_by_cameras_with_several(

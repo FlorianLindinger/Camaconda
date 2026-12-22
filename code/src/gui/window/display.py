@@ -223,6 +223,8 @@ class Drawing(QObject):
                 "Further averaging of power, peak position, D4σ and D80: "
                 f"{settings.metrics_average_frames} frames."
             )
+        if settings.d4s_binning:
+            notes.append("D4σ measured on averages of 2 × 2 pixels.")
         return "\n".join(notes)
 
     def sync_required_fit_error_plot(self):
@@ -344,6 +346,9 @@ class Drawing(QObject):
             self.window.settings.roi_rect = rect
             if self.window.settings.use_roi and self.window.settings.fit_enabled:
                 self.invalidate_fit()
+        self.window.settings.roi_image_shape = (
+            (h, w) if self.window._camera_image_shown else (0, 0)
+        )
 
         # Refresh the selected panel less often during layout interaction.
         if dragging_3d or (

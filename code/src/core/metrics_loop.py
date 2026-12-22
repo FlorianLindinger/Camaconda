@@ -9,6 +9,7 @@ from src import config
 from src.analysis.m2 import aperture_notes
 from src.analysis.processing import FitSummary, find_peak
 from src.analysis.second_moments import (
+    binned_second_moment_widths,
     encircled_power_d80_circle,
     peak_to_noise,
     second_moment_widths,
@@ -188,6 +189,7 @@ class MetricsLoop:
             self.shared.power_scale.get(),
             self.shared.fit_result.get(),
             self._requested_sizes(),
+            settings.d4s_binning,
             settings.metrics_history_active,
             settings.alignment_shown,
             self.stability.running,
@@ -312,7 +314,14 @@ class MetricsLoop:
         settings = self.settings
         now = time.perf_counter()
         requested = self._requested_sizes()
-        scope = (origin, roi.shape, pixel_size_um, requested, state)
+        scope = (
+            origin,
+            roi.shape,
+            pixel_size_um,
+            requested,
+            state,
+            settings.d4s_binning,
+        )
         held = self.shared.beam_sizes.get()
         if held is None or scope != self._sizes_scope:
             held, all_due = dict[str, float](), True
@@ -335,7 +344,7 @@ class MetricsLoop:
                 self._sizes_due[group] + period, now + period / 2
             )
             self._measured_sizes |= measure_beam_sizes(
-                roi, wanted, pixel_size_um, origin
+                roi, wanted, pixel_size_um, origin, binned_d4s=settings.d4s_binning
             )
             self._size_counts[group] += 1
         elapsed = now - self._rate_start
@@ -364,10 +373,13 @@ def measure_beam_sizes(
     requested: AbstractSet[str],
     pixel_size_um: float | None,
     origin: tuple[int, int],
+    *,
+    binned_d4s: bool = False,
 ) -> dict[str, float]:
     """Requested model-free sizes; "*_cx"/"*_cy": centers in frame pixels.
 
-    "*_hidden" is set if the image has a beam but noise hides its size.
+    "*_hidden" is set if the image has a beam but noise hides its size. ``binned_d4s``:
+    D4σ from 2 × 2 pixel averages (faster, slightly different widths).
     """
     sizes = {}
     finite = bool(np.isfinite(roi).all())
@@ -390,7 +402,8 @@ def measure_beam_sizes(
     if d4s:
         if contrast is not None:
             sizes["d4s_peak_noise"] = contrast
-        moments = second_moment_widths(roi) if finite else None
+        widths = binned_second_moment_widths if binned_d4s else second_moment_widths
+        moments = widths(roi) if finite else None
         if moments is None and visible:
             sizes["d4s_hidden"] = 1.0
         if moments is not None:

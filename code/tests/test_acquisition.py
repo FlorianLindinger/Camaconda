@@ -1431,11 +1431,16 @@ def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
     measure = metrics_loop.measure_beam_sizes
 
     def count(
-        roi: np.ndarray, wanted: set[str], um: float | None, origin: tuple[int, int]
+        roi: np.ndarray,
+        wanted: set[str],
+        um: float | None,
+        origin: tuple[int, int],
+        *,
+        binned_d4s: bool,
     ) -> dict[str, float]:
         for key in wanted:
             measured[key.split("_")[0]] += 1
-        return measure(roi, wanted, um, origin)
+        return measure(roi, wanted, um, origin, binned_d4s=binned_d4s)
 
     monkeypatch.setattr(metrics_loop, "measure_beam_sizes", count)
     rows, columns = np.ogrid[-20:21, -20:21]
@@ -1456,6 +1461,25 @@ def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
         loop.step()
         now += 0.05
     assert measured["d80"] == before["d80"] + 3
+
+
+def test_fast_d4s_applies_to_the_next_sample():
+    settings = Settings(
+        d4s_rate_hz=0.1, stability_quantities=frozenset(["d4s_average"])
+    )
+    shared = SharedData()
+    loop = MetricsLoop(settings, shared)
+    loop.stability.start(0)
+    rows, columns = np.ogrid[-40:41, -40:41]
+    frame = np.exp(-(rows**2 + columns**2) / 50)
+    frame += np.random.default_rng(0).normal(0, 0.005, frame.shape)
+    widths = []
+    for index, settings.d4s_binning in enumerate((False, True)):
+        shared.metrics_frame.set((float(index), frame, {}))
+        loop.step()
+        widths.append(present(shared.beam_sizes.get())["d4s_average_px"])
+    assert widths[0] != widths[1]
+    assert widths[1] == pytest.approx(widths[0], rel=0.03)
 
 
 def test_run_keeps_beam_sizes_measured_between_its_samples():

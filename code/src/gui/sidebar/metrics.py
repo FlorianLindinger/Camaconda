@@ -166,6 +166,7 @@ class MetricsControls:
             self.average_line_checkbox,
             self.average_line_selector,
             self.d4s_rate_selector,
+            self.d4s_binning_checkbox,
             self.d80_rate_selector,
             self.size_rate_label,
             self.max_on_exposure,
@@ -209,6 +210,17 @@ class MetricsControls:
             decimals=1, label="Max D4σ rate [Hz]", empty_at_minimum=True,
         )  # fmt: skip
         self.d4s_rate_selector.setObjectName("d4s_max_rate_hz")
+        self.d4s_binning_checkbox = Checkbox(
+            lambda v: setattr(settings, "d4s_binning", v),
+            start_value=False,
+            label="Fast D4σ (2 × 2 binning)",
+        )
+        self.d4s_binning_checkbox.setObjectName("d4s_binning")
+        self.d4s_binning_checkbox.setToolTip(
+            "Measures D4σ on averages of 2 × 2 pixels: about 6 times faster, with widths "
+            "up to about 0.5 % different. For readouts, plots and long-term runs; "
+            "M² and saved images always use every pixel."
+        )
         self.d80_rate_selector = FloatSelector(
             lambda v: setattr(settings, "d80_rate_hz", float(v)),
             start_value=config.D80_MAX_RATE_HZ, min_float=0, max_float=200, step=1,

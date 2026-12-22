@@ -10,6 +10,7 @@ below the background stay negative: only then does noise average out in the sums
 
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 from numpy.typing import ArrayLike
 
@@ -44,6 +45,41 @@ def second_moment_widths(
     signal = np.subtract(data, background, dtype=np.float64)
     beam = _integrate(signal, noise, iterations, aperture_factor)
     return None if beam is None else beam[0]
+
+
+def binned_second_moment_widths(image: np.ndarray) -> SecondMoments | None:
+    """``second_moment_widths`` from 2 × 2 pixel averages, about 6x faster.
+
+    Parameters
+    ----------
+    image
+        A crop around the beam, without NaN. One with a side below 6 px is not binned.
+
+    Notes
+    -----
+    The result is in pixels of ``image``. Noise moves the integration area slightly, so
+    noisy images give widths up to about 0.5 % from those of all pixels. An odd last row
+    or column is left out.
+    """
+    height, width = image.shape
+    if min(height, width) < 6:
+        return second_moment_widths(image)
+    half = (width // 2, height // 2)
+    even = image[: 2 * half[1], : 2 * half[0]]
+    # float32: averages of whole counts would be rounded
+    binned = cv2.resize(even.astype(np.float32), half, interpolation=cv2.INTER_AREA)
+    moments = second_moment_widths(binned)
+    if moments is None:
+        return None
+    return SecondMoments(
+        center_x=2 * moments.center_x + 0.5,
+        center_y=2 * moments.center_y + 0.5,
+        d_major=_unbinned_width(moments.d_major),
+        d_minor=_unbinned_width(moments.d_minor),
+        angle_rad=moments.angle_rad,
+        d_x=_unbinned_width(moments.d_x),
+        d_y=_unbinned_width(moments.d_y),
+    )
 
 
 def peak_to_noise(image: ArrayLike) -> float | None:
@@ -111,6 +147,14 @@ _MAX_NOISE_FRACTION = 0.3
 # Reject a sum of the signal below this many times its noise: a weak beam in a large window
 # that noise has widened.
 _MIN_SIGNAL_TO_NOISE = 20.0
+
+
+def _unbinned_width(width: float) -> float:
+    """D4σ in pixels from that of 2 × 2 averages, in pixels of these.
+
+    The average spreads its 4 pixels' signal by a variance of 1/4 px²: 4 px² of D4σ².
+    """
+    return float(np.sqrt(max((2 * width) ** 2 - 4, 0)))
 
 
 def _as_numbers(image: ArrayLike) -> np.ndarray:

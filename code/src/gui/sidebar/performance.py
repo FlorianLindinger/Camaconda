@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QTimer
 from src import config
 from src.core import power
+from src.gui.widgets.buttons import Button
 from src.gui.widgets.choices import Checkbox, Dropdown
 from src.gui.widgets.number_fields import FloatSelector, IntSelector
 from src.gui.widgets.sidebar import CollapsibleSection
@@ -80,6 +81,11 @@ class PerformanceControls:
             "Limit how often the shown image is colored and drawn (0 = unlimited). "
             "Measurements and recordings still use every frame."
         )
+        self.test_button = Button(window.open_performance_test, "Performance Test…")
+        self.test_button.setToolTip(
+            "Sends artificial camera frames through Camaconda, shows what limits the "
+            "frame rate on this computer and suggests a preset"
+        )
         self._timer = QTimer(self.preset_dropdown, interval=1000)
         self._timer.timeout.connect(self.refresh)
         self._timer.start()
@@ -91,6 +97,7 @@ class PerformanceControls:
             self.battery_checkbox,
             self.display_fps_selector,
             self._window.metrics_controls.low_rate_button,
+            self.test_button,
             tooltip="For slow computers and laptops on battery",
         )
 

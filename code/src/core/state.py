@@ -89,6 +89,7 @@ class Settings:
     )
     contour_rate_hz: float = config.CONTOUR_MAX_RATE_HZ  # at most; 0: every frame
     d4s_rate_hz: float = config.D4S_MAX_RATE_HZ  # at most; 0: every metrics sample
+    d4s_binning: bool = False  # live D4σ from 2 × 2 pixel averages
     d80_rate_hz: float = config.D80_MAX_RATE_HZ
     #: shorter image sides where overlay lines change their width; 0: never
     half_pixel_lines_below_px: int = config.HALF_PIXEL_LINES_BELOW_PX
@@ -101,6 +102,9 @@ class Settings:
     crosshair_fit: bool = False  # the Gaussian fit's center
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
+    #: (rows, columns) of the camera image that roi_rect belongs to; (0, 0): a message is
+    #: shown instead of an image; None: unknown, roi_rect applies to every image
+    roi_image_shape: tuple[int, ...] | None = None
     #: height, width of the image part on screen [image pixels]; None: all of it
     visible_shape: tuple[int, int] | None = None
     metrics_enabled: bool = False

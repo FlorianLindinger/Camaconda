@@ -13,6 +13,7 @@ README under [Supported cameras](../../README.md#supported-cameras) and
 | `base.py` | The `Camera` base class, the dropdown entries (`Source`), the registry (`@register_camera`, `list_sources()`, `create_camera()`). |
 | `sdk_camera.py` | `SdkCamera`: shared base for cameras reached through a vendor SDK. One dropdown entry per camera, keyed by serial number, and the "SDK missing" message. |
 | `discovery.py` | Finding devices: video device names and paths (Windows DirectShow), USB vendor IDs and arrival order, FLIR COM ports. |
+| `check.py` | The camera test, see [Test a camera](#test-a-camera). |
 | `__init__.py` | Imports every type folder. A new folder must be added to its list. |
 | `template_company_series/` | The folder to copy for a new camera, with the full list of what to implement ([its README](template_company_series/README.md)). |
 | `<company>_<series>/` | One camera type: `camera.py` (the class) and `settings.py` (its fixed values: pixel values for 0/100 %, resolution, timeouts, SDK paths). |
@@ -40,6 +41,28 @@ README under [Supported cameras](../../README.md#supported-cameras) and
 Types with `tested_on_hardware = False` (every `SdkCamera` type unless it says otherwise, the
 DataRay, HIKMICRO and Seek types) were written from the vendors' documentation and show as
 *untested* in the dropdown.
+
+## Test a camera
+
+`check.py` tests any camera type the way Camaconda uses it. Close Camaconda and other programs that
+use the camera, then run it in the `code` folder:
+
+```powershell
+$python = ".\pyapp\generated\.venv\Scripts\python.exe"
+& $python -m cameras.check --list
+& $python -m cameras.check --camera "<key from the list>" --guided
+```
+
+| Step | What it checks |
+| --- | --- |
+| Search, connection, reopening | In the camera list, time to open and to the first frame, `close()` twice, a second `open()` |
+| Frames | 2-D array, constant format, used bits, range on the 0 to 100 % scale, frame rate, missing and repeated frames, `read()` returning a reused buffer |
+| Exposure and gain | The camera reports the set value, the brightness changes, and how many old frames follow. It names the `control_settling_frames` to set. |
+| `--guided` | Darkness (`zero_level`), saturation (`full_scale`), unplugging and plugging in |
+
+`--simulate` tries it without a camera. **Advanced → Debug → Test Camera…** runs the same test in
+Camaconda. The report leaves out serial numbers and device paths. An exit code of 1 means that a step
+failed.
 
 ## Test Aravis with a Point Grey camera on Windows
 

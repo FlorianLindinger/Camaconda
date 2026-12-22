@@ -28,6 +28,9 @@ CAMERA_RESTORE_TIMEOUT_S = 5.0
 # connection retries start this often and slow down (doubling) to at most every MAX
 CAMERA_RETRY_START_S = 0.1
 CAMERA_RETRY_MAX_S = 2.0
+# at the start, the camera connects once the search for cameras is over, at the latest
+# after this
+CAMERA_SEARCH_WAIT_MS = 5000
 # read the next frame on a helper thread while one is processed (cameras may opt out)
 CAMERA_READ_AHEAD = True
 # reconnect when every read raised an error for this long (capped by the camera's
@@ -185,6 +188,10 @@ ZOOM_SIDE_PANEL_REFRESH_S = 1.0  # side panels while the image is zoomed or move
 DRAG_3D_IMAGE_REFRESH_S = 0.1
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
 BANNER_HOLD_S = 0.5  # a warning banner goes away only after its cause is gone this long
+# a window that does not respond for this long counts as frozen (longer while starting):
+# what the program was doing then goes to the log
+FREEZE_LIMIT_S = 2.0
+FREEZE_START_LIMIT_S = 10.0
 MINIMIZED_SLEEP_S = 0.25
 MINIMIZED_CONNECTION_CHECK_S = 5.0  # minimized without reading: check the camera
 

@@ -56,7 +56,10 @@ The template is disabled until those registration steps are done.
 
 - Without hardware: add a test in `code/tests/test_cameras.py` with a fake SDK
   module, like the Basler and pylablib tests there.
-- With the camera: connect it in the app and check, in order: it appears in the
+- With the camera: run `python -m cameras.check --camera KEY --guided`
+  ([how to](../README.md#test-a-camera)). It suggests values for `zero_level`,
+  `full_scale` and `control_settling_frames`.
+- Then connect it in the app and check, in order: it appears in the
   dropdown; it connects; the frame rate is plausible; covering the lens gives about
   0 % and saturating gives 100 % (adjust `zero_level`/`full_scale` otherwise); the
   exposure slider changes the brightness; unplugging shows a message and plugging it

@@ -168,6 +168,7 @@ class AcquisitionLoop:
         self._last_connected_source = ""
         self._shown_message: tuple[str, str] | None = None  # no-camera image text
         self._display_rgb: np.ndarray | None = None  # last colored image
+        self._display_shape: tuple[int, ...] | None = None  # of its camera image
 
         self._camera_average = RollingAverage()
         self._camera_average_length: int | None = None
@@ -644,7 +645,11 @@ class AcquisitionLoop:
             frame, 1 if offline else settings.analysis_average_frames
         )
         self.shared.analysis_frame.set(frame)
-        if (
+        # a new camera: the region is still that of the image before
+        region_known = not settings.use_roi or (
+            settings.roi_image_shape in (None, frame.shape)
+        )
+        if region_known and (
             settings.metrics_history_active
             or settings.stability_enabled
             or settings.alignment_shown
@@ -664,8 +669,10 @@ class AcquisitionLoop:
         else:
             self._clear_metrics_frame()
         self.shared.display_frame.set(frame)
-        if fit_region is not None and not (
-            offline is not None and self._keep_offline_fit()
+        if (
+            fit_region is not None
+            and region_known
+            and not (offline is not None and self._keep_offline_fit())
         ):
             self._submit_fit_job(
                 frame, fit_region, source=(self._sequence, reading.captured_at)
@@ -720,9 +727,11 @@ class AcquisitionLoop:
         now = time.perf_counter()
         status_due = now - self._last_status_time >= config.STATUS_UPDATE_PERIOD_S
         mode = settings.colormap_mode
-        shown = settings.image_shown and not self.shared.display_rgb.unread(
-            self._display_rgb
-        )
+        # also without a visible image panel once per image size: the window finds the
+        # analyzed region from the drawn image
+        shown = (
+            settings.image_shown or frame.shape != self._display_shape
+        ) and not self.shared.display_rgb.unread(self._display_rgb)
         needs_rgb = shown or (self.recorder.is_recording and self.recorder.needs_color)
         image_range = None
         if status_due or (needs_rgb and mode == ColormapMode.RELATIVE):
@@ -852,6 +861,7 @@ class AcquisitionLoop:
             draw_text_box_multiline(rgb, config.SIMULATED_TEXT, origin=(12, 16), pad=6)
         self.shared.display_rgb.set(rgb)
         self._display_rgb = rgb
+        self._display_shape = image.shown.shape
 
     def reset_display(self, title: str = "", detail: str = "") -> None:
         """Forget everything that belongs to the previous camera or connection.
@@ -874,6 +884,9 @@ class AcquisitionLoop:
         self._corrected_pixels = ()
         self._clear_metrics_frame()
         self.power.reset()
+        self._display_shape = None
+        if self.settings.roi_image_shape is not None:  # else: no window sets it
+            self.settings.roi_image_shape = (0, 0)
         self.shared.display_rgb.set(no_camera_image(title, detail))
         self.shared.analysis_frame.set(None)
         self.shared.beam_sizes.set(None)

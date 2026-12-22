@@ -125,6 +125,11 @@ class AdvancedControls:
             "the template for adding one. The connected camera's own files are under "
             "'Camera power scale'."
         )
+        self.test_camera_button = Button(window.open_camera_test, "Test Camera…")
+        self.test_camera_button.setToolTip(
+            "Check the connection, frames, exposure and gain of the selected camera. "
+            "The report helps with a bug report or when you add a camera type."
+        )
         self.always_awake_checkbox = Checkbox(
             window.status_reports.set_always_awake, "Prevent screen dimming and sleep"
         )
@@ -214,6 +219,7 @@ class AdvancedControls:
                 self.simulated_beam_checkbox,
                 self.simulate_warning_checkbox,
                 self.diagnostics,
+                self.test_camera_button,
                 self.open_camera_types_button,
                 expanded=False,
             ),

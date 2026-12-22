@@ -112,7 +112,11 @@ class Dropdown(ValueWidget[str, "_PopupComboBox"]):
 
 class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
     """Dropdown whose entries come from ``list_function() -> [(key, description), ...]``,
-    refreshed each time it opens (e.g. connected cameras). ``get()`` returns the key."""
+    refreshed each time it opens (e.g. connected cameras). ``get()`` returns the key.
+
+    ``describe`` gives the text of a key that ``set`` shows; None: ``set`` looks it up
+    with ``list_function``, which can be slow.
+    """
 
     def __init__(
         self,
@@ -120,9 +124,11 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
         on_change: Callable[[str], object] | None = None,
         empty_text: str = "Nothing selected",
         label: str = "",
+        describe: Callable[[str], str] | None = None,
     ) -> None:
         super().__init__()
         self.list_function = list_function
+        self.describe = describe
         self.trigger_function = on_change
         self.empty_text = empty_text
         self._last_triggered: str | None = None
@@ -141,8 +147,9 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
         self.widget.clear()
         self.widget.addItem(self.empty_text, "")
         if value:
-            descriptions = dict(self._entries())
-            self.widget.addItem(descriptions.get(value, f"{value} (not found)"), value)
+            entries = self._entries() if self.describe is None else []
+            text = dict(entries).get(value)
+            self.widget.addItem(self._describe(value) if text is None else text, value)
             self.widget.setCurrentIndex(1)
 
     def get(self) -> str:
@@ -159,6 +166,12 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
             if self.trigger_function is not None:
                 self.trigger_function(value)
 
+    def update_text(self) -> None:
+        """Show what ``describe`` says about the selected entry now."""
+        value = self.get()
+        if value and self.describe is not None:
+            self.widget.setItemText(self.widget.currentIndex(), self.describe(value))
+
     def refresh_if_open(self) -> None:
         """Show new entries in the open list."""
         if self.widget.view().isVisible():
@@ -169,6 +182,9 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
         self._list_entries()
         if self.on_open is not None:
             self.on_open()
+
+    def _describe(self, key: str) -> str:
+        return f"{key} (not found)" if self.describe is None else self.describe(key)
 
     def _entries(self) -> list[tuple[str, str]]:
         try:
@@ -184,7 +200,7 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
         if current and current not in dict(entries):
             # dropping the selection would make the copies of this setting reset the
             # open list
-            entries.append((current, f"{current} (not found)"))
+            entries.append((current, self._describe(current)))
         self.widget.blockSignals(True)
         self.widget.clear()
         self.widget.addItem(self.empty_text, "")
