@@ -136,8 +136,8 @@ class DockWorkspace(DockArea):
         # At the start, a maximized window gets its full size only after this. Stretching
         # the panels would move their dividers, so resizes soon after restore them again.
         self._saved_layout = state
-        self._forget_layout_timer.start()
         self._restore_layout()
+        self._forget_layout_timer.start()  # after the restore, which can take a second
 
     def _forget_saved_layout(self) -> None:
         self._saved_layout = None
@@ -194,6 +194,7 @@ class DockWorkspace(DockArea):
             self._layout_timer.start()
         if event.type() == QEvent.Type.Resize and self._saved_layout is not None:
             self._restore_timer.start()
+            self._forget_layout_timer.start()
         return super().event(event)
 
     def _update_hidden_tabs_button(self) -> None:
