@@ -127,9 +127,7 @@ class RoiView(QLabel):
                     frame if same_colors else crop,
                     settings.colormap_mode if same_colors else ColormapMode.RELATIVE,
                     self.shared.power_scale.get(),
-                    bool(self.shared.background_subtracted.get())
-                    if same_colors
-                    else False,
+                    self.shared.background_subtracted.get() if same_colors else False,
                     settings.colormap_custom_percent if same_colors else None,
                     digital_gain=settings.digital_gain,
                 ),

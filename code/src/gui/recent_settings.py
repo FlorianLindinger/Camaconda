@@ -6,6 +6,7 @@ from typing import TypeVar
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
+from src.gui.per_camera import copy_hover_text
 from src.gui.widgets.base import ValueWidget
 from src.gui.widgets.buttons import Button
 from src.gui.widgets.choices import Checkbox, Dropdown, RadioButtons, SourceDropdown
@@ -140,7 +141,7 @@ class RecentSettings(QObject):
             if original is None:
                 continue  # e.g. a setting of an older version
             copy, sync = _copy_setting(original)
-            copy.setToolTip(original.toolTip())
+            copy_hover_text(original, copy)
             row = _with_group_caption(copy, _group_path(original))
             self.section.add(row)
             self._rows.append(row)
@@ -247,7 +248,7 @@ class ImportantSettings(QObject):
             if original is None or name in self._hidden:
                 continue  # e.g. a setting of an older version, or one on a bar
             copy, sync = _copy_important(original)
-            copy.setToolTip(original.toolTip())
+            copy_hover_text(original, copy)
             self.section.add(copy)
             self._rows.append(copy)
             self._copies.append((copy, sync))

@@ -27,7 +27,7 @@ class Button(QWidget):
         super().__init__()
 
         self.on_click_function = on_click_function
-        self._idle_text = str(text)
+        self._idle_text = text
         self._running = False
         self._enabled_before_running = True
         self._stylesheet_before_running = ""
@@ -46,12 +46,12 @@ class Button(QWidget):
     def set_running_appearance(self, text: str | None = None) -> None:
         if self._running:
             if text is not None:
-                self.widget.setText(str(text))
+                self.widget.setText(text)
             return
         self._running = True
         self._enabled_before_running = self.widget.isEnabled()
         self._stylesheet_before_running = self.widget.styleSheet()
-        self.widget.setText(str(text) if text is not None else f"{self._idle_text}...")
+        self.widget.setText(text if text is not None else f"{self._idle_text}...")
         self.widget.setStyleSheet(_palette_running_button_stylesheet(self.widget))
         self.widget.setEnabled(False)
         refresh_widget_style(self.widget)

@@ -122,8 +122,8 @@ class Diagnostics(CollapsibleSection):
             if unit is not None:
                 applied = (
                     "FAILED"
-                    if key in frame.failed
-                    else dict(frame.controls).get(key, "unconfirmed")
+                    if key in frame.conditions.failed
+                    else frame.conditions.controls.get(key, "unconfirmed")
                 )
                 requested = getattr(loop.settings, key)
                 lines.append(

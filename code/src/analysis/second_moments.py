@@ -46,6 +46,18 @@ def second_moment_widths(
     return None if beam is None else beam[0]
 
 
+def peak_to_noise(image: ArrayLike) -> float | None:
+    """Brightest pixel above the background, in units of the noise (1σ).
+
+    Background and noise are those of the border of ``image``. ``None`` without noise.
+    """
+    data = _as_numbers(image)
+    if not np.isfinite(data).any():
+        return None
+    background, noise = _border_statistics(data)
+    return (float(np.nanmax(data)) - background) / noise if noise else None
+
+
 def encircled_power_d80(image: ArrayLike) -> float | None:
     """Diameter in pixels enclosing 80% of the signal around its centroid.
 

@@ -28,11 +28,13 @@ def main() -> int:
 
         app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.ico"))))
     try:
-        prepare_saved_data()
+        message = prepare_saved_data()
     except pyapp_api.UserStateCancelled:
         return 0
     window = MainWindow()
     window.show()
+    if message:
+        window.status_reports.show_start_message(message)
     return app.exec()
 
 

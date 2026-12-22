@@ -13,10 +13,12 @@ code/
                        simulated/ provides the test beam
   src/
     config.py          developer settings (paths, colors, update rates)
-    core/              state, acquisition threads, saving, utilities
+    core/              state, one module per worker thread (acquisition, fit_loop,
+                       metrics_loop, camera_handler), saving, utilities
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     licenses/          license texts that the packages do not include
-    gui/               main window, panels, plots, image and ROI views, docks, bars,
+    gui/               main window, one module per panel and plot, image and ROI views, docks,
+                       window/ (the main window's parts: camera, bars, image, captures, status),
                        sidebar/ (one module per sidebar section),
                        widgets/ (reusable Qt widgets by topic)
     local_data/        GUI state and calibration of version 1.1.1 and older (not in Git)

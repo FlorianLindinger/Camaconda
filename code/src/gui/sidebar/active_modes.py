@@ -2,6 +2,7 @@
 
 from collections.abc import Iterable
 
+from src.gui.per_camera import copy_hover_text
 from src.gui.widgets.choices import Checkbox
 from src.gui.widgets.sidebar import CollapsibleSection
 
@@ -20,7 +21,7 @@ class ActiveModes:
             label = original.label.text() if original.label else original.objectName()
             # no object name: not saved, not listed under "Recently used"
             copy = Checkbox(original.set_and_trigger, label, restore_closed_state=False)
-            copy.setToolTip(original.toolTip())
+            copy_hover_text(original, copy)
             self._pairs.append((original, copy))
         self.section = CollapsibleSection(
             "Active modes",

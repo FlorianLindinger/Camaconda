@@ -318,12 +318,12 @@ class _TickedProgressBar(QProgressBar):
             self.update()
 
     def set_tick_overlay(self, enabled: bool = True, tick_count: int = 11) -> None:
-        self._show_ticks = bool(enabled)
-        self._tick_count = max(2, int(tick_count))
+        self._show_ticks = enabled
+        self._tick_count = max(2, tick_count)
         self.update()
 
     def set_overlay_text(self, text: str | None = "") -> None:
-        self._overlay_text = str(text) if text is not None else ""
+        self._overlay_text = text if text is not None else ""
         self.update()
 
     def paintEvent(self, event: QPaintEvent) -> None:

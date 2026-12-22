@@ -2,14 +2,19 @@
 
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import (
     StatePaths,
     UserState,
     open_state,
 )
+from PySide6.QtCore import QEventLoop, QTimer
+from src.gui.bottom_bar import BarPlacement
 from src.gui.widgets.saved_profile import encode_value
+
+if TYPE_CHECKING:
+    from src.gui.main_window import MainWindow
 
 T = TypeVar("T")
 
@@ -53,3 +58,17 @@ def save_values(folder: Path, values: Mapping[str, object]) -> None:
     profile = saved_in(folder)()
     profile.values.update({key: encode_value(value) for key, value in values.items()})
     profile.save()
+
+
+def run_events_for(seconds: float) -> None:
+    """Let Qt handle its events, timers and signals for this long."""
+    loop = QEventLoop()
+    QTimer.singleShot(int(seconds * 1000), loop.quit)
+    loop.exec()
+
+
+def without_fit_consumers(window: "MainWindow") -> None:
+    """Hide the fit overlay and the fit readouts placed in the bars by default."""
+    window.fit_controls.show_fit_checkbox.set_and_trigger(False)
+    for key in ("fit_x", "fit_y", "fit_average"):
+        window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.OFF)

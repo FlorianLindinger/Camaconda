@@ -232,7 +232,7 @@ class OutputTerminal(QWidget):
         if not self.enable_logging:
             return
 
-        text = str(sep).join([str(part) for part in parts]) + str(end)
+        text = sep.join([str(part) for part in parts]) + end
 
         if warn:
             if color is None:

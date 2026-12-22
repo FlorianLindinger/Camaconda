@@ -27,8 +27,8 @@ class FitControls:
             None, label="Fit average frames", start_value=1, min_int=1, max_int=1000,
         )  # fmt: skip
         # set after construction: setting its limits would report 1 frame first
-        self.analysis_avg_selector.trigger_function = lambda v: window._set_average(
-            "analysis_average_frames", v
+        self.analysis_avg_selector.trigger_function = lambda v: (
+            window.camera_manager.set_average("analysis_average_frames", v)
         )
         self.analysis_avg_selector.setObjectName("fit_average_frames")
         self.analysis_avg_selector.setToolTip(
@@ -169,6 +169,18 @@ class FitControls:
             self.fit_guides.append(checkbox)
 
     def section(self) -> CollapsibleSection:
+        intensity_limits = CollapsibleSection(
+            "Gaussian intensity limits (saved per camera)",
+            self.fit_intensity_unit,
+            *(
+                field
+                for fields in self.fit_intensity_fields.values()
+                for field in fields
+            ),
+            self.fit_intensity_message,
+        )
+        # saved layout key
+        intensity_limits.setObjectName("section_Gaussian intensity limits")
         return CollapsibleSection(
             "Fit",
             self.analysis_avg_selector,
@@ -180,16 +192,7 @@ class FitControls:
             *self.fit_width_fields,
             *self.fit_width_um_fields,
             self.fit_width_message,
-            CollapsibleSection(
-                "Gaussian intensity limits",
-                self.fit_intensity_unit,
-                *(
-                    field
-                    for fields in self.fit_intensity_fields.values()
-                    for field in fields
-                ),
-                self.fit_intensity_message,
-            ),
+            intensity_limits,
             CollapsibleSection(
                 "Fit error colors",
                 *self.fit_error_fields,
@@ -227,21 +230,21 @@ class FitControls:
 
     def _set_overlay(self, key: str, visible: bool) -> None:
         setattr(self._window.settings, key, visible)
-        self._window._sync_fit_demand()
+        self._window.drawing.sync_fit_demand()
 
     def _toggle_symmetric_fit(self, state: bool) -> None:
         window = self._window
         if window.settings.symmetric_fit != state:
             window.settings.symmetric_fit = state
-            window._invalidate_fit()
+            window.drawing.invalidate_fit()
             if window._ui_built:
-                window._refresh_bottom_bar()
+                window.bars.refresh_bottom_bar()
 
     def _change_constraint(self, name: str, value: object) -> None:
         settings = self._window.settings
         if getattr(settings, name) != value:
             setattr(settings, name, value)
-            self._window._invalidate_fit()
+            self._window.drawing.invalidate_fit()
 
     def _make_width_fields(self, unit: str, key: str) -> list[FloatSelector]:
         fields = []
@@ -318,4 +321,4 @@ class FitControls:
             window.roi_metrics_plot_widget.set_fit_error_thresholds(
                 self.error_thresholds
             )
-            window._refresh_bottom_bar()
+            window.bars.refresh_bottom_bar()

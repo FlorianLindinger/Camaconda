@@ -39,8 +39,13 @@ class CamacondaStateStore(GuiStateStore):
             raise ValueError("Invalid saved camera selection.")
 
 
-def prepare_saved_data() -> None:
+def prepare_saved_data() -> str:
     """Choose the data folder and copy older data into it. Call before the first window.
+
+    Returns
+    -------
+    What to tell the user: at the first start where the data folder is, and what was
+    copied. Empty if there is nothing new.
 
     Raises
     ------
@@ -52,10 +57,30 @@ def prepare_saved_data() -> None:
         config.CAMERA_DATA_DIR = config.DATA_DIR / "cameras"
     except OSError as error:
         log.error(f"Cannot use the data folder: {error}")
-    import_camera_data(config.OLD_DATA_DIR / "cameras", config.CAMERA_DATA_DIR)
+    cameras = config.CAMERA_DATA_DIR
+    present = set(cameras.glob("*/*"))
+    import_camera_data(config.OLD_DATA_DIR / "cameras", cameras)
+    copied = len(set(cameras.glob("*/*")) - present)
     profile = open_saved_profile()
-    if profile is not None:
-        import_gui_state(config.OLD_DATA_DIR / "gui_state.ini", profile)
+    first_start = profile is not None and not profile.path.exists()
+    imported = []
+    if profile is not None and import_gui_state(
+        config.OLD_DATA_DIR / "gui_state.ini", profile
+    ):
+        imported.append("settings and window layout")
+    if copied:
+        imported.append(f"calibration of {copied} camera{'s' if copied > 1 else ''}")
+    if not (first_start or imported):
+        return ""
+    message = (
+        "Camaconda saves settings, camera calibrations, captures and logs in\n"
+        f"{config.DATA_DIR}"
+    )
+    if imported:
+        imported_text = f"Imported from the earlier version: {', '.join(imported)}."
+        log.info(imported_text)
+        message += f"\n\n{imported_text}\nThe originals stay in\n{config.OLD_DATA_DIR}"
+    return message
 
 
 def open_saved_profile() -> SavedProfile | None:
@@ -135,18 +160,21 @@ def import_camera_data(source: Path, target: Path) -> list[Path]:
     return skipped
 
 
-def import_gui_state(ini: Path, profile: SavedProfile) -> None:
-    """Fill a profile that was never saved with the values of an older INI file."""
+def import_gui_state(ini: Path, profile: SavedProfile) -> bool:
+    """Fill a profile that was never saved with the values of an older INI file.
+
+    Returns whether that was done.
+    """
     if profile.path.exists() or not ini.is_file():
-        return
+        return False
     profile.values.update(_ini_values(ini))
     try:
         _import_diff_reference(ini, profile.path)
         profile.save()  # last: repeated at the next start if anything failed
     except (OSError, RuntimeError) as error:
         log.warning(f"Could not import the settings from {ini}: {error}")
-    else:
-        log.info(f"Imported the settings from {ini}")
+        return False
+    return True
 
 
 # --- Private helpers ---
@@ -154,10 +182,15 @@ def import_gui_state(ini: Path, profile: SavedProfile) -> None:
 
 def _ini_values(ini: Path) -> dict[str, object]:
     old = QSettings(str(ini), QSettings.Format.IniFormat)
-    values = {key: old.value(key) for key in old.allKeys()}
-    return {
-        key: encode_value(value) for key, value in values.items() if value is not None
-    }
+    values = {}
+    for key in old.allKeys():
+        try:
+            value = old.value(key)
+            if value is not None:
+                values[key] = encode_value(value)
+        except (TypeError, ValueError, RuntimeError) as error:
+            log.warning(f"Skipped the setting {key} in {ini}: {error}")
+    return values
 
 
 def _import_diff_reference(ini: Path, profile: Path) -> None:

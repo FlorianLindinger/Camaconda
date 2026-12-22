@@ -1,46 +1,27 @@
-"""Live plots with pyqtgraph (fast enough to redraw every frame).
-
-Plots can be dragged, zoomed (mouse wheel, except in profiles and metrics), set to exact
-limits via the plot menu, and reset with the small "A" button in their corner.
-"""
+"""The Metrics tab: beam power, size and position over time."""
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
 from enum import IntEnum
 from functools import partial
 from itertools import combinations, pairwise
 
 import numpy as np
 import pyqtgraph as pg
-from numpy.typing import ArrayLike
-from pyqtgraph.GraphicsScene.mouseEvents import MouseClickEvent
 from PySide6.QtCore import (
     QByteArray,
     QEvent,
     QObject,
-    QRectF,
     QSignalBlocker,
     QSize,
     Qt,
     QTimer,
 )
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QPainter,
-    QPaintEvent,
-    QPalette,
-    QPen,
-    QShowEvent,
-    QWheelEvent,
-)
+from PySide6.QtGui import QAction, QPainter, QPaintEvent, QPalette, QShowEvent
 from PySide6.QtWidgets import (
-    QApplication,
     QDialog,
     QDialogButtonBox,
     QDockWidget,
     QLabel,
-    QMenu,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -48,6 +29,8 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
+from src.gui.live_plot import LazyPlotPanel
+from src.gui.time_plots import FitErrorPlot, MetricTimePlot
 from src.gui.widgets.choices import Checkbox
 from src.gui.widgets.item_order import complete_order
 from src.gui.widgets.layouts import DockArea
@@ -55,10 +38,6 @@ from src.gui.widgets.live_label import LiveLabel
 from src.gui.widgets.number_fields import FloatSelector
 from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
 
-PLOT_HELP = (
-    "Drag: move | right-click or double-click: plot menu with exact axis limits | "
-    "the 'A' button: automatic limits"
-)
 SIZE_PLOT_LABELS = {
     "fit_d_short": "Fit minor diameter",
     "fit_d_long": "Fit major diameter",
@@ -67,17 +46,15 @@ SIZE_PLOT_LABELS = {
     "d4s_average": "D4σ average width",
     "d80": "D80",
 }
+
 #: long axis angle [°], counter-clockwise from horizontal; hidden until chosen
 ANGLE_PLOT_LABELS = {
     "fit_angle": "Fit angle",
     "d4s_angle": "D4σ angle",
 }
+
 FIT_ANGLE_DIMMED_PEN = "#808080"  # the angle of a symmetric fit isn't fitted
-#: highest/lowest-value lines of the metric plots: (light theme, dark theme)
-# vertical lines at changes of the exposure and of the ROI size (light and dark theme)
-EXPOSURE_MARK_COLOR = "#d08a1e"
-REGION_MARK_COLOR = "#8a8a8a"
-EXTREME_LINE_COLORS = {"max": ("#d0021b", "#ff5c5c"), "min": ("#0a5ad6", "#5ca8ff")}
+
 METRIC_LABELS = {
     "width": "Average fit width",
     "max": "Peak power",
@@ -104,6 +81,7 @@ METRIC_GROUPS = (
     ("fit_angle", "d4s_angle"),
     ("fit_error",),
 )
+
 #: hover text of the plot titles
 METRIC_HELP = {
     "width": "Mean of the Gaussian fit's two 1/e² diameters.",
@@ -146,15 +124,14 @@ METRIC_LINE_COLORS = {
     "d4s_angle": ("#2d6f7f", "#7fcadb"),
 }
 
-#: metric plots draw fewer samples from this many per pixel column on
-_SAMPLES_PER_COLUMN = 4
-_MIN_PIXEL_COLUMNS = 200  # a plot not laid out yet has no useful width
-_HIDDEN_COLUMNS = 100  # on either side of the shown time range
 _TIME_LIMIT_TOLERANCE = 0.005  # of the time axis: a pixel or two
+
 _TIME_GAP = 0.03  # of the shown history: room between the newest value and the edge
-_DETAIL_MARGIN = 0.1  # of the shown time range, drawn in full detail on either side
+
 _POWER_KEYS = ("width", "max", "mean", "sum")
+
 _POSITION_KEYS = ("fit_x", "fit_y", "peak_x", "peak_y")
+
 _METRIC_KEYS = (
     *_POWER_KEYS,
     *_POSITION_KEYS,
@@ -163,8 +140,6 @@ _METRIC_KEYS = (
     "fit_error",
 )
 
-pg.setConfigOptions(antialias=False)
-
 
 class MaxOnExposure(IntEnum):
     """What the max lines do when the camera exposure changes."""
@@ -172,577 +147,6 @@ class MaxOnExposure(IntEnum):
     RESET = 0
     SCALE = 1  # with the exposure, for signal levels; the others start again
     KEEP = 2
-
-
-class LivePlot(pg.PlotWidget):
-    """PlotWidget with theme colors and a menu accessible across the plot."""
-
-    def __init__(self, title: str = "", x_label: str = "", y_label: str = "") -> None:
-        # set first: PlotWidget.__init__ already applies the theme
-        self._curve_colors: str | tuple[str, str] | None = None
-        self._metric_curve: pg.PlotDataItem | None = None
-        super().__init__(viewBox=_ManualRangeViewBox())
-        self._metrics_controls = False
-        item = self.plot_item
-        # Keep axis ranges and export, omit pyqtgraph's extra data transforms.
-        item.setMenuEnabled(False, enableViewBoxMenu=True)
-        item.showGrid(x=True, y=True, alpha=0.3)
-        if title:
-            item.setTitle(title, size="9pt")
-        if x_label:
-            item.setLabel("bottom", x_label)
-        if y_label:
-            item.setLabel("left", y_label)
-        scene = self.scene()
-        assert isinstance(scene, pg.GraphicsScene)  # PlotWidget always uses one
-        scene.sigMouseClicked.connect(self._on_click)
-        self.apply_theme()
-
-    @property
-    def plot_item(self) -> pg.PlotItem:
-        """The plot item made in ``__init__`` (pyqtgraph declares it optional)."""
-        item = self.plotItem
-        assert item is not None
-        return item
-
-    def apply_theme(self) -> None:
-        palette = QApplication.palette()
-        text = palette.color(QPalette.ColorRole.WindowText)
-        self.setBackground(palette.color(QPalette.ColorRole.Base))
-        item = self.plot_item
-        for name in ("left", "right", "bottom"):
-            axis = item.getAxis(name)
-            axis.setPen(pg.mkPen(text))
-            axis.setTextPen(pg.mkPen(text))
-        item.titleLabel.setAttr("color", text.name())
-        if self._metric_curve is not None:
-            self._metric_curve.setPen(self._metric_pen())
-
-    def set_curve_colors(self, colors: str | tuple[str, str]) -> None:
-        """Recolor the metric curve (one color, or light and dark theme colors)."""
-        self._curve_colors = colors
-        if self._metric_curve is not None:
-            self._metric_curve.setPen(self._metric_pen())
-
-    def _add_metric_curve(self, colors: str | tuple[str, str]) -> pg.PlotDataItem:
-        self._curve_colors = colors
-        self._metric_curve = self.plot([], [], pen=self._metric_pen())
-        return self._metric_curve
-
-    def _metric_pen(self) -> QPen:
-        colors = self._curve_colors
-        if colors is None or isinstance(colors, str):
-            return pg.mkPen(colors, width=1.5)
-        base = QApplication.palette().color(QPalette.ColorRole.Base)
-        return pg.mkPen(colors[int(base.lightness() < 128)], width=2)
-
-    def _on_click(self, event: MouseClickEvent) -> None:
-        right_click = (
-            event.button() == Qt.MouseButton.RightButton and not event.isAccepted()
-        )
-        double_click = event.button() == Qt.MouseButton.LeftButton and event.double()
-        if right_click or double_click:
-            event.accept()
-            self.getViewBox().raiseContextMenu(event)
-
-    def add_settings_menu(self, menu: QMenu) -> None:
-        native_menu = self.getViewBox().getMenu(None)
-        native_menu.insertMenu(native_menu.actions()[0], menu)
-
-    def use_metrics_controls(self) -> None:
-        self._metrics_controls = True
-        view_box = self.getViewBox()
-        if isinstance(view_box, _ManualRangeViewBox):
-            view_box.steady_auto_y = True
-
-    def set_signal_limits(
-        self, x_bounds: tuple[float, float] | None, signals: Iterable[np.ndarray]
-    ) -> None:
-        limits: dict[str, float | None] = {}
-        if x_bounds is not None:
-            low, high = x_bounds
-            if low == high:
-                low, high = low - 0.5, high + 0.5
-            limits.update(xMin=low, xMax=high, maxXRange=high - low)
-        ranges = []
-        for signal in signals:
-            finite = signal[np.isfinite(signal)]
-            if finite.size:
-                ranges.append((float(finite.min()), float(finite.max())))
-        if ranges:
-            low = min(bounds[0] for bounds in ranges)
-            high = max(bounds[1] for bounds in ranges)
-            padding = max(0.05 * (high - low), 1e-6)
-            if low == high:
-                padding = max(padding, abs(low) * 0.05)
-            low, high = low - padding, high + padding
-            view_box = self.getViewBox()
-            steady = getattr(view_box, "steady_auto_y", False)
-            if view_box.autoRangeEnabled()[1]:
-                view_box.typed_y_range = False
-                if steady:  # room for the y range `_steady_range` keeps or picks
-                    low, high = _steady_range(view_box.viewRange()[1], (low, high))
-            elif not self._metrics_controls or getattr(
-                view_box, "typed_y_range", False
-            ):
-                # a manual y range stays as set: the limits only grow to include it
-                view_low, view_high = view_box.viewRange()[1]
-                low, high = min(low, view_low), max(high, view_high)
-            limits.update(yMin=low, yMax=high, maxYRange=high - low)
-        elif self._metrics_controls:
-            limits.update(yMin=None, yMax=None, maxYRange=None)
-        self.setLimits(**limits)
-
-    def show_values_right(self) -> None:
-        """The y axis values on the right, beside the newest values of time plots."""
-        item = self.plot_item
-        item.showAxis("left", False)
-        item.showAxis("right", True)
-        item.getAxis("right").setStyle(showValues=True)
-
-    def wheelEvent(self, ev: QWheelEvent) -> None:
-        # no zoom: the wheel scrolls the page around the plot (touchpads look like
-        # wheels on some laptops); the axis limits are in the plot menu
-        ev.ignore()
-
-
-class MetricTimePlot(LivePlot):
-    """One quantity over time with optional pin line and highest/lowest-value lines."""
-
-    def __init__(
-        self,
-        title: str,
-        color: str | tuple[str, str],
-        show_xlabel: bool = False,
-        *,
-        preserve_gaps: bool = False,
-    ) -> None:
-        self._dense_samples = False
-        self._extremes: dict[str, _Extreme] = {}  # first: the base applies the theme
-        super().__init__(title, x_label="Time [s]" if show_xlabel else "")
-        self._preserve_gaps = preserve_gaps
-        if not show_xlabel:
-            self.plot_item.getAxis("bottom").setStyle(showValues=False)
-        self.setMinimumHeight(90 if show_xlabel else 70)
-        self.curve = self._add_metric_curve(color)
-        #: window of the average line [s]; 0: no line
-        self.average_window = 0.0
-        #: values repeat after this much, e.g. 180 for the angle of an axis; 0: never
-        self.average_period = 0.0
-        self._average_breaks = np.empty(0, dtype=np.intp)
-        self.average_curve = self.plot([], [], connect="finite")
-        self.average_curve.setZValue(5)  # over the samples, below the max/min lines
-        # invisible points at the pin/max/min values: the y range always shows them
-        self._marker_bounds = self.plot([], [], pen=pg.mkPen(0, 0, 0, 0))
-        self._pin_value: float | None = None  # while the pin line is shown
-        self._pin = pg.InfiniteLine(
-            angle=0,
-            pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine),
-            label="PIN",
-            labelOpts=_line_label(2, color="#808080"),
-        )
-        for slot, kind in enumerate(("max", "min")):
-            line = pg.InfiniteLine(
-                angle=0, label=kind.upper(), labelOpts=_line_label(slot)
-            )
-            line.setZValue(10)
-            self._extremes[kind] = _Extreme(line)
-        # over the full height, without any effect on the axis ranges
-        self.exposure_marks, self.region_marks = (
-            pg.VTickGroup(pen=pg.mkPen(color, width=1, style=Qt.PenStyle.DashLine))
-            for color in (EXPOSURE_MARK_COLOR, REGION_MARK_COLOR)
-        )
-        for marks in (self.exposure_marks, self.region_marks):
-            self.plot_item.addItem(marks, ignoreBounds=True)
-        self.apply_theme()
-        self._t = np.empty(0)
-        self._y = np.empty(0)
-        self._max_from = 0  # index of the first sample the max line may take
-        self._exposure: np.ndarray | None = None  # of each sample
-        self._seen_until: float | None = None  # the max/min lines know samples up to it
-        self._drawn_view: tuple[float, float, int] | None = None  # None: every sample
-        # a later event: pyqtgraph changes the range while it paints
-        self._detail_timer = QTimer(self, singleShot=True, interval=0)
-        self._detail_timer.timeout.connect(self._refresh_detail)
-        self.getViewBox().sigXRangeChanged.connect(self._schedule_detail)
-        self.getViewBox().sigResized.connect(self._schedule_detail)
-
-    def apply_theme(self) -> None:
-        super().apply_theme()
-        dark = QApplication.palette().color(QPalette.ColorRole.Base).lightness() < 128
-        for kind, extreme in self._extremes.items():
-            color = QColor(EXTREME_LINE_COLORS[kind][int(dark)])
-            line = extreme.line
-            style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
-            line.setPen(pg.mkPen(color, width=2, style=style))
-            line.label.setColor(color)
-        if self._extremes:  # not while the base class is set up
-            text = QApplication.palette().color(QPalette.ColorRole.WindowText)
-            self.average_curve.setPen(pg.mkPen(text, width=1.5))
-
-    def update_plot(
-        self,
-        t: ArrayLike,
-        y: ArrayLike,
-        xlim: tuple[float, float] | None = None,
-        *,
-        max_from: int = 0,
-        breaks: np.ndarray | None = None,
-        exposure: np.ndarray | None = None,
-        time_origin: float | None = None,
-    ) -> None:
-        """Show ``y``.
-
-        Parameters
-        ----------
-        t
-            Times in increasing order [s].
-        y
-            Values; NaN where one is missing.
-        xlim
-            Shown time range; None keeps it.
-        max_from
-            The max line takes no samples before this index.
-        breaks
-            Indices of samples that start new conditions: the average line does not mix
-            the values before and after. None: no breaks.
-        exposure
-            Exposure time of each sample, for `scale_max`; NaN or None: not to be scaled.
-        time_origin
-            Time of ``t = 0`` on a clock that keeps running: the max and min lines then
-            take every sample since the last call. None: only the newest one.
-        """
-        self._exposure = exposure
-        self._max_from = max_from
-        self._average_breaks = np.empty(0, dtype=np.intp) if breaks is None else breaks
-        t = np.asarray(t, dtype=np.float64)
-        y = np.asarray(y, dtype=np.float64)
-        self._t, self._y = t, y
-        first_new = None
-        if time_origin is not None and t.size:
-            if self._seen_until is not None:
-                seen = self._seen_until - time_origin
-                # a clock that went back belongs to a new history: all of it is new
-                first_new = (
-                    int(np.searchsorted(t, seen, side="right")) if seen <= t[-1] else 0
-                )
-            self._seen_until = time_origin + float(t[-1])
-        self._update_extremes(first_new)
-        markers = self._marker_values()
-        if self._metrics_controls:
-            self.set_signal_limits(None, (y, markers))
-        self._draw_samples()
-        if xlim is not None:
-            self.getViewBox().setXRange(*xlim, padding=0)
-        self._sync_marker_bounds(t, markers)
-
-    def mark_changes(self, exposure: np.ndarray, region: np.ndarray) -> None:
-        """Vertical lines where the exposure and the ROI size changed (time axis)."""
-        for marks, times in (
-            (self.exposure_marks, exposure),
-            (self.region_marks, region),
-        ):
-            if not np.array_equal(times, marks.xvals):
-                marks.setXVals(times)
-                marks.update()
-
-    def get_current_value(self) -> float | None:
-        finite = self._y[np.isfinite(self._y)]
-        return float(finite[-1]) if finite.size else None
-
-    @property
-    def pin_value(self) -> float | None:
-        """Level of the pin line, None while it is not shown."""
-        return self._pin_value
-
-    def has_pin(self) -> bool:
-        return self._pin.scene() is not None
-
-    def set_pin_value(self, value: float | None) -> None:
-        if value is None or not np.isfinite(value):
-            return
-        self._pin.setValue(value)
-        self._pin_value = float(value)
-        if not self.has_pin():
-            self.addItem(self._pin)
-        self._sync_marker_bounds()
-
-    def clear_pin(self) -> None:
-        if self.has_pin():
-            self.removeItem(self._pin)
-        self._pin_value = None
-        self._sync_marker_bounds()
-
-    def fix_y_to_data(self) -> None:
-        """Fit the y axis to the data and the pin/max/min lines once, then keep it."""
-        values = np.concatenate((self._y, self._marker_values()))
-        finite = values[np.isfinite(values)]
-        view_box = self.getViewBox()
-        view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
-        if finite.size:
-            low, high = float(finite.min()), float(finite.max())
-            padding = max(0.05 * (high - low), abs(high) * 0.05 if low == high else 0)
-            view_box.setYRange(low - padding, high + padding, padding=0)
-
-    def tracks_extreme(self, kind: str) -> bool:
-        return self._extremes[kind].enabled
-
-    def extreme_value(self, kind: str) -> float | None:
-        """Level of the "max" or "min" line, None while it has none."""
-        return self._extremes[kind].value
-
-    def include_in_extreme(
-        self, kind: str, value: float, exposure: float = np.nan
-    ) -> None:
-        """Move the tracked line to ``value`` if that is higher ("max") or lower.
-
-        ``exposure``: the exposure time it was measured with, for `scale_max`.
-        """
-        extreme = self._extremes[kind]
-        old = extreme.value
-        if not extreme.enabled or not (
-            old is None or (value > old if kind == "max" else value < old)
-        ):
-            return
-        extreme.value = value
-        extreme.exposure = exposure
-        extreme.set_estimated(False)
-        extreme.line.setValue(value)
-        if extreme.line.scene() is None:
-            self.addItem(extreme.line)
-
-    def set_extreme_tracking_enabled(self, kind: str, enabled: bool) -> None:
-        """kind: "max" or "min" (highest / lowest value since enabling)."""
-        extreme = self._extremes[kind]
-        extreme.enabled = bool(enabled)
-        extreme.value = None
-        extreme.set_estimated(False)
-        if extreme.line.scene() is not None:
-            self.removeItem(extreme.line)
-        self._update_extremes()
-
-    def set_average_window(self, seconds: float) -> None:
-        """Average line over ``seconds`` around each time; 0 hides it."""
-        self.average_window = seconds
-        self._draw_samples()
-
-    def reset_history(self):
-        self.curve.setData([], [])
-        self.average_curve.setData([], [])
-        self._t = self._y = np.empty(0)
-        self._seen_until = None
-        self._drawn_view = None
-        self.clear_pin()
-        self.mark_changes(np.empty(0), np.empty(0))
-        for kind, extreme in self._extremes.items():
-            self.set_extreme_tracking_enabled(kind, extreme.enabled)
-        self._sync_marker_bounds()
-
-    def _metric_pen(self) -> QPen:
-        pen = super()._metric_pen()
-        if self._dense_samples:
-            # Qt has a fast one-pixel path for overlapping min/max strokes.
-            pen.setWidth(1)
-        return pen
-
-    def _draw_samples(self) -> None:
-        """Draw the samples; of long histories only what the screen can show."""
-        t, y = self._t, self._y
-        if not self._preserve_gaps:
-            finite = np.isfinite(y)
-            t, y = t[finite], y[finite]
-        low, high = self.getViewBox().viewRange()[0]
-        columns = self._pixel_columns()
-        self._drawn_view = None
-        dense = False
-        if t.size > _SAMPLES_PER_COLUMN * columns:
-            left, right = np.searchsorted(t, (low, high))
-            dense = right - left > _SAMPLES_PER_COLUMN * columns
-            self._drawn_view = (low, high, columns)
-            # a margin, as `_refresh_detail` lets the view move a little
-            margin = _DETAIL_MARGIN * (high - low)
-            shown = _screen_samples(
-                t,
-                y,
-                (low - margin, high + margin),
-                round((1 + 2 * _DETAIL_MARGIN) * columns),
-            )
-            t, y = t[shown], y[shown]
-        if dense != self._dense_samples:
-            self._dense_samples = dense
-            self.curve.setPen(self._metric_pen())
-        self.curve.setData(t, y, connect="finite" if self._preserve_gaps else "auto")
-        self._draw_average()
-
-    def _draw_average(self) -> None:
-        """Draw the average line, for long histories one point per pixel column."""
-        if not self.average_window or not self._t.size:
-            self.average_curve.setData([], [])
-            return
-        at = np.arange(self._t.size)
-        if self._drawn_view is not None:
-            low, high, columns = self._drawn_view
-            margin = _DETAIL_MARGIN * (high - low)
-            columns = round((1 + 2 * _DETAIL_MARGIN) * columns)
-            times = np.linspace(low - margin, high + margin, columns)
-            at = np.unique(np.searchsorted(self._t, times).clip(0, at[-1]))
-        self.average_curve.setData(
-            self._t[at],
-            _moving_average(
-                self._t,
-                self._y,
-                at,
-                self.average_window,
-                self._average_breaks,
-                self.average_period,
-            ),
-        )
-
-    def _schedule_detail(self, *_: object) -> None:
-        if self._drawn_view is not None:
-            self._detail_timer.start()
-
-    def _refresh_detail(self) -> None:
-        """Draw again after zooming, moving or resizing beyond the drawn detail."""
-        if self._drawn_view is None:
-            return
-        low, high, columns = self._drawn_view
-        view_low, view_high = self.getViewBox().viewRange()[0]
-        # live plots shift a little with every sample: their next update is enough
-        tolerance = _DETAIL_MARGIN * (high - low)
-        if (
-            abs(view_low - low) > tolerance
-            or abs(view_high - high) > tolerance
-            or self._pixel_columns() > 1.1 * columns
-        ):
-            self._draw_samples()
-
-    def _pixel_columns(self) -> int:
-        width = self.getViewBox().width() * self.devicePixelRatioF()
-        return max(_MIN_PIXEL_COLUMNS, round(width))
-
-    def _marker_values(self) -> np.ndarray:
-        values = [e.value for e in self._extremes.values() if e.value is not None]
-        if self._pin_value is not None:
-            values.append(self._pin_value)
-        return np.asarray(values, dtype=np.float64)
-
-    def _sync_marker_bounds(
-        self, t: np.ndarray | None = None, markers: np.ndarray | None = None
-    ) -> None:
-        if t is None:
-            x, _y = self.curve.getData()
-            t = np.empty(0) if x is None else np.asarray(x, dtype=np.float64)
-        if markers is None:
-            markers = self._marker_values()
-        if not t.size or not markers.size:
-            self._marker_bounds.setData([], [])
-            return
-        # at both ends of the data, so they count for any shown part of the time axis
-        ends = np.array([np.nanmin(t), np.nanmax(t)])
-        self._marker_bounds.setData(np.tile(ends, markers.size), np.repeat(markers, 2))
-
-    def _update_extremes(self, first_new: int | None = None) -> None:
-        """Move the lines to the samples from ``first_new`` on; None: the newest."""
-        finite = np.flatnonzero(np.isfinite(self._y))
-        if not finite.size:
-            return
-        newest = int(finite[-1])
-        new = finite[
-            finite >= (newest if first_new is None else min(first_new, newest))
-        ]
-        self.include_in_extreme("min", float(self._y[new].min()))
-        new = new[new >= self._max_from]
-        if new.size:
-            highest = new[np.argmax(self._y[new])]
-            exposure = np.nan if self._exposure is None else self._exposure[highest]
-            self.include_in_extreme("max", float(self._y[highest]), float(exposure))
-
-    def restart_max(self) -> None:
-        """Let the max line start again with the next samples."""
-        self._max_from = self._y.size
-        self.set_extreme_tracking_enabled("max", self.tracks_extreme("max"))
-
-    def scale_max(self, exposure: float) -> bool:
-        """Move the max line to where its value would be with this exposure time.
-
-        Returns False, with no effect, if the exposure time of its value is unknown.
-        """
-        extreme = self._extremes["max"]
-        factor = exposure / extreme.exposure if extreme.exposure else np.nan
-        if extreme.value is None or not (np.isfinite(factor) and factor > 0):
-            return False
-        self._max_from = self._y.size
-        extreme.value *= factor
-        extreme.exposure = exposure
-        extreme.set_estimated(True)
-        extreme.line.setValue(extreme.value)
-        return True
-
-
-class FitErrorPlot(MetricTimePlot):
-    def __init__(self) -> None:
-        super().__init__("", "#808080", show_xlabel=True, preserve_gaps=True)
-        self.thresholds: Sequence[float] = config.FIT_ERROR_THRESHOLDS
-        self.samples = self.plot(
-            [],
-            [],
-            pen=None,
-            symbol="o",
-            symbolSize=6,
-            symbolPen=pg.mkPen("#282828", width=1),
-        )
-        self._brushes = [pg.mkBrush(color) for color in config.FIT_ERROR_COLORS]
-
-    def set_thresholds(self, thresholds: Sequence[float]) -> None:
-        self.thresholds = thresholds
-        x, y = self.curve.getData()
-        if x is not None and y is not None:
-            self._color_samples(x, y)
-
-    def _draw_samples(self) -> None:
-        super()._draw_samples()
-        x, values = self.curve.getData()
-        self._color_samples(x, values)
-
-    def reset_history(self) -> None:
-        super().reset_history()
-        self.samples.setData([], [])
-
-    def _color_samples(self, x: np.ndarray | None, y: np.ndarray | None) -> None:
-        if x is None or y is None or not len(y):
-            self.samples.setData([], [])
-            return
-        finite = np.isfinite(y)
-        x, y = x[finite], y[finite]
-        bands = np.searchsorted(self.thresholds, y, side="right")
-        self.samples.setData(x, y, symbolBrush=[self._brushes[band] for band in bands])
-
-
-class LazyPlotPanel(QWidget):
-    """Panel that makes its plots once they are needed, so the app starts faster.
-
-    A plot takes about 10 ms to make. Subclasses make theirs in ``_make_plots``, with the
-    settings chosen until then; anything that returns a plot calls ``build_plots`` first.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self._plots_built = False
-        #: called once the plots exist, e.g. to add entries to their menus
-        self.on_plots_built: Callable[[], object] | None = None
-
-    def build_plots(self) -> None:
-        """Make the plots, unless they exist already."""
-        if self._plots_built:
-            return
-        self._plots_built = True  # first: `_make_plots` uses what calls this method
-        self._make_plots()
-        if self.on_plots_built is not None:
-            self.on_plots_built()
-
-    def _make_plots(self) -> None:
-        raise NotImplementedError
 
 
 class MetricsTimePlots(LazyPlotPanel):
@@ -1721,287 +1125,11 @@ class MetricsTimePlots(LazyPlotPanel):
         self.set_line(plot, line, True)
 
 
-class ProfilePlot(LivePlot):
-    """Mean or max intensity along x and y (centered at 0), with optional fit profiles."""
-
-    _LIGHT_COLORS = (
-        "#165eb1",
-        "#b44513",
-        "#7237a9",
-        "#087957",
-        "#a22d72",
-        "#007d8d",
-        "#a52d36",
-        "#806700",
-    )
-    _DARK_COLORS = (
-        "#62adff",
-        "#ff9d5e",
-        "#c598ff",
-        "#6ce49b",
-        "#f782c4",
-        "#43d7e5",
-        "#ff727c",
-        "#f3d357",
-    )
-
-    def __init__(self) -> None:
-        self._max_lines: list[pg.InfiniteLine] = []  # first: the base applies the theme
-        super().__init__(x_label="Relative pixel", y_label="Power [%]")
-        view_box = self.getViewBox()
-        view_box.setMouseEnabled(x=False, y=False)  # no mouse zoom or pan
-        view_box.steady_auto_y = True
-        self.legend = self.addLegend(offset=(5, 5))
-        self.curves = [
-            self.plot([], [], name=name) for name in ("horizontal", "vertical")
-        ]
-        self.fit_curves = [self.plot([], []) for _ in range(2)]
-        # remembered profiles to compare with; named in the legend while shown
-        self.reference_curves = [self.plot([], []) for _ in range(2)]
-        self._reference_shown = False
-        # 1/e² points of each fit curve; added without a name: not in the legend
-        self.fit_e2_points = [pg.ScatterPlotItem(size=7) for _ in range(2)]
-        for points in self.fit_e2_points:
-            self.addItem(points)
-        self._fit_legend_visible = False
-        self._pins = [pg.InfiniteLine(angle=0) for _ in range(2)]
-        self._max_lines = [pg.InfiniteLine(angle=0) for _ in range(2)]
-        self._pin_enabled = False
-        self._max_enabled = False
-        self._max_values: list[float | None] = [None, None]
-        self.apply_theme()
-
-    def apply_theme(self) -> None:
-        super().apply_theme()
-        if not self._max_lines:  # still in LivePlot.__init__
-            return
-        base = QApplication.palette().color(QPalette.ColorRole.Base)
-        colors = iter(
-            self._DARK_COLORS if base.lightness() < 128 else self._LIGHT_COLORS
-        )
-        for lines, style in (
-            (self.curves, Qt.PenStyle.SolidLine),
-            (self.fit_curves, Qt.PenStyle.DashLine),
-            (self._pins, Qt.PenStyle.DashLine),
-            (self._max_lines, Qt.PenStyle.DotLine),
-        ):
-            for line in lines:
-                line.setPen(pg.mkPen(next(colors), width=1.5, style=style))
-        for points, curve in zip(self.fit_e2_points, self.fit_curves):
-            color = curve.opts["pen"].color()
-            points.setPen(pg.mkPen(color))
-            points.setBrush(pg.mkBrush(color))
-        for reference, curve in zip(self.reference_curves, self.curves):
-            color = curve.opts["pen"].color()
-            reference.setPen(
-                pg.mkPen(color, width=1.5, style=Qt.PenStyle.DashDotDotLine)
-            )
-        self.legend.update()
-
-    def update_plot(self, x_values: ArrayLike, y_values: ArrayLike) -> None:
-        signals = tuple(
-            np.asarray(values, dtype=np.float64) for values in (x_values, y_values)
-        )
-        length = max(signal.size for signal in signals)
-        if length:
-            fit_signals = tuple(
-                values
-                for curve in (*self.fit_curves, *self.reference_curves)
-                if (values := curve.getData()[1]) is not None
-            )
-            self.set_signal_limits(
-                (-(length // 2), length - 1 - length // 2),
-                (*signals, *fit_signals),
-            )
-        for i, values in enumerate(signals):
-            self.curves[i].setData(_centered(values), values)
-            peak = float(np.nanmax(values)) if values.size else None
-            if peak is None:
-                continue
-            if self._pin_enabled and self._pins[i].scene() is None:
-                self._pins[i].setValue(peak)
-                self.addItem(self._pins[i])
-            old = self._max_values[i]
-            if self._max_enabled and (old is None or peak > old):
-                self._max_values[i] = peak
-                self._max_lines[i].setValue(peak)
-                if self._max_lines[i].scene() is None:
-                    self.addItem(self._max_lines[i])
-
-    def set_fit_curves(
-        self,
-        x_values: ArrayLike | None = None,
-        y_values: ArrayLike | None = None,
-        baseline: float | None = None,
-    ) -> None:
-        """Dashed profiles of the fitted Gaussian and their 1/e² points.
-
-        Parameters
-        ----------
-        x_values, y_values
-            Fit profiles along x and y; None hides that curve.
-        baseline
-            The fit's offset, the level 1/e² is measured from; None: each curve's minimum.
-        """
-        fit_visible = x_values is not None or y_values is not None
-        if fit_visible != self._fit_legend_visible:
-            for curve, name in zip(self.fit_curves, ("horizontal fit", "vertical fit")):
-                if fit_visible:
-                    self.legend.addItem(curve, name)
-                else:
-                    self.legend.removeItem(curve)
-            self._fit_legend_visible = fit_visible
-        for curve, points, values in zip(
-            self.fit_curves, self.fit_e2_points, (x_values, y_values)
-        ):
-            if values is None:
-                curve.setData([], [])
-                points.setData([], [])
-            else:
-                values = np.asarray(values, dtype=np.float64)
-                curve.setData(_centered(values), values)
-                points.setData(*_e2_points(values, baseline))
-
-    def set_reference(
-        self, x_values: ArrayLike | None = None, y_values: ArrayLike | None = None
-    ) -> None:
-        """Show these profiles as reference curves; no values hide them."""
-        shown = x_values is not None or y_values is not None
-        if shown != self._reference_shown:
-            names = ("horizontal reference", "vertical reference")
-            for curve, name in zip(self.reference_curves, names):
-                if shown:
-                    self.legend.addItem(curve, name)
-                else:
-                    self.legend.removeItem(curve)
-            self._reference_shown = shown
-        for curve, values in zip(self.reference_curves, (x_values, y_values)):
-            if values is None:
-                curve.setData([], [])
-            else:
-                values = np.asarray(values, dtype=np.float64)
-                curve.setData(_centered(values), values)
-
-    def auto_y(self) -> None:
-        self.enableAutoRange(axis="y")
-
-    def fix_y(self) -> None:
-        """Fit the y axis to the shown profiles and lines once, then keep it."""
-        values = [
-            np.asarray(data, dtype=np.float64)
-            for curve in (*self.curves, *self.fit_curves, *self.reference_curves)
-            if (data := curve.getData()[1]) is not None
-        ]
-        values.append(
-            np.array(
-                [
-                    line.value()
-                    for line in (*self._pins, *self._max_lines)
-                    if line.scene()
-                ],
-                dtype=np.float64,
-            )
-        )
-        finite = np.concatenate(values)
-        finite = finite[np.isfinite(finite)]
-        view_box = self.getViewBox()
-        view_box.disableAutoRange(axis=pg.ViewBox.YAxis)
-        if finite.size:
-            low, high = float(finite.min()), float(finite.max())
-            padding = max(0.05 * (high - low), abs(high) * 0.05 if low == high else 0)
-            view_box.setYRange(low - padding, high + padding, padding=0)
-
-    def set_pin_lines_enabled(self, enabled: bool) -> None:
-        self._pin_enabled = bool(enabled)
-        self._remove(self._pins)
-
-    def set_max_tracking_enabled(self, enabled: bool) -> None:
-        self._max_enabled = bool(enabled)
-        self._max_values = [None, None]
-        self._remove(self._max_lines)
-
-    def reset_history(self) -> None:
-        for curve in self.curves:
-            curve.setData([], [])
-        self.setLimits(
-            xMin=None,
-            xMax=None,
-            maxXRange=None,
-            yMin=None,
-            yMax=None,
-            maxYRange=None,
-        )
-        self.set_fit_curves()
-        self.set_pin_lines_enabled(self._pin_enabled)
-        self.set_max_tracking_enabled(self._max_enabled)
-
-    def _remove(self, lines: Iterable[pg.InfiniteLine]) -> None:
-        for line in lines:
-            if line.scene() is not None:
-                self.removeItem(line)
-
-
 # --- Private helpers ---
 
 
 #: lines of the metrics plots and the names of their levels in the saved state
 _LINE_LEVEL_KEYS = {"max": "max_levels", "min": "min_levels", "pin": "pins"}
-
-
-@dataclass
-class _Extreme:
-    """A highest- or lowest-value line of a `MetricTimePlot`."""
-
-    line: pg.InfiniteLine
-    enabled: bool = False
-    value: float | None = None
-    exposure: float = np.nan  # exposure time of the value; NaN: not to be scaled
-    _estimated: bool = False
-
-    def set_estimated(self, estimated: bool) -> None:
-        """Mark a value that was scaled to another exposure instead of measured."""
-        if estimated != self._estimated:
-            self._estimated = estimated
-            name = self.line.label.format.removeprefix("≈ ")
-            self.line.label.setFormat(f"≈ {name}" if estimated else name)
-
-
-class _ManualRangeViewBox(pg.ViewBox):
-    """ViewBox that keeps a y range typed into its menu (*Y axis → Manual*).
-
-    The signal-based zoom limits would otherwise squeeze it to the data range.
-    """
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.typed_y_range = False  # until y auto range is switched on again
-        #: automatic y range changes only when the data needs it (see `_steady_range`)
-        self.steady_auto_y = False
-        menu = self.menu
-        assert menu is not None  # made in __init__ (enableMenu is on by default)
-        for field in (menu.ctrl[1].minText, menu.ctrl[1].maxText):
-            field.editingFinished.disconnect(menu.yRangeTextChanged)
-            field.editingFinished.connect(self._set_typed_y_range)
-
-    def setRange(
-        self,
-        rect: QRectF | None = None,
-        xRange: Sequence[float] | None = None,
-        yRange: Sequence[float] | None = None,
-        padding: float | None = None,
-        update: bool = True,
-        disableAutoRange: bool = True,
-    ) -> None:
-        # pyqtgraph's auto range calls with disableAutoRange=False
-        if self.steady_auto_y and not disableAutoRange and yRange is not None:
-            yRange = _steady_range(self.viewRange()[1], yRange)
-        super().setRange(rect, xRange, yRange, padding, update, disableAutoRange)
-
-    def _set_typed_y_range(self) -> None:
-        self.typed_y_range = True
-        self.setLimits(yMin=None, yMax=None, maxYRange=None)
-        if self.menu is not None:
-            self.menu.yRangeTextChanged()
 
 
 def _plot_columns(count: int, aspect: float) -> int:
@@ -2033,7 +1161,9 @@ def _column_breaks(keys: Sequence[str], columns: int) -> tuple[int, ...]:
 
 # a new camera's remembered ROI and exposure are set in this time: no change by the user
 _CONDITIONS_SETTLE_S = 1.0
+
 _NEAR_CLIPPING_BRUSH = (255, 59, 48, 50)  # red, as the MAX mark of the power bar
+
 # changes that follow each other faster, as while dragging, count as one
 _CHANGE_BURST_S = 0.5
 
@@ -2053,165 +1183,6 @@ def _time_limits(history: float) -> dict[str, float]:
     """Axis limits for ``history`` seconds and the room right of the newest value."""
     gap = _TIME_GAP * history
     return {"xMin": -history, "xMax": gap, "maxXRange": history + gap}
-
-
-def _line_label(slot: int, color: str | None = None) -> dict[str, object]:
-    """Label options of a horizontal line: at the left edge, side by side per slot."""
-    options: dict[str, object] = {
-        "position": 0.01 + 0.09 * slot,
-        "anchors": [(0, 0), (0, 1)],  # the text starts there, below or above the line
-    }
-    if color is not None:
-        options["color"] = color
-    return options
-
-
-def _steady_range(
-    current: Sequence[float], wanted: Sequence[float]
-) -> tuple[float, float]:
-    """A y range that does not follow every small change of ``wanted``.
-
-    Redrawing the axis ticks and grid lines on each small change makes them flicker:
-    keep ``current`` while it holds ``wanted`` and is at most twice as tall, else
-    take ``wanted`` with a 10 % margin on both sides.
-    """
-    low, high = float(wanted[0]), float(wanted[1])
-    span = high - low
-    if not span > 0:
-        return low, high
-    old_low, old_high = float(current[0]), float(current[1])
-    if old_low <= low and high <= old_high and old_high - old_low <= 2 * span:
-        return old_low, old_high
-    return low - 0.1 * span, high + 0.1 * span
-
-
-def _moving_average(
-    t: np.ndarray,
-    y: np.ndarray,
-    at: np.ndarray,
-    window: float,
-    breaks: np.ndarray,
-    period: float = 0.0,
-) -> np.ndarray:
-    """Mean of ``y`` within half a ``window`` before and after the samples ``at``.
-
-    Near the ends and next to a break there are fewer values on one side; the mean of
-    the newest sample only has earlier ones.
-
-    Parameters
-    ----------
-    t
-        Times in increasing order.
-    y
-        Values; NaN where one is missing. A window of only NaN gives NaN.
-    at
-        Indices of the samples to average around.
-    window
-        Full length of the window, in the unit of ``t``.
-    breaks
-        Increasing indices of samples that start a new part, averaged on its own.
-    period
-        Values this far apart are the same (angles); 0: no such period.
-    """
-    edges = np.concatenate(([0], breaks, [t.size]))
-    part = np.searchsorted(breaks, at, side="right")
-    start = np.searchsorted(t, t[at] - window / 2, side="left")
-    stop = np.searchsorted(t, t[at] + window / 2, side="right")
-    start, stop = np.maximum(start, edges[part]), np.minimum(stop, edges[part + 1])
-
-    valid = np.isfinite(y)
-    count = np.concatenate(([0], np.cumsum(valid)))
-    count = count[stop] - count[start]
-
-    def mean(values: np.ndarray) -> np.ndarray:
-        # sums of small differences: no rounding errors from a large common offset
-        offset = values[valid].mean() if valid.any() else 0.0
-        total = np.concatenate(([0.0], np.cumsum(np.where(valid, values - offset, 0))))
-        result = np.full(at.size, np.nan)
-        np.divide(total[stop] - total[start], count, out=result, where=count > 0)
-        return result + offset
-
-    if not period:
-        return mean(y)
-    turn = 2 * np.pi / period
-    return np.arctan2(mean(np.sin(turn * y)), mean(np.cos(turn * y))) / turn
-
-
-def _screen_samples(
-    t: np.ndarray, y: np.ndarray, view: tuple[float, float], columns: int
-) -> np.ndarray:
-    """Indices of the samples that draw the same line as all of them on screen.
-
-    Per pixel column of ``view`` the lowest and highest sample, plus one NaN for a
-    column of only NaN (a gap) and the first and last sample. Outside the view the
-    columns are wider, so the automatic ranges still see every extreme value.
-
-    Parameters
-    ----------
-    t
-        Times in increasing order.
-    y
-        Values; NaN where one is missing.
-    view
-        Shown time range.
-    columns
-        Width of the view in pixels.
-    """
-    low, high = np.clip(view, t[0], t[-1])
-    edges = np.concatenate(
-        (
-            np.linspace(t[0], low, _HIDDEN_COLUMNS, endpoint=False),
-            np.linspace(low, high, columns, endpoint=False),
-            np.linspace(high, t[-1], _HIDDEN_COLUMNS, endpoint=False),
-        )
-    )
-    starts = np.unique(np.searchsorted(t, edges))
-    starts = starts[starts < t.size]
-    missing = np.isnan(y)
-    lowest = np.minimum.reduceat(np.where(missing, np.inf, y), starts)
-    highest = np.maximum.reduceat(np.where(missing, -np.inf, y), starts)
-    column = np.repeat(np.arange(starts.size), np.diff(starts, append=t.size))
-    picked = [np.array([0, t.size - 1]), starts[lowest > highest]]
-    for extreme in (lowest, highest):
-        matches = np.flatnonzero(y == extreme[column])
-        picked.append(matches[np.unique(column[matches], return_index=True)[1]])
-    return np.unique(np.concatenate(picked))
-
-
-def _centered(values: np.ndarray) -> np.ndarray:
-    return np.arange(values.size) - values.size // 2
-
-
-def _e2_points(
-    values: np.ndarray, baseline: float | None
-) -> tuple[list[float], list[float]]:
-    """Where ``values`` falls to 1/e² of its peak above ``baseline``, on either side.
-
-    Linear interpolation between samples; a side that stays above the level is left
-    out (the curve is cut off by the profile region there).
-    """
-    finite = np.isfinite(values)
-    if not finite.any():
-        return [], []
-    low = float(np.min(values[finite])) if baseline is None else float(baseline)
-    peak_index = int(np.nanargmax(values))
-    height = values[peak_index] - low
-    if not height > 0:
-        return [], []
-    level = low + height * np.exp(-2.0)
-    x = _centered(values)
-    xs: list[float] = []
-    for step in (-1, 1):
-        i = peak_index
-        while 0 <= i + step < values.size and values[i + step] > level:
-            i += step
-        j = i + step
-        if not 0 <= j < values.size or not np.isfinite(values[j]):
-            continue
-        # values[i] > level >= values[j]
-        t = (values[i] - level) / (values[i] - values[j])
-        xs.append(float(x[i] + t * (x[j] - x[i])))
-    return xs, [float(level)] * len(xs)
 
 
 class _ClippedTitle(QWidget):

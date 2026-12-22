@@ -9,6 +9,7 @@ its imports light (no Qt) so the worker process starts quickly.
 
 import warnings
 from collections.abc import Sequence
+from functools import lru_cache
 
 import numpy as np
 from numba import njit
@@ -497,19 +498,13 @@ def _relative_error(
     return float(np.sqrt(np.clip(power(residual) / total, 0.0, 1.0)))
 
 
-_grid_cache: dict[tuple[int, int], tuple[_FloatArray, _FloatArray]] = {}
-
-
+@lru_cache(maxsize=8)  # a steady beam needs few sizes, a changing one always new ones
 def _grids(h: int, w: int) -> tuple[_FloatArray, _FloatArray]:
-    grids = _grid_cache.get((h, w))
-    if grids is None:
-        y2d, x2d = np.mgrid[0:h, 0:w]
-        grids = (
-            np.ascontiguousarray(x2d, dtype=np.float64),
-            np.ascontiguousarray(y2d, dtype=np.float64),
-        )
-        _grid_cache[(h, w)] = grids
-    return grids
+    y2d, x2d = np.mgrid[0:h, 0:w]
+    return (
+        np.ascontiguousarray(x2d, dtype=np.float64),
+        np.ascontiguousarray(y2d, dtype=np.float64),
+    )
 
 
 def _guess_is_on_peak(

@@ -586,7 +586,7 @@ class VideoRecorder:
         self._layout: tuple[object, ...] | None = None
         self._color_shape: tuple[int, ...] | None = None
         self._every_nth = max(1, int(every_nth))
-        self._average_frames = max(1, int(average_frames))
+        self._average_frames = max(1, average_frames)
         self._raw_average.reset()
         self._rgb_average.reset()
         self._max_seconds = float(max_seconds)

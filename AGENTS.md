@@ -6,8 +6,8 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
 - **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
-  moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable
-  widgets by topic in `widgets/`).
+  moments, processing), `code/src/gui` (main window and its parts in `window/`, panels, `sidebar/`
+  sections, reusable widgets by topic in `widgets/`).
 - **Widgets and example:** `code/src/gui/widgets` must not import Camaconda's config, cameras or
   launcher (a test checks this), so other apps can copy it. `code/examples/small_gui` is a
   small app built on it.
@@ -24,12 +24,14 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
   redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
+- **Release:** before the developer tool `release-app`, set `version` and `date-released` in
+  `CITATION.cff`. A test compares them with `app_version` and the changelog.
 - **Python 3.10:** `.github/workflows/python-3.10.yml` runs all tests with the newest packages from
   the README's `pip install` line, because users may run the app in their own environment.
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
-  display needed. The full suite takes several minutes (mostly `test_gui.py`). For interface
+  display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
-  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui.py -k status_bar`.
+  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui_bars.py -k status_bar`.
   (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
 - **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly"]` checks each commit. Push tests run once
   through PyApp's `test_runs` setting in `code/pyapp/developer_settings.py`. Development

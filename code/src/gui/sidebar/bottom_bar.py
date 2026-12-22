@@ -34,7 +34,7 @@ class BarControls:
 
     def __init__(self, window: MainWindow) -> None:
         self._window = window
-        on_change = window._on_bottom_settings_change
+        on_change = window.bars.on_bottom_settings_change
         self.rate = FloatSelector(
             None, start_value=2.0, min_float=0.1,
             max_float=20.0, step=0.5, decimals=1, label="Max updates [Hz]",
@@ -94,7 +94,7 @@ class BarControls:
                 ChoiceHeader(BAR_PLACEMENTS),
                 *self.button_places.values(),
             ),
-            Button(self._window._edit_bottom_order, "Readout order…"),
+            Button(self._window.bars.edit_bottom_order, "Readout order…"),
             ChoiceHeader(BAR_PLACEMENTS),
             *self.readout_places.values(),
             expanded=False,
@@ -109,7 +109,7 @@ class BarControls:
 
     def _font_size_selector(self, bar: str, name: str) -> IntSelector:
         selector = IntSelector(
-            self._window._on_bottom_settings_change,
+            self._window.bars.on_bottom_settings_change,
             start_value=BAR_FONT_SIZE_PT,
             min_int=7,
             max_int=32,

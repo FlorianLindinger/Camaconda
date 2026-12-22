@@ -1,12 +1,15 @@
 """FLIR Boson thermal camera: 16-bit video over USB (UVC) + serial commands (control.py)."""
 
+import json
 import logging
 import re
 from hashlib import sha256
+from pathlib import Path
 
 import cv2
 import numpy as np
 import serial
+from src import config
 from src.core.utils import suppress_print
 
 from cameras.base import Camera, Source, register_camera, try_call
@@ -145,7 +148,7 @@ class BosonCamera(Camera):
         if path:
             self.source_identity = path.casefold()
         with suppress_print():
-            capture = cv2.VideoCapture(int(self.device_idx) + cv2.CAP_DSHOW)
+            capture = cv2.VideoCapture(self.device_idx + cv2.CAP_DSHOW)
             self._capture = capture
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
@@ -172,7 +175,7 @@ class BosonCamera(Camera):
         return image
 
     def is_connected(self) -> bool:
-        return self._capture is not None and bool(self._capture.isOpened())
+        return self._capture is not None and self._capture.isOpened()
 
     def run_self_correction(self) -> None:
         if self._control is not None:
@@ -203,6 +206,7 @@ class BosonCamera(Camera):
         try:
             control.open()
             self.serial_number = control.camera_serial()
+            _remember_serial(self.com_port, self.serial_number)
             if settings.MANUAL_FFC:
                 control.set_ffc_auto(False)
         except (serial.SerialException, BosonError) as e:
@@ -213,6 +217,8 @@ class BosonCamera(Camera):
                 f"No Boson answered on {self.com_port} ({e}). The image works, "
                 "but camera commands like the background self-correction (FFC) won't."
             )
+            # else its calibrations would be missing and a reconnect refused
+            self.serial_number = _remembered_serial(self.com_port)
             return
         self._control = control
 
@@ -234,6 +240,40 @@ def find_video_index(com_port: str | None = None) -> int | None:
 
 
 # --- Private helpers ---
+
+
+def _serials_file() -> Path:
+    return config.CAMERA_DATA_DIR / "flir_boson" / "serial_numbers.json"
+
+
+def _known_serials() -> dict[str, int]:
+    """Camera serial numbers by the ID of the USB device (see ``_port_ids``)."""
+    try:
+        known = json.loads(_serials_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(known, dict):
+        return {}
+    return {key: value for key, value in known.items() if type(value) is int}
+
+
+def _remembered_serial(port: str) -> int | None:
+    # only by the serial number of the USB device itself: another camera at the same
+    # port must not get these calibrations
+    return _known_serials().get(_port_ids().get(port, ""))
+
+
+def _remember_serial(port: str, number: int) -> None:
+    device = _port_ids().get(port)
+    known = _known_serials()
+    if device is None or known.get(device) == number:
+        return
+    path = _serials_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({**known, device: number}), encoding="utf-8")
+    except OSError as error:
+        log.warning(f"Could not save the serial number of the Boson: {error}")
 
 
 def _port_ids() -> dict[str, str]:

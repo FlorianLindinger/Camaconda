@@ -110,7 +110,8 @@ Close Camaconda and delete:
 1. the `.exe`
 2. `Documents\Camaconda` (**Advanced → Open Data Folder**): settings (`gui-state.json`), camera
    calibrations (`cameras`), captures and logs. Keep what you still need
-3. `%LOCALAPPDATA%\Camaconda`: icons, and the settings of version 1.1.1 and older
+3. `%LOCALAPPDATA%\Camaconda`: icons, the unpacked Aravis camera driver, and the settings of version
+   1.1.1 and older
 
 ### Existing Python environment
 
@@ -155,9 +156,11 @@ and print a warning on connection. Reports are welcome.
 
 ### Camera settings
 
-- Pixel size, exposure, gain, background, rotation, mirroring and color range are stored per
-  camera unit. Units are identified by serial number when available, otherwise by device
-  path; in that case, verify the calibration after changing USB ports.
+- A small camera symbol marks the settings that are saved for each camera, such as exposure, gain,
+  pixel size, averaging, two-photon correction and some fit limits. The background, ROI, zoom and
+  markers are saved for each camera too. Units are identified by serial
+  number when available, otherwise by device path; in that case, verify the calibration after
+  changing USB ports.
 - Cameras start in 8 bit. **Camera → Bit depth** offers higher depths where available
   and is remembered per camera.
 - Without a saved exposure, a camera starts at its shortest exposure to avoid saturating the
@@ -335,8 +338,11 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | Width | Definition | Suited for |
 | --- | --- | --- |
 | Gaussian fit | 1/e² diameters of a fitted Gaussian | Near-Gaussian beams; robust against noise and background offsets |
-| D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam |
+| D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam: use a smaller region or average frames |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
+
+**Peak/noise**, an optional readout and part of the hover text of D4σ, is the brightest pixel above the
+background divided by the noise. If it is low, D4σ depends on the noise.
 
 The 50 % and 13.5 % contours outline the measured beam without a model. The marks ½ and 1/e² on the
 power bar show their signal levels in the same colors. **Quality problems**

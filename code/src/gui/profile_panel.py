@@ -6,7 +6,8 @@ import numpy as np
 from numpy.typing import ArrayLike
 from PySide6.QtWidgets import QPushButton, QVBoxLayout
 from src import config
-from src.gui.plots import LazyPlotPanel, ProfilePlot
+from src.gui.live_plot import LazyPlotPanel
+from src.gui.profile_plot import ProfilePlot
 from src.gui.widgets.choices import Checkbox
 from src.gui.widgets.number_fields import FloatSelector, IntSelector
 from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow

@@ -33,7 +33,9 @@ class AdvancedControls:
         self._window = window
         self.diagnostics = Diagnostics(window.acquisition)
         self.max_power_selector = FloatSelector(
-            lambda value: window._set_camera_limit("max_power_allowed_percent", value),
+            lambda value: window.camera_manager.set_camera_limit(
+                "max_power_allowed_percent", value
+            ),
             start_value=Camera.max_power_allowed_percent,
             min_float=0,
             max_float=1e6,
@@ -42,31 +44,31 @@ class AdvancedControls:
             restore_closed_state=False,
         )
         self.max_power_selector.setToolTip(
-            "Red banner and window above this peak power. Remembered for the connected "
-            "camera (its default: MAX_POWER_ALLOWED_PERCENT in its settings.py, "
+            "Red banner and window above this peak power (default: "
+            " MAX_POWER_ALLOWED_PERCENT in its settings.py, "
             "normally 99 %)."
         )
         self.max_power_selector.setEnabled(False)
         self.disable_power_warning_checkbox = Checkbox(
-            window._set_power_warning_disabled,
+            window.status_reports.set_power_warning_disabled,
             "Disable high power banner for this camera",
             restore_closed_state=False,
         )
         self.disable_power_warning_checkbox.setEnabled(False)
         self.disable_power_warning_checkbox.setToolTip(
             "No red banner, red window and system alert at high power for the "
-            "connected camera; remembered for it. The messages in the output follow "
+            "connected camera. The messages in the output follow "
             "their own setting."
         )
         self.disable_power_messages_checkbox = Checkbox(
-            window._set_power_messages_disabled,
+            window.status_reports.set_power_messages_disabled,
             "Disable high power messages for this camera",
             restore_closed_state=False,
         )
         self.disable_power_messages_checkbox.setEnabled(False)
         self.disable_power_messages_checkbox.setToolTip(
             "No 'Power above ... %' and 'Power was above ...' messages in the output "
-            "for the connected camera; remembered for it. The banner follows its own "
+            "for the connected camera. The banner follows its own "
             "setting."
         )
         self.power_notification_checkbox = Checkbox(
@@ -101,7 +103,7 @@ class AdvancedControls:
             "on USB (network cameras need this on)."
         )
         self.open_camera_types_button = Button(
-            window._open_camera_types_folder, "Open Camera Types Folder"
+            window.camera_manager.open_camera_types_folder, "Open Camera Types Folder"
         )
         self.open_camera_types_button.setToolTip(
             "code/cameras: a folder with code and settings.py for each camera type, and "
@@ -109,7 +111,7 @@ class AdvancedControls:
             "'Camera power scale'."
         )
         self.always_awake_checkbox = Checkbox(
-            window._set_always_awake, "Prevent screen dimming and sleep"
+            window.status_reports.set_always_awake, "Prevent screen dimming and sleep"
         )
         self.always_awake_checkbox.setObjectName("always_awake")
         self.always_awake_checkbox.setToolTip(
@@ -117,13 +119,14 @@ class AdvancedControls:
             "Off: only during captures and long-term runs."
         )
         self.simulate_warning_checkbox = Checkbox(
-            lambda _v: window._update_warning_banner(), "Simulate High Power Warning"
+            lambda _v: window.status_reports.update_warning_banner(),
+            "Simulate High Power Warning",
         )
         self.simulate_warning_checkbox.setToolTip(
             "Show the high power warning banner for testing"
         )
         self.simulated_beam_checkbox = Checkbox(
-            window._toggle_simulated_beam, SIMULATED_LABEL
+            window.camera_manager.toggle_simulated_beam, SIMULATED_LABEL
         )
         self.simulated_beam_checkbox.restore_closed_state = False
         self.simulated_beam_checkbox.setToolTip(

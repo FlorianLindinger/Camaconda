@@ -10,7 +10,7 @@ from pathlib import Path
 import pyapp_api
 import pytest
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserState
-from PySide6.QtCore import QByteArray, QSettings
+from PySide6.QtCore import QByteArray, QPoint, QSettings
 from PySide6.QtWidgets import QApplication
 from src import config
 from src.gui import saved_state
@@ -65,7 +65,9 @@ def test_data_of_earlier_versions_is_imported_once(
     monkeypatch.setattr(pyapp_api, "data_folder", returns(new))
     monkeypatch.setattr(pyapp_api, "open_user_state", _opens(new))
 
-    saved_state.prepare_saved_data()
+    message = saved_state.prepare_saved_data()
+    assert str(new) in message and str(old) in message
+    assert "settings and window layout, calibration of 1 camera." in message
     assert config.CAMERA_DATA_DIR == new / "cameras"
     assert (new / pixels).read_text(encoding="utf-8") == "[[1, 2]]"
     assert (new / "gui-state.diff.tiff").read_bytes() == b"reference"
@@ -79,9 +81,22 @@ def test_data_of_earlier_versions_is_imported_once(
     state.reset()
     state.save_state()
     (new / pixels).unlink()
-    saved_state.prepare_saved_data()
+    assert saved_state.prepare_saved_data() == ""
     assert saved_in(new)().values == {}
     assert not (new / pixels).exists()
+
+
+def test_the_first_start_says_where_the_data_folder_is(
+    qapp: QApplication, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    new = tmp_path / "new"
+    monkeypatch.setattr(config, "OLD_DATA_DIR", tmp_path / "none")
+    monkeypatch.setattr(pyapp_api, "data_folder", returns(new))
+    monkeypatch.setattr(pyapp_api, "open_user_state", _opens(new))
+    message = saved_state.prepare_saved_data()
+    assert str(new) in message and "Imported" not in message
+    saved_in(new)().save()
+    assert saved_state.prepare_saved_data() == ""
 
 
 def test_data_of_an_older_folder_is_imported_on_request(
@@ -118,6 +133,19 @@ def test_data_of_an_older_folder_is_imported_on_request(
     assert again.value("camera/A / B/units/1/exposure", type=float) == 12.5
     assert again.value("window/geometry") == VALUES["window/geometry"]
     assert not again.contains("display/only_here")
+
+
+def test_an_unusual_old_setting_is_skipped(
+    qapp: QApplication, tmp_path: Path, caplog: pytest.LogCaptureFixture
+):
+    path = tmp_path / "gui_state.ini"
+    ini = QSettings(str(path), QSettings.Format.IniFormat)
+    ini.setValue("good", 7)
+    ini.setValue("unusual", QPoint(1, 2))  # has no JSON form
+    ini.sync()
+    saved_state.import_gui_state(path, saved_in(tmp_path)())
+    assert {k: str(v) for k, v in saved_in(tmp_path)().values.items()} == {"good": "7"}
+    assert "Skipped the setting unusual" in caplog.text
 
 
 def test_an_unreadable_profile_is_kept_and_does_not_stop_the_start(

@@ -11,12 +11,25 @@
 - D4σ, D80 and M² are no longer far too large with camera noise. A small beam in a large region could
   measure several times too wide. Expect smaller values than in earlier versions. Beams that are
   too weak to measure give no value.
+- **Peak/noise** is a new readout beside D4σ. When noise hides the size of a visible beam, **Quality
+  problems** suggests a smaller region or frame averaging. It no longer asks to enlarge the region
+  around a weak beam.
+- More settings are saved for each camera: average frames, two-photon correction, **Auto-lower
+  exposure** with its two levels, and the fit limits for width in px, amplitude, offset and peak. The
+  first camera you connect keeps your present values. Others start with the defaults.
+- A small camera symbol and the hover text mark every setting that is saved for each camera.
+- The first start says where Camaconda saves your data and what it imported from an earlier version.
+- Exposure, gain, signal scale and orientation saved with an image are those of its own frame, also
+  if you change them while it arrives.
 - A snapshot that fails, for example because the disk is full, no longer leaves a broken file or
   destroys the file it should replace.
 - Long-term runs keep only the quantities you record in memory. The start of a large run says how
   much memory it can need.
 - **Camera diagnostics** and the terminal say why an SDK could not look for its cameras, for example
   because of a missing DLL. The camera list only stayed empty before.
+- A FLIR Boson keeps its calibrations and reconnects when it does not answer on its COM port, if it
+  answered there before and its USB connection reports a serial number.
+- A damaged copy of the Aravis camera driver is repaired at the next start.
 - In your own Python 3.10 environment, a damaged background file no longer stops the live image.
 - PNG snapshots work in folders and with labels that contain characters such as `ü` or `µ`.
 - Two running copies of Camaconda no longer overwrite each other's saved settings.

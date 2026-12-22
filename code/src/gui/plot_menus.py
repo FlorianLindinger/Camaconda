@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
-from src.gui.plots import METRIC_LABELS, LivePlot
+from src.gui.live_plot import LivePlot
+from src.gui.metrics_panel import METRIC_LABELS
 from src.gui.sidebar.display import ROI_MODE_LABELS
 from src.gui.widgets.choices import RadioButtons
 from src.gui.widgets.toolbar import add_control_to_menu
@@ -55,11 +56,11 @@ class PlotMenus:
         ):
             add_control_to_menu(menu, text, control)
         menu.addSeparator()
-        menu.addAction("Measure distance (M)", window._toggle_measure)
+        menu.addAction("Measure distance (M)", window.bars.toggle_measure)
         if window.image_view.zoom_enabled:
             menu.addAction("Show whole image", window.image_view.reset_zoom)
-        menu.addAction("Save snapshot (Ctrl+S)", window._on_snapshot_click)
-        menu.addAction("Save screenshot", window._on_screenshot_click)
+        menu.addAction("Save snapshot (Ctrl+S)", window.captures.on_snapshot_click)
+        menu.addAction("Save screenshot", window.captures.on_screenshot_click)
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.image_menu = menu
         menu.popup(position)

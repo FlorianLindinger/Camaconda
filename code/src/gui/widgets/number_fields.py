@@ -96,8 +96,8 @@ class IntSelector(ValueWidget[int, "_IntSpinBox"]):
         return self.widget.minimum()
 
     @block_widget_signals
-    def set(self, value: int) -> None:
-        self.widget.setValue(int(value))
+    def set(self, value: int | str) -> None:
+        self.widget.setValue(int(value))  # text: from an imported INI file
         self._update_compact_min_width()
 
     def get(self) -> int:
@@ -156,7 +156,7 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
 
         self.label = place_label(self, self.widget, label, label_pos, align="left")
 
-        self.widget.setDecimals(int(decimals))
+        self.widget.setDecimals(decimals)
         self.set_maximum(max_float)
         self.set_minimum(min_float)
         self.set(start_value)
@@ -187,7 +187,7 @@ class FloatSelector(ValueWidget[float, "_FloatSpinBox"]):
         With a side label, ``inline`` puts the slider between the label and value.
         Dragging changes the value at once; the field still takes exact values."""
         slider = self.slider = _NoWheelSlider(Qt.Orientation.Horizontal)
-        self._slider_steps = int(steps)
+        self._slider_steps = steps
         slider.setRange(0, self._slider_steps)
         slider.valueChanged.connect(self._on_slider_moved)
         slider.hide()
@@ -434,7 +434,7 @@ def _fit_spin_box_width(
     )
     # styles with wide step buttons (Windows 11) need more than the usual padding
     padding = max(padding, _spin_box_chrome(spin_box) + 12)
-    spin_box.setFixedWidth(max(minimum, int(width + padding)))
+    spin_box.setFixedWidth(max(minimum, width + padding))
 
 
 def _spin_box_chrome(spin_box: QAbstractSpinBox) -> int:

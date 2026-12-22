@@ -58,6 +58,7 @@ BOTTOM_READOUTS = {
     "d4s_major": "D4σ major width",
     "d4s_average": "D4σ average width",
     "d4s_angle": "D4σ angle",
+    "d4s_peak_noise": "Peak/noise in the ROI",
     "d80": "D80",
     # first of the right-aligned ones: it comes and goes without moving the others
     "quality": "Measurement quality problems",
@@ -102,7 +103,14 @@ DEFAULT_BUTTON_PLACES = {
     "exposure": _TOP,
     "visual_gain": _TOP,
 }
-MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
+MODEL_FREE_SIZES = (
+    "d4s_minor",
+    "d4s_major",
+    "d4s_average",
+    "d4s_angle",
+    "d4s_peak_noise",
+    "d80",
+)
 FIT_BOTTOM_VALUES = {
     "fit_minor",
     "fit_major",
@@ -240,6 +248,8 @@ def readout_values(
         size_values["d4s_major"] = ("D4σ maj", major * scale, unit)
         size_values["d4s_average"] = ("D4σ avg", (minor + major) / 2 * scale, unit)
         size_values["d4s_angle"] = ("D4σ angle", angle, "°")
+    if status.d4s_peak_noise is not None:
+        size_values["d4s_peak_noise"] = ("Peak/noise", status.d4s_peak_noise, "")
     if status.d80_px is not None:
         diameter = status.d80_px * (D80_TO_GAUSSIAN_DIAMETER if normalize_d80 else 1.0)
         size_values["d80"] = (
@@ -351,6 +361,14 @@ def readout_segments(
         tooltip = f"{BOTTOM_READOUTS[key]}: {reading}{note}"
         if key == "roi_sum":
             tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
+        if key == "d4s_peak_noise":
+            tooltip += (
+                "\nBrightest pixel above the background, divided by the noise (1σ). "
+                "If low, D4σ needs a smaller ROI or averaged frames."
+            )
+        elif key.startswith("d4s_") and "d4s_peak_noise" in values:
+            contrast = _displayed(key, values["d4s_peak_noise"][1])
+            tooltip += f"\nPeak/noise: {contrast}"
         color = None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)

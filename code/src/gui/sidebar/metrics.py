@@ -8,14 +8,14 @@ from PySide6.QtWidgets import QHBoxLayout, QWidget
 from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
-from src.gui.panels import LONG_TERM_FOLDER
-from src.gui.plots import (
+from src.gui.metrics_panel import (
     DEFAULT_METRIC_COLUMNS,
     METRIC_HELP,
     METRIC_LABELS,
     MaxOnExposure,
 )
 from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
+from src.gui.stability_panel import LONG_TERM_FOLDER
 from src.gui.widgets.buttons import Button
 from src.gui.widgets.choices import Checkbox, RadioButtons
 from src.gui.widgets.live_label import LiveLabel
@@ -30,21 +30,23 @@ class MetricsControls:
     """Metrics plot and long-term run choices; changes go to ``window``."""
 
     def __init__(self, window: MainWindow) -> None:
-        self.normalize_d80 = Checkbox(window._on_normalize_d80, "D80 as 1/e² diameter")
+        self.normalize_d80 = Checkbox(
+            window.drawing.on_normalize_d80, "D80 as 1/e² diameter"
+        )
         self.normalize_d80.setObjectName("normalize_d80")
         self.normalize_d80.setToolTip(
             "Show a Gaussian-equivalent 1/e² diameter in Metrics and the bars. Recorded D80 stays the measured diameter."
         )
         # shown in the Metrics panel's settings menu, not in the sidebar
         self.metrics_seconds_selector = IntSelector(
-            window._on_metrics_history_change, label="History [s]",
+            window.drawing.on_metrics_history_change, label="History [s]",
             start_value=config.METRICS_DEFAULT_HISTORY_S,
             min_int=1, max_int=config.METRICS_MAX_HISTORY_S,
         )  # fmt: skip
         self.metrics_seconds_selector.setObjectName("metrics_history_s")
         self.metrics_seconds_selector.setToolTip("Time span of the Metrics panel")
         self.metrics_avg_selector = IntSelector(
-            lambda v: window._set_average("metrics_average_frames", v),
+            lambda v: window.camera_manager.set_average("metrics_average_frames", v),
             label="Metrics average frames",
             start_value=1,
             min_int=1,
@@ -72,7 +74,7 @@ class MetricsControls:
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )
         self.max_on_exposure = RadioButtons(
-            window._on_metrics_max_choice,
+            window.drawing.on_metrics_max_choice,
             ["Reset", "Scale", "Keep"],  # in the order of MaxOnExposure
             columns=3,
             start_value=MaxOnExposure.SCALE,
@@ -84,11 +86,11 @@ class MetricsControls:
             "Reset starts a new maximum. Scale estimates it for the new exposure when possible, otherwise resets it. Keep preserves the previous maximum."
         )
         self.average_line_checkbox = Checkbox(
-            window._on_metrics_average_line, "Average line", start_value=True
+            window.drawing.on_metrics_average_line, "Average line", start_value=True
         )
         self.average_line_checkbox.setObjectName("metrics_average_line")
         self.average_line_selector = FloatSelector(
-            window._on_metrics_average_line,
+            window.drawing.on_metrics_average_line,
             start_value=config.METRICS_AVERAGE_LINE_S,
             min_float=0.1,
             max_float=3600,
@@ -106,7 +108,9 @@ class MetricsControls:
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
             checkbox = Checkbox(
-                lambda visible, key=key: window._set_metric_visible(key, visible),
+                lambda visible, key=key: window.drawing.set_metric_visible(
+                    key, visible
+                ),
                 label,
                 start_value=key in default_plots,
             )
@@ -135,7 +139,7 @@ class MetricsControls:
         ):
             for key, label in stability.LABELS.items():
                 checkbox = Checkbox(
-                    lambda _v: window._on_stability_quantities(),
+                    lambda _v: window.captures.on_stability_quantities(),
                     label,
                     start_value=key in default,
                 )

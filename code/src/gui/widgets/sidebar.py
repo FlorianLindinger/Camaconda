@@ -92,11 +92,10 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
             else:
                 self.content_layout.addLayout(widget)
 
-    def set(self, value: bool | str) -> None:
+    def set(self, value: bool | int | str) -> None:
+        # saved values can also be numbers or text
         expanded = (
-            str(value).lower() in ("true", "1")
-            if isinstance(value, str)
-            else bool(value)
+            value.lower() in ("true", "1") if isinstance(value, str) else bool(value)
         )
         if self.fixed:
             expanded = True
@@ -143,7 +142,7 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
             self.toggle.setArrowType(
                 Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
             )
-        self.content.setVisible(bool(expanded))
+        self.content.setVisible(expanded)
 
     def _scroll_into_view(self) -> None:
         """Scroll down to show the start of the opened content if it is out of sight."""
@@ -260,7 +259,7 @@ class Sidebar(QScrollArea):
 
     def set_width(self, width: int) -> None:
         # a width of 0 was saved while the sidebar was hidden
-        width = self._expanded_width = int(width) or self._expanded_width
+        width = self._expanded_width = width or self._expanded_width
         total_frame_width = sum(self.parent_splitter.sizes())
         self.parent_splitter.setSizes([width, max(1, total_frame_width - width)])
 

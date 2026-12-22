@@ -46,7 +46,8 @@ class Checkbox(ValueWidget[bool, QCheckBox]):
         self.label = place_label(self, self.widget, label, label_pos, align=align)
 
     @block_widget_signals
-    def set(self, value: bool | str) -> None:
+    def set(self, value: bool | int | str) -> None:
+        # saved values can also be numbers or text
         checked = (
             value.strip().lower() in ("true", "1")
             if isinstance(value, str)
@@ -55,7 +56,7 @@ class Checkbox(ValueWidget[bool, QCheckBox]):
         self.widget.setChecked(checked)
 
     def get(self) -> bool:
-        return bool(self.widget.isChecked())
+        return self.widget.isChecked()
 
 
 class Dropdown(ValueWidget[str, "_PopupComboBox"]):
@@ -134,7 +135,7 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
 
     @block_widget_signals
     def set(self, value: str | None) -> None:
-        value = str(value or "")
+        value = value or ""
         self.widget.clear()
         self.widget.addItem(self.empty_text, "")
         if value:
@@ -203,8 +204,8 @@ class RadioButtons(ValueWidget[int | None, QWidget]):
         if button_labels is None:
             raise ValueError("button_labels is required")
 
-        self.rows = int(rows)
-        self.columns = int(columns)
+        self.rows = rows
+        self.columns = columns
         self.button_labels = [str(elem) for elem in button_labels]
         if self.rows <= 0 or self.columns <= 0:
             raise ValueError("rows and columns must be positive integers")

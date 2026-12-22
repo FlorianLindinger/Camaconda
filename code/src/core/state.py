@@ -195,6 +195,7 @@ class Status:
     )
     d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
     d80_px: float | None = None
+    d4s_peak_noise: float | None = None  # brightest pixel over the noise (1σ)
     roi_sum_percent: float | None = None  # sum of individual pixel percentages
     peak_xy_px: tuple[int, int] | None = None  # rows from the top, as in the array
     frame_height_px: int | None = None  # of the analyzed frame, to show y from below

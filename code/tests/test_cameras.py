@@ -565,6 +565,62 @@ def test_boson_without_answer_keeps_image_only(
     assert "No Boson answered on COM9" in capsys.readouterr().out
 
 
+def test_silent_boson_keeps_its_serial_number(monkeypatch: pytest.MonkeyPatch):
+    from cameras.flir_boson import camera as boson_camera
+    from cameras.flir_boson import control
+
+    class SilentPort(_FakeBosonPort):
+        def write(self, frame: bytes) -> None:
+            self._out = b""
+
+    monkeypatch.setattr(control.BosonControl, "__init__", _fast_timeout_init)
+    ids = {"COM9": "usb-a"}
+    monkeypatch.setattr(boson_camera, "_port_ids", lambda: ids)
+
+    def serial_number(answers: bool) -> int | str | None:
+        port = _FakeBosonPort({control.GET_CAMERA_SERIAL: struct.pack(">I", 42)})
+        monkeypatch.setattr(
+            control.serial, "Serial", returns(port if answers else SilentPort({}))
+        )
+        camera = BosonCamera(com_port="COM9", device_idx=0)
+        camera._open_control()
+        number = camera.serial_number
+        camera.close()
+        return number
+
+    assert serial_number(answers=False) is None
+    assert serial_number(answers=True) == 42
+    assert serial_number(answers=False) == 42
+    ids["COM9"] = "usb-b"  # another camera at the same port
+    assert serial_number(answers=False) is None
+    ids.clear()  # the USB device has no serial number
+    assert serial_number(answers=True) == 42
+    assert serial_number(answers=False) is None
+
+
+def test_damaged_aravis_files_are_unpacked_again(tmp_path: Path):
+    from zipfile import ZipFile
+
+    from cameras.aravis.native import _unpack
+
+    files = {"a.dll": b"library", "b.dll": b"other"}
+    with ZipFile(tmp_path / "runtime.zip", "w") as archive:
+        for name, content in files.items():
+            archive.writestr(name, content)
+    target = tmp_path / "aravis" / "version"
+
+    def unpacked() -> dict[str, bytes]:
+        with ZipFile(tmp_path / "runtime.zip") as archive:
+            _unpack(archive, target)
+        assert list(target.parent.iterdir()) == [target]  # no temporary folder
+        return {path.name: path.read_bytes() for path in target.iterdir()}
+
+    assert unpacked() == files
+    (target / "a.dll").unlink()
+    (target / "b.dll").write_bytes(b"oth")
+    assert unpacked() == files
+
+
 def _fast_timeout_init(self: BosonControl, port: str, timeout_s: float = 1.0) -> None:
     self.port, self.timeout_s, self._serial, self._sequence = port, 0.05, None, 0
 

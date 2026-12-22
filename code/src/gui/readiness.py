@@ -89,7 +89,7 @@ def readiness_checks(
     for key, title in (("d4s", "D4σ"), ("d80", "D80")):
         if any(size.startswith(key) for size in measured_sizes):
             problems = tuple(flags.get(title, ()))
-            checks.append(Check(key, f"{title} inside the ROI", problems))
+            checks.append(Check(key, f"{title} reliable", problems))
     if general:
         checks.append(Check("other", "Other", tuple(general)))
     return checks

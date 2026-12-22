@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QApplication
 from src import config
 from src.core import licenses, packages
 
+from tests.helpers import present
+
 PYAPP = config.CODE_DIR / "pyapp"
 
 
@@ -27,6 +29,17 @@ def test_license_text_covers_qt_python_and_the_packages():
     ):
         assert expected in text, expected
     assert "Qt Commercial License" not in text
+
+
+def test_citation_names_the_current_release():
+    root = PYAPP.parents[1]
+    citation = (root / "CITATION.cff").read_text(encoding="utf-8")
+    version = present(re.search(r'^version: "(.+)"$', citation, re.MULTILINE))[1]
+    date = present(re.search(r'^date-released: "(.+)"$', citation, re.MULTILINE))[1]
+    settings = (PYAPP / "developer_settings.py").read_text(encoding="utf-8")
+    assert f'\napp_version = "{version}"' in settings
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"\n## {version} - {date}\n" in changelog
 
 
 def test_license_file_is_saved_with_the_local_data(
@@ -66,7 +79,7 @@ def test_the_build_includes_the_licenses_of_every_package(preset: str, option: s
 
 
 def test_the_build_includes_modules_that_are_imported_by_name():
-    from src.core.acquisition import _FIT_FUNCTION
+    from src.core.fit_loop import _FIT_FUNCTION
 
     build = _build_settings("custom-pyinstaller-exe")
     assert f"--hidden-import={_FIT_FUNCTION[0]}" in build["extra_args"]

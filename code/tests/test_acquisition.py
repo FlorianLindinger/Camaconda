@@ -20,15 +20,13 @@ from src.analysis.processing import (
     apply_colormap,
     overlay_thickness,
 )
-from src.core import acquisition
-from src.core.acquisition import (
-    AcquisitionLoop,
-    CameraHandler,
-    FitLoop,
-    FrameCaptureResult,
-    MetricsLoop,
-    StabilityRun,
-)
+from src.core import acquisition, camera_handler, fit_loop, metrics_loop
+from src.core.acquisition import AcquisitionLoop
+from src.core.camera_handler import CameraHandler
+from src.core.capture_requests import FrameCaptureResult
+from src.core.fit_loop import FitLoop
+from src.core.metrics_loop import MetricsLoop
+from src.core.stability_run import StabilityRun
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
 
 from tests.helpers import present, records, returns
@@ -64,7 +62,7 @@ def patch_camera(monkeypatch: pytest.MonkeyPatch, camera: Camera) -> None:
     def create_camera(_key: str) -> Camera:
         return camera
 
-    monkeypatch.setattr(acquisition, "create_camera", create_camera)
+    monkeypatch.setattr(camera_handler, "create_camera", create_camera)
 
 
 def test_handler_reports_failed_connection_once(
@@ -183,7 +181,7 @@ def test_loop_retries_slow_down_and_minimized_loop_notices_lost_camera(
         tries.append(time.monotonic())
         return camera
 
-    monkeypatch.setattr(acquisition, "create_camera", create_camera)
+    monkeypatch.setattr(camera_handler, "create_camera", create_camera)
     loop = AcquisitionLoop(Settings(source="COM9"), SharedData(), AppSignals())
     for _ in range(3):
         loop.step()
@@ -331,7 +329,7 @@ def test_metrics_median_matches_numpy():
         (np.float32, (4, 4)),
     ):
         image = rng.integers(0, 255, shape).astype(dtype)[:, 1:]
-        assert acquisition._median(image) == np.median(image)
+        assert metrics_loop._median(image) == np.median(image)
 
 
 def test_line_width_follows_the_chosen_image_sizes():
@@ -423,7 +421,7 @@ def test_loop_reports_power_peak(
 
 
 def test_fit_intensity_limits_in_percent_become_counts():
-    counts = acquisition._fit_intensity_bounds_counts
+    counts = fit_loop._fit_intensity_bounds_counts
     scale = PowerScale(100.0, 1100.0)  # span 1000 counts
     settings = Settings(fit_intensity_bounds=((10.0, None), (None, 5.0), (50.0, 60.0)))
     assert settings.fit_intensity_unit == "%"
@@ -923,7 +921,9 @@ def test_exposure_read_back_from_the_camera_is_stored(
         loop._background = np.zeros((4, 5), np.float32)
         loop._background_conditions = {"exposure": stored, "exposure_unit": "us"}
         loop._background_rejected = False
-        valid = loop._valid_background(np.zeros((4, 5), np.uint16))
+        valid = loop._valid_background(
+            np.zeros((4, 5), np.uint16), loop._current_conditions(camera)
+        )
         assert (valid is not None) == accepted
     loop.shutdown()
 
@@ -1096,6 +1096,33 @@ def test_long_term_quality_survives_skipped_frames(
         loop.shutdown()
 
 
+def test_saved_details_belong_to_the_frame_not_to_later_settings(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    camera = ExposureCamera([np.full((4, 6), 15, np.uint16)] * 4)
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", exposure=100.0)
+    loop = AcquisitionLoop(settings, SharedData(), AppSignals())
+    read = camera.read
+    loop.step()  # connects
+    before = camera.full_scale
+
+    def changed_during_read() -> np.ndarray | None:
+        camera.full_scale = 4000.0  # typed by the user while the frame arrives
+        return read()
+
+    monkeypatch.setattr(camera, "read", changed_during_read)
+    monkeypatch.setattr(config, "CAMERA_READ_AHEAD", False)
+    loop.step()
+    settings.rotation_deg, settings.mirror = 90, True
+    loop._applied_controls["exposure"] = 200.0  # for the next frame
+    info = loop.snapshot_info()
+    assert info["exposure"] == 100
+    assert info["power_full_scale"] == before != camera.full_scale
+    assert (info["rotation_deg"], info["mirror"]) == (0, False)
+    loop.shutdown()
+
+
 def test_failed_exposure_is_retried_and_resent_after_reconnect(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -1121,9 +1148,9 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
         loop._apply_camera_controls(present(loop.camera.camera))
         assert loop._peak_hold == (None if reset else 99)
         assert loop._exposure_changes == changes + 1
-        assert loop._exposure_time(camera) == settings.exposure
+        assert loop._current_conditions(camera).exposure_time == settings.exposure
     camera.exposure_unit = "OpenCV units"  # no time
-    assert np.isnan(loop._exposure_time(camera))
+    assert np.isnan(loop._current_conditions(camera).exposure_time)
     camera.exposure_unit = "us"
     settings.exposure = 100.0
     loop._apply_camera_controls(present(loop.camera.camera))
@@ -1394,7 +1421,7 @@ def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
     loop = MetricsLoop(settings, shared)
     loop.stability.start(0)
     measured = {"d4s": 0, "d80": 0}
-    measure = acquisition._measure_beam_sizes
+    measure = metrics_loop.measure_beam_sizes
 
     def count(
         roi: np.ndarray, wanted: set[str], um: float | None, origin: tuple[int, int]
@@ -1403,7 +1430,7 @@ def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
             measured[key.split("_")[0]] += 1
         return measure(roi, wanted, um, origin)
 
-    monkeypatch.setattr(acquisition, "_measure_beam_sizes", count)
+    monkeypatch.setattr(metrics_loop, "measure_beam_sizes", count)
     rows, columns = np.ogrid[-20:21, -20:21]
     frame = np.exp(-(rows**2 + columns**2) / 32)
     for _ in range(20):  # one second with 20 samples
@@ -1541,7 +1568,7 @@ def test_fit_worker_ends_when_the_app_is_killed(tmp_path: Path):
         "import os, sys, time\n"
         f"sys.path.insert(0, {str(Path(__file__).parents[1])!r})\n"
         "if __name__ == '__main__':\n"
-        "    from src.core.acquisition import FitLoop\n"
+        "    from src.core.fit_loop import FitLoop\n"
         "    from src.core.state import Settings, SharedData\n"
         "    pool = FitLoop(Settings(), SharedData())._get_executor()\n"
         "    print(pool.submit(os.getpid).result(), flush=True)\n"
@@ -1827,7 +1854,7 @@ def test_no_camera_image_says_why_there_are_no_frames(
         raise ConnectionError("unplugged")
 
     settings.source = "COM9"
-    monkeypatch.setattr(acquisition, "create_camera", unplugged)
+    monkeypatch.setattr(camera_handler, "create_camera", unplugged)
     loop.request_reconnect()
     loop.step()
     title, detail = present(loop._shown_message)
@@ -1839,7 +1866,7 @@ def test_no_camera_image_says_why_there_are_no_frames(
     loop._next_connect_try = 0.0  # skip the retry pause
     loop.step()  # connects
     loop.camera.disconnect(quiet=True)  # e.g. the cable was pulled
-    monkeypatch.setattr(acquisition, "create_camera", unplugged)
+    monkeypatch.setattr(camera_handler, "create_camera", unplugged)
     loop.step()
     assert present(loop._shown_message)[0] == "Camera Disconnected"
     loop.shutdown()
@@ -2154,6 +2181,40 @@ def test_reconnect_refuses_a_replacement_unit(
     patch_camera(monkeypatch, other)
     assert not handler.connect("COM9")
     assert other.closed and not handler.connected
+
+
+def test_noise_that_hides_the_beam_size_asks_for_a_smaller_roi(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    from src.core.metrics_loop import measure_beam_sizes
+
+    y, x = np.mgrid[:400, :400] - 200
+    noise = np.random.default_rng(1).normal(20, 1, x.shape)
+    beam = (15 * np.exp(-8 * (x * x + y * y) / 20**2) + noise).astype(np.float32)
+    wanted = frozenset(("d4s_average", "d80"))
+    sizes = measure_beam_sizes(beam, wanted, None, (0, 0))
+    assert sizes["d4s_peak_noise"] == pytest.approx(15, abs=3)
+    assert sizes["d4s_hidden"] and sizes["d80_hidden"]
+    assert "d4s_average_px" not in sizes and "d80_px" not in sizes
+    # following the advice gives a value, and no advice to enlarge the ROI again
+    small = measure_beam_sizes(beam[180:220, 180:220], wanted, None, (180, 180))
+    assert small["d4s_average_px"] == pytest.approx(20, rel=0.25)
+    empty = measure_beam_sizes(noise.astype(np.float32), wanted, None, (0, 0))
+    assert not {"d4s_hidden", "d80_hidden"} & empty.keys()  # no beam: no advice
+
+    loop, _, shared = make_loop(monkeypatch, [np.full((8, 10), 20, np.uint16)] * 2)
+    try:
+        loop.step()
+        loop.step()
+        shared.beam_sizes.set(sizes)
+        flags = loop.quality_flags()
+        assert "smaller ROI" in str(flags["D4σ"]) and "smaller ROI" in str(flags["D80"])
+        shared.beam_sizes.set({"d4s_truncated": 1.0, "d4s_peak_noise": 12.0})
+        assert "average frames" in str(loop.quality_flags()["D4σ"])
+        shared.beam_sizes.set({"d4s_truncated": 1.0, "d4s_peak_noise": 90.0})
+        assert "— enlarge ROI" in str(loop.quality_flags()["D4σ"])
+    finally:
+        loop.shutdown()
 
 
 def test_quality_flags_are_method_specific(
@@ -2568,7 +2629,7 @@ def test_metrics_use_fit_frame_time_instead_of_completion_time(
     clock = Mock(wraps=time)
     clock.time.return_value = 100.0
     clock.sleep = Mock()
-    monkeypatch.setattr(acquisition, "time", clock)
+    monkeypatch.setattr(metrics_loop, "time", clock)
     settings = Settings(metrics_enabled=True, fit_enabled=True)
     shared = SharedData()
     metrics = MetricsLoop(settings, shared)

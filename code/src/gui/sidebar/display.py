@@ -96,27 +96,27 @@ class DisplayControls:
         )
 
     def _build_colors(self, window: MainWindow) -> None:
-        self.digital_gain_selector = window._make_digital_gain_selector()
+        self.digital_gain_selector = window.camera_manager.make_digital_gain_selector()
         self.digital_gain_selector.setObjectName("digital_gain")
         self.colormap_dropdown = Dropdown(
-            window._colormap_entries(),
-            on_select_function=window._on_colormap_change,
+            window.drawing.colormap_entries(),
+            on_select_function=window.drawing.on_colormap_change,
             label="Color map",
         )
         combo = self.colormap_dropdown.widget
-        combo.textActivated.connect(window._on_colormap_change)
-        self.colormap_dropdown.preview_on_highlight(window._preview_colormap)
+        combo.textActivated.connect(window.drawing.on_colormap_change)
+        self.colormap_dropdown.preview_on_highlight(window.drawing.preview_colormap)
         # the window ends a preview when the popup closes
         self.colormap_popup_view = combo.view()
         self.colormap_popup_view.installEventFilter(window)
-        self.colormap_dropdown.refresh_values_on_open(window._colormap_entries)
+        self.colormap_dropdown.refresh_values_on_open(window.drawing.colormap_entries)
         self.colormap_dropdown.setObjectName("colormap")
         self.colormap_dropdown.set(config.DEFAULT_COLORMAP)
         self.colormap_dropdown.setToolTip(
             "Colors of the image, the ROI view and the 3D map"
         )
         self.cmap_radio = RadioButtons(
-            on_change=window._on_colormap_mode_change,
+            on_change=window.drawing.on_colormap_mode_change,
             button_labels=["Image", "100%", "Custom"],
             columns=3,
             start_value=window.settings.colormap_mode,
@@ -127,10 +127,10 @@ class DisplayControls:
         self.cmap_radio.setToolTip(
             "100% maps colors to 0–100% power: the same color is always the same level. "
             "Image maps them to the current image minimum and maximum, for weak "
-            "beams. Custom uses your limits. Remembered per camera unit."
+            "beams. Custom uses your limits."
         )
         self.log_colors_checkbox = Checkbox(
-            window._on_log_colors_change, "Logarithmic colors"
+            window.drawing.on_log_colors_change, "Logarithmic colors"
         )
         self.log_colors_checkbox.setObjectName("colormap_log")
         self.log_colors_checkbox.setToolTip(
@@ -139,7 +139,7 @@ class DisplayControls:
             "color images; measurements and raw data are unaffected."
         )
         self.cmap_min_selector = FloatSelector(
-            lambda _v: window._on_custom_range_change(), start_value=0.0,
+            lambda _v: window.drawing.on_custom_range_change(), start_value=0.0,
             min_float=-1e6, max_float=1e6, step=0.5, decimals=1, label="Min [%]",
             select_all_on_focus=True,
         )  # fmt: skip
@@ -148,7 +148,7 @@ class DisplayControls:
             "In Custom mode, signals at or below this level share the lowest color. Measurements stay unchanged."
         )
         self.cmap_max_selector = FloatSelector(
-            lambda _v: window._on_custom_range_change(), start_value=100.0,
+            lambda _v: window.drawing.on_custom_range_change(), start_value=100.0,
             min_float=-1e6, max_float=1e6, step=0.5, decimals=1, label="Max [%]",
             select_all_on_focus=True,
         )  # fmt: skip
@@ -158,7 +158,7 @@ class DisplayControls:
         )
         self.power_bar_colormap = Dropdown(
             POWER_BAR_FILLS,
-            lambda _: window._update_power_palette(),
+            lambda _: window.status_reports.update_power_palette(),
             label="Power bar colors",
             label_pos="top",
         )
@@ -192,13 +192,13 @@ class DisplayControls:
         self.cmap_range_label = LiveLabel("Current full range: —")
         self.cmap_roi_range_label = LiveLabel("Current ROI range: —")
         self.cmap_use_current_button = Button(
-            window._use_current_range, "Use current full range"
+            window.drawing.use_current_range, "Use current full range"
         )
         self.cmap_use_current_button.setToolTip(
             "Copy the current image range and switch to Custom"
         )
         self.cmap_use_roi_range_button = Button(
-            lambda: window._use_current_range(roi=True), "Use current ROI range"
+            lambda: window.drawing.use_current_range(roi=True), "Use current ROI range"
         )
         self.cmap_use_roi_range_button.setToolTip(
             "Copy the active ROI's range and switch to Custom"
@@ -206,7 +206,7 @@ class DisplayControls:
 
     def _build_region(self, window: MainWindow) -> None:
         self.roi_mode_radio = RadioButtons(
-            window._set_roi_mode,
+            window.camera_views.set_roi_mode,
             button_labels=[label for _mode, label in ROI_MODE_LABELS],
             columns=len(ROI_MODE_LABELS),
             start_value=RoiMode.ZOOMED,
@@ -217,22 +217,24 @@ class DisplayControls:
         self.roi_mode_radio.setToolTip(
             "What the fit, profiles and measurements use. ROI: the red rectangle. "
             "Full: the whole image. Zoomed: the visible part of the full image (wheel "
-            "or pinch: zoom, drag or two-finger scroll: move, double-click: whole image)."
+            "or pinch: zoom, drag or two-finger scroll: move, double-click: whole image). "
+            "The rectangle and the zoom are saved for each camera."
         )
         self.start_zoom_dropdown = Dropdown(
             START_ZOOM_CHOICES,
-            lambda text: window._set_start_zoom_choice(START_ZOOM_CHOICES.index(text)),
+            lambda text: window.camera_views.set_start_zoom_choice(
+                START_ZOOM_CHOICES.index(text)
+            ),
             label="Zoomed in at start",
             restore_closed_state=False,  # remembered per camera
         )
         self.start_zoom_dropdown.setToolTip(
             "When this camera starts and only a part of its image is shown: ask, show "
-            "the whole image, or keep the zoom without a warning. Remembered per "
-            "camera unit."
+            "the whole image, or keep the zoom without a warning."
         )
         self.start_zoom_dropdown.setEnabled(False)
         self.show_roi_checkbox = Checkbox(
-            lambda _value: window._set_roi_mode(self.roi_mode_radio.get()),
+            lambda _value: window.camera_views.set_roi_mode(self.roi_mode_radio.get()),
             "Show ROI outline",
             start_value=True,
         )
@@ -250,7 +252,7 @@ class DisplayControls:
 
     def _build_annotations(self, window: MainWindow) -> None:
         """Saturation highlight, measured contours and the three crosshairs."""
-        show = window._set_image_overlay
+        show = window.drawing.set_image_overlay
         self.highlight_saturated_checkbox = Checkbox(
             lambda v: show("highlight_saturated", v),
             "Highlight saturated pixels",
@@ -383,7 +385,7 @@ class DisplayControls:
         s = window.settings
         image_view = window.image_view
         self.grid_lines_selector = IntSelector(
-            window._set_grid_lines,
+            window.drawing.set_grid_lines,
             label="Grid Lines",
             start_value=10,
             min_int=0,
@@ -393,20 +395,23 @@ class DisplayControls:
         self.grid_lines_selector.setToolTip(
             "Number of grid lines over the image (0 = off)"
         )
-        self.show_x_checkbox = Checkbox(window._toggle_x_marker, "Show X")
+        self.show_x_checkbox = Checkbox(window.drawing.toggle_x_marker, "Show X")
         self.show_x_checkbox.setObjectName("show_x")
-        self.show_x_checkbox.setToolTip("Drag the X or move it with the arrow keys")
+        self.show_x_checkbox.setToolTip(
+            "Drag the X or move it with the arrow keys. Its position is saved for each camera."
+        )
         self.show_circle_checkbox = Checkbox(
             image_view.set_circle_marker_visible, "Show Circle"
         )
         self.show_circle_checkbox.setObjectName("show_circle")
         self.show_circle_checkbox.setToolTip(
             "Drag the inside to move the circle (or use the arrow keys) and its edge to "
-            "resize it around its center. The X takes priority where they overlap."
+            "resize it around its center. The X takes priority where they overlap. "
+            "Its position and size are saved for each camera."
         )
         self._build_annotations(window)
         self.ruler_checkbox = Checkbox(
-            window._toggle_ruler, "Show Ruler", start_value=True
+            window.drawing.toggle_ruler, "Show Ruler", start_value=True
         )
         self.ruler_checkbox.setObjectName("show_ruler")
         self.ruler_checkbox.setToolTip(

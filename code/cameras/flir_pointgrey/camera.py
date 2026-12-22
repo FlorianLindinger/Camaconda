@@ -67,11 +67,11 @@ class PointGreyCamera(Camera):
         timeout_ms: int = settings.FRAME_TIMEOUT_MS,
     ) -> None:
         self.expected_serial = ""
-        self.device_idx = int(device_idx)
+        self.device_idx = device_idx
         self.exposure_us = exposure_us
         self.gain_db = gain_db
         self.disable_auto = disable_auto
-        self.timeout_ms = int(timeout_ms)
+        self.timeout_ms = timeout_ms
         self._backend: SpinnakerBackend | None = None
 
     @classmethod

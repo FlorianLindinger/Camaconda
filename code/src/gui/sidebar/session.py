@@ -87,7 +87,7 @@ class SessionControls:
         session.end_session()
         log.info(f"Session ended: {folder.name}")
         self._show()
-        self._window._on_session_changed()
+        self._window.captures.on_session_changed()
 
     def save_details(self) -> None:
         """Write the camera in use and its settings to session.json."""
@@ -112,7 +112,7 @@ class SessionControls:
         folder = session.captures_folder()
         log.info(f"Session: new files are saved in {folder.name}")
         self._show()
-        self._window._on_session_changed()
+        self._window.captures.on_session_changed()
 
     def _on_start_or_end(self) -> None:
         if session.active_session() is not None:

@@ -33,7 +33,7 @@ class GenericCamera(Camera):
         bit_depth: int | None = settings.BIT_DEPTH,
         backend: int | None = settings.BACKEND,
     ) -> None:
-        self.device_idx = int(device_idx)
+        self.device_idx = device_idx
         self.bit_depth = bit_depth
         if backend is None:
             backend = cv2.CAP_DSHOW if sys.platform == "win32" else cv2.CAP_ANY
@@ -119,7 +119,7 @@ class GenericCamera(Camera):
         return settings.GAIN_LIMITS
 
     def is_connected(self) -> bool:
-        return self._capture is not None and bool(self._capture.isOpened())
+        return self._capture is not None and self._capture.isOpened()
 
     def close(self) -> None:
         if self._capture is not None:

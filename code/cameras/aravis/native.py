@@ -250,18 +250,8 @@ def runtime() -> Aravis:
             Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Camaconda" / "aravis"
         )
         target = root / version
-        if not (target / _LIBRARY).is_file():
-            root.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=root) as temporary:
-                stage = Path(temporary) / "runtime"
-                with ZipFile(_ARCHIVE) as archive:
-                    archive.extractall(stage)
-                try:
-                    stage.rename(target)
-                except FileExistsError:
-                    # Another Camaconda instance finished unpacking first.
-                    if not (target / _LIBRARY).is_file():
-                        raise
+        with ZipFile(_ARCHIVE) as archive:
+            _unpack(archive, target)
         return Aravis(target)
     except OSError as error:
         raise AravisError(
@@ -270,6 +260,36 @@ def runtime() -> Aravis:
 
 
 # --- Private helpers ---
+
+
+def _unpack(archive: ZipFile, target: Path) -> None:
+    """Fill ``target`` with the files of ``archive`` that are missing or incomplete."""
+    if not _incomplete(archive, target):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as temporary:
+        stage = Path(temporary) / "runtime"
+        archive.extractall(stage)
+        if not target.exists():
+            try:
+                stage.rename(target)
+            except OSError:  # another Camaconda instance finished unpacking first
+                if not target.is_dir():
+                    raise
+        for name in _incomplete(archive, target):
+            (stage / name).replace(target / name)
+
+
+def _incomplete(archive: ZipFile, target: Path) -> list[str]:
+    def complete(name: str, size: int) -> bool:
+        path = target / name
+        return path.is_file() and path.stat().st_size == size
+
+    return [
+        item.filename
+        for item in archive.infolist()
+        if not complete(item.filename, item.file_size)
+    ]
 
 
 class _GError(ct.Structure):

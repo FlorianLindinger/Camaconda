@@ -74,7 +74,7 @@ class DeadPixelControls:
         )
         self.detect_dead_button = Button(self.detect, "Detect in Background")
         self.detect_dead_button.setToolTip(
-            "Find hot/dead pixels in the saved background"
+            "Find hot/dead pixels in the saved background. They are saved for each camera."
         )
         self.clear_dead_button = Button(self.clear, "Clear Dead Pixels")
         self.clear_dead_button.setToolTip("Forget all marked pixels")
