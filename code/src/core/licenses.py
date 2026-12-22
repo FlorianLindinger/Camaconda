@@ -45,7 +45,7 @@ def license_text() -> str:
 
 def write_license_file() -> Path:
     """Save ``license_text()`` with this computer's data and return the file."""
-    path = config.LOCAL_DATA_DIR / "licenses.txt"
+    path = config.DATA_DIR / "licenses.txt"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(license_text(), encoding="utf-8")
     return path

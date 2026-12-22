@@ -20,7 +20,6 @@ from PySide6.QtCore import (
     QPoint,
     QPointF,
     QRectF,
-    QSettings,
     Qt,
     QTimer,
 )
@@ -71,7 +70,7 @@ from src.gui.qt_widgets import (
 )
 from src.gui.sidebar.display import POWER_BAR_FILLS, RoiMode, StartZoom
 
-from tests.helpers import present, records, returns
+from tests.helpers import present, records, returns, save_values, saved_in
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -96,7 +95,7 @@ def without_fit_consumers(window: "MainWindow") -> None:
 def window(qapp: QApplication, tmp_path: Path):
     from src.gui.main_window import MainWindow
 
-    win = MainWindow(state_file_path=tmp_path / "state.ini")
+    win = MainWindow(open_profile=saved_in(tmp_path / "state"))
     win.show()
     assert win.display_controls.roi_mode_radio.get() == RoiMode.ZOOMED  # default
     win.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ROI)  # most tests
@@ -131,7 +130,7 @@ def test_window_leaves_the_icon_to_pyapp(
     monkeypatch.setenv("ICON_PATH", str(launcher_icon))
     set_icon = Mock()
     monkeypatch.setattr(MainWindow, "setWindowIcon", set_icon)
-    window = MainWindow(state_file_path=tmp_path / "state.ini")
+    window = MainWindow(open_profile=saved_in(tmp_path / "state"))
     try:
         set_icon.assert_not_called()
     finally:
@@ -550,8 +549,8 @@ def test_top_bar_shows_what_is_placed_there_and_hides_when_empty(
 def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     from src.gui.main_window import MainWindow
 
-    path = tmp_path / "state.ini"
-    first = MainWindow(state_file_path=path)
+    path = tmp_path / "state"
+    first = MainWindow(open_profile=saved_in(path))
     first.show()
     run_events_for(0.2)
     first.display_controls.grid_lines_selector.set(3)
@@ -623,7 +622,7 @@ def test_gui_state_round_trip(qapp: QApplication, tmp_path: Path):
     output_height = splitter.sizes()[1]
     first.close()
 
-    second = MainWindow(state_file_path=path)
+    second = MainWindow(open_profile=saved_in(path))
     second.show()
     run_events_for(0.2)
     assert second.display_controls.grid_lines_selector.get() == 3
@@ -1097,7 +1096,7 @@ def test_plots_are_made_when_their_tab_is_first_shown(
         }
 
     def start() -> "MainWindow":
-        win = MainWindow(state_file_path=tmp_path / "state.ini")
+        win = MainWindow(open_profile=saved_in(tmp_path / "state"))
         win.show()
         run_events_for(0.3)
         return win
@@ -1403,12 +1402,10 @@ def test_colormap_saved_selection_is_restored(
 ):
     from src.gui.main_window import MainWindow
 
-    path = tmp_path / "state.ini"
-    state = QSettings(str(path), QSettings.Format.IniFormat)
-    state.setValue("value/colormap", saved)
-    state.sync()
+    path = tmp_path / "state"
+    save_values(path, {"value/colormap": saved})
 
-    window = MainWindow(state_file_path=path)
+    window = MainWindow(open_profile=saved_in(path))
     try:
         run_events_for(0.02)  # GUI state is restored on the next event-loop turn
         assert window.display_controls.colormap_dropdown.get() == restored
@@ -1568,7 +1565,7 @@ def test_label_is_kept_after_a_restart(window: "MainWindow", tmp_path: Path):
     editor = present(window.status_label_field.widget.lineEdit())
     QTest.keyClicks(editor, "GaSe")
     window.close()
-    second = MainWindow(state_file_path=tmp_path / "state.ini")
+    second = MainWindow(open_profile=saved_in(tmp_path / "state"))
     try:
         second.show()
         run_events_for(0.3)
@@ -1983,7 +1980,7 @@ def test_dragging_the_sidebar_below_half_its_minimum_hides_it(
     drag_to(round(0.3 * minimum))
     assert not sidebar.is_expanded() and sidebar.column.isHidden()
     window.close()  # saves the hidden sidebar with its former width
-    second = MainWindow(state_file_path=tmp_path / "state.ini")
+    second = MainWindow(open_profile=saved_in(tmp_path / "state"))
     try:
         second.show()
         run_events_for(0.3)
@@ -2067,20 +2064,17 @@ def test_camera_source_restores_after_debug_is_turned_off(
         lambda all_installs=False, include_alternate_backends=False: [],
     )
     monkeypatch.setattr("src.core.acquisition.CameraHandler.connect", returns(False))
-    path = tmp_path / "state.ini"
-    saved = QSettings(str(path), QSettings.Format.IniFormat)
-    saved.setValue(
-        "camera/source_selection", {"active": "simulated", "last_camera": "video:7"}
-    )
-    saved.sync()
+    path = tmp_path / "state"
+    selection = {"active": "simulated", "last_camera": "video:7"}
+    save_values(path, {"camera/source_selection": selection})
 
-    first = MainWindow(state_file_path=path)
+    first = MainWindow(open_profile=saved_in(path))
     assert first.advanced_controls.simulated_beam_checkbox.get()
     first.advanced_controls.simulated_beam_checkbox.set_and_trigger(False)
     assert first.camera_controls.source_dropdown.get() == "video:7"
     first.close()
 
-    second = MainWindow(state_file_path=path)
+    second = MainWindow(open_profile=saved_in(path))
     assert not second.advanced_controls.simulated_beam_checkbox.get()
     assert (
         second.settings.source
@@ -2094,7 +2088,7 @@ def test_decimal_point_used_under_german_locale(qapp: QApplication, tmp_path: Pa
     from src.gui.main_window import MainWindow
 
     QLocale.setDefault(QLocale(QLocale.Language.German))
-    window = MainWindow(state_file_path=tmp_path / "state.ini")
+    window = MainWindow(open_profile=saved_in(tmp_path / "state"))
     try:
         widget = window.camera_controls.gain_selector.widget
         widget.setValue(2.5)
@@ -2747,15 +2741,19 @@ def test_background_subtraction_toggle_stays_synced(
     )
 
 
-def test_ini_restores_typed_controls_from_strings(qapp: QApplication, tmp_path: Path):
+def test_imported_ini_restores_typed_controls_from_strings(
+    qapp: QApplication, tmp_path: Path
+):
     from src.gui.main_window import MainWindow
+    from src.gui.saved_state import import_gui_state
 
-    path = tmp_path / "state.ini"
-    path.write_text(
+    path, ini = tmp_path / "state", tmp_path / "gui_state.ini"
+    ini.write_text(
         "[value]\ngrid_lines=7\nmetrics_history_s=42\nfit_average_frames=5\ncamera_average_frames=4\nprofile_show_fit=false\nmetric_visible_mean=false\n",
         encoding="utf-8",
     )
-    window = MainWindow(state_file_path=path)
+    import_gui_state(ini, saved_in(path)())
+    window = MainWindow(open_profile=saved_in(path))
     try:
         run_events_for(0.2)
         assert window.display_controls.grid_lines_selector.get() == 7
@@ -2781,7 +2779,7 @@ def test_gui_profile_round_trips_settings_on_next_start(
     from src.gui.main_window import MainWindow
 
     profile = tmp_path / "settings.json"
-    first = MainWindow(state_file_path=tmp_path / "first.ini")
+    first = MainWindow(open_profile=saved_in(tmp_path / "first"))
     first.show()
     run_events_for(0.05)
     try:
@@ -2796,8 +2794,8 @@ def test_gui_profile_round_trips_settings_on_next_start(
     finally:
         first.close()
 
-    second_path = tmp_path / "second.ini"
-    second = MainWindow(state_file_path=second_path)
+    second_path = tmp_path / "second"
+    second = MainWindow(open_profile=saved_in(second_path))
     second.show()
     run_events_for(0.05)
     try:
@@ -2811,7 +2809,7 @@ def test_gui_profile_round_trips_settings_on_next_start(
     finally:
         second.close()
 
-    restored = MainWindow(state_file_path=second_path)
+    restored = MainWindow(open_profile=saved_in(second_path))
     restored.show()
     try:
         run_events_for(0.1)
@@ -3116,7 +3114,7 @@ def test_metrics_layout_survives_restarts_with_another_tab_in_front(
 
     heights = []
     for _start in range(3):
-        window = MainWindow(state_file_path=tmp_path / "state.ini")
+        window = MainWindow(open_profile=saved_in(tmp_path / "state"))
         window.resize(960, 770)
         window.show()
         run_events_for(0.3)  # the Metrics tab is in the background
@@ -4531,14 +4529,13 @@ def test_saved_subtraction_preference_does_not_capture_on_startup(
     from src.gui.main_window import MainWindow
 
     monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path / "backgrounds")
-    path = tmp_path / "state.ini"
-    saved = QSettings(str(path), QSettings.Format.IniFormat)
-    saved.setValue(
-        "camera/source_selection", {"active": "simulated", "last_camera": ""}
+    path = tmp_path / "state"
+    selection = {"active": "simulated", "last_camera": ""}
+    save_values(
+        path,
+        {"camera/source_selection": selection, "value/subtract_background": True},
     )
-    saved.setValue("value/subtract_background", True)
-    saved.sync()
-    window = MainWindow(state_file_path=path)
+    window = MainWindow(open_profile=saved_in(path))
     try:
         window.show()
         run_events_for(1.0)
@@ -6117,7 +6114,7 @@ def test_the_data_folder_button_creates_and_opens_it(
 
     urls: list[QUrl] = []
     monkeypatch.setattr(QDesktopServices, "openUrl", urls.append)
-    monkeypatch.setattr("src.config.LOCAL_DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr("src.config.DATA_DIR", tmp_path / "data")
     buttons = window.findChildren(QAbstractButton)
     next(b for b in buttons if b.text() == "Open Data Folder").click()
     assert (tmp_path / "data").is_dir()
@@ -6516,10 +6513,10 @@ def test_max_framerate_is_saved_per_camera(qapp: QApplication, tmp_path: Path):
     from cameras.generic.camera import GenericCamera
     from src.gui.main_window import MainWindow
 
-    path = tmp_path / "state.ini"
+    path = tmp_path / "state"
     first, second = GenericCamera(), GenericCamera()
     first.serial_number, second.serial_number = "A", "B"
-    window = MainWindow(state_file_path=path)
+    window = MainWindow(open_profile=saved_in(path))
     try:
         limit = window.camera_controls.max_fps_selector
         window._on_source_changed(first)
@@ -6532,7 +6529,7 @@ def test_max_framerate_is_saved_per_camera(qapp: QApplication, tmp_path: Path):
     finally:
         window.close()
 
-    restored = MainWindow(state_file_path=path)
+    restored = MainWindow(open_profile=saved_in(path))
     try:
         limit = restored.camera_controls.max_fps_selector
         restored._on_source_changed(first)

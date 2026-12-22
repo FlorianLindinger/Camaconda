@@ -1,7 +1,15 @@
 """Small helpers shared by the tests."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import TypeVar
+
+from pyapp.DONT_CHANGE.scripts.standalone.user_state import (
+    StatePaths,
+    UserState,
+    open_state,
+)
+from src.gui.saved_state import encode_value
 
 T = TypeVar("T")
 
@@ -28,3 +36,20 @@ def records(calls: list[tuple[object, ...]]) -> Callable[..., None]:
         calls.append(args)
 
     return fake
+
+
+def saved_in(folder: Path) -> Callable[[], UserState]:
+    """Opens the real profile in ``folder`` instead of the user's, for ``MainWindow``."""
+
+    def open_profile() -> UserState:
+        paths = StatePaths(folder / "portable", folder, "installed")
+        return open_state(paths, 1, "", None, None, None)
+
+    return open_profile
+
+
+def save_values(folder: Path, values: Mapping[str, object]) -> None:
+    """Save these GUI values for the next ``saved_in(folder)``."""
+    profile = saved_in(folder)()
+    profile.values.update({key: encode_value(value) for key, value in values.items()})
+    profile.save()

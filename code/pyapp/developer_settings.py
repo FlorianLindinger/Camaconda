@@ -45,9 +45,9 @@ terminal_title = f"{program_name}"
 app_version = "1.1.1"
 
 # --- Saved data ---
-# Where logs and crash logs go. Camaconda has no user settings file and keeps its own GUI state.
+# Where logs, crash logs, the GUI state and camera calibrations go. Camaconda has no user settings file.
 #   "prompt_installed"  user_data_folder; the project folder for a run in which that cannot be written
-#   "portable"          the folders "logs" and "crash logs" in the project folder
+#   "portable"          the project folder (GUI state and calibrations: generated/app-data/camaconda)
 # Captures do not follow this setting: see CAPTURES_DIR in code/src/config.py.
 # All modes: README.md, "Versioned user state".
 user_state_mode = "prompt_installed"
@@ -214,7 +214,7 @@ crash_report_copy_button = True
 #   "https://..."   any other issue form; the report goes into its title and body (no update checks)
 github_repository = "FlorianLindinger/Camaconda"
 # Let the people using the app open a prefilled problem report / feature request on github_repository:
-# the crash window, the jump list entries, pyapp_api.report_issue and code/pyapp/report.
+# the crash window, the jump list entries, pyapp_api.report_issue and code/pyapp/bugs_and_feature_requests.
 # False: they are left out.
 problem_reports = True
 feature_requests = True

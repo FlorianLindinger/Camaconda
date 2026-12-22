@@ -8,6 +8,7 @@ connect), shown with a "[Problem]" prefix like the "[Warning]" and "[Error]" one
 import logging
 import sys
 
+from PySide6.QtCore import QMessageLogContext, QtMsgType, qInstallMessageHandler
 from src.core.utils import print_is_suppressed
 
 PROBLEM = 25  # between INFO and WARNING
@@ -46,7 +47,27 @@ def setup_logging() -> None:
     root.setLevel(logging.INFO)
 
 
+def hide_harmless_qt_messages() -> None:
+    """Drop Qt messages that need no action; the others still go to stderr."""
+    qInstallMessageHandler(_show_qt_message)
+
+
 # --- Private helpers ---
+
+
+def _show_qt_message(
+    _kind: QtMsgType, _context: QMessageLogContext, message: str | None
+) -> None:
+    # Windows has 16 precise timers per process. Qt starts a short one for each new
+    # drop-down list, more than that before the window opens; slightly later is fine.
+    if message is None or "Failed to create a precise timer" in message:
+        return
+    try:
+        sys.stderr.write(message + "\n")
+        sys.stderr.flush()
+    except (OSError, ValueError, AttributeError):  # no console (pythonw), closed
+        pass
+
 
 _PREFIXES = {
     logging.ERROR: "[Error] ",

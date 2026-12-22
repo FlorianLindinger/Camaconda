@@ -38,23 +38,19 @@ CODE_DIR = SRC_DIR.parent
 
 COMPILED: bool = getattr(sys, "frozen", False) or "__compiled__" in globals()
 
-# For relative capture paths; Qt also finds a Documents folder in OneDrive.
+# The user's data; Qt also finds a Documents folder in OneDrive. DATA_DIR and CAMERA_DATA_DIR
+# are replaced at the start if PyApp uses another folder, see src/gui/saved_state.py.
 _location = QStandardPaths.StandardLocation
-CAPTURES_DIR = (
-    Path(QStandardPaths.writableLocation(_location.DocumentsLocation)) / APP_NAME
-)
+DATA_DIR = Path(QStandardPaths.writableLocation(_location.DocumentsLocation)) / APP_NAME
+CAPTURES_DIR = DATA_DIR  # for relative capture paths
+CAMERA_DATA_DIR = DATA_DIR / "cameras"  # calibration of each camera
 
-# This computer's GUI state and camera calibration (ignored by Git).
-LOCAL_DATA_DIR = SRC_DIR / "local_data"
-
-if COMPILED:
-    # The single .exe unpacks its code into a temporary folder that is deleted at the end. This
-    # folder also stays the same when the .exe is moved or replaced by a newer one.
-    _user_data = QStandardPaths.writableLocation(_location.GenericDataLocation)
-    LOCAL_DATA_DIR = Path(_user_data) / APP_NAME  # %LOCALAPPDATA%
-
-GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
-CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
+# Where version 1.1.1 and older saved the GUI state and calibrations; copied once.
+OLD_DATA_DIR = SRC_DIR / "local_data"
+if COMPILED:  # %LOCALAPPDATA%
+    OLD_DATA_DIR = (
+        Path(QStandardPaths.writableLocation(_location.GenericDataLocation)) / APP_NAME
+    )
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════

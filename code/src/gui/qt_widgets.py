@@ -1,4 +1,3 @@
-import base64
 import builtins
 import functools
 import json
@@ -25,6 +24,13 @@ from typing import (
 
 from src.core.log import PROBLEM, message_text
 from src.core.utils import disguise_as_print, print_is_suppressed
+from src.gui.saved_state import (
+    SavedProfile,
+    decode_object,
+    decode_value,
+    encode_value,
+    open_saved_profile,
+)
 
 # Keep Matplotlib on the same Qt binding as the rest of the app.
 os.environ["QT_API"] = "pyside6"
@@ -40,7 +46,6 @@ from PySide6.QtCore import (
     QPoint,
     QRect,
     QSaveFile,
-    QSettings,
     QSignalBlocker,
     QSize,
     Qt,
@@ -2439,20 +2444,41 @@ class Sidebar(QScrollArea):
         return found
 
 
-class GuiStateStore(QSettings):
-    """Saves widget states on close and restores them on the next start (INI file).
+class GuiStateStore(QObject):
+    """Saves widget states on close and restores them on the next start.
 
     Only widgets with an ``objectName`` are saved, so that every value has a stable key.
     ValueWidgets (``get``/``set``), QSplitters, the sidebar and widgets with
     ``get_saved_state``/``restore_saved_state`` are supported.
+
+    Parameters
+    ----------
+    open_profile
+        Opens the saved profile; again if another instance changed it. None from it:
+        nothing is saved.
+    window
+        The window whose widgets are saved.
     """
 
     _PENDING_PROFILE = "profile/pending"
     _PROFILE_FORMAT = "camaconda-gui-settings"
+    _SAVE_DELAY_MS = 500  # collects the changes made together, e.g. while dragging
 
-    def __init__(self, path: str | Path, window: "SidebarWindow") -> None:
-        super().__init__(str(path), QSettings.Format.IniFormat)
-        self.window = window
+    def __init__(
+        self, open_profile: Callable[[], SavedProfile | None], window: "SidebarWindow"
+    ) -> None:
+        super().__init__(window)
+        self._window = window
+        self._open_profile = open_profile
+        self._profile = open_profile()
+        self._values = dict(self._profile.values) if self._profile else {}
+        # keys changed since the last save (None: removed), applied again if another
+        # instance saved in between
+        self._changes: dict[str, object] = {}
+        self._cleared = False
+        self._save_failed = False
+        self._save_timer = QTimer(self, singleShot=True, interval=self._SAVE_DELAY_MS)
+        self._save_timer.timeout.connect(self.sync)
         self.do_not_save_on_next_close = False
         pending = self.value(self._PENDING_PROFILE, "", type=str)
         if isinstance(pending, str) and pending:
@@ -2467,6 +2493,88 @@ class GuiStateStore(QSettings):
                     self.setValue(key, value)
             self.sync()
 
+    @property
+    def path(self) -> Path | None:
+        """The profile's file; None if nothing is saved."""
+        return self._profile.path if self._profile else None
+
+    def allKeys(self) -> list[str]:
+        return sorted(self._values)
+
+    def contains(self, key: str) -> bool:
+        return key in self._values
+
+    def value(
+        self, key: str, default: object = None, type: builtins.type | None = None
+    ) -> Any:  # what a widget or the camera code saved under this key
+        """A copy of a saved value; ``type`` also converts the text of imported INI files."""
+        if key not in self._values:
+            return default
+        value = decode_value(self._values[key])
+        if type is None or isinstance(value, type):
+            return value
+        if type is bool:
+            return str(value).lower() in ("true", "1")
+        if type is list:
+            return [value]
+        return type(value)
+
+    def setValue(self, key: str, value: object) -> None:
+        """Save a copy of ``value`` within a second; None removes the key."""
+        if value is None:
+            self.remove(key)
+            return
+        encoded = encode_value(value)
+        if key in self._values and self._values[key] == encoded:
+            return
+        self._values[key] = self._changes[key] = encoded
+        self._save_timer.start()
+
+    def remove(self, key: str) -> None:
+        if self._values.pop(key, None) is not None:
+            self._changes[key] = None
+            self._save_timer.start()
+
+    def clear(self) -> None:
+        self._values.clear()
+        self._changes.clear()
+        self._cleared = True
+        self._save_timer.start()
+
+    def sync(self) -> bool:
+        """Write the changes; False if that failed (also logged, once)."""
+        self._save_timer.stop()
+        if self._profile is None:
+            return False
+        if not self._changes and not self._cleared:
+            return True
+        try:
+            self._replace_profile_values(self._profile)
+            try:
+                self._profile.save()
+            except RuntimeError:  # another instance saved: keep its other changes
+                profile = self._open_profile()
+                if profile is None:
+                    return False
+                if not self._cleared:
+                    self._values = dict(profile.values)
+                    for key, value in self._changes.items():
+                        if value is None:
+                            self._values.pop(key, None)
+                        else:
+                            self._values[key] = value
+                self._profile = profile
+                self._replace_profile_values(profile)
+                profile.save()
+        except (OSError, RuntimeError, ValueError) as error:
+            if not self._save_failed:
+                log.warning(f"Could not save the GUI settings: {error}")
+            self._save_failed = True
+            return False
+        self._changes.clear()
+        self._cleared = self._save_failed = False
+        return True
+
     def reset(self) -> None:
         """Forget the saved state; the next start uses the defaults."""
         self.do_not_save_on_next_close = True
@@ -2476,7 +2584,7 @@ class GuiStateStore(QSettings):
     def string_list(self, key: str, default: Sequence[str] = ()) -> list[str]:
         """A saved list of strings; ``default`` if it is missing or not a list."""
         value = self.value(key, list(default))
-        if isinstance(value, str):  # QSettings stores a one-item list as plain text
+        if isinstance(value, str):  # an imported INI file has a one-item list as text
             return [value]
         return [str(item) for item in value] if isinstance(value, list) else [*default]
 
@@ -2496,16 +2604,16 @@ class GuiStateStore(QSettings):
     def export_profile(self, path: Path) -> None:
         """Write the current GUI preferences and layouts as a portable JSON profile."""
         values = {
-            key: self.value(key)
-            for key in self.allKeys()
+            key: value
+            for key, value in self._values.items()
             if key != self._PENDING_PROFILE
         }
-        values.update(self._widget_state())
+        for key, value in self._widget_state().items():
+            values[key] = encode_value(value)
         document = {"format": self._PROFILE_FORMAT, "version": 1, "settings": values}
         encoded = (
             json.dumps(
                 document,
-                default=self._encode_profile_value,
                 ensure_ascii=False,
                 indent=2,
             ).encode("utf-8")
@@ -2524,14 +2632,13 @@ class GuiStateStore(QSettings):
         document = path.read_text(encoding="utf-8-sig")
         self._decode_profile(document)
         self.setValue(self._PENDING_PROFILE, document)
-        self.sync()
-        if self.status() != QSettings.Status.NoError:
+        if not self.sync():
             raise OSError("Could not queue GUI settings for the next start.")
 
     def _widget_state(self) -> dict[str, object]:
         values: dict[str, object] = {
-            "window/geometry": self.window.saveGeometry(),
-            "window/state": self.window.saveState(),
+            "window/geometry": self._window.saveGeometry(),
+            "window/state": self._window.saveState(),
         }
         for widget in self._named(QSplitter):
             values[f"splitter/{widget.objectName()}"] = widget.saveState()
@@ -2541,31 +2648,14 @@ class GuiStateStore(QSettings):
         for widget in self._named(QWidget):
             if isinstance(widget, _SavesState):
                 values[f"custom/{widget.objectName()}"] = widget.get_saved_state()
-        sidebar = self.window.sidebar
+        sidebar = self._window.sidebar
         values["sidebar/expanded"] = sidebar.is_expanded()
         values["sidebar/width"] = sidebar.get_expanded_width()
         return values
 
-    @staticmethod
-    def _encode_profile_value(value: object) -> dict[str, str]:
-        if isinstance(value, QByteArray):
-            return {"$qt_bytes": base64.b64encode(value.data()).decode("ascii")}
-        raise TypeError(f"Cannot export GUI setting of type {type(value).__name__}")
-
-    @staticmethod
-    def _decode_profile_value(
-        value: dict[str, object],
-    ) -> dict[str, object] | QByteArray:
-        if value.keys() == {"$qt_bytes"}:
-            payload = value["$qt_bytes"]
-            if not isinstance(payload, str):
-                raise ValueError("Invalid Qt layout data.")
-            return QByteArray(base64.b64decode(payload, validate=True))
-        return value
-
     @classmethod
     def _decode_profile(cls, document: str) -> dict[str, object]:
-        profile: object = json.loads(document, object_hook=cls._decode_profile_value)
+        profile: object = json.loads(document, object_hook=decode_object)
         if (
             not isinstance(profile, dict)
             or profile.get("format") != cls._PROFILE_FORMAT
@@ -2593,9 +2683,9 @@ class GuiStateStore(QSettings):
 
     def restore_state(self) -> None:
         if (geometry := self.value("window/geometry")) is not None:
-            self.window.restoreGeometry(geometry)
+            self._window.restoreGeometry(geometry)
         if (state := self.value("window/state")) is not None:
-            self.window.restoreState(state)
+            self._window.restoreState(state)
         for widget in self._named(QSplitter):
             if (state := self.value(f"splitter/{widget.objectName()}")) is not None:
                 widget.restoreState(state)
@@ -2618,14 +2708,18 @@ class GuiStateStore(QSettings):
                         widget.restore_saved_state(value)
                     except (KeyError, TypeError, ValueError) as error:
                         log.warning(f"Could not restore {widget.objectName()}: {error}")
-        sidebar = self.window.sidebar
+        sidebar = self._window.sidebar
         if (expanded := self.value("sidebar/expanded")) is not None:
             sidebar.set_expanded_state(str(expanded).lower() in ("true", "1"))
         if (width := self.value("sidebar/width")) is not None:
             sidebar.set_width(int(width))
 
+    def _replace_profile_values(self, profile: SavedProfile) -> None:
+        profile.values.clear()
+        profile.values.update(self._values)
+
     def _named(self, cls: type[Q]) -> list[Q]:
-        return [w for w in self.window.findChildren(cls) if w.objectName()]
+        return [w for w in self._window.findChildren(cls) if w.objectName()]
 
 
 class SidebarWindow(QMainWindow):
@@ -2650,8 +2744,8 @@ class SidebarWindow(QMainWindow):
         Widest the sidebar gets [px].
     default_sidebar_expanded_state
         Show the sidebar at the first start.
-    state_file_path
-        INI file for the saved widget states.
+    open_profile
+        Opens the profile with the saved widget states (see ``GuiStateStore``).
     add_output_terminal
         Show printed messages below the sidebar.
     """
@@ -2665,7 +2759,7 @@ class SidebarWindow(QMainWindow):
         default_sidebar_width: int = 200,
         sidebar_max_width: int = 400,
         default_sidebar_expanded_state: bool = True,
-        state_file_path: str | Path = "gui_state.ini",
+        open_profile: Callable[[], SavedProfile | None] = open_saved_profile,
         add_output_terminal: bool = True,
     ) -> None:
         # Qt sends theme and layout events from inside __init__ already
@@ -2674,7 +2768,7 @@ class SidebarWindow(QMainWindow):
         super().__init__()
         self.resize(int(default_width), int(default_height))
 
-        self.gui_state = GuiStateStore(state_file_path, self)
+        self.gui_state = GuiStateStore(open_profile, self)
         # restore after the subclass __init__, once its widgets exist
         QTimer.singleShot(0, self.gui_state.restore_state)
 
@@ -2851,7 +2945,7 @@ class ImageWindow(SidebarWindow):
         default_sidebar_width: int = 200,
         sidebar_max_width: int = 400,
         default_sidebar_expanded_state: bool = True,
-        state_file_path: str | Path = "gui_state.ini",
+        open_profile: Callable[[], SavedProfile | None] = open_saved_profile,
         add_output_terminal: bool = True,
     ) -> None:
         self._theme_event_types = {
@@ -2867,7 +2961,7 @@ class ImageWindow(SidebarWindow):
             default_sidebar_width=default_sidebar_width,
             sidebar_max_width=sidebar_max_width,
             default_sidebar_expanded_state=default_sidebar_expanded_state,
-            state_file_path=state_file_path,
+            open_profile=open_profile,
             add_output_terminal=add_output_terminal,
         )
         self.current_image: np.ndarray | None = None

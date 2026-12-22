@@ -6,7 +6,7 @@ import re
 import sys
 import threading
 import time
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import replace
 from functools import partial
 from math import ceil, isfinite, prod
@@ -154,6 +154,7 @@ from src.gui.qt_widgets import (
 from src.gui.readiness import Check, ReadinessDialog, readiness_checks
 from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.roi_view import RoiView
+from src.gui.saved_state import SavedProfile, open_saved_profile
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import REPORT_TEXT, SIMULATED_LABEL, AdvancedControls
@@ -251,7 +252,9 @@ In Metrics, drag plot title bars to rearrange plots and dividers to resize them.
 
 
 class MainWindow(ImageWindow):
-    def __init__(self, state_file_path: str | Path = config.GUI_STATE_PATH) -> None:
+    def __init__(
+        self, open_profile: Callable[[], SavedProfile | None] = open_saved_profile
+    ) -> None:
         locale = QLocale.c()
         locale.setNumberOptions(
             QLocale.NumberOption.OmitGroupSeparator
@@ -303,7 +306,7 @@ class MainWindow(ImageWindow):
             default_height=900,
             default_sidebar_width=260,
             sidebar_max_width=config.SIDEBAR_MAX_WIDTH_PX,
-            state_file_path=state_file_path,
+            open_profile=open_profile,
             add_output_terminal=True,
             image_widget=image_view,
             side_widget=self.power_column,
@@ -373,7 +376,8 @@ class MainWindow(ImageWindow):
         self.mode_banner = self._build_mode_banner()
         self.start_zoom_banner = self._build_start_zoom_banner()
         self._build_sidebar()
-        self._build_docks(Path(state_file_path).with_suffix(".diff.tiff"))
+        state_path = self.gui_state.path or config.DATA_DIR / "gui-state.json"
+        self._build_docks(state_path.with_suffix(".diff.tiff"))
         self._build_shortcuts()
         self._build_status_bar()
         self._finish_build()
@@ -1954,7 +1958,7 @@ class MainWindow(ImageWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _open_data_folder(self) -> None:
-        folder = config.LOCAL_DATA_DIR
+        folder = config.DATA_DIR
         folder.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 

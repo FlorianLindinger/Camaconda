@@ -13,11 +13,12 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
   `code/cameras/template_company_series/`. A type's extra packages are declared in its
   `camera.py` (`pip_requirements`) and installed on demand, not in `developer_settings.py`.
 - **Settings:** the app's own constants (paths, colors, update rates) are in `code/src/config.py`.
-  There is no `code/settings.py` (`user_settings_path = ""`). Per-PC GUI state and camera
-  calibration are in `code/src/local_data/` (not in Git).
+  There is no `code/settings.py` (`user_settings_path = ""`). GUI state and camera
+  calibration are in `Documents\Camaconda` (`gui-state.json` and `cameras`), through
+  `code/src/gui/saved_state.py`. `code/src/local_data/` is where 1.1.1 and older kept them.
 - **Saved files:** captures, logs and crash logs go to `Documents\Camaconda` (`CAPTURES_DIR` in
-  `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests redirect
-  `CAPTURES_DIR` to a temporary folder.
+  `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests
+  redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
@@ -37,7 +38,7 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 even for files outside the launcher. The app instructions below also apply to the example app.
 
 **In an app**, never edit `code/pyapp/DONT_CHANGE/`. Updates replace the launcher.
-Report problems via `code/pyapp/report/Report PyApp-Template problem.cmd`.
+Report problems via `code/pyapp/bugs_and_feature_requests/Report PyApp-Template problem.cmd`.
 Never hand-edit `code/pyapp/generated/`, including `pyproject.toml` and `uv.lock`.
 
 ### Token efficiency

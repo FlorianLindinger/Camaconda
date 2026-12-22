@@ -32,7 +32,7 @@ def test_license_text_covers_qt_python_and_the_packages():
 def test_license_file_is_saved_with_the_local_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    monkeypatch.setattr(config, "LOCAL_DATA_DIR", tmp_path / "data")
+    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
     path = licenses.write_license_file()
     assert path.parent == tmp_path / "data"
     assert path.read_text(encoding="utf-8") == licenses.license_text()
@@ -81,7 +81,8 @@ def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
 def test_nuitka_build_uses_persistent_data_folders():
     settings = runpy.run_path(config.__file__, init_globals={"__compiled__": object()})
     assert settings["COMPILED"]
-    assert settings["LOCAL_DATA_DIR"].name == config.APP_NAME
+    assert settings["OLD_DATA_DIR"].name == config.APP_NAME
+    assert settings["CAMERA_DATA_DIR"].parent.name == config.APP_NAME
     assert settings["CAPTURES_DIR"].name == config.APP_NAME
 
 

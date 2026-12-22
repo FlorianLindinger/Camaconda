@@ -18,7 +18,7 @@ code/
     licenses/          license texts that the packages do not include
     gui/               main window, panels, plots, image and ROI views, docks, bars,
                        sidebar/ (one module per sidebar section), reusable Qt widgets
-    local_data/        per-computer GUI state and camera calibration (not in Git)
+    local_data/        GUI state and calibration of version 1.1.1 and older (not in Git)
   tests/               pytest suite and run_all_tests.cmd
   pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates
                        TODO.md lists open tasks

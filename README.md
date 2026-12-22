@@ -97,8 +97,8 @@ When available as a release asset, `Camaconda-<version>-windows.exe` is an optio
 that runs without Setup. We attach it after testing that build with a real camera. The ZIP above
 is the recommended download. The executable takes about 10 seconds to start because it unpacks
 itself each time. Windows may warn about it
-because it is not signed. Captures go to `Documents\Camaconda`, settings and camera calibration to
-`%LOCALAPPDATA%\Camaconda`, so you can move the `.exe` or replace it with a newer one.
+because it is not signed. Captures, settings and camera calibration go to
+`Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
 Grey cameras. Cameras that need an extra Python package work only with the launcher version above.
@@ -108,8 +108,9 @@ Grey cameras. Cameras that need an extra Python package work only with the launc
 Close Camaconda and delete:
 
 1. the `.exe`
-2. `%LOCALAPPDATA%\Camaconda`: settings and camera calibrations (**Advanced → Open Data Folder**)
-3. `Documents\Camaconda`: your captures and logs, only if you no longer need them
+2. `Documents\Camaconda` (**Advanced → Open Data Folder**): settings (`gui-state.json`), camera
+   calibrations (`cameras`), captures and logs. Keep what you still need
+3. `%LOCALAPPDATA%\Camaconda`: icons, and the settings of version 1.1.1 and older
 
 ### Existing Python environment
 
@@ -398,6 +399,8 @@ exposure** shortens the exposure when the peak exceeds a target level.
 Files are saved in `Documents\Camaconda` unless another folder is selected. **Open Captures Folder**
 in the sidebar opens it. Logs and crash logs are in its `logs` and `crash logs` folders. Up to version
 1.1.1, captures and logs were in the Camaconda folder; files that are already there stay there.
+Settings and camera calibrations are there too, in `gui-state.json` and `cameras`. The first start
+copies those of version 1.1.1 and older.
 
 - **Snapshot** (Ctrl+S) averages the image over a set time. The default TIFF contains a color
   preview, the raw camera values, an optional background-subtracted image and the settings as

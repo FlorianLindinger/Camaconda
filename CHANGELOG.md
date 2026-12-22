@@ -4,6 +4,10 @@
 
 - Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
   Existing files stay in the `captures`, `logs` and `crash logs` folders of the Camaconda folder.
+- Settings, window layout and camera calibrations are saved in `Documents\Camaconda` too, so they
+  are kept when you update, move or replace Camaconda. The first start copies the existing ones.
+- Two running copies of Camaconda no longer overwrite each other's saved settings.
+- The start no longer prints "Failed to create a precise timer".
 - **Check for updates** in the taskbar menu can install a newer Camaconda release. **Change version**
   lists all releases, also older ones. Settings, camera calibrations and captures stay.
 - The single `.exe` can download a newer release and replace itself after asking.

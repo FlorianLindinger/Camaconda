@@ -9,13 +9,16 @@ from pathlib import Path
 
 
 def main() -> int:
+    import pyapp_api
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from src.config import COMPILED
-    from src.core.log import setup_logging
+    from src.core.log import hide_harmless_qt_messages, setup_logging
     from src.gui.main_window import MainWindow
+    from src.gui.saved_state import prepare_saved_data
 
     setup_logging()
+    hide_harmless_qt_messages()
     app = QApplication(sys.argv)
     # Always dark:
     if hasattr(app.styleHints(), "setColorScheme"):
@@ -24,6 +27,10 @@ def main() -> int:
         from PySide6.QtGui import QIcon
 
         app.setWindowIcon(QIcon(str(Path(__file__).with_name("icon.ico"))))
+    try:
+        prepare_saved_data()
+    except pyapp_api.UserStateCancelled:
+        return 0
     window = MainWindow()
     window.show()
     return app.exec()
