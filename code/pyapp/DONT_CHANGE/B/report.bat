@@ -1,7 +1,7 @@
 @echo off
 rem report.bat: opens a new problem report or feature request in the browser. Arguments: "app" or "template", then "bug" or "feature".
 rem Run by the jump list's "Report a problem" / "Request a feature" (started minimized) and by the
-rem .cmd files in code\pyapp\report. "template" reports go to PyApp-Template itself.
+rem .cmd files in code\pyapp\bugs_and_feature_requests. "template" reports go to PyApp-Template itself.
 rem See W.bat for the batch basics.
 setlocal EnableExtensions DisableDelayedExpansion
 if not defined PYAPP_TERMINAL_TITLE (

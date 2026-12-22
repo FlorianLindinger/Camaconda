@@ -60,6 +60,8 @@ TOOL_SETTINGS = "code/pyproject.toml"
 # settings in a new file beside it would have no effect.
 BUILD_SETTINGS = "code/pyapp/compilation/modifiable_presets.json"
 OLD_BUILD_SETTINGS = "code/pyapp/compilation/settings.json"
+ISSUE_SHORTCUTS = "code/pyapp/bugs_and_feature_requests/"
+OLD_ISSUE_SHORTCUTS = "code/pyapp/report/"
 OWN_TOOL_SETTINGS = ("pyproject.toml", "ruff.toml", ".ruff.toml", "pyrefly.toml")
 
 fail_message = "Creating the project files failed: {e}"
@@ -102,6 +104,10 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
     files = (path for path in source.rglob("*") if path.is_file() and "__pycache__" not in path.parts)
     for name in sorted((path.relative_to(source).as_posix() for path in files), key=str.casefold):
         path, target = source / name, root / name
+        # A launcher update leaves the original shortcuts in place. Do not duplicate them on repair.
+        if name.startswith(ISSUE_SHORTCUTS) and (root / OLD_ISSUE_SHORTCUTS / path.name).is_file():
+            skipped.append(name)
+            continue
         if target.exists():
             skipped.append(name)
             if path.name in RULE_FILES and target.is_file():

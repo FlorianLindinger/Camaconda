@@ -91,14 +91,14 @@ def notification_image() -> Optional[str]:
 APP_ID_REGISTRY_KEY = "Software\\Classes\\AppUserModelId\\"
 
 
-def register_app_ids(app_ids: List[str], display_name: str) -> None:
+def register_app_ids(app_ids: List[str], display_name: str, *, use_project_icon: bool = True) -> None:
     """Let Windows show notifications for these AppUserModelIDs, under ``display_name`` and the app's icon.
 
     Without this (or a Start Menu shortcut carrying the ID), Windows accepts a toast and drops it.
     """
     import winreg
 
-    icon = notification_image()
+    icon = notification_image() if use_project_icon else None
     for app_id in app_ids:
         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, APP_ID_REGISTRY_KEY + app_id) as key:
             winreg.SetValueEx(key, "DisplayName", 0, winreg.REG_SZ, display_name)
@@ -213,16 +213,22 @@ def show(
     crash_log_path: Optional[str] = None,
     open_path: Optional[str] = None,
     display_name: str = "",
+    compiled: bool = False,
+    wait: bool = True,
 ) -> Optional[str]:
     """Return an actionable problem, or None when Windows accepted the request (not proof of delivery).
 
     With ``display_name``, an app ID Windows does not know yet is registered under that name first.
+    ``wait=False`` does not wait for the answer and returns None, for a program that is ending.
     """
     if not app_id:
         return "Windows notification needs an app ID. Run Setup and start using a generated shortcut."
     if display_name:
         try:
-            ensure_registered(app_id, display_name)
+            if compiled:
+                register_app_ids([app_id], display_name, use_project_icon=False)
+            else:
+                ensure_registered(app_id, display_name)
         except OSError:
             # The registry may be locked down; the toast is still tried (a Start Menu shortcut may carry the ID).
             note_ignored("register the notification app ID")
@@ -231,22 +237,25 @@ def show(
         message,
         log_path=log_path,
         crash_log_path=crash_log_path,
-        image_path=notification_image(),
+        image_path=None if compiled else notification_image(),
         open_path=open_path,
     )
     env = os.environ.copy()
     env.update(PYAPP_TOAST_XML=xml, PYAPP_TOAST_APP_ID=app_id)
     encoded = base64.b64encode(TOAST_SCRIPT.encode("utf-16-le")).decode("ascii")
     # The system Windows PowerShell executable runs a fixed script; all configured text is data.
+    output = subprocess.PIPE if wait else subprocess.DEVNULL
     process = subprocess.Popen(  # noqa: S603
         [paths.POWERSHELL_EXE, "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-EncodedCommand", encoded],
         env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stdout=output,
+        stderr=output,
         encoding="utf-8",
         errors="replace",
         creationflags=subprocess.CREATE_NO_WINDOW,
     )
+    if not wait:  # reading the answer needs threads, which some Pythons refuse to start at their end
+        return None
     try:
         stdout, stderr = process.communicate(timeout=WAIT_SECONDS)
     except subprocess.TimeoutExpired:

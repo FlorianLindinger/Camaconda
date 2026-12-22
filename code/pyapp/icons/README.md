@@ -67,10 +67,11 @@ it the same way and run Setup; `regenerate icons.cmd` is not needed, no shortcut
 | `minimize_to_tray_symbol.png` | Minimize to tray |
 | `always_on_top_symbol.png` | Always on top (on/off) |
 | `restart_symbol.png` | Restart |
-| `project_folder_symbol.png` | Open project folder (otherwise Explorer's icon) |
+| `project_folder_symbol.png` | Open app folder (otherwise Explorer's icon) |
 | `report_problem_symbol.png` | Report a problem |
 | `request_feature_symbol.png` | Request a feature |
 | `check_for_updates_symbol.png` | Check for updates |
+| `change_version_symbol.png` | Change version |
 
 The launch modes show `icon.ico`; add `terminal_symbol.png`, `no_terminal_symbol.png` or
 `browser_terminal_symbol.png` to give one its own picture. Delete a replacement and run Setup to

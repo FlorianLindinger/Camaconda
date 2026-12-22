@@ -10,8 +10,12 @@ is broken, or on Linux, where the launcher does not run.
 
 Both first show the main script, the Python they use, your packages (installed or missing) and
 their folders, then run the app. The code that does this is
-`../DONT_CHANGE/scripts/actions/start_without_launcher.py`. It uses nothing else from the
+`../DONT_CHANGE/scripts/actions/start_without_launcher.py`. It needs nothing else from the
 launcher, so it keeps working when the rest of `DONT_CHANGE` is broken.
+
+`import settings` works as with the launcher: it reads the user's `settings.py`, which is created from
+`../default_settings.py` if missing. In installed mode the launcher's code finds that file. If that code is broken, a
+warning says so and the import fails.
 
 ## Which Python
 

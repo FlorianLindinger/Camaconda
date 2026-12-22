@@ -68,7 +68,7 @@ class ShortcutTests(unittest.TestCase):
         ) as set_tasks:
             shown = shortcuts.sync_jump_lists(s, "app.1")
         lists = {call.args[0]: [task.title or "---" for task in call.args[1]] for call in set_tasks.call_args_list}
-        rest = ["---", "STOP", "Logs", "---", "Open project folder"]
+        rest = ["---", "STOP", "Logs", "---", "Open app folder"]
         self.assertEqual(
             lists,
             {"app.1": ["No-Terminal", *rest], "app.1W": ["App", *rest]},  # Windows adds a button's own
@@ -266,6 +266,7 @@ class ShortcutTests(unittest.TestCase):
             "report_problem",
             "request_feature",
             "check_for_updates",
+            "change_version",
         ]
         s = SimpleNamespace(
             taskbar_jump_list=dict.fromkeys(entries, "on"),
@@ -489,7 +490,8 @@ class ShortcutTests(unittest.TestCase):
 
         rows = [("terminal", "App", "app.ico", "W.bat", "app.1", "app.1", "")]
         s = SimpleNamespace(
-            taskbar_jump_list={"check_for_updates": "on"},
+            taskbar_jump_list={"check_for_updates": "on", "change_version": "on"},
+            jump_list_labels={"change_version": "Other version"},
             github_repository="you/app",
             check_for_app_updates=True,
             app_version="1.0",
@@ -498,10 +500,13 @@ class ShortcutTests(unittest.TestCase):
         with mock.patch.object(shortcuts, "shortcut_definitions", return_value=rows), mock.patch.object(
             jump_list, "set_tasks"
         ) as set_tasks:
-            self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), ["Check for updates"])
-            (task,) = set_tasks.call_args.args[1]
-            self.assertFalse(task.minimized)  # its window shows the answer
+            self.assertEqual(
+                shortcuts.sync_jump_lists(s, "app.1"), ["Check for updates (v1.0)", "Other version (v1.0)"]
+            )
+            task, other = set_tasks.call_args.args[1]
+            self.assertFalse(task.minimized or other.minimized)  # the window shows the answer
             self.assertTrue(task.arguments.endswith('check_for_updates.bat"'))
+            self.assertTrue(other.arguments.endswith('check_for_updates.bat" choose'))
             self.assertTrue((Path(shortcuts.ENTRY_BATCHES_DIR) / "check_for_updates.bat").is_file())
             changes: List[Dict[str, object]] = [
                 {"check_for_app_updates": False},

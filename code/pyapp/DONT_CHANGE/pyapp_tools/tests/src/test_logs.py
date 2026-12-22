@@ -36,6 +36,14 @@ class LogTests(unittest.TestCase):
         self.assertEqual(launcher_ui.get_log_path("", False), "")
         self.assertNotIn("%", launcher_ui.get_log_path(os.path.normpath(str(Path("log_%Y.txt").absolute())), False))
 
+    def test_installed_log_uses_the_configured_filename_in_the_data_folder(self):
+        with tempfile.TemporaryDirectory() as folder:
+            desired = Path(folder) / "logs"
+            path = Path(launcher_ui.get_log_path("../old/log_%Y.txt", True, folder=desired))
+            self.assertEqual(path.parent, desired)
+            self.assertRegex(path.name, r"^log_\d{4}\.txt$")
+            self.assertEqual(launcher_ui.get_log_path("", True, folder=desired), "")
+
     def test_unique_log_names(self):
         first = runtime_state.unique_log_path("C:/logs/log.txt")
         second = runtime_state.unique_log_path("C:/logs/log.txt")

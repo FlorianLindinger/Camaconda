@@ -5,10 +5,12 @@ from __future__ import annotations
 import contextlib
 import os
 import sys
+import time
 from pathlib import Path
-from typing import Any, Callable, Iterable, List, Optional, TextIO, Tuple, Union
+from typing import Any, Callable, Generator, Iterable, List, Optional, TextIO, Tuple, Union
 
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled
 
 # Message styles. Every launcher window uses the same few, so they look alike:
 #   print_heading   "── Title ────"              sections
@@ -105,10 +107,14 @@ def styled(msg: Any, style: str) -> str:
     return f"{style}{msg}{ANSI_RESET}"
 
 
-def print_heading(title: str, width: int = 72, *, style: str = ANSI_HEADING) -> None:
+def print_heading(title: str, width: int = 72, *, style: str = ANSI_HEADING, suffix: str = "") -> None:
     """Print a section heading: a blank line, then "── title ───..."."""
     print()
-    print(styled(f"── {title} " + "─" * max(3, width - len(title) - 4), style))
+    line = "─" * max(3, width - len(title) - len(suffix) - 4)
+    if suffix:
+        print(styled(f"── {title}", style) + styled(suffix, ANSI_GOOD + ANSI_BOLD) + styled(f" {line}", style))
+    else:
+        print(styled(f"── {title} {line}", style))
 
 
 def _badge_lines(label: str, style: str, msg: Any) -> str:
@@ -143,9 +149,122 @@ def print_error(msg: Any, file: Optional[TextIO] = None) -> None:
     print(_badge_lines("ERROR", ANSI_ERROR, msg), file=file or sys.stdout, flush=True)
 
 
+_active_tool = ""
+_result_visible = False
+_tool_outcome = ""
+_result_folder: Optional[Path] = None
+_in_menu = False
+_last_outcome = ""
+_step: Optional[Tuple[int, int]] = None  # of the running tool: done, total
+_busy_since = 0.0  # when the running tool last started or got an answer
+NOTIFY_AFTER_SECONDS = 30
+SUMMARY_AFTER_SECONDS = 5
+
+
+@contextlib.contextmanager
+def menu_operation() -> Generator[None, None, None]:
+    """Keep feedback for an interactive menu even when the outer batch pause is disabled."""
+    global _in_menu
+    before = _in_menu
+    _in_menu = True
+    try:
+        yield
+    finally:
+        _in_menu = before
+
+
+@contextlib.contextmanager
+def tool_progress(label: str) -> Generator[None, None, None]:
+    """Report one interactive operation, keeping its result through the closing prompt."""
+    global _active_tool, _result_visible, _step
+    if not label or not _interactive_terminal():
+        yield
+        return
+    _active_tool = label
+    _result_visible = False
+    _step = None
+    started = time.monotonic()
+    enable_ansi()
+    _display_tool(label, "RUNNING")
+    try:
+        yield
+    except (KeyboardInterrupt, EOFError, LaunchCancelled):
+        show_tool_result(label, "CANCELLED")
+        raise
+    except SystemExit as error:
+        show_tool_result(label, "FAILED" if error.code else "CANCELLED")
+        raise
+    except Exception:
+        show_tool_result(label, "FAILED")
+        raise
+    else:
+        if not _result_visible:
+            finish_tool("DONE")
+        _print_summary(label, time.monotonic() - started)
+    finally:
+        _active_tool = ""
+
+
+def tool_step(done: int, total: int) -> None:
+    """Show how far the running tool is, on the taskbar and in the title; nothing without a running tool."""
+    global _step
+    if _active_tool and not _result_visible and 0 <= done <= total and total > 0:
+        _step = (done, total)
+        _display_tool(_active_tool, "RUNNING")
+
+
+def progress_visible() -> bool:
+    """Whether tool_step shows anything now."""
+    return bool(_active_tool)
+
+
+def finish_tool(outcome: str, *, folder: Optional[Path] = None) -> None:
+    """Override the default success; offer to open ``folder``, or to show it in Explorer if it is a file."""
+    global _tool_outcome, _result_folder
+    _tool_outcome, _result_folder = outcome, folder
+    if _active_tool:
+        show_tool_result(_active_tool, outcome)
+
+
+def tool_cancelled() -> bool:
+    return _tool_outcome == "CANCELLED"
+
+
+def result_folder() -> Optional[Path]:
+    return _result_folder
+
+
+def show_tool_result(label: str, outcome: str, *, fallback: bool = False) -> None:
+    """Keep the result visible through the tool's existing prompt without stealing focus."""
+    global _result_visible
+    if (fallback and _result_visible) or not _interactive_terminal():
+        return
+    _result_visible = True
+    _display_tool(label, outcome)
+    if label == _active_tool and outcome != "INPUT REQUIRED":
+        _notify_in_background(label, outcome)
+
+
+def clear_tool_result() -> None:
+    """Restore the menu when the user has acknowledged a result."""
+    global _result_visible, _tool_outcome, _result_folder
+    _tool_outcome, _result_folder = "", None
+    if _result_visible:
+        _result_visible = False
+        set_terminal_title(os.environ.get("PYAPP_TERMINAL_TITLE", "Developer Tools"))
+        _highlight("")
+
+
 def ask(question: str) -> str:
     """Ask for an answer on the same line, after the question in bold."""
-    return input(styled(question.rstrip(), ANSI_BOLD) + " ")
+    prompt = styled(question.rstrip(), ANSI_BOLD) + " "
+    if not _active_tool or _result_visible:
+        return input(prompt)
+    _display_tool(_active_tool, "INPUT REQUIRED")
+    try:
+        return input(prompt)
+    finally:
+        _display_tool(_active_tool, "RUNNING")
 
 
 def wait_for_enter(message: str = "Press Enter to close this window.") -> None:
@@ -545,3 +664,122 @@ def open_in_editor(path: str) -> None:
     else:
         # Launching the local editor or Windows color command is intentional.
         subprocess.Popen([editor, path], env=env)  # noqa: S603
+
+
+# --- Private helpers ---
+
+
+def _interactive_terminal() -> bool:
+    # These two double-click wrappers own the final pause, unlike hooks and unattended callers.
+    title = os.environ.get("PYAPP_TERMINAL_TITLE", "").lower()
+    return (
+        os.name == "nt"
+        and sys.stdout is not None
+        and sys.stdout.isatty()
+        and not os.environ.get("CI")
+        and (
+            os.environ.get("PYAPP_ENTRYPOINT_NO_PAUSE") != "1"
+            or (_in_menu and sys.stdin is not None and sys.stdin.isatty())
+            or title in ("run_all_tests.cmd", "setup - run first and after folder move.cmd")
+        )
+    )
+
+
+def _display_tool(label: str, outcome: str) -> None:
+    global _busy_since, _last_outcome
+    if outcome == "RUNNING" and _last_outcome != "RUNNING":
+        _busy_since = time.monotonic()
+    _last_outcome = outcome
+    step = f" {_step[0]}/{_step[1]}" if outcome == "RUNNING" and _step else ""
+    set_terminal_title(f"{outcome}{step} - {label}")
+    _highlight(outcome)
+
+
+def _highlight(outcome: str) -> None:
+    """Use the current Windows Terminal tab, or the classic console's taskbar button."""
+    try:
+        from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status
+
+        # Explorer can hand a double-clicked .cmd to Windows Terminal without setting WT_SESSION.
+        hwnd = 0 if os.environ.get("WT_SESSION") else taskbar_status.terminal_window()
+        finished = outcome in ("DONE", "FAILED")
+        attention = outcome in ("INPUT REQUIRED", "CHECK OUTPUT", "NO TESTS", "NO AFFECTED TESTS")
+        if hwnd:
+            from pyapp.DONT_CHANGE.scripts.standalone import taskbar
+
+            state = {
+                "RUNNING": taskbar.TBPF_INDETERMINATE,
+                "PASSED": taskbar.TBPF_NORMAL,
+                "DONE": taskbar.TBPF_NORMAL,
+                "FAILED": taskbar.TBPF_ERROR,
+            }.get(outcome, taskbar.TBPF_PAUSED if attention else taskbar.TBPF_NOPROGRESS)
+            if outcome == "RUNNING" and _step:
+                taskbar.set_progress(hwnd, taskbar.TBPF_NORMAL, *_step)
+            else:
+                taskbar.set_progress(hwnd, state)
+            if finished:
+                taskbar.flash(hwnd)
+        else:
+            # OSC 9;4 sets progress on the current terminal tab.
+            progress = {"RUNNING": "3;0", "PASSED": "1;100", "DONE": "1;100", "FAILED": "2;100"}.get(
+                outcome, "4;100" if attention else "0;0"
+            )
+            if outcome == "RUNNING" and _step:
+                progress = f"1;{100 * _step[0] // _step[1]}"
+            print(f"\033]9;4;{progress}\a", end="", flush=True)
+            if finished:
+                print("\a", end="", flush=True)
+    except Exception:
+        note_ignored("developer tool taskbar result")
+
+
+def _print_summary(label: str, seconds: float) -> None:
+    """The last line of a tool that took a while or made something: result, duration and where it is."""
+    if _last_outcome not in ("DONE", "PASSED") or (seconds < SUMMARY_AFTER_SECONDS and _result_folder is None):
+        return
+    minutes, rest = divmod(round(seconds), 60)
+    parts = [label, f"{minutes} min {rest} s" if minutes else f"{rest} s"]
+    if _result_folder is not None:
+        parts.append(str(_result_folder))
+    print()
+    print(styled(f"{_last_outcome}  ", ANSI_GOOD + ANSI_BOLD) + " · ".join(parts))
+
+
+def _notify_in_background(label: str, outcome: str) -> None:
+    """Tell about a long operation that ended while another window was in front."""
+    if outcome == "CANCELLED" or time.monotonic() - _busy_since < NOTIFY_AFTER_SECONDS:
+        return
+    try:
+        if not _terminal_in_background():
+            return
+        from pyapp.DONT_CHANGE.scripts.config import settings
+        from pyapp.DONT_CHANGE.scripts.desktop import win_notifications
+        from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import project_app_id
+
+        name = settings().program_name
+        win_notifications.show(
+            f"{label}: {outcome.lower()}",
+            name,
+            project_app_id(name),
+            display_name=name,
+            open_path=str(_result_folder) if _result_folder else None,
+        )
+    except Exception:
+        note_ignored("developer tool notification")
+
+
+def _terminal_in_background() -> bool:
+    """True if this console's window is known and another one is in front."""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32")
+    user32 = ctypes.WinDLL("user32")
+    kernel32.GetConsoleWindow.restype = wintypes.HWND
+    user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user32.GetAncestor.restype = wintypes.HWND
+    user32.GetForegroundWindow.restype = wintypes.HWND
+    user32.IsWindowVisible.argtypes = [wintypes.HWND]
+    # In Windows Terminal the console window is a hidden one that the visible window owns.
+    window = user32.GetAncestor(kernel32.GetConsoleWindow(), 3)  # GA_ROOTOWNER
+    return bool(window and user32.IsWindowVisible(window) and user32.GetForegroundWindow() != window)

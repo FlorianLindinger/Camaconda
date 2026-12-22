@@ -22,7 +22,11 @@ if not errorlevel 1 exit /b 1
 
 set "iso="
 set /p "iso=Windows 11 x64 ISO path: "
-if not defined iso exit /b 1
+if not defined iso (
+    echo No ISO chosen.
+    "%ComSpec%" /d /c exit 1
+    goto finish
+)
 setlocal EnableDelayedExpansion
 "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "!vmScript!" -WindowsIso "!iso:"=!"
 goto finish

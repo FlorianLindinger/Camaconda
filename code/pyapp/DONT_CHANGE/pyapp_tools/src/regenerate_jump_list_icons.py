@@ -4,6 +4,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+import _ui
 from _paths import CODE_DIR, DONT_CHANGE_DIR
 
 sys.path.insert(0, str(CODE_DIR))
@@ -32,4 +33,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(_ui.run(main))

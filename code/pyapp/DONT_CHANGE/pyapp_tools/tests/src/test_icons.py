@@ -83,7 +83,7 @@ class GenIconsTests(unittest.TestCase):
             self.assertEqual(win_notifications.notification_image(), default)
 
         symbols = sorted(icons.glob("*_symbol.png"))
-        self.assertEqual(len(symbols), 16)
+        self.assertEqual(len(symbols), 17)
         for symbol in symbols:
             with self.subTest(symbol=symbol.name):
                 self.assertIsNone(gen_icons.own_symbol(str(symbol.with_name(symbol.stem[:-7] + ".ico"))))

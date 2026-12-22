@@ -3,13 +3,10 @@
 from __future__ import annotations
 
 import ast
-import codecs
-import contextlib
 import importlib
 import math
 import os
 import re
-import sys
 from pathlib import Path, PurePosixPath
 from types import ModuleType, SimpleNamespace
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Union
@@ -65,6 +62,7 @@ JUMP_LIST_EXTRAS = (
     "report_problem",
     "request_feature",
     "check_for_updates",
+    "change_version",
     "restart",
     "always_on_top",
 )
@@ -137,6 +135,16 @@ BOOLEANS = (
 )
 
 
+# Older settings that the settings file no longer lists, with their values. An app made with an older launcher can
+# still set them, e.g. to keep its own log folder in portable mode.
+OLDER_SETTINGS: Dict[str, object] = {
+    "log_path": "..\\..\\logs\\log_%Y-%m-%d_%H-%M-%S.txt",
+    "crash_log_path": "..\\..\\crash logs\\crash_log_%Y-%m-%d_%H-%M-%S.txt",
+    "log_path_is_relative_to_start_folder_if_relative": False,
+    "crash_log_path_is_relative_to_start_folder_if_relative": False,
+}
+# The file name in the default of an older path comes from the setting that replaced it.
+LOG_FILE_NAMES = {"log_path": "log_file_name", "crash_log_path": "crash_log_file_name"}
 OUTCOMES = ("success", "failure", "keyboard_interrupt")
 # What can happen when the app ends: {list setting: {action in it: the setting name the launcher reads}}. An app made
 # with an older launcher can still set those names directly, instead of the list.
@@ -182,6 +190,19 @@ SHORTCUT_NAME_SETTINGS = (
 
 def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _valid_file_name(value: object) -> bool:
+    """Whether a file name, with its date placeholders filled in, is one Windows accepts."""
+    if not isinstance(value, str):
+        return False
+    if "%" in value:
+        if _strftime_problem(value):
+            return True  # reported with its own message
+        from datetime import datetime
+
+        value = datetime.now().astimezone().strftime(value)
+    return bool(value.strip(" .")) and not re.search(r'[<>:"/\\|?*\x00-\x1f]', value)
 
 
 def _strftime_problem(value: str) -> Optional[str]:
@@ -359,6 +380,8 @@ def settings() -> ModuleType:
             raise
         raise SettingsError(problem) from None
     fill_missing_settings(module)
+    if getattr(module, "user_state_mode", "") == "prompt":
+        vars(module)["user_state_mode"] = "prompt_installed"  # Keep older projects working.
     for name in SHORTCUT_NAME_SETTINGS:
         value = getattr(module, name, "")
         if isinstance(value, str) and FOLDER_PLACEHOLDER in value:
@@ -387,7 +410,7 @@ def default_setting_expressions(path: Optional[str] = None) -> Dict[str, ast.exp
     expressions = {}
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            for name in _assigned_names(node):
+            for name in assigned_names(node):
                 expressions[name] = node.value
     return expressions
 
@@ -417,9 +440,26 @@ def fill_missing_settings(module: Union[ModuleType, SimpleNamespace]) -> List[st
             continue
         setattr(module, name, value)
         filled.append(name)
+    for path, name in LOG_FILE_NAMES.items():
+        if hasattr(module, path) and name in filled:
+            filled.remove(name)  # the project sets the whole path: no note about the name
+    _fill_older_settings(module)
     _apply_event_actions(module, filled)
+    _add_newer_menu_entries(module)
     vars(module)["MISSING_SETTINGS_FILLED_IN"] = filled
     return filled
+
+
+def _fill_older_settings(module: Union[ModuleType, SimpleNamespace]) -> None:
+    """Give the settings that are no longer listed their default, unless the project's file sets them."""
+    for name, default in OLDER_SETTINGS.items():
+        if hasattr(module, name):
+            continue
+        value = default
+        file_name = getattr(module, LOG_FILE_NAMES.get(name, ""), None)
+        if isinstance(value, str) and isinstance(file_name, str):
+            value = value.rpartition("\\")[0] + "\\" + file_name
+        setattr(module, name, value)
 
 
 def _apply_event_actions(module: Union[ModuleType, SimpleNamespace], filled: List[str]) -> None:
@@ -441,7 +481,23 @@ def _apply_event_actions(module: Union[ModuleType, SimpleNamespace], filled: Lis
     vars(module)["EVENT_SETTINGS_TWICE"] = both
 
 
-def _assigned_names(node: ast.AST) -> List[str]:
+def _add_newer_menu_entries(module: Union[ModuleType, SimpleNamespace]) -> None:
+    """Show change_version also in apps whose taskbar_jump_list was written before the entry existed.
+
+    "off" in the app's list hides it. Without check_for_updates the app chose not to offer updates.
+    """
+    menu = getattr(module, "taskbar_jump_list", None)
+    if not isinstance(menu, dict) or "change_version" in menu or menu.get("check_for_updates", "off") == "off":
+        return
+    entries: Dict[object, object] = {}
+    for name, mode in menu.items():
+        entries[name] = mode
+        if name == "check_for_updates":
+            entries["change_version"] = "on"
+    vars(module)["taskbar_jump_list"] = entries
+
+
+def assigned_names(node: ast.AST) -> List[str]:
     """Names a plain `name = ...` or `name: type = ...` statement assigns."""
     if isinstance(node, ast.Assign):
         return [t.id for t in node.targets if isinstance(t, ast.Name)]
@@ -462,7 +518,7 @@ def _bootstrap_literal_problems() -> List[str]:
     top_level = {id(node) for node in tree.body}
     definitions: Dict[str, List[Union[ast.Assign, ast.AnnAssign]]] = {}
     for node in ast.walk(tree):
-        for name in _assigned_names(node):
+        for name in assigned_names(node):
             if name in BOOTSTRAP_SETTINGS and isinstance(node, (ast.Assign, ast.AnnAssign)):
                 definitions.setdefault(name, []).append(node)
     for name in BOOTSTRAP_SETTINGS:
@@ -569,6 +625,7 @@ def valid_test_runs(value: object) -> bool:
 def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> None:
     """Raise SettingsError listing every unusable setting."""
     s = module or settings()
+    _fill_older_settings(s)
     if "EVENT_SETTINGS_TWICE" not in vars(s):
         _apply_event_actions(s, [])
     problems = list(_bootstrap_literal_problems())
@@ -704,6 +761,14 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         lambda v: isinstance(v, (list, tuple)) and all(package_index_problem(i) is None for i in v),
         _first_index_problem(getattr(s, "package_indexes", None)),
     )
+    need(
+        "keep_on_update",
+        lambda v: (
+            isinstance(v, (list, tuple))
+            and all(isinstance(p, str) and p.strip("/\\ ") and ":" not in p and ".." not in p for p in v)
+        ),
+        'use a list of paths relative to the project folder, such as ["code/presets", "code/calibration*.json"]',
+    )
     need("app_check_exclude_folders", lambda v: app_check_excludes(v) is not None, APP_CHECK_EXCLUDES_HELP)
     need(
         "splash_screen_messages",
@@ -730,6 +795,11 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         lambda v: isinstance(v, dict) and all(isinstance(k, str) and k and isinstance(x, str) for k, x in v.items()),
         'use a dict of text values such as {"MY_SETTING": "1"}',
     )
+    from pyapp.DONT_CHANGE.scripts.standalone.user_state import STATE_MODES, valid_id
+
+    need("user_state_id", valid_id, "use a stable text ID such as org.my-app, or an empty string")
+    need("user_state_mode", lambda value: value in STATE_MODES, "use " + ", ".join(STATE_MODES))
+    need("user_data_folder", lambda v: isinstance(v, str), 'use a path such as "{documents}/{program_name}"')
     packages = get("packages")
     entries = parse_requirements(packages) if isinstance(packages, str) else []
     if isinstance(packages, str):
@@ -751,6 +821,12 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "help_url_or_path",
     ):
         need(name, lambda v: isinstance(v, str), 'use a path text or "" to disable')
+    for name in LOG_FILE_NAMES.values():
+        need(
+            name,
+            _valid_file_name,
+            'use a file name such as "log_%Y-%m-%d.txt", without a folder and the characters < > : " / \\ | ? *',
+        )
     for name in ("terminal_bg_color", "terminal_text_color"):
         need(
             name,
@@ -845,8 +921,8 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
         "log_print_prefix",
         "log_input_prefix",
         *PRINT_POSTFIX_SETTINGS,
-        "log_path",
-        "crash_log_path",
+        *LOG_FILE_NAMES,
+        *LOG_FILE_NAMES.values(),
     ):
         value = get(name)
         if isinstance(value, str) and "%" in value:
@@ -862,202 +938,6 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
             + "\n  ".join(problems)
             + f'\n  Settings file: "{DEV_SETTINGS_PATH}"'
         )
-
-
-def edit_settings(changes: Mapping[str, object]) -> List[str]:
-    """Set top-level settings in developer_settings.py to new values; return a readable diff.
-
-    Only the value is replaced: annotations, trailing comments and line endings are kept.
-    """
-    diff: List[str] = []
-    for name, value in changes.items():
-        literal = _literal(value)
-        diff += _replace_setting_value(name, lambda _newline, _node, literal=literal: literal)
-    return diff
-
-
-def set_list_setting(name: str, values: Iterable[str]) -> List[str]:
-    """Rewrite entries in a requirements-string or list setting; return a readable diff.
-
-    For packages, always write a string. Preserve comments and blank lines in requirements blocks
-    where possible (see _edited_block); use an escaped string when triple quotes would change values.
-    """
-    values = list(values)
-    if name == "packages" and any("\n" in value or "\r" in value for value in values):
-        raise SettingsError("packages: each package requirement must fit on one line; nothing was changed.")
-
-    def body(newline: str, node: Optional[Union[ast.Assign, ast.AnnAssign]]) -> str:
-        old = node.value.value if node is not None and isinstance(node.value, ast.Constant) else None
-        # A plain triple-quoted block must not reinterpret escapes or close inside an entry.
-        if isinstance(old, str) and not any(c in v for v in values for c in ("\\", '"""', "\n", "\r")):
-            return '"""' + newline + "".join(line + newline for line in _edited_block(old, values)) + '"""'
-        if name == "packages":
-            return _quoted("\n".join(values))
-        if not values:
-            return "[]"
-        return "[" + newline + "".join("    " + _quoted(v) + "," + newline for v in values) + "]"
-
-    return _replace_setting_value(name, body)
-
-
-def _requirement_name(requirement: str) -> str:
-    """The normalized distribution name of a requirement ("Typing_Extensions>=4" -> "typing-extensions")."""
-    match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)", requirement)
-    return re.sub(r"[-_.]+", "-", match.group(1) if match else requirement).lower()
-
-
-def _edited_block(old: str, values: List[str]) -> List[str]:
-    """The lines of the requirements block `old` after setting its entries to `values`.
-
-    The block is edited, not regenerated, because it is where developers note why a package is
-    pinned: comment and blank lines stay, an entry that is still wanted keeps its line (with its
-    comment and --hash options), a changed requirement of the same package (e.g. a newer version
-    from uv add) replaces the old one's text but keeps its comment, removed entries lose their
-    line, and new entries are added at the end in the order given.
-
-    `old` is the string's value, not its source text. A backslash in it came from an escape or a
-    raw string and would mean something else written back between plain triple quotes, so such a
-    block is regenerated from `values` instead. (A "\\" at a line end in the file is Python's own
-    line continuation: the two lines are already one in the value, and are written back as one.)
-    """
-    if "\\" in old:
-        return list(values)
-    wanted = list(values)
-    # The value's lines, without the line breaks right after the opening and before the closing quotes.
-    lines = old.split("\n")
-    if lines and not lines[0].strip():
-        lines = lines[1:]
-    if lines and not lines[-1].strip():
-        lines = lines[:-1]
-
-    entries = [next(iter(parse_requirements(line)), None) for line in lines]
-    edited: List[Optional[str]] = []  # None: the line's requirement is no longer wanted
-    for line, entry in zip(lines, entries):
-        if entry is None or entry in wanted:
-            if entry is not None:
-                wanted.remove(entry)
-            edited.append(line)
-        else:
-            edited.append(None)
-    # Second pass, after every exact match was taken, so a pin that is still wanted is never re-used.
-    for index, entry in enumerate(entries):
-        if entry is None or edited[index] is not None:
-            continue
-        replacement = next((v for v in wanted if _requirement_name(v) == _requirement_name(entry)), None)
-        if replacement is not None:
-            wanted.remove(replacement)
-            # pip's rule: "#" starts a comment only after whitespace (URLs may contain "#egg=").
-            comment = re.search(r"\s+#.*$", lines[index])
-            edited[index] = replacement + (comment.group(0) if comment else "")
-    return [line for line in edited if line is not None] + wanted
-
-
-def _replace_setting_value(
-    name: str, make_value: Callable[[str, Optional[Union[ast.Assign, ast.AnnAssign]]], str]
-) -> List[str]:
-    """Replace the value of the last top-level assignment to `name` (the one Python uses).
-
-    make_value(newline, node) returns the new value's source text (node: the current assignment or
-    None). The file's line endings are kept.
-    """
-    with Path(DEV_SETTINGS_PATH).open(encoding="utf-8-sig", newline="") as stream:
-        source = stream.read()
-    newline = "\r\n" if "\r\n" in source else "\n"
-    # Split exactly where ast counts lines (str.splitlines also splits at e.g. U+2028).
-    lines = re.findall(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+$", source)
-    node = None
-    for item in ast.parse(source, DEV_SETTINGS_PATH).body:
-        if name in _assigned_names(item):
-            node = item
-    if node is None:
-        if name not in default_setting_expressions():
-            raise SettingsError(f"Could not find the setting {name} in developer_settings.py to edit.")
-        # A setting that only had its default (added by a newer launcher version): append it.
-        addition = f"{name} = {make_value(newline, None)}{newline}"
-        _write_settings_source(source + ("" if source.endswith(("\n", "\r")) else newline) + addition)
-        sys.modules.pop("pyapp.developer_settings", None)
-        return [f"+ {line}" for line in addition.rstrip().splitlines()]
-    if not isinstance(node, (ast.Assign, ast.AnnAssign)) or node.value is None:
-        raise SettingsError(f"The setting {name} has no editable assignment value.")
-    # The value's own lines: with parentheses around it, they differ from the assignment's lines.
-    first, last = node.value.lineno - 1, (node.value.end_lineno or node.value.lineno) - 1
-    # ast offsets count UTF-8 bytes
-    head = lines[first].encode("utf-8")[: node.value.col_offset].decode("utf-8")  # e.g. "packages: list[str] = "
-    tail = lines[last].encode("utf-8")[node.value.end_col_offset :].decode("utf-8").rstrip("\r\n")  # e.g. a comment
-    replacement = (head + make_value(newline, node) + tail).rstrip() + newline
-    old = "".join(lines[first : last + 1])
-    if replacement == old:
-        return []
-    lines[first : last + 1] = [replacement]
-    _write_settings_source("".join(lines))
-    sys.modules.pop("pyapp.developer_settings", None)
-    return [f"- {line}" for line in old.rstrip().splitlines()] + [
-        f"+ {line}" for line in replacement.rstrip().splitlines()
-    ]
-
-
-def _literal(value: object) -> str:
-    """Python source text for a setting value."""
-    if isinstance(value, str):
-        return _quoted(value)
-    # repr() of inf/nan is a bare name that would fail when the settings are imported.
-    if isinstance(value, float) and not math.isfinite(value):
-        raise SettingsError(f"Cannot write the value {value!r} into developer_settings.py.")
-    if value is None or isinstance(value, (bool, int, float)):
-        return repr(value)
-    raise SettingsError(f"Cannot write the value {value!r} into developer_settings.py.")
-
-
-_STRING_ESCAPES = {"\\": "\\\\", '"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
-
-
-def _quoted(value: str) -> str:
-    """Double-quoted Python string literal (the style used in developer_settings.py).
-
-    Other control characters and lone surrogates are escaped too: a raw line break would end the
-    literal, and a surrogate cannot be written as UTF-8. Other text is kept readable.
-    """
-
-    def escape(character: str) -> str:
-        if character in _STRING_ESCAPES:
-            return _STRING_ESCAPES[character]
-        code = ord(character)
-        if code < 0x20 or code == 0x7F:
-            return f"\\x{code:02x}"
-        if 0xD800 <= code <= 0xDFFF:
-            return f"\\u{code:04x}"
-        return character
-
-    return '"' + "".join(escape(character) for character in value) + '"'
-
-
-def _write_settings_source(source: str) -> None:
-    """Write developer_settings.py only if it is still valid Python, so a bad edit cannot break it."""
-    try:
-        ast.parse(source, DEV_SETTINGS_PATH)
-    except SyntaxError as error:
-        raise SettingsError(
-            f"The edit would make developer_settings.py invalid ({error.msg}); nothing was changed."
-        ) from error
-    # Some editors mark UTF-8 files with a byte order mark, which ast does not accept: keep it out of source.
-    marked = Path(DEV_SETTINGS_PATH).read_bytes().startswith(codecs.BOM_UTF8)
-    with Path(DEV_SETTINGS_PATH).open("w", encoding="utf-8-sig" if marked else "utf-8", newline="") as stream:
-        stream.write(source)
-    _forget_settings_bytecode()
-
-
-def _forget_settings_bytecode() -> None:
-    """Delete the cached bytecode of developer_settings.py after the launcher changed it.
-
-    Python accepts a .pyc whose recorded source size and modification time (whole seconds) still
-    match, so an equally long edit within the same second would otherwise be read as the old
-    value. Every interpreter version's copy goes: the launcher and the app may use different ones.
-    """
-    settings_path = Path(DEV_SETTINGS_PATH)
-    for cached in (settings_path.parent / "__pycache__").glob(settings_path.stem + ".*.pyc"):
-        # In use or already gone: Python then compiles the source anyway if it changed.
-        with contextlib.suppress(OSError):
-            cached.unlink()
 
 
 def _requirements_file_problems(module: Union[ModuleType, SimpleNamespace], packages: Iterable[object]) -> List[str]:
@@ -1119,6 +999,12 @@ def app_version_text(s: Union[ModuleType, SimpleNamespace]) -> str:
     """app_version for display, e.g. "1.2.0" ("" when it is None or empty)."""
     value = getattr(s, "app_version", None)
     return value.strip() if isinstance(value, str) else ""
+
+
+def title_with_version(title: str, s: Union[ModuleType, SimpleNamespace]) -> str:
+    """The title followed by the app's version, e.g. "Change version (v1.2.0)"; just the title without app_version."""
+    version = app_version_text(s).lstrip("v")
+    return f"{title} (v{version})" if version else title
 
 
 def describe_python_request(value: str) -> str:

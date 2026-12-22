@@ -11,6 +11,7 @@ or change it. Single topics have their own documents:
 
 | Document | Covers |
 | --- | --- |
+| [DEVELOPER_SETTINGS_EXPLANATION.md](../DEVELOPER_SETTINGS_EXPLANATION.md) | Every setting with its default, to search |
 | [docs/RUNTIME_SETTINGS.md](docs/RUNTIME_SETTINGS.md) | Working folders, Ctrl+C policies, interpreter-crash cleanup, starting with Windows, logging and startup time |
 | [docs/RUNTIME_OPTIONS.md](docs/RUNTIME_OPTIONS.md) | Maximize and power options, recovery arguments, batch entry points, browser controls, app/backend communication |
 | [docs/WINDOW_LIFECYCLE.md](docs/WINDOW_LIFECYCLE.md) | Tray, foreground and completion transitions for each window host |
@@ -177,7 +178,7 @@ new tab of the default browser.
   `instance_policy = "focus"`).
 - **The address** is stable per project copy (`scripts\browser_links.py`):
   `http://<name>.localhost:<port>/<key>/`, with a port derived from the taskbar identity and a
-  per-PC key in `generated\browser_terminal_key.txt` (not committed), or `browser_terminal_address`.
+  per-PC key in `generated\browser_terminal_key.txt` (not committed, readable for everyone who can read the folder), or `browser_terminal_address`.
   Setup shows it and registers the start link `<name>://start` for the current user (HKCU), which
   starts the browser terminal shortcut's launcher.
 - **Icons and colors.** Window icon and `color` changes cannot pass through a pseudoconsole:
@@ -204,7 +205,7 @@ strings in `os.environ`, not Python variables.
 | `SUCCESS_ICON_PATH`, `FAILURE_ICON_PATH` | The completion icons, for a GUI |
 | `SETTINGS_ICON_PATH`, `LOG_ICON_PATH`, `CRASH_LOG_ICON_PATH`, `OPEN_CODE_ICON_PATH` | Icons for matching GUI buttons |
 | `JUMP_LIST_*_ICON_PATH` | The bundled standalone ICOs, also when the app has its own pictures in `icons/`. Replace `*` with `CHECK_FOR_UPDATES`, `CRASH_LOGS`, `FOLDER`, `LOGS`, `MINIMIZE_TO_TRAY`, `OPEN_CODE`, `REPORT_PROBLEM`, `REQUEST_FEATURE`, `RESTART`, `SETTINGS` or `STOP`. |
-| `USER_SETTINGS_PATH` | The user settings file, resolved relative to `developer_settings.py`; empty when disabled |
+| `USER_SETTINGS_PATH` | The active user settings file, resolved using the storage mode in `developer_settings.py`; empty when disabled |
 | `PROJECT_DIR` | The project folder that contains `code/`, whatever the working folder. Not uv's project folder in `pyapp/generated/`. |
 | `START_DIR` | The folder the app was started from, also when it runs from its script's folder |
 
@@ -281,14 +282,14 @@ passed to the shortcut generator are still honored.
 
 The "open" shortcuts carry no path: on every click their `B\*.bat` runs
 `scripts\actions\open_file.py` / `open_folder.py`, which read the current settings
-(`main_script_path`, `user_settings_path`, `log_path`, `crash_log_path`) and open the file in VS Code
+(`main_script_path`, `user_settings_path`, the log folders) and open the file in VS Code
 (else Notepad) or the folder in Explorer. So they follow a changed setting without Setup, and their
 command line stays short. Resolving costs about 0.2 s per click compared with a stored path.
 
 `Setup - run first and after folder move.cmd` (project root) runs `scripts\actions\setup.py`: banner,
 environment, then every enabled shortcut (project folder, Start Menu, Desktop), and removes the
 shortcuts it created earlier that are no longer wanted. `code\pyapp\Open Developer Tools Menu.cmd`
-and `code\pyapp\compilation\Compilation Tools.cmd` run `scripts\dev_tools\main.py <command>`
+and `code\pyapp\compilation\Compilation Tools Menu.bat` run `scripts\dev_tools\main.py <command>`
 ([developer tools](../README.md#developer-tools)),
 and `code\pyapp\icons\*.cmd` run `scripts\actions\gen_icons.py`.
 
@@ -418,6 +419,12 @@ for a while (Setup, dev tools, installing Python or packages) start with the pro
 ASCII art (`scripts/banner.py`). The batch/Python bootstrap and the
 `.cmd` files use the same badges.
 
+In interactive Windows terminals, Setup and longer developer commands show an animated progress
+bar on the taskbar. Yellow means `INPUT REQUIRED` at a PyApp prompt or `CHECK OUTPUT` for a result that
+needs review. Green means success and red means failure. Cancellation clears the bar. A result stays
+visible through the closing prompt or until you return to the menu. Windows permission dialogs
+and prompts from external programs manage their own UI.
+
 ## Every file
 
 ### Root of `DONT_CHANGE`
@@ -446,7 +453,7 @@ The shortcut targets (short names keep the shortcut command line short) and `run
 | `W.bat` | the main shortcut | `start_program.py` with a terminal |
 | `minimize_to_tray.bat` | the jump list's "Minimize to tray" | `tray_program.py`: hides the running app's window into the tray, or a notification when it is not running |
 | `restart.bat` | the jump list's "Restart" | `restart_program.py`: stops the running app, then starts the clicked button's shortcut target again |
-| `check_for_updates.bat` | the jump list's "Check for updates" | `check_for_updates.py`: asks GitHub now for a newer release of the app; a notification answers |
+| `check_for_updates.bat` | the jump list's "Check for updates" | `check_for_updates.py`: asks GitHub now for a newer release of the app, shows the answer and offers to install it; with `choose` ("Change version") lists all releases |
 | `N.bat` | `(no Terminal)` shortcut | `start_program.py` without a terminal |
 | `B.bat` | Browser terminal | `start_program.py` in mode `browser` |
 | `Q.bat` | `Stop` shortcut | `stop_program.py` |
@@ -472,7 +479,7 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | --- | --- |
 | `start_program.py` | Launch: settings, instance policy, environment, run folder, starts and waits for the watchdog. |
 | `stop_program.py` | The Stop shortcut. |
-| `setup.py` | Setup: banner, environment, shortcuts (project folder, Start Menu, Desktop), removal of stale ones, Git hooks, GitHub workflows, the package-files question. |
+| `setup.py` | Setup: banner, environment, shortcuts (project folder, Start Menu, Desktop), removal of stale ones, Git hooks, GitHub workflows, `DEVELOPER_SETTINGS_EXPLANATION.md` of this launcher version, the package-files question. |
 | `create_project_files.py` | Run by `Create missing project files.cmd`: copies the project files that do not exist yet and lists the created and the skipped ones. |
 | `open_file.py`, `open_folder.py` | The "open" shortcuts (resolve the target from the settings). |
 | `tray_program.py` | The jump list's "Minimize to tray": signals each running watchdog (named event); a Windows notification when nothing runs. |
@@ -486,6 +493,7 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `bg_watchdog.py` | Owns one run: job object, registry, console appearance, log, starts the wrapper, copies output, hands the outcome to `process_exit.py`. |
 | `script_wrapper.py` | Runs inside the app Python: clean environment, `sys.argv` like `python main.py`, main-script folder first on `sys.path` followed by the code folder, logging and prefixes, runs `main.py`, writes the result and traceback report. |
 | `_pyapp.py` | The protocol shared by wrapper and watchdog (traceback reports, the installed packages for crash logs). Imported in the app process as the top-level module `_pyapp`, a name that cannot shadow the app's modules. |
+| `_pyapp_output.py` | The print, input and log prefixes and the split of printed output into console, log and memory. Compiled apps use it too. |
 | `_pyapp_exit.py` | The exit codes shared by the wrapper, the watchdog and `process_exit.py`. |
 | `browser_host.py` | The browser terminal start: binds the port, opens the page, runs `browser_terminal` (see [above](#starting-in-the-browser)). |
 | `process_exit.py` | Completion handling per outcome; missing-package menu and restart. |
@@ -512,6 +520,17 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `hidden_caches.py` | Gives `__pycache__`, `.ruff_cache`, `.pytest_cache` and `.mypy_cache` in the project root, `code`, `code/pyapp` and the test folders the hidden attribute; run by Setup, every start and after each run. |
 | `import_finder.py` | `standalone/find_imports.py` with the launcher's defaults: the app's code folder (not `pyapp/`), the project environment, `data/import_to_package.txt`. |
 
+### `scripts/compiled/`: inside a compiled app
+
+These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes the code that calls them.
+
+| File | Purpose |
+| --- | --- |
+| `lifecycle.py` | Single-instance focus, Stop, restart, restarts after a crash, `execution_timeout_seconds` and the second process that reads the exit code after `raise SystemExit(...)`; uses the outer executable's path. |
+| `extras.py` | Settings that Windows EXEs apply themselves: sleep, start at sign-in, what happens at the end (`on_success`, `on_failure`, `on_ctrl_c`), the variable values of a crash, and the taskbar menu's icons and actions. |
+| `console.py` | The EXE's own console window: colors, banner, window options, print and log prefixes, and the result it shows at the end. |
+| `update.py` | Installs a newer release: downloads its `.exe`, compares the checksum and lets the new version replace the old file. |
+
 ### `scripts/desktop/`: Windows desktop integration
 
 | File | Purpose |
@@ -533,7 +552,7 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `app_hooks.py` | Points the app's Git repository at `data/git_hooks/` (`git_hooks` in the settings); `pyapp_tools/src/run_app_hooks.py` runs the chosen checks. |
 | `app_workflows.py` | The GitHub Actions an app can switch on (`github_actions` in the settings); Setup copies them from `data/workflows/`. |
 | `issues.py` | `github_repository`: the app's GitHub repository (found in the git remote `origin` when empty) or issue form; the address of a prefilled problem report or feature request (none when `problem_reports` / `feature_requests` is off); the repository for update checks. |
-| `template_workflows.py` | Removes the template's own `.github/workflows/pyapp-template-*.yml` and `.github/CONTRIBUTING.md` from an app, each only when unchanged; the workflows also only while the app has added none. |
+| `template_workflows.py` | Removes the template's own `.github/workflows/pyapp-template-*.yml`, `.github/CONTRIBUTING.md` and `.github/SECURITY.md` from an app, each only when unchanged; the workflows also only while the app has added none. |
 | `app_update.py` | `check_for_app_updates`: in the app's process, on a background thread, asks GitHub at most once a day for a release newer than `app_version` and shows one Windows notification per version (a click opens the release page); state in `tmp/app_update_check.json`. |
 | `update_check.py` | `check_for_launcher_updates`: asks GitHub at most once a day for a newer launcher release and tells the developer in Setup and the developer menu; choices are stored in `tmp/update_check.json`, never in the settings. |
 
@@ -547,7 +566,8 @@ wiring lives in the module that uses them.
 | File | Purpose |
 | --- | --- |
 | `com_tools.py` | Minimal COM helpers with `ctypes` (GUIDs, property store, AppUserModelID). |
-| `file_tools.py` | Cross-process `FileLock` (released by Windows after a crash), atomic JSON writes, safe folder removal (junction-aware), path helpers, file-name sanitizing. |
+| `app_files.py` | Replaces the files of one app release with those of another, with a backup, rollback and restore (`update-app`). Each backup has a copy. |
+| `file_tools.py` | Cross-process `FileLock` (released by the system after a crash), atomic JSON writes, safe folder removal (junction-aware), path helpers, file-name sanitizing. |
 | `find_imports.py` | Offline import finder: scans a folder with `ast`, drops the standard library and local modules, maps imports to PyPI names (installed metadata, then a mapping, else a guess); imports guarded by `try/except ImportError` are optional. |
 | `image_tools.py` | PNG checks and multi-size ICO generation through Windows' own WPF (no Pillow). |
 | `processes.py` | Process identities safe against reused PIDs, process trees, job objects (Stop ends a whole job), tree termination without a job, interpreter-crash exit codes. |
@@ -560,7 +580,7 @@ wiring lives in the module that uses them.
 | `jump_list.py` | The tasks in a taskbar button's right-click menu (jump list) for one AppUserModelID, via COM. |
 | `app_jump_list.py` | Lets a program write its own jump list when it starts; compiled apps get it through `dev_tools/build_parts.py`. |
 | `app_logs.py` | Logs, crash logs and the crash message of a program without the launcher, e.g. a compiled app. |
-| `app_update_hint.py` | Tells the people using a compiled app about a newer GitHub release; also the version comparison of all update checks. |
+| `app_update_hint.py` | Finds a newer GitHub release of a compiled app and offers to install it or to open its page; also the version comparison of all update checks. |
 | `app_splash.py` | Closes the start picture of a compiled single-file app when its first window shows. |
 | `app_icon.py` | Gives the windows of a compiled app the icon of its `.exe`, unless the app sets one itself. |
 | `app_uninstall.py` | Removes a compiled app after a question that lists its files (`pyapp_api.uninstall`): a copy of the `.exe` waits until the app is closed and uses the Recycle Bin. |
@@ -588,11 +608,13 @@ wiring lives in the module that uses them.
 | `pytest_plugin/pyapp_test_suite.py` | The same selection in the worker processes of parallel tests. |
 | `migration.py` | check-migration, also once from Setup. |
 | `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
-| `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts and taskbar menu. |
+| `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
+| `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
 | `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
 | `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |
 | `license_texts.py` | Collects the license texts of Python and the packages for a build; runs in the app's Python. |
 | `linux_build.py`, `linux_worker.py` | Linux builds and test-linux in WSL Ubuntu; the worker runs inside Linux and imports nothing of the launcher. |
+| `update_app.py` | update-app: another release of the app, newer or older, and undo. |
 | `update_launcher.py` | update-launcher: download, compare and swap in a newer `DONT_CHANGE`. |
 | `housekeeping.py` | clean, remove-shortcuts, status, test. |
 

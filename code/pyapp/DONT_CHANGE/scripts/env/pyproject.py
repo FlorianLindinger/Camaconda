@@ -89,7 +89,8 @@ def reconcile_pyproject(
     version: the project's Python, used for requires-python (default: keep the file's value, or the
     launcher's own Python on the first run). Returns the settings module, reloaded if it was edited.
     """
-    from pyapp.DONT_CHANGE.scripts.config import all_packages, requirements_file_entries, set_list_setting
+    from pyapp.DONT_CHANGE.scripts.config import all_packages, requirements_file_entries
+    from pyapp.DONT_CHANGE.scripts.settings_edit import set_list_setting
 
     s = s or settings()
     wanted = all_packages(s)
@@ -274,7 +275,8 @@ def _dependencies_span(text: str) -> Optional[Tuple[int, int]]:
 
 def clear_dependencies() -> None:
     """Empty the package list in developer_settings.py (and pyproject.toml)."""
-    from pyapp.DONT_CHANGE.scripts.config import requirements_file_entries, set_list_setting
+    from pyapp.DONT_CHANGE.scripts.config import requirements_file_entries
+    from pyapp.DONT_CHANGE.scripts.settings_edit import set_list_setting
 
     require_editable_packages(settings())
     if set_list_setting("packages", []):

@@ -1,7 +1,7 @@
 """Open a new problem report or feature request in the browser: report_issue.py app|template bug|feature.
 
 Run by B\\report.bat: from the jump list's "Report a problem" / "Request a feature" ("app") and from the
-.cmd files in code/pyapp/report ("app" or "template"). Builds the address on every click, so the
+.cmd files in code/pyapp/bugs_and_feature_requests ("app" or "template"). Builds the address on every click, so the
 versions in the bug form are current; "template" reports go to PyApp-Template itself.
 """
 

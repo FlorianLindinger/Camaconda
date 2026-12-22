@@ -1,8 +1,8 @@
 """Dev tool update-launcher: replace code/pyapp/DONT_CHANGE with a newer PyApp-Template release.
 
 It first shows what changes (versions, changelog, new and removed settings, files) and asks. The
-folder is swapped by scripts/standalone/launcher_swap.py, started from the temporary folder once
-this tool's window has closed, because that window's batch file is inside DONT_CHANGE. The
+folder is swapped by scripts/standalone/launcher_swap.py after this tool's window has closed,
+because that window's batch file is inside DONT_CHANGE. The
 previous version stays in generated/backups.
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import hashlib
 import os
 import re
 import shutil
@@ -19,11 +20,19 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from http.client import HTTPException
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.console_tools import print_fields, print_heading, print_info, print_success
+from pyapp.DONT_CHANGE.scripts.console_tools import (
+    finish_tool,
+    print_fields,
+    print_heading,
+    print_info,
+    print_success,
+    print_warn,
+)
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 from pyapp.DONT_CHANGE.scripts.github.update_check import fetch_latest, version_key
@@ -61,6 +70,8 @@ def cmd_update_launcher(arguments: List[str]) -> None:
         print_fields([("Installed", current), ("New", new), ("Source", archive)])
         problem = update_problem(current, new, options.allow_major)
         if problem:
+            if not version_key(new) or version_key(new) > version_key(current):
+                finish_tool("CHECK OUTPUT")
             print_info(problem)
             return
         old = Path(paths.DONT_CHANGE_DIR)
@@ -69,6 +80,8 @@ def cmd_update_launcher(arguments: List[str]) -> None:
         if not options.check:
             _refuse_while_running()
         if options.check or not confirm(f"\nReplace DONT_CHANGE {current} with {new}?"):
+            if not options.check:
+                finish_tool("CANCELLED")
             print_info("Nothing was changed.")
             return
         if not options.zip:
@@ -78,6 +91,7 @@ def cmd_update_launcher(arguments: List[str]) -> None:
         )
         _start_swap(transaction)
         handed_off = True
+        finish_tool("INPUT REQUIRED")
     finally:
         if not handed_off:
             shutil.rmtree(stage, ignore_errors=True)
@@ -201,9 +215,14 @@ def _download_latest(target: Path) -> Path:
     request = urllib.request.Request(latest["zip"], headers={"User-Agent": "PyApp-Template-update"})  # noqa: S310
     try:
         with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:  # noqa: S310
-            target.write_bytes(response.read())
-    except OSError as error:
-        raise SetupError(f"The download failed: {error}") from error
+            data = response.read()
+    except (OSError, HTTPException) as error:  # HTTPException: the connection ended early
+        raise SetupError(f"The download failed, nothing was changed: {error}") from error
+    if not latest.get("sha256"):
+        print_warn("GitHub reports no checksum for this file, so the download could not be compared with it.")
+    elif hashlib.sha256(data).hexdigest() != latest["sha256"]:
+        raise SetupError("The downloaded file is damaged (wrong checksum); nothing was changed. Try again.")
+    target.write_bytes(data)
     return target
 
 
@@ -244,17 +263,25 @@ def _show_changes(old: Path, new: Path, current: str, changes: Changes) -> None:
 def _start_swap(transaction: UpdateTransaction) -> None:
     """Start launcher_swap.py outside DONT_CHANGE to replace it with the unpacked new launcher `new`."""
     backup = transaction.backup
-    helper = Path(tempfile.mkdtemp(prefix="pyapp_update_")) / "launcher_swap.py"
-    shutil.copy2(Path(paths.SCRIPTS_DIR) / "standalone" / "launcher_swap.py", helper)
     # Relative to code/pyapp, where the helper runs it: cmd.exe would misread a project folder such as "R&D".
     launcher = transaction.current.name
     setup = [os.environ.get("COMSPEC", "cmd.exe"), "/c", f"{launcher}\\B\\run.bat", "setup"]
-    # This Python runs the copied helper; it waits for this tool's console (the parent process).
+    # Import the installed helper and its UI before the swap. Neither the working directory
+    # nor an open script file may hold DONT_CHANGE in use. Paths are arguments, never Python code.
+    start = (
+        "import sys; sys.path.insert(0, sys.argv.pop(1)); "
+        "from pyapp.DONT_CHANGE.scripts.console_tools import enable_ansi, show_tool_result; "
+        "from pyapp.DONT_CHANGE.scripts.standalone.launcher_swap import main; "
+        "enable_ansi(); sys.exit(main(status=show_tool_result))"
+    )
     subprocess.Popen(  # noqa: S603
         [
             sys.executable,
             "-I",
-            str(helper),
+            "-B",
+            "-c",
+            start,
+            paths.PYTHON_SCRIPTS_DIR,
             str(transaction.current),
             str(transaction.new),
             str(backup),
@@ -266,7 +293,7 @@ def _start_swap(transaction: UpdateTransaction) -> None:
             transaction.new_digest,
             *setup,
         ],
-        cwd=str(helper.parent),
+        cwd=str(transaction.current.parent),
         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
         close_fds=True,
     )

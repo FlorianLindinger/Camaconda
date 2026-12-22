@@ -3,17 +3,19 @@
 Clones the current commit into a temporary folder whose path has spaces, runs Setup there, starts
 the launcher without a terminal and runs a dev tool. Then the smoke tests: the log without a
 terminal (prints and native output), a Python error (crash log), a hard interpreter crash (crash
-log and the last output kept), a start without internet, a start after moving the folder, a start
+log and the last output kept), a start without internet, a switch to portable storage,
+a start after moving the folder, a start
 from a network path (this PC's administrative share C$ through localhost, when the account may open it), and Setup
 updating the shortcuts for the new place. main.py in the clone is replaced by a probe that writes a
 marker file and does what the current scenario needs, so this tests the launcher and not the app.
 The project itself is never touched, and the clone's settings keep Setup away from your Start Menu
-and Desktop. A missing package is not tested here: its recovery menu waits for an answer.
+and Desktop. Installed data stays in a separate temporary folder. A missing package is not
+tested here: its recovery menu waits for an answer.
 
 Only committed files are tested. The tool lists what is not committed, because a new file that was
 never added to Git is exactly what breaks a fresh clone.
 
-Usage: test_fresh_clone.bat [--timeout 900] [--keep]   (takes a few minutes: two Setups, six starts)
+Usage: test_fresh_clone.bat [--timeout 900] [--keep]   (takes a few minutes: two Setups and several starts)
 """
 
 from __future__ import annotations
@@ -33,6 +35,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import _git
 import _ui
+from _hidden_desktop import hidden
 from _paths import PROJECT_ROOT
 
 WORK_DIR = Path(tempfile.gettempdir()) / "pyapp_fresh_clone"
@@ -66,6 +69,7 @@ TEST_SETTINGS = """
 # Added by test_fresh_clone: no shortcuts outside the clone, and no window that waits for someone.
 start_menu_shortcuts = False
 desktop_shortcuts = []
+browser_terminal_shortcut_name = ""  # its start link is shared by all copies of the program on this PC
 on_success = ["close"]
 on_failure = ["close"]
 """
@@ -149,7 +153,10 @@ def clone_main_script(clone: Path, value: str, project: Path = PROJECT_ROOT) -> 
     return script
 
 
-def prepare_clone(clone: Path, marker: Path, project: Path = PROJECT_ROOT) -> None:
+def prepare_clone(
+    clone: Path, marker: Path, project: Path = PROJECT_ROOT, *, storage_mode: Optional[str] = None
+) -> None:
+    """Install the probe and keep the clone's installed storage out of the user's Documents."""
     settings = clone / "code" / "pyapp" / "developer_settings.py"
     text = settings.read_text(encoding="utf-8")
     script = clone_main_script(clone, main_script_value(text), project)
@@ -159,7 +166,15 @@ def prepare_clone(clone: Path, marker: Path, project: Path = PROJECT_ROOT) -> No
     added = TEST_SETTINGS
     if not re.search(r"(?m)^on_success\b", text):
         added = added.replace(CLOSE_LISTS, CLOSE_SWITCHES)
+    added += f"user_data_folder = {str(installed_data_root(marker))!r}\n"
+    if storage_mode is not None:
+        added += f"user_state_mode = {storage_mode!r}\n"
     settings.write_text(text + added + f"main_script_path = {relative!r}\n", encoding="utf-8")
+
+
+def installed_data_root(marker: Path) -> Path:
+    """Per-run installed data that can stay in place when the clone moves."""
+    return marker.absolute().with_suffix(".data")
 
 
 def mode_file(marker: Path) -> Path:
@@ -299,9 +314,10 @@ def run_checks(clone: Path, marker: Path, log: Path, timeout: float, moved: Path
         return results
     if not check("App ended cleanly", wait_until(lambda: no_instance_left(clone), 30)):
         return results
-    logs, crash_logs = clone / "logs", clone / "crash logs"
+    data_root = installed_data_root(marker)
+    logs, crash_logs = data_root / "logs", data_root / "crash logs"
     log_text = newest_text(logs, "log_*.txt")
-    if not check("Log without a terminal", "probe print" in log_text and "probe native" in log_text):
+    if not check("Installed log without a terminal", "probe print" in log_text and "probe native" in log_text):
         return results
     _ui.step("Running a dev tool ...")
     menu = clone / "code" / "pyapp" / "Open Developer Tools Menu.cmd"
@@ -339,10 +355,45 @@ def run_checks(clone: Path, marker: Path, log: Path, timeout: float, moved: Path
     _ui.step("Smoke tests: starting without internet ...")
     if not check("Starts without internet", run_app("ok", clone, {**env, **NO_INTERNET})):
         return results
+    _ui.step("Smoke tests: a data folder that cannot be written ...")
+    settings = clone / "code" / "pyapp" / "developer_settings.py"
+    portable_logs = clone / "logs"
+    with settings.open("a", encoding="utf-8") as stream:
+        stream.write(f"user_data_folder = {str(log / 'blocked by this file')!r}\n")
+    if not check(
+        "Starts with a blocked data folder",
+        run_app("ok", clone, env) and "probe print" in newest_text(portable_logs, "log_*.txt"),
+    ):
+        return results
+    _ui.step("Smoke tests: switching to portable storage ...")
+    with settings.open("a", encoding="utf-8") as stream:
+        stream.write(f'user_data_folder = {str(data_root)!r}\nuser_state_mode = "portable"\n')
+    installed_logs = files_in(logs, "log_*.txt")
+    fallback_logs = files_in(portable_logs, "log_*.txt")
+    if not check(
+        "Portable log",
+        run_app("ok", clone, env)
+        and len(files_in(portable_logs, "log_*.txt")) > len(fallback_logs)
+        and "probe print" in newest_text(portable_logs, "log_*.txt")
+        and files_in(logs, "log_*.txt") == installed_logs,
+    ):
+        return results
+    portable_crashes = clone / "crash logs"
+    if not check(
+        "Portable crash log",
+        run_app("error", clone, env)
+        and wait_until(lambda: bool(files_in(portable_crashes, "*.txt")), 60)
+        and "probe error" in newest_text(portable_crashes, "*.txt"),
+    ):
+        return results
     _ui.step("Smoke tests: moving the folder ...")
     if not check("Folder moved", move_when_free(clone, moved)):
         return results
-    if not check("Starts after moving the folder", run_app("ok", moved, env)):
+    old_log_count = len(files_in(moved / "logs", "log_*.txt"))
+    if not check(
+        "Starts and logs after moving the folder",
+        run_app("ok", moved, env) and len(files_in(moved / "logs", "log_*.txt")) > old_log_count,
+    ):
         return results
     network = network_path(moved)
     if network is None:
@@ -393,7 +444,7 @@ def main() -> int:
     try:
         _ui.step("Cloning the current commit ...")
         git("clone", "--quiet", "--no-local", "--depth", "1", str(PROJECT_ROOT), str(clone))
-        prepare_clone(clone, marker)
+        prepare_clone(clone, marker, storage_mode="prompt_installed")
         results = run_checks(clone, marker, log, arguments.timeout, moved)
         _ui.heading("Result")
         _ui.fields((name, "passed" if ok else "FAILED") for name, ok in results)
@@ -409,6 +460,9 @@ def main() -> int:
         if not arguments.keep:
             remove_clone(clone)
             remove_clone(moved)
+            data = installed_data_root(marker)
+            if data.resolve().parent == WORK_DIR.resolve():
+                remove_clone(data)
 
     _ui.blank_line()
     if passed:
@@ -419,4 +473,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(_ui.run(main))
+    raise SystemExit(_ui.run(hidden(main)))

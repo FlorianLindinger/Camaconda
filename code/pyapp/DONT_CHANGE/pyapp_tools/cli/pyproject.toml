@@ -2,7 +2,7 @@
 # release of the template, so a new template version needs no new version of this package.
 [project]
 name = "pyapp-template"
-version = "0.1.0"
+version = "2.1.0"
 description = "Create a Windows app from a Python script with PyApp-Template, or add its launcher to an existing project"
 readme = "README.md"
 requires-python = ">=3.8"

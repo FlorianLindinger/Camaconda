@@ -1,4 +1,4 @@
-"""Define optional end-user settings; read them in main.py with ``import settings``."""
+"""Shipped defaults for the editable settings module imported by the app."""
 
 # ========================================
 

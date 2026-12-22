@@ -4,6 +4,8 @@ import shutil
 import tempfile
 from pathlib import Path
 
+RELEASES_FOLDER = "pyapp_tools/maintain/zip_releases"  # relative to DONT_CHANGE
+
 DONT_CHANGE_DIR = Path(__file__).resolve().parents[2]
 CODE_DIR = DONT_CHANGE_DIR.parents[1]
 PROJECT_ROOT = CODE_DIR.parent

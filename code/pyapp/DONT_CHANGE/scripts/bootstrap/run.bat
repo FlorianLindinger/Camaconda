@@ -40,6 +40,8 @@ set "PYAPP_BATCH_PAUSES_ON_FAILURE=1"
 "%PYAPP_PYTHON%" -I -S -X utf8 "%~dp0..\entrypoint.py" "%PYAPP_ENTRY_SCRIPT%" %*
 set "exit_code=%ERRORLEVEL%"
 if "%exit_code%"=="0" exit /b 0
+rem 130: stopped with Ctrl+C. entrypoint.py has waited already, before cmd asks "Terminate batch job (Y/N)?".
+if "%exit_code%"=="130" if not "%PYAPP_HIDDEN_START%"=="1" exit /b 130
 rem 1260: a company policy has blocked this Python since the last start. Look for uv and Python once more: that
 rem finds another one or says what is blocked and what to do.
 if not "%exit_code%"=="1260" goto failed

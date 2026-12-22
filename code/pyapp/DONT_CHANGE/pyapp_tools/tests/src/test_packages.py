@@ -16,7 +16,7 @@ import support  # first: makes the template importable
 # isort: split
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts import config
+from pyapp.DONT_CHANGE.scripts import config, settings_edit
 from pyapp.DONT_CHANGE.scripts.env import local_packages, pyproject, uv, venv
 from pyapp.DONT_CHANGE.scripts.errors import NeedsVisibleConsole, SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.standalone import python_request
@@ -136,7 +136,7 @@ class PyprojectTests(unittest.TestCase):
     def test_requirements_with_quotes_survive_restarts(self):
         packages = ['pywin32; sys_platform == "win32"', "pkg[extra] ; python_version < '3.12'", "requests>=2"]
         with support.temporary_settings() as (_, load):
-            config.set_list_setting("packages", packages)
+            settings_edit.set_list_setting("packages", packages)
             for _ in range(3):
                 pyproject.reconcile_pyproject(load(), (3, 14))
             self.assertEqual(config.package_entries(load()), packages)
@@ -177,7 +177,7 @@ class PyprojectTests(unittest.TestCase):
     def test_uv_add_in_pyproject_is_copied_into_the_settings(self):
         with support.temporary_settings() as (_, load):
             # Start without packages, whatever the project's own settings list.
-            config.set_list_setting("packages", [])
+            settings_edit.set_list_setting("packages", [])
             pyproject.reconcile_pyproject(load(), (3, 14))
             path = Path(pyproject.PYPROJECT_PATH)
             text = path.read_text(encoding="utf-8").replace(
@@ -221,7 +221,7 @@ class PyprojectTests(unittest.TestCase):
                 path.read_text(encoding="utf-8").replace("dependencies = []", 'dependencies = ["numpy"]'),
                 encoding="utf-8",
             )
-            config.set_list_setting("packages", ["requests"])
+            settings_edit.set_list_setting("packages", ["requests"])
             pyproject.reconcile_pyproject(load(), None)
             self.assertEqual(config.package_entries(load()), ["requests"])
             self.assertEqual(pyproject.declared_dependencies(), ["requests"])
@@ -309,7 +309,7 @@ test = ["pytest"]
             ]
             self.assertEqual(pyproject.declared_dependencies(), expected)
             pyproject.write_pyproject(pyproject.read_pyproject().replace('    "driver",', '    "unwanted",'))
-            with mock.patch.object(config, "set_list_setting") as write:
+            with mock.patch.object(settings_edit, "set_list_setting") as write:
                 pyproject.reconcile_pyproject(s)
                 write.assert_not_called()
             self.assertEqual(pyproject.declared_dependencies(), expected)

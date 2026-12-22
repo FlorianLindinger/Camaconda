@@ -75,14 +75,16 @@ Start on **Windows 10 or 11 (x64)** with internet access for the first setup.
 Run Setup again if you move or rename the project folder. In a Git checkout, Setup also
 configures the hooks and GitHub workflows selected in `developer_settings.py`.
 
-**With one command instead:** if [uv](https://docs.astral.sh/uv/) and Git are installed, this creates the folder
-`My App` with an example app named "My App" and runs Setup:
+With [uv](https://docs.astral.sh/uv/) installed, you can create the example app in a new
+folder called `My App` with one command.
 
 ```
-uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=code/pyapp/DONT_CHANGE/pyapp_tools/cli" pyapp-template new "My App"
+uvx pyapp-template new "My App"
 ```
 
-Add for example `--python 3.13 --packages pandas PySide6` to install the Python version and packages you need right away.
+Omit the name to use `App built with PyApp-Template` for both the app and its folder.
+Run the generated Setup file when ready, or pass `--setup` to run it immediately on Windows.
+Use `--python 3.13 --packages pandas PySide6` to choose what Setup installs.
 You can also [add the launcher to an existing project](#adapt-an-existing-project).
 
 **For a new app on GitHub,** open the [repository](https://github.com/FlorianLindinger/PyApp-Template), choose **Use this template → Create a new
@@ -166,12 +168,14 @@ even when the console is hidden.
 
 ### Adapt an existing project
 
-With [uv](https://docs.astral.sh/uv/) and Git installed, one command adds the launcher to the project in the
-current folder and runs Setup. It never changes your files. Your Python files must be in a folder named `code`.
+Install [uv](https://docs.astral.sh/uv/), then run this command from the project folder.
+Your Python files must be in a folder named `code`. The command preserves existing files.
 
 ```
-uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=code/pyapp/DONT_CHANGE/pyapp_tools/cli" pyapp-template add
+uvx pyapp-template add
 ```
+
+Run the generated Setup file when ready, or pass `--setup` to run it immediately on Windows.
 
 [All options](code/pyapp/DONT_CHANGE/pyapp_tools/cli/README.md).
 
@@ -185,7 +189,8 @@ uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=
 - Use `code/pyproject.toml` for tool settings only (Ruff, Pyrefly, pytest). Name, version and
   packages belong in `developer_settings.py`.
 - **Give users their own settings.** Put options such as the report directory in
-  [`code/settings.py`](code/settings.py). Read them with `import settings`. The **(Settings)**
+  [`code/pyapp/default_settings.py`](code/pyapp/default_settings.py). Read the editable copy with
+  `import settings`. The **(Settings)**
   shortcut opens that file.
 - **Add your icon.** Replace `code/pyapp/icons/icon.png`, run `regenerate icons.cmd` in the
   same folder, then run Setup. See the [icon guide](code/pyapp/icons/README.md).
@@ -198,6 +203,16 @@ In `code/pyapp/developer_settings.py`, use `test_runs` to run a few tests before
 the full suite on main and in GitHub Actions. Run Setup to apply hook and workflow changes.
 Open Developer Tools → **run-tests** to run a suite yourself.
 See [test selection](code/pyapp/README.md#test-selection) for pytest and unittest examples.
+
+## Keep settings across releases
+
+Choose `user_state_mode` in `code/pyapp/developer_settings.py`. The default, `"prompt_installed"`, uses
+installed storage unless the installed and portable settings or GUI profiles differ.
+`"prompt_portable"` defaults to portable storage and asks about the same differences.
+Setup creates an editable `settings.py` from the shipped `code/pyapp/default_settings.py`.
+Installed mode uses `Documents/<program_name>` by default. Change `user_data_folder` to choose
+another folder. On Linux the default is `~/.local/share/<program_name>`.
+For files your app saves, use `pyapp_api.data_folder()`. See the [user-state guide](code/pyapp/README.md#versioned-user-state) for all modes.
 
 ## Share your app
 
@@ -229,6 +244,11 @@ committed files as **Source code (zip)**. Your local `.venv`, logs and uncommitt
 People download the ZIP, extract it and run Setup. The app tells them about newer releases
 (`check_for_app_updates`). In a private repository, only people with access can download the ZIP, and
 update checks do not work.
+
+**Updates.** The taskbar menu has *Check for updates (v1.2.0)*, which shows a new release and installs it after `i`, and
+*Change version (v1.2.0)*, which lists all releases, also older ones. Both show the installed version. Only files your releases contain are replaced or removed. Settings, saved
+data, logs and added files stay in installed and portable mode, and the previous version can be restored.
+See [update-app](code/pyapp/README.md#update-the-app).
 
 - By hand: do step 2 yourself, including `github_repository`, then choose **Releases → Draft a new release** on GitHub.
 - For the text, use the [release notes template](code/pyapp/DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app).

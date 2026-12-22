@@ -1,13 +1,16 @@
-"""The jump list's "Check for updates": ask GitHub now for a newer release of the app; never updates anything.
+"""The jump list's "Check for updates" and "Change version": ask GitHub now for a newer release of the app.
 
 Run by B\\check_for_updates.bat (taskbar_jump_list entry "check_for_updates", offered only with
 check_for_app_updates) in a terminal window that shows the answer, or why there is none. With a
-newer release it shows its release notes and offers to open the release page.
+newer release it shows its release notes and offers to install it or to open the release page. A Git
+checkout only gets the page. With the argument "choose" (entry "change_version") it lists all releases
+to install another one, newer or older (the dev tool update-app).
 """
 
 from __future__ import annotations
 
 import os
+import sys
 import time
 from types import ModuleType, SimpleNamespace
 from typing import Any, Dict, Optional, Tuple, Union
@@ -22,11 +25,10 @@ NOTES_LINES = 30
 
 
 def main() -> None:
-    """Check for a newer release, show the answer and offer to open the release page."""
+    """Check for a newer release, show the answer and offer to install it."""
     global pause_on_success
     from pyapp.DONT_CHANGE.pyapp_settings import ICON_PATH
     from pyapp.DONT_CHANGE.scripts.console_tools import (
-        ask,
         print_heading,
         print_info,
         print_success,
@@ -39,6 +41,9 @@ def main() -> None:
     s = settings()
     set_terminal_icon(ICON_PATH)
     set_terminal_app_id(project_app_id(s.program_name))  # grouped with the app's taskbar button
+    if sys.argv[1:2] == ["choose"]:
+        _change_version()
+        return
     print_info(f"Asking GitHub for the newest release of {s.program_name}...")
     title, message, url, ok, notes = _check(s)
     print_heading(title)
@@ -46,7 +51,12 @@ def main() -> None:
         print_warn(message)
         return
     print_success(message.replace(" Click to open the release page.", ""))
+    from pyapp.DONT_CHANGE.scripts.dev_tools.update_app import cmd_update_app, install_problem
+
+    can_install = not install_problem()
     if not url:
+        if can_install and _answer("Enter = close, v = install another version:") == "v":
+            pause_on_success = not cmd_update_app(["--choose"], window_closes=True)
         return
     if notes:
         print_heading("Release notes")
@@ -54,10 +64,13 @@ def main() -> None:
     print()
     print_info(url)
     pause_on_success = False  # the question below already waits
-    try:
-        answer = ask("Open the release page? Enter = yes, n = no:").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        return
+    if can_install:
+        answer = _answer("i = install it, v = choose another version, Enter = open the release page, n = close:")
+        if answer in ("i", "v"):
+            pause_on_success = not cmd_update_app(["--choose"] if answer == "v" else [], window_closes=True)
+            return
+    else:
+        answer = _answer("Open the release page? Enter = yes, n = no:")
     if answer not in ("n", "no"):
         os.startfile(url)  # noqa: S606 - an https address from GitHub's API: the default browser opens it
 
@@ -68,6 +81,28 @@ def update_message(s: Union[ModuleType, SimpleNamespace]) -> Tuple[str, str, Opt
 
 
 # --- Private helpers ---
+
+
+def _answer(question: str) -> str:
+    from pyapp.DONT_CHANGE.scripts.console_tools import ask
+
+    try:
+        return ask(question).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        return "n"
+
+
+def _change_version() -> None:
+    global pause_on_success
+    from pyapp.DONT_CHANGE.scripts.console_tools import print_info
+    from pyapp.DONT_CHANGE.scripts.dev_tools.update_app import cmd_update_app, install_problem
+
+    problem = install_problem()
+    # The new window waits for this one, which therefore closes by itself.
+    pause_on_success = not cmd_update_app(["--list" if problem else "--choose"], window_closes=True)
+    if problem:
+        print()
+        print_info(problem)
 
 
 def _check(s: Union[ModuleType, SimpleNamespace]) -> Tuple[str, str, Optional[str], bool, str]:

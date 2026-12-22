@@ -10,6 +10,7 @@ Add-Type -Namespace Probe -Name Native -MemberDefinition @'
 [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
 [DllImport("user32.dll")] public static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
 [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string name, string title);
+[DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
 '@
 Add-Type -ReferencedAssemblies Accessibility,WindowsBase -TypeDefinition @'
 using System;
@@ -63,6 +64,19 @@ function Wait-Element([scriptblock]$Find, [int]$Seconds, [string]$What) {
     throw "UI Automation did not find $What"
 }
 
+function Wait-NotificationArea([scriptblock]$Locate, [int]$Seconds, [string]$What) {
+    # The area of a notification part that can be clicked. It can have an area for a moment and lose it again
+    # before it is really on the screen, and it ignores clicks while the notification slides in.
+    return Wait-Element {
+        $part = @(& $Locate)[0]
+        if ($part -and !$part.Current.BoundingRectangle.IsEmpty) {
+            Start-Sleep -Milliseconds 1200
+            $settled = $part.Current.BoundingRectangle
+            if (!$settled.IsEmpty) { $settled }
+        }
+    } $Seconds $What
+}
+
 function Get-Identity([string]$Shortcut, [string]$Mode) {
     $shell = New-Object -ComObject Shell.Application
     $identity = $shell.Namespace($env:PROBE_PROJECT).ParseName($Shortcut).ExtendedProperty('System.AppUserModel.ID')
@@ -114,10 +128,20 @@ function Open-TaskbarMenu($Area, [string]$Entry) {
     return $found
 }
 
-function Find-InNotifications($Condition) {
+function Get-ShownCoreWindow {
+    # The windows of Start, Search and notifications that are on the screen. Windows suspends the programs of
+    # the hidden ones, and UI Automation can then block for over a minute: longer than a notification stays.
     $core = [IntPtr]::Zero
     while (($core = [Probe.Native]::FindWindowEx([IntPtr]::Zero, $core, 'Windows.UI.Core.CoreWindow', [NullString]::Value)) -ne [IntPtr]::Zero) {
-        $found = $element::FromHandle($core).FindFirst($scope::Descendants, $Condition)
+        $cloaked = 0
+        [void][Probe.Native]::DwmGetWindowAttribute($core, 14, [ref]$cloaked, 4)   # DWMWA_CLOAKED
+        if (!$cloaked) { $element::FromHandle($core) }
+    }
+}
+
+function Find-InNotifications($Condition) {
+    foreach ($shown in Get-ShownCoreWindow) {
+        $found = $shown.FindFirst($scope::Descendants, $Condition)
         if ($found) { return $found }
     }
 }
@@ -173,26 +197,25 @@ if ($toastButton) {
         [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $toastButton),
         [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button))
     # Started from here: the notification leaves the screen a few seconds after it appears.
+    $started = Get-Date
     Invoke-Item -LiteralPath (Join-Path $env:PROBE_PROJECT 'PyApp-Template (No-Terminal).lnk')
-    # The first notification exists some time before it is on the screen; until then it has no area.
-    $button = Wait-Element {
-        Find-InNotifications $condition | Where-Object { !$_.Current.BoundingRectangle.IsEmpty }
-    } 60 "the notification button '$toastButton'"
-    Start-Sleep -Milliseconds 1200   # it ignores clicks while the notification slides in
-    $area = $button.Current.BoundingRectangle
+    # Waited for separately: right after the browser check, a slow guest can take most of a minute to start the app.
+    [void](Wait-Element {
+        Get-ChildItem -LiteralPath (Join-Path $env:PROBE_PROJECT 'crash logs') -Filter '*.txt' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $started } | Select-Object -First 1
+    } 60 'the crash log of the started app')
+    Write-Output "Crash log written after $([int]((Get-Date) - $started).TotalSeconds) s" | Out-Host
+    $area = Wait-NotificationArea { Find-InNotifications $condition } 60 "the notification button '$toastButton'"
 }
 if ($action -eq 'update-notification') {
     $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
     $texts = [System.Windows.Automation.PropertyCondition]::new($element::ControlTypeProperty, [System.Windows.Automation.ControlType]::Text)
-    $notice = Wait-Element {
-        $core = [IntPtr]::Zero
-        while (($core = [Probe.Native]::FindWindowEx([IntPtr]::Zero, $core, 'Windows.UI.Core.CoreWindow', [NullString]::Value)) -ne [IntPtr]::Zero) {
-            $element::FromHandle($core).FindAll($scope::Descendants, $texts) |
+    $area = Wait-NotificationArea {
+        foreach ($shown in Get-ShownCoreWindow) {
+            $shown.FindAll($scope::Descendants, $texts) |
                 Where-Object { $_.Current.Name -like "*$env:PROBE_TEXT*" -and !$_.Current.BoundingRectangle.IsEmpty } | Select-Object -First 1
         }
     } 90 "the notification '$env:PROBE_TEXT'"
-    Start-Sleep -Milliseconds 1200   # it ignores clicks while the notification slides in
-    $area = @($notice)[0].Current.BoundingRectangle
 }
 if ($action -eq 'extract') {
     # Explorer's own "Extract All", which copies the download mark to every file. 20: no progress window or questions.

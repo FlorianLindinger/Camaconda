@@ -100,11 +100,12 @@ class VerifyLauncherTests(unittest.TestCase):
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.object(sys, "argv", ["verify_launcher.py"]))
             stack.enter_context(mock.patch.object(verify_launcher, "tool_command", side_effect=command_for))
+            stack.enter_context(mock.patch.object(verify_launcher, "python38_command", return_value=["mypy"]))
             run = stack.enter_context(mock.patch.object(verify_launcher.subprocess, "run"))
             stack.enter_context(contextlib.redirect_stdout(output))
-            run.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 0, 1, 0, 0)]
+            run.side_effect = [subprocess.CompletedProcess([], code) for code in (0, 0, 1, 0, 0, 0)]
             self.assertEqual(verify_launcher.main(), 1)
-        self.assertEqual(run.call_count, 5)
+        self.assertEqual(run.call_count, 6)
         self.assertEqual(
             [call.args[0] for call in run.call_args_list[:2]], [["ruff", "--version"], ["pyrefly", "--version"]]
         )

@@ -21,6 +21,16 @@ from src.core.log import setup_logging
 setup_logging()  # messages reach stdout, where tests read them with capsys
 
 
+@pytest.fixture(autouse=True)
+def _captures_in_a_temporary_folder(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep tests out of the user's Documents folder."""
+    from src import config
+
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path_factory.mktemp("captures"))
+
+
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
     from PySide6.QtWidgets import QApplication

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple, Un
 # Last, so app modules named like standard-library modules (code/random.py, ...) cannot shadow them.
 sys.path.append(str(Path(__file__).resolve().parents[4]))
 from pyapp.DONT_CHANGE import pyapp_settings as paths
+from pyapp.DONT_CHANGE.scripts.app_data import installed_data, settings_defaults, settings_file
 from pyapp.DONT_CHANGE.scripts.config import app_version_text, main_script_path
 from pyapp.DONT_CHANGE.scripts.config import settings as load_settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
@@ -125,6 +126,7 @@ def app_environment(
         script_directory = os.path.normcase(app_working_folder(settings, main_script)) == os.path.normcase(
             str(Path(main_script).parent)
         )
+    installed = installed_data(settings)
     env["APP_VERSION"] = app_version_text(settings) or ""
     env.update(
         PROGRAM_NAME=settings.program_name,
@@ -137,15 +139,15 @@ def app_environment(
         OPEN_CODE_ICON_PATH=paths.OPEN_CODE_ICON_PATH,
         TITLE_AFTER_SUCCESS=settings.title_after_success,
         TITLE_AFTER_FAILURE=settings.title_after_failure,
-        USER_SETTINGS_PATH=(
-            make_abs_path_relative_to_file(settings.user_settings_path, paths.DEV_SETTINGS_PATH)
-            if settings.user_settings_path
-            else ""
+        USER_SETTINGS_PATH=settings_file(
+            settings.user_settings_path, installed, developer_file=paths.DEV_SETTINGS_PATH
         ),
         LOG_DIR=str(Path(log_path).parent) if log_path else "",
         CRASH_LOG_DIR=(
             get_log_folder_path(
-                settings.crash_log_path, settings.crash_log_path_is_relative_to_start_folder_if_relative
+                settings.crash_log_path,
+                settings.crash_log_path_is_relative_to_start_folder_if_relative,
+                folder=installed / "crash logs" if installed is not None else None,
             )
             or ""
         )
@@ -774,28 +776,8 @@ def main() -> None:
     # writes a report and ends the app, so nothing keeps running unnoticed.
     try:
         # --- 2. Prepare the window: title, colors, icon, taskbar group.
-        if launch_mode not in ("wt", "conhost", "browser", "no_terminal"):
-            raise ValueError("Unknown launch mode: " + launch_mode)
-        from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import configure, validate_close_mode
-
-        validate_close_mode(settings, launch_mode)
-        configure(settings, launch_mode)
         script = main_script_path(settings)
-        if has_terminal:
-            set_settings_colors()
-            if launch_mode in ("conhost", "wt"):
-                from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_wrap
-
-                set_terminal_wrap(settings.wrap_terminal_output)
-            set_terminal_title(settings.terminal_title)
-            set_terminal_app_id(app_id)
-            from pyapp.DONT_CHANGE.scripts.banner import print_banner
-
-            print_banner()  # above the app's first output; not in the log (it comes from the app's pipe)
-            if launch_mode in ("wt", "conhost"):
-                from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import start
-
-                start(settings)
+        _prepare_window(settings, launch_mode, app_id)
         # --- 3. Register this run in DONT_CHANGE\tmp\running (instance_policy decides what happens
         # when another copy runs already). From here on, Stop can find and end it.
         if not register_with_policy(settings, registry, run_dir):
@@ -806,6 +788,7 @@ def main() -> None:
         app_python = json.loads(os.environ.pop("PYAPP_APP_PYTHON"))
         if not Path(script).is_file():
             raise FileNotFoundError(script)
+        installed = installed_data(settings)
         if (has_terminal and settings.enable_log_for_terminal_start) or (
             not has_terminal and settings.enable_log_for_no_terminal_start
         ):
@@ -813,6 +796,7 @@ def main() -> None:
                 get_log_path(
                     settings.log_path,
                     settings.log_path_is_relative_to_start_folder_if_relative,
+                    folder=installed / "logs" if installed is not None else None,
                 ),
                 run_dir.name,
             )
@@ -835,49 +819,18 @@ def main() -> None:
         # Kept in a variable for the whole run: a freed handler would crash the process.
         _close_handler = note_window_close(log_path, launch_mode, run_dir, started)
         # --- 4. Everything the wrapper needs, written as wrapper.json into the run folder.
-        from pyapp.DONT_CHANGE.scripts.github.issues import update_repository as find_update_repository
-
-        update_repository = find_update_repository(settings)
-        config = {
-            "script": script,
-            "args": [*settings.main_args, *extra_args],
-            # For pyapp_api.restart(): how this run was started (the shortcut's app ID and window kind).
-            "launch_mode": launch_mode,
-            "instance_id": run_dir.name,
-            "shortcut_app_id": app_id,
-            "app_id": window_app_id,
-            "close_to_tray": settings.close_app_window_to_tray,
-            "tray_notification": settings.notify_when_hidden_in_tray,
-            "confirm_on_close": settings.confirm_on_close,
-            "issue_log_lines": settings.issue_log_lines,
-            # check_for_app_updates: the wrapper checks for a newer release of the app in the background.
-            "app_update": {"repository": update_repository, "version": settings.app_version or ""}
-            if update_repository
-            else {},
-            "app_root": paths.PYTHON_SCRIPTS_DIR,
-            "traceback_lines_before": paths.traceback_lines_before,
-            "traceback_lines_after": paths.traceback_lines_after,
-            "print_prefix": settings.print_prefix,
-            "input_prefix": settings.input_prefix,
-            "print_postfix": settings.print_postfix,
-            "input_postfix": settings.input_postfix,
-            # The browser terminal's UI request file: input() announces itself there.
-            "browser_ui": os.environ.get(paths.BROWSER_UI_ENV_VAR, "") if launch_mode == "browser" else "",
-            "bring_to_front_on_first_print": settings.bring_to_front_on_first_print and has_terminal,
-            "keyboard_interrupt_action": settings.keyboard_interrupt_action,
-            "program_name": settings.program_name,
-            "stop_request": str(run_dir / paths.STOP_REQUEST_FILE_NAME),
-            "log_print_prefix": settings.log_print_prefix,
-            "log_input_prefix": settings.log_input_prefix,
-            "log_print_postfix": settings.log_print_postfix,
-            "log_input_postfix": settings.log_input_postfix,
-            "log_path": log_path,
-            # Output that bypasses Python's streams is captured here and merged into the log.
-            "native_output": raw_path,
-            "traceback": str(run_dir / "traceback.json"),
-            "result": str(run_dir / "result.json"),
-            "ready": str(run_dir / "ready"),
-        }
+        config = _wrapper_config(
+            settings,
+            script=script,
+            extra_args=extra_args,
+            launch_mode=launch_mode,
+            run_dir=run_dir,
+            shortcut_app_id=app_id,
+            app_id=window_app_id,
+            log_path=log_path,
+            raw_path=raw_path,
+            installed=installed,
+        )
         atomic_json(run_dir / "wrapper.json", config)
         env = app_environment(settings, has_terminal, log_path, window_app_id)
         pump = None
@@ -911,73 +864,14 @@ def main() -> None:
             stderr=subprocess.STDOUT if log_path else None,
         )
         registry.register(child.pid)
-        # The app's own windows: the project icon; without a terminal also the start state and the taskbar animation.
-        from pyapp.DONT_CHANGE.scripts.desktop.app_window_settings import manage_app_windows
-
-        app_process = child
-        job = own_job_name()
-        watchdog_pid = os.getpid()
-
-        def signal_window_shown() -> None:
-            # Without a terminal the start's splash waits for this file: the first window, or the app's end.
-            with contextlib.suppress(OSError):
-                (run_dir / paths.APP_WINDOW_SHOWN_FILE_NAME).touch()
-
-        window_shown = signal_window_shown if launch_mode == "no_terminal" else None
-
-        def follow_windows() -> None:
-            try:
-                manage_app_windows(
-                    settings,
-                    launch_mode,
-                    # Without venv_interpreter, the venv's python.exe only starts the real Python as a child.
-                    lambda: (job_process_ids(job) or set(process_tree([app_process.pid]))) - {watchdog_pid},
-                    lambda: app_process.poll() is None,
-                    app_id=app_id,
-                    on_first_window=(lambda: profile_stage("window")) if profiling else window_shown,
-                )
-            finally:
-                if window_shown is not None:
-                    window_shown()  # the app ended without a window: no splash in front of what follows
-
-        window_watcher = threading.Thread(target=follow_windows, daemon=True)
-        window_watcher.start()
+        window_watcher = _watch_app_windows(
+            settings, launch_mode, child, app_id, run_dir, (lambda: profile_stage("window")) if profiling else None
+        )
         if log_path:
-            output = child.stdout
-            if not isinstance(output, io.BufferedReader):
-                raise RuntimeError("The child process did not provide a buffered output pipe.")
-
-            def copy_output() -> None:
-                """Copy combined child output to the terminal, keeping its last part for save_early_output."""
-                try:
-                    while True:
-                        chunk = output.read1(65536)
-                        if not chunk:
-                            break
-                        early_output.extend(chunk)
-                        del early_output[:-EARLY_OUTPUT_LIMIT]
-                        if has_terminal and sys.stdout is not None:
-                            try:
-                                sys.stdout.buffer.write(chunk)
-                                sys.stdout.buffer.flush()
-                            except OSError:
-                                pass
-                finally:
-                    output.close()
-
-            pump = threading.Thread(target=copy_output, daemon=True)
-            pump.start()
+            pump = _copy_app_output(child, early_output, show=has_terminal)
         # --- 6. Wait until the wrapper has started main.py (it creates the file "ready"), then tell
         # the waiting start_program.py "started" through startup.json, so its small window closes.
-        deadline = time.monotonic() + paths.WRAPPER_READY_TIMEOUT_SECONDS
-        while not (run_dir / "ready").exists():
-            if child.poll() is not None:
-                break  # completion handling shows the wrapper's failure
-            if time.monotonic() >= deadline:
-                child.terminate()
-                child.wait(timeout=10)
-                raise TimeoutError("The application wrapper did not become ready")
-            time.sleep(0.01)  # short: the launcher's start window closes only after the acknowledgement
+        _wait_until_ready(child, run_dir)
         if profiling and (run_dir / "ready").exists():
             profile_stage("ready")
         acknowledge(
@@ -1053,15 +947,7 @@ def main() -> None:
         registered = False
         exit_handled = True
         if launch_mode == "conhost" and settings.confirm_on_close == "block":
-            try:
-                from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import terminal_window
-                from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import enable_close
-
-                hwnd = terminal_window(include_hidden=True)
-                if hwnd:
-                    enable_close(hwnd)
-            except Exception:
-                note_ignored("restore Close after application completion")
+            _allow_closing_again()
         if (run_dir / paths.STOP_REQUEST_FILE_NAME).exists():
             # Stopped by the Stop shortcut or a replacing launch: no sounds, menus or prompts.
             print_info("Stopped on request.")
@@ -1106,6 +992,196 @@ def main() -> None:
 
 
 # --- Private helpers ---
+
+
+def _prepare_window(settings: Union[ModuleType, SimpleNamespace], launch_mode: str, app_id: str) -> None:
+    """Give the run's window its title, colors and taskbar group and print the banner."""
+    has_terminal = launch_mode in ("wt", "conhost", "browser")
+    if launch_mode not in ("wt", "conhost", "browser", "no_terminal"):
+        raise ValueError("Unknown launch mode: " + launch_mode)
+    from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import configure, validate_close_mode
+
+    validate_close_mode(settings, launch_mode)
+    configure(settings, launch_mode)
+    if has_terminal:
+        set_settings_colors()
+        if launch_mode in ("conhost", "wt"):
+            from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_wrap
+
+            set_terminal_wrap(settings.wrap_terminal_output)
+        set_terminal_title(settings.terminal_title)
+        set_terminal_app_id(app_id)
+        from pyapp.DONT_CHANGE.scripts.banner import print_banner
+
+        print_banner()  # above the app's first output; not in the log (it comes from the app's pipe)
+        if launch_mode in ("wt", "conhost"):
+            from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import start
+
+            start(settings)
+
+
+def _wrapper_config(
+    settings: Union[ModuleType, SimpleNamespace],
+    *,
+    script: str,
+    extra_args: List[str],
+    launch_mode: str,
+    run_dir: Path,
+    shortcut_app_id: str,
+    app_id: str,
+    log_path: str,
+    raw_path: str,
+    installed: Optional[Path],
+) -> Dict[str, Any]:
+    """Everything script_wrapper.py needs to run main.py."""
+    from pyapp.DONT_CHANGE.scripts.github.issues import update_repository as find_update_repository
+
+    update_repository = find_update_repository(settings)
+    has_terminal = launch_mode in ("wt", "conhost", "browser")
+    return {
+        "script": script,
+        "args": [*settings.main_args, *extra_args],
+        "extra_args": extra_args,
+        # For pyapp_api.restart(): how this run was started (the shortcut's app ID and window kind).
+        "launch_mode": launch_mode,
+        "instance_id": run_dir.name,
+        "shortcut_app_id": shortcut_app_id,
+        "app_id": app_id,
+        "close_to_tray": settings.close_app_window_to_tray,
+        "tray_notification": settings.notify_when_hidden_in_tray,
+        "confirm_on_close": settings.confirm_on_close,
+        "issue_log_lines": settings.issue_log_lines,
+        # check_for_app_updates: the wrapper checks for a newer release of the app in the background.
+        "app_update": {"repository": update_repository, "version": settings.app_version or ""}
+        if update_repository
+        else {},
+        "app_root": paths.PYTHON_SCRIPTS_DIR,
+        # "import settings" takes from here what the user's settings file does not name.
+        "settings_defaults": str(settings_defaults(Path(settings_file(settings.user_settings_path, None))))
+        if settings.user_settings_path
+        else "",
+        "traceback_lines_before": paths.traceback_lines_before,
+        "traceback_lines_after": paths.traceback_lines_after,
+        "print_prefix": settings.print_prefix,
+        "input_prefix": settings.input_prefix,
+        "print_postfix": settings.print_postfix,
+        "input_postfix": settings.input_postfix,
+        # The browser terminal's UI request file: input() announces itself there.
+        "browser_ui": os.environ.get(paths.BROWSER_UI_ENV_VAR, "") if launch_mode == "browser" else "",
+        "bring_to_front_on_first_print": settings.bring_to_front_on_first_print and has_terminal,
+        "keyboard_interrupt_action": settings.keyboard_interrupt_action,
+        "program_name": settings.program_name,
+        "stop_request": str(run_dir / paths.STOP_REQUEST_FILE_NAME),
+        "log_print_prefix": settings.log_print_prefix,
+        "log_input_prefix": settings.log_input_prefix,
+        "log_print_postfix": settings.log_print_postfix,
+        "log_input_postfix": settings.log_input_postfix,
+        "log_path": log_path,
+        "data_mode": "installed" if installed is not None else "portable",
+        "data_folder": str(installed) if installed is not None else "",
+        # Output that bypasses Python's streams is captured here and merged into the log.
+        "native_output": raw_path,
+        "traceback": str(run_dir / "traceback.json"),
+        "result": str(run_dir / "result.json"),
+        "ready": str(run_dir / "ready"),
+    }
+
+
+def _watch_app_windows(
+    settings: Union[ModuleType, SimpleNamespace],
+    launch_mode: str,
+    child: BinaryProcess,
+    app_id: str,
+    run_dir: Path,
+    on_first_window: Optional[Callable[[], None]],
+) -> threading.Thread:
+    """Look after the app's own windows in a thread: the project icon, and without a terminal also the
+    start state and the taskbar animation."""
+    from pyapp.DONT_CHANGE.scripts.desktop.app_window_settings import manage_app_windows
+
+    job = own_job_name()
+    watchdog_pid = os.getpid()
+
+    def signal_window_shown() -> None:
+        # Without a terminal the start's splash waits for this file: the first window, or the app's end.
+        with contextlib.suppress(OSError):
+            (run_dir / paths.APP_WINDOW_SHOWN_FILE_NAME).touch()
+
+    window_shown = signal_window_shown if launch_mode == "no_terminal" else None
+
+    def follow_windows() -> None:
+        try:
+            manage_app_windows(
+                settings,
+                launch_mode,
+                # Without venv_interpreter, the venv's python.exe only starts the real Python as a child.
+                lambda: (job_process_ids(job) or set(process_tree([child.pid]))) - {watchdog_pid},
+                lambda: child.poll() is None,
+                app_id=app_id,
+                on_first_window=on_first_window or window_shown,
+            )
+        finally:
+            if window_shown is not None:
+                window_shown()  # the app ended without a window: no splash in front of what follows
+
+    window_watcher = threading.Thread(target=follow_windows, daemon=True)
+    window_watcher.start()
+    return window_watcher
+
+
+def _copy_app_output(child: BinaryProcess, early_output: bytearray, *, show: bool) -> threading.Thread:
+    """Copy the app's piped output to this window (`show`) in a thread; its last part goes to early_output."""
+    output = child.stdout
+    if not isinstance(output, io.BufferedReader):
+        raise TypeError("The child process did not provide a buffered output pipe.")
+
+    def copy_output() -> None:
+        """Copy combined child output to the terminal, keeping its last part for save_early_output."""
+        try:
+            while True:
+                chunk = output.read1(65536)
+                if not chunk:
+                    break
+                early_output.extend(chunk)
+                del early_output[:-EARLY_OUTPUT_LIMIT]
+                if show and sys.stdout is not None:
+                    try:
+                        sys.stdout.buffer.write(chunk)
+                        sys.stdout.buffer.flush()
+                    except OSError:
+                        pass
+        finally:
+            output.close()
+
+    pump = threading.Thread(target=copy_output, daemon=True)
+    pump.start()
+    return pump
+
+
+def _wait_until_ready(child: BinaryProcess, run_dir: Path) -> None:
+    """Wait until the wrapper has started main.py, or has ended; ends it when it takes too long."""
+    deadline = time.monotonic() + paths.WRAPPER_READY_TIMEOUT_SECONDS
+    while not (run_dir / "ready").exists():
+        if child.poll() is not None:
+            break  # completion handling shows the wrapper's failure
+        if time.monotonic() >= deadline:
+            child.terminate()
+            child.wait(timeout=10)
+            raise TimeoutError("The application wrapper did not become ready")
+        time.sleep(0.01)  # short: the launcher's start window closes only after the acknowledgement
+
+
+def _allow_closing_again() -> None:
+    """Enable the classic console's X, which confirm_on_close = "block" disabled during the run."""
+    try:
+        from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import terminal_window
+        from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import enable_close
+
+        hwnd = terminal_window(include_hidden=True)
+        if hwnd:
+            enable_close(hwnd)
+    except Exception:
+        note_ignored("restore Close after application completion")
 
 
 def _read_launch_decision(path: Path) -> Optional[Dict[str, Any]]:

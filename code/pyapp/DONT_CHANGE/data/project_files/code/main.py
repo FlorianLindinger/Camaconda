@@ -21,6 +21,24 @@ def main() -> None:
     """Show a window with one button per pyapp_api example."""
     root = tk.Tk()  # The launcher sets the window title and icon.
     root.minsize(300, 0)
+    try:
+        state = pyapp_api.open_user_state()
+    except pyapp_api.UserStateCancelled:
+        root.destroy()
+        return
+    if state is not None and isinstance(geometry := state.values.get("geometry"), str):
+        try:
+            root.geometry(geometry)
+        except tk.TclError:
+            state.backup()
+
+    def close() -> None:
+        if state is not None:
+            state.values["geometry"] = root.geometry()
+            state.save()
+        root.destroy()
+
+    root.protocol("WM_DELETE_WINDOW", close)
     crash_requested = False
 
     def crash() -> None:
@@ -28,9 +46,14 @@ def main() -> None:
         crash_requested = True
         root.destroy()
 
+    def open_settings() -> None:
+        if not pyapp_api.open_settings():
+            pyapp_api.message_box("The editable settings file could not be opened.")
+
     frame = ttk.Frame(root, padding=6)
     frame.pack(fill="both", expand=True)
     for text, command in (
+        ("Open Settings", open_settings),
         ("Send a notification", notify_in_background),
         ("Minimize to tray", pyapp_api.minimize_to_tray),
         ("Ask a question", lambda: pyapp_api.ask_yes_no("Example question")),

@@ -16,6 +16,19 @@ $releasePython = '.\code\pyapp\generated\.venv\Scripts\python.exe'
 $releaseTools = '.\code\pyapp\DONT_CHANGE\pyapp_tools\src'
 ```
 
+## Evidence and reruns
+
+- Run focused checks while fixing issues. Keep full logs in the report directory or CI.
+  Group the report, job links, VM evidence and artifact hashes by candidate.
+- Read the summary first, then the relevant part of a failed check's log. Expand as needed.
+  Report meaningful progress with links to the evidence.
+- Prefer job watchers or completion events. Otherwise check long CI, compiler and VM jobs
+  about once a minute, sooner if input or intervention is likely. Work independently or wait.
+- Repeat failed checks, checks whose inputs changed and all reruns required below.
+  Record which results you reuse and why. A merge with the same Git tree can reuse source
+  checks if the environment and test conditions still match. Verify the release archive by
+  hash and repeat download and VM checks whenever their input archive changes.
+
 ## 1. Prepare the candidate
 
 - [ ] Review the diff, intentional default changes in both developer-settings files, and
@@ -182,3 +195,16 @@ Smart App Control may block downloaded `.cmd` files completely, and Setup is one
 | Blocks Setup | Right-click the ZIP, **Properties**, **Unblock**, extract it again and retry. |
 | Works after **Unblock** | Put that step at the top of the README and the release notes. |
 | Still blocked | Record it as a known limitation. Do not tell users to turn Smart App Control off. |
+
+## Publishing the CLI on PyPI
+
+When releasing the CLI alongside the template, also complete these steps.
+
+1. Before final checks, set `[project].version` in [the CLI configuration](../pyapp_tools/cli/pyproject.toml)
+   to the GitHub version without `v` (e.g. `1.2.0` for `v1.2.0`). `release.bat` updates only the launcher version.
+2. Get the version change onto `main`. Only when authorized to publish, manually run
+   [Publish the command pyapp-template on PyPI](https://github.com/FlorianLindinger/PyApp-Template/actions/workflows/pyapp-template-publish-command.yml)
+   on `main`. Running it on `dev` tests the build and skips upload.
+3. Smoke-test the published version in a temporary directory, e.g.
+   `uvx --from "pyapp-template==1.2.0" pyapp-template new "PyPI Smoke" --no-setup`.
+   Check the unpacked launcher version too. The CLI downloads the latest GitHub template release.

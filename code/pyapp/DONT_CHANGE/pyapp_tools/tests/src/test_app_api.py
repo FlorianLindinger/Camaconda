@@ -52,6 +52,63 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(sorted(name for name in app_api.__all__ if hasattr(module, name)), sorted(app_api.__all__))
 
 
+@unittest.skipUnless(os.name == "posix", "Linux")
+class LinuxApiTests(unittest.TestCase):
+    """Every function returns on Linux instead of raising. test_linux.py runs this class."""
+
+    def test_every_function_can_be_called(self):
+        code = """
+import contextlib, json, sys, webbrowser
+import pyapp_api as p
+webbrowser.open = lambda *_args, **_options: True
+def state():
+    profile = p.open_user_state(1, defaults={"a": 1})
+    profile.values["a"] = 2
+    profile.save()
+    return p.open_user_state(1).values["a"] == 2
+def awake():
+    with p.keep_awake(display=True):
+        return True
+special = {
+    "on_stop": lambda: p.on_stop(lambda: None), "on_close": lambda: p.on_close(lambda: True),
+    "on_shutdown_requested": lambda: p.on_shutdown_requested(lambda: None),
+    "on_settings_changed": lambda: p.on_settings_changed(lambda: None),
+    "on_new_start": lambda: p.on_new_start(lambda *_: None),
+    "keep_awake": awake, "open_user_state": state, "set_title": lambda: p.set_title("x"),
+    "set_progress": lambda: p.set_progress(0.5), "set_overlay": lambda: p.set_overlay(None),
+    "set_shutdown_status": lambda: p.set_shutdown_status("x"), "notify": lambda: p.notify("a", "b"),
+    "message_box": lambda: p.message_box("x"), "ask_yes_no": lambda: p.ask_yes_no("x?") is False,
+    "report_error": lambda: p.report_error(ValueError("x")), "report_issue": lambda: p.report_issue("bug", title="t"),
+    "check_for_update": lambda: p.check_for_update("no repository", "1.0"),
+    "add_packages": lambda: p.add_packages("six"), "install_packages": lambda: p.install_packages("six"),
+    "remove_packages": lambda: p.remove_packages("six"),
+}
+failed = {}
+for name in p.__all__:
+    if name[0].isupper():
+        continue
+    try:
+        if special.get(name, getattr(p, name))() is False and name in ("open_user_state", "ask_yes_no"):
+            failed[name] = "wrong result"
+    except Exception as error:
+        failed[name] = repr(error)
+print("FAILED " + json.dumps(failed))
+"""
+        with tempfile.TemporaryDirectory() as home:
+            result = subprocess.run(  # noqa: S603
+                [sys.executable, "-B", "-c", code],
+                cwd=str(CODE),
+                env={**os.environ, "HOME": home, "XDG_DATA_HOME": ""},
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=120,
+                check=False,
+            )
+            self.assertIn("FAILED {}", result.stdout, result.stderr)
+            self.assertTrue((Path(home) / ".local" / "share").is_dir())
+
+
 class WithoutLauncherTests(unittest.TestCase):
     """python main.py: every launcher feature does nothing and returns a neutral value."""
 
@@ -102,6 +159,30 @@ class WithoutLauncherTests(unittest.TestCase):
         data = info.as_dict()
         self.assertEqual(json.loads(json.dumps(data))["packages"], {"camera-sdk": "3.1"})
         self.assertIsNot(data["packages"], info.packages)
+
+    def test_data_folder_follows_the_storage_mode_and_stays_inside(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            s = types.SimpleNamespace(
+                program_name="Lab", app_version="1", user_state_id="", user_data_folder=str(root / "mine")
+            )
+            with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=s), mock.patch.object(
+                pyapp_settings, "GENERATED_DIR", str(root / "generated")
+            ):
+                for mode, base in (
+                    ("installed", root / "mine"),
+                    ("prompt_installed", root / "mine"),
+                    ("portable", root / "generated" / "app-data"),
+                ):
+                    with self.subTest(mode=mode):
+                        s.user_state_mode = mode
+                        exports = app_api.data_folder("exports")
+                        self.assertTrue(exports.is_dir())
+                        self.assertEqual(exports, app_api.data_folder() / "exports")
+                        self.assertIn(base, exports.parents)
+                for outside in ("..", "../other", str(root)):
+                    with self.subTest(outside=outside), self.assertRaises(ValueError):
+                        app_api.data_folder(outside)
 
     def test_launcher_features_do_nothing(self):
         self.assertFalse(app_api.launched())
@@ -159,6 +240,19 @@ class WithoutLauncherTests(unittest.TestCase):
             self.assertEqual(closed, [True])
             asked.assert_called_once()
 
+    def test_a_failing_function_records_the_reason_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "diagnostics.log"
+            with mock.patch("pyapp.DONT_CHANGE.scripts.diagnostics.DIAGNOSTICS_LOG_PATH", str(log)), mock.patch.object(
+                app_api, "_launched", True
+            ), mock.patch.object(app_api.support, "_noted_failures", set()), mock.patch.object(
+                app_api.support, "instance_count", side_effect=OSError("registry unreadable")
+            ):
+                self.assertEqual([app_api.instance_count(), app_api.instance_count()], [0, 0])
+            text = log.read_text(encoding="utf-8")
+        self.assertEqual(text.count("pyapp_api: instance_count"), 1)
+        self.assertIn("registry unreadable", text)
+
     def test_instance_count_counts_the_running_launcher_records(self):
         from pyapp.DONT_CHANGE.scripts import runtime_state
 
@@ -189,7 +283,7 @@ class WithoutLauncherTests(unittest.TestCase):
             from pyapp.DONT_CHANGE.scripts.runtime import script_wrapper
         ran = threading.Event()
         with mock.patch.object(script_wrapper, "run_stop_callbacks", side_effect=ran.set):
-            script_wrapper.watch_session_end()
+            script_wrapper.app_stop.watch_session_end(script_wrapper.run_stop_callbacks)
             user = ctypes.windll.user32
             user.FindWindowExW.restype = ctypes.c_void_p
             user.FindWindowExW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p]
@@ -296,6 +390,26 @@ class WithoutLauncherTests(unittest.TestCase):
         self.assertIn("App: Example", text)
         self.assertNotIn("Last output", issues.problem_report("feature", system={}, output=output))
         self.assertEqual(issues.problem_report("bug", system={}, output=output, lines=1).count("\n"), 1)
+
+    def test_home_folders_with_spaces_are_removed_completely(self):
+        from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
+
+        users = "C:\\" + "Users\\"
+        with mock.patch.dict(os.environ, {"USERPROFILE": users + "Anna Maria Beck", "HOME": "/data/Anna Beck"}):
+            for text, expected in (
+                (users + "Other Person\\x.txt", "%USERPROFILE%\\x.txt"),
+                (repr(users + "Other Person\\x.txt"), "'%USERPROFILE%\\\\x.txt'"),
+                ((users + "Other Person\\x.txt").replace("\\", "/"), "%USERPROFILE%/x.txt"),
+                (users + "bob and D:\\y", "%USERPROFILE% and D:\\y"),
+            ):
+                self.assertEqual(clean_text(text), expected)
+            home = os.environ["USERPROFILE" if os.name == "nt" else "HOME"]
+            short = "%USERPROFILE%" if os.name == "nt" else "~"
+            # Also where no further folder tells where the name ends.
+            self.assertEqual(clean_text(f"No access: {home}"), f"No access: {short}")
+            self.assertEqual(clean_text(f"{home} is full"), f"{short} is full")
+            if os.name == "nt":
+                self.assertEqual(clean_text(repr(home).upper()), "'%USERPROFILE%'")
 
     def test_report_issue_opens_the_prefilled_form_and_copies_the_full_report(self):
         from pyapp.DONT_CHANGE.scripts import app_api_support as api_support
@@ -882,8 +996,124 @@ class WindowsTests(unittest.TestCase):
         # The name registers the ID with Windows where Setup has not.
         show.assert_called_once_with("Done", "12 files", "my-app", open_path="C:\\out", display_name="My App")
 
+    def test_compiled_app_can_confirm_close_with_its_configured_name(self):
+        compiled = mock.Mock(NAME="My App", STOP_REQUEST="")
+        with mock.patch.object(app_api, "_launched", False), mock.patch.object(
+            app_api, "_compiled_program", return_value=compiled
+        ), mock.patch.object(app_api_support, "own_gui_window", return_value=42), mock.patch.object(
+            app_api_support, "confirm_close"
+        ) as confirm:
+            self.assertTrue(app_api.confirm_close())
+            app_api.confirm_close(None)
+        self.assertEqual(
+            confirm.call_args_list,
+            [
+                mock.call(42, "Do you really want to close My App?", "My App", ""),
+                mock.call(42, None, "My App", ""),
+            ],
+        )
+
+    def test_compiled_notifications_use_the_embedded_identity_and_executable(self):
+        compiled = mock.Mock(NAME="My App", INFO={"user_state_id": "org.example"}, program_file=lambda: "renamed.exe")
+        with mock.patch.object(app_api, "_launched", False), mock.patch.object(
+            app_api, "_compiled_program", return_value=compiled
+        ), mock.patch(
+            "pyapp.DONT_CHANGE.scripts.desktop.win_notifications.show", return_value=None
+        ) as show, mock.patch(
+            "pyapp.DONT_CHANGE.scripts.standalone.system_tray.show_balloon", return_value=True
+        ) as tray:
+            self.assertTrue(app_api.notify("Done", open_path="C:\\out"))
+            self.assertTrue(app_api.notify("Done", via="tray"))
+        self.assertTrue(show.call_args.args[2].startswith("PyApp.Compiled."))
+        self.assertEqual(show.call_args.kwargs, {"open_path": "C:\\out", "display_name": "My App", "compiled": True})
+        tray.assert_called_once_with("My App", "Done", "", "renamed.exe", None)
+
+    def test_compiled_apps_have_the_functions_of_a_launcher_run(self):
+        issues = {
+            "github_repository": "me/app",
+            "problem_reports": True,
+            "feature_requests": False,
+            "issue_log_lines": 5,
+        }
+        compiled = mock.Mock(
+            NAME="My App",
+            STOP_REQUEST="request",
+            INFO={"version": "1.2", "build": "Nuitka", "issues": issues},
+            program_file=lambda: "app.exe",
+        )
+        with mock.patch.object(app_api, "_launched", False), mock.patch.object(
+            app_api, "_compiled_program", return_value=compiled
+        ), mock.patch.object(app_api_support, "own_gui_window", return_value=42), mock.patch.object(
+            app_api_support, "close_to_tray"
+        ) as tray, mock.patch("webbrowser.open", return_value=True) as browser, mock.patch(
+            "pyapp.DONT_CHANGE.scripts.standalone.power.set_awake"
+        ) as awake, mock.patch("ctypes.windll.kernel32.GetConsoleWindow", return_value=0):
+            self.assertTrue(app_api.close_to_tray(notify=False))
+            tray.assert_called_once_with(42, "My App", "app.exe", "request", False)
+            self.assertTrue(app_api.report_issue("bug", description="It fails", include_log=False))
+            address = browser.call_args.args[0]
+            self.assertIn("github.com/me/app/issues/new?template=bug.yml", address)
+            self.assertIn("compiled%20.exe%20%28Nuitka%29", address)
+            self.assertFalse(app_api.report_issue("feature"), "switched off")
+            compiled.INFO["issues"] = {}
+            self.assertFalse(app_api.report_issue("bug"), "no github_repository")
+            self.assertEqual(app_api.instance_count(), 1)
+            self.assertFalse(app_api.set_title("x"), "no console")
+            with app_api.keep_awake():
+                awake.assert_called_once_with(True, False)
+
+    def test_open_settings_edits_the_selected_file_in_either_distribution(self):
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "settings.py"
+            target.touch()
+            compiled = mock.Mock(SETTINGS_PATH=str(target))
+            with mock.patch.dict(os.environ, {"USER_SETTINGS_PATH": str(target)}), mock.patch(
+                "pyapp.DONT_CHANGE.scripts.console_tools.open_in_editor"
+            ) as editor:
+                for launched, build in ((True, None), (False, compiled)):
+                    with mock.patch.object(app_api, "_launched", launched), mock.patch.object(
+                        app_api, "_compiled_program", return_value=build
+                    ):
+                        self.assertTrue(app_api.open_settings())
+            self.assertEqual(editor.call_args_list, [mock.call(str(target)), mock.call(str(target))])
+
+    def test_compiled_log_actions_and_window_controls_use_the_current_run(self):
+        compiled = mock.Mock(
+            NAME="My App",
+            LOG_DIR="logs",
+            STOP_REQUEST="stop-request",
+            LOG_FILE="logs/current.txt",
+            CRASH_LOG_DIR="crash logs",
+            program_file=lambda: "app.exe",
+        )
+        callback = mock.Mock(return_value=False)
+        with mock.patch.object(app_api, "_launched", False), mock.patch.object(
+            app_api, "_compiled_program", return_value=compiled
+        ), mock.patch.object(app_api_support, "show_in_explorer", return_value=True) as explorer, mock.patch.object(
+            app_api_support, "own_gui_window", return_value=42
+        ), mock.patch.object(app_api_support, "on_close") as close, mock.patch.object(
+            app_api_support, "tray_controller"
+        ) as tray, mock.patch("pyapp.DONT_CHANGE.scripts.desktop.windows_focus.mark_shown") as mark, mock.patch(
+            "ctypes.windll.user32.ShowWindow"
+        ) as show:
+            self.assertTrue(app_api.open_log())
+            self.assertTrue(app_api.open_crash_logs())
+            self.assertTrue(app_api.on_close(callback))
+            self.assertTrue(app_api.minimize_to_tray(notify=False))
+            compiled.LOG_FILE = ""
+            self.assertTrue(app_api.open_log())
+        self.assertEqual(
+            explorer.call_args_list,
+            [mock.call("logs", "logs/current.txt"), mock.call("crash logs"), mock.call("logs", "")],
+        )
+        close.assert_called_once_with(42, callback, "stop-request")
+        mark.assert_called_once_with(42)
+        tray.assert_called_once_with(42, "My App", "app.exe", False)
+        show.assert_called_once_with(42, 6)
+
     def test_restart_starts_the_same_shortcut_target_after_this_run(self):
-        launch = {"launch_mode": "no_terminal", "app_id": "my-app"}
+        extra_args = ("", "two words", '"quoted"')
+        launch = {"launch_mode": "no_terminal", "app_id": "my-app", "extra_args": extra_args}
         with mock.patch.object(app_api, "_launched", True), mock.patch.dict(app_api._launch, launch), mock.patch.object(
             subprocess, "Popen"
         ) as start, self.assertRaises(SystemExit) as ended:
@@ -892,6 +1122,7 @@ class WindowsTests(unittest.TestCase):
         arguments = start.call_args.args[0]
         self.assertEqual(arguments[4], str(os.getpid()))
         self.assertTrue(arguments[5].endswith('N.bat" my-app"'), arguments[5])
+        self.assertEqual(json.loads(start.call_args.kwargs["env"]["PYAPP_RESTART_ARGS"]), list(extra_args))
 
     def test_a_slow_start_is_not_mistaken_for_a_dead_listener(self):
         self.assertTrue(app_api_support.alive(os.getpid()))

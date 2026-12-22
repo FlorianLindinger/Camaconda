@@ -189,40 +189,7 @@ def exercise(project: Path, output: Path) -> None:
     # Before the browser terminal, whose start has a time limit: Edge's first start on a PC can be slow.
     _downloaded_template(project.parent.resolve(), output)
     policy("allow")
-    reply = code / "reply"
-    script.write_text(
-        'from pathlib import Path\nanswer = input("Enter test number: ")\n'
-        'Path(__file__).with_name("reply").write_text(answer, encoding="ascii")\n',
-        encoding="utf-8",
-    )
-    from pyapp.DONT_CHANGE import pyapp_settings as paths
-
-    runs = Path(paths.RUNS_DIR)
-    previous = set(runs.iterdir())
-    # Edge's first-run overlay accepts the keystrokes while the terminal behind it is already connected.
-    browser = guest_browser()
-    if browser:
-        print("Using a disposable Edge profile for the browser shortcut")
-        os.environ["BROWSER"] = browser
-    try:
-        start("Browser")
-    finally:
-        if browser:
-            del os.environ["BROWSER"]
-    # The watchdog can wait up to 120 s for the browser before registering the instance.
-    # Wait for the wrapper's input() event so keystrokes cannot precede the prompt.
-    if not fresh.wait_until(lambda: browser_waiting(runs, previous, paths.BROWSER_UI_FILE_NAME), 150):
-        _keep_runs(runs, previous, output)
-        raise RuntimeError(
-            "Browser terminal did not reach input(). Check the guest desktop, the default browser and browser-runs."
-        )
-    _capture(project, output, "browser")
-    if not fresh.wait_until(reply.exists, 30) or reply.read_text(encoding="ascii") != "4826":
-        _keep_runs(runs, previous, output)
-        raise RuntimeError("Browser input did not reach Python. Check browser.png for first-run or focus prompts.")
-    if not fresh.wait_until(lambda: fresh.no_instance_left(project), 30):
-        raise RuntimeError("Browser launcher did not exit.")
-    print("PASS Browser shortcut, keyboard input and shutdown")
+    exercise_browser(project, output)
     script.write_text('print("probe log")\nraise RuntimeError("probe crash")\n', encoding="utf-8")
     settings.write_text(original + '\non_failure = ["sound", "to_front", "notify"]\n', encoding="utf-8")
     # SPI_SETMESSAGEDURATION: finding a notification can take longer than the 5 s it usually stays.
@@ -236,6 +203,81 @@ def exercise(project: Path, output: Path) -> None:
             raise RuntimeError(f"The notification button did not open {log.name!a}; windows: {_window_titles()}")
         _close_reports()
     print("PASS Notification buttons open the crash log and the log")
+
+
+def exercise_browser(project: Path, output: Path, *, stop: bool = False) -> None:
+    """Send keyboard input through the Browser shortcut, optionally ending a live run with Stop."""
+    from pyapp.DONT_CHANGE import pyapp_settings as paths
+
+    code = project / "code"
+    script = code / "main.py"
+    reply = code / "reply"
+    original_script = script.read_bytes()
+    script.write_text(
+        'import json, os, time\nfrom pathlib import Path\nanswer = input("Enter test number: ")\n'
+        'reply = Path(__file__).with_name("reply")\n'
+        'reply.with_suffix(".tmp").write_text(json.dumps({"answer": answer, "pid": os.getpid()}), encoding="ascii")\n'
+        'reply.with_suffix(".tmp").replace(reply)\n' + ("time.sleep(300)\n" if stop else ""),
+        encoding="utf-8",
+    )
+    runs = Path(paths.RUNS_DIR)
+    runs.mkdir(parents=True, exist_ok=True)
+    previous = set(runs.iterdir())
+    reply.unlink(missing_ok=True)
+    # Edge's first-run overlay accepts the keystrokes while the terminal behind it is already connected.
+    browser = guest_browser()
+    if browser:
+        print("Using a disposable Edge profile for the browser shortcut")
+        os.environ["BROWSER"] = browser
+    try:
+        os.startfile(project / f"{TITLE} (Browser).lnk")  # noqa: S606 - guest fixture shortcut
+    finally:
+        if browser:
+            del os.environ["BROWSER"]
+    # The watchdog can wait up to 120 s for the browser before registering the instance.
+    # Wait for the wrapper's input() event so keystrokes cannot precede the prompt.
+    try:
+        if not fresh.wait_until(lambda: browser_waiting(runs, previous, paths.BROWSER_UI_FILE_NAME), 150):
+            raise RuntimeError("Browser terminal did not reach input(). Check the guest desktop and browser-runs.")
+        _capture(project, output, "browser")
+        if not fresh.wait_until(reply.is_file, 30):
+            raise RuntimeError("Browser input did not reach Python. Check browser.png for first-run or focus prompts.")
+        answer = json.loads(reply.read_text(encoding="ascii"))
+        if answer["answer"] != "4826":
+            raise RuntimeError(f"The app received {answer['answer']!r} from the browser, expected '4826'.")
+        if stop:
+            (run,) = set(runs.iterdir()) - previous
+            config = json.loads((run / paths.BROWSER_CONFIG_FILE_NAME).read_text(encoding="utf-8"))
+            host_pid = _browser_host_pid(int(config["port"]))
+            os.startfile(project / f"{TITLE} (STOP).lnk")  # noqa: S606 - guest fixture shortcut
+            _wait_for_exit(int(answer["pid"]))
+            _wait_for_exit(host_pid)
+        if not fresh.wait_until(lambda: fresh.no_instance_left(project), 30):
+            raise RuntimeError("Browser launcher did not exit.")
+    except Exception:
+        _keep_runs(runs, previous, output)
+        raise
+    finally:
+        script.write_bytes(original_script)
+    outcome = "Stop closed the app and browser host" if stop else "app exited normally"
+    print(f"PASS Browser shortcut, keyboard input, {outcome}")
+
+
+def _browser_host_pid(port: int) -> int:
+    """Read the PID serving the browser run on its loopback port before Stop."""
+    powershell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    command = (
+        f"(Get-NetTCPConnection -LocalAddress 127.0.0.1 -LocalPort {port} "
+        "-State Listen -ErrorAction Stop).OwningProcess"
+    )
+    result = subprocess.run(  # noqa: S603 - fixed Windows command and an integer port
+        [str(powershell), "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=True,
+    )
+    return int(result.stdout.strip())
 
 
 def guest_browser() -> str:
@@ -482,11 +524,11 @@ def _keep_runs(runs: Path, previous: Set[Path], output: Path) -> None:
             print(f"Could not copy all of {folder.name}: {error}")
 
 
-def _capture(project: Path, output: Path, action: str, window: int = 0, **values: str) -> None:
+def _capture(project: Path, output: Path, action: str, window: int = 0, *, image_name: str = "", **values: str) -> None:
     env = dict(
         os.environ,
         PROBE_PROJECT=str(project),
-        PROBE_IMAGE=str(output / (action + ".png")),
+        PROBE_IMAGE=str(output / ((image_name or action) + ".png")),
         PROBE_WINDOW=str(window),
         PROBE_ACTION=action,
         PROBE_TASKBAR=str(USER.FindWindowW("Shell_TrayWnd", None)),
@@ -496,7 +538,7 @@ def _capture(project: Path, output: Path, action: str, window: int = 0, **values
     # The recovery menu and browser can each take 90 s to appear, plus PowerShell startup and capture.
     slow = ("package-recovery", "browser", "extract", "crash-log-button", "log-button", "update-notification")
     timeout = 150 if action in slow else 60
-    print(f"Waiting for {action} in the guest (up to {timeout} s)")
+    print(f"Waiting for {image_name or action} in the guest (up to {timeout} s)")
     try:
         # Trusted guest-side script and fixed actions. No project paths interpolated as commands.
         subprocess.run(  # noqa: S603

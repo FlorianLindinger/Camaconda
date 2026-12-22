@@ -12,7 +12,7 @@ if errorlevel 1 (
 set "exit_code=%ERRORLEVEL%"
 echo.
 :: Not set /p or pause: without a keyboard (no more input) this must end instead of repeating forever.
-"%PYAPP_PYTHON%" -I -S -c "input('Press Enter to run again (close this window to stop). ')" 2>nul
+"%PYAPP_PYTHON%" -I -S -c "print('Press Enter to run again (close this window to stop). ', end='', flush=True); input()" 2>nul
 if errorlevel 1 exit /b %exit_code%
 cls
 goto again

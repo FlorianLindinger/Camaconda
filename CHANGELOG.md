@@ -1,5 +1,14 @@
 # App changelog
 
+## unreleased
+
+- Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
+  Existing files stay in the `captures`, `logs` and `crash logs` folders of the Camaconda folder.
+- **Check for updates** in the taskbar menu can install a newer Camaconda release. **Change version**
+  lists all releases, also older ones. Settings, camera calibrations and captures stay.
+- The single `.exe` can download a newer release and replace itself after asking.
+- Update the bundled PyApp-Template launcher to 2.1.0. Run Setup once after updating.
+
 ## 1.1.1 - 2026-12-20
 
 - Camera controls explain when pixel size, exposure, gain and the frame-rate limit can be edited.

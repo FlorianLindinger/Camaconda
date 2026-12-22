@@ -1,6 +1,6 @@
 # Compilation tools
 
-Double-click **Compilation Tools.cmd** in this folder (or choose *compilation* in
+Double-click **Compilation Tools Menu.bat** in this folder (or choose *compilation* in
 `Open Developer Tools Menu.cmd`). Compilation is optional; normal app starts never use it.
 
 Two files in this folder configure the builds. Commit them to share the same build configuration.
@@ -8,7 +8,8 @@ Two files in this folder configure the builds. Commit them to share the same bui
 - [`modifiable_presets.json`](modifiable_presets.json) is the file to edit:
   - `all-windows-builds` and `all-linux-builds` apply to every build for that system: the default preset, data
     files, hidden packages and more.
-  - The other entries are your own presets. They start as a copy of each standard preset.
+  - The other entries are your own presets. They start as a copy of each standard preset. The menu shows a copy once
+    you have changed it or made it the default.
 - [`presets.json`](presets.json) has the same two entries with the standard values, and the standard presets. A value
   in `modifiable_presets.json` is used instead of the one here; remove it there to use the standard value.
 
@@ -19,7 +20,7 @@ These files keep working and are used as long as they exist. To migrate, move th
 The builds go to `code/pyapp/compilation/output/windows/<preset>/` and `code/pyapp/compilation/output/linux/<preset>/`,
 which Git ignores. When a preset's output already exists, Compilation Tools can replace it,
 build into a numbered folder (for example `nuitka-exe-2`), or cancel. Save a choice for each preset or
-change it back to **Ask each time** with *compilation-rebuild* in the menu.
+change it back to **Ask each time** under **When a build exists** in the menu.
 Saved choices are local to this checkout and apply to both Windows and Linux builds of that preset.
 
 Direct commands replace existing builds by default. Use `--on-existing prompt`, `--on-existing number`,
@@ -63,37 +64,36 @@ when speed or keeping the code private matters. Linux builds (*compile-linux*) u
 ## Presets
 
 The default builds a single `.exe` without a console (`pyinstaller-exe`), ready to hand over. For an app that
-prints or asks in a console, use `pyinstaller-exe-console`. To choose the default, change `preset` under `all-windows-builds` in **modifiable_presets.json**.
+prints or asks in a console, use `pyinstaller-exe-console`. For a browser tab with the same input and output,
+use `pyinstaller-exe-browser` or `nuitka-exe-browser`. To choose the default, change `preset` under
+`all-windows-builds` in **modifiable_presets.json**.
 Your own presets go into the same file. It belongs to your app and survives replacing `DONT_CHANGE`. Preset names use lowercase
 letters, numbers, hyphens or underscores.
 
-What each choice means (*compilation-help* in the menu shows this too):
+What each choice means (**Compare build options** in the menu shows this too):
 
 | Choice | Advantages | Disadvantages |
 | --- | --- | --- |
-| Single `.exe` (`exe`) | One file to send and to start | Starts slower, because it unpacks itself each time; virus scanners complain more often |
-| Folder (`folder`) | Starts fast; fewer virus scanner false alarms | Many files: people must copy or extract the whole folder |
-| No console | Only the app's own window | Prints go only into the log; `input()` fails |
-| Console (`-console`) | Shows prints and errors; `input()` works | A black window beside a GUI |
+| No console | Opens the app's own window | Sends output to the log. Interactive input requires a terminal. |
+| Console (`-console`) | Shows output and accepts keyboard input | Opens a separate console for a GUI app |
+| Browser terminal (`-browser`) | Shows output and accepts keyboard input in a browser tab | Requires a browser and Windows 10 version 1809 or later |
 | PyInstaller (`pyinstaller-`) | Builds in seconds; works with most packages without extra settings | Not faster than Python; the code is easy to extract |
 | Nuitka (`nuitka-`) | Starts faster; the code is harder to read back | Builds take minutes and need a C compiler (downloaded if missing) |
 | Nuitka optimized (`-optimized`) | A little faster for calculations (LTO, see below) | Builds take about twice as long; fewer explanations when something is missing |
 
-Not sure? Use a `pyinstaller-` preset first, because it builds in seconds. A single `.exe` runs as fast as the folder
-from the same compiler and only starts slower.
+For a quick first build, use a `pyinstaller-` preset.
 
 | Preset | Result | Comment |
 | --- | --- | --- |
 | `pyinstaller-exe` | Single `.exe` | The default for Windows. Fastest compile, slowest start; antivirus may flag it |
 | `pyinstaller-exe-console` | Single `.exe` with a console | The same for an app that prints or asks in a console |
-| `pyinstaller-folder` | Folder | Fastest compile, smallest folder |
-| `pyinstaller-folder-console` | Folder with a console | The same with a console; good for finding build problems |
+| `pyinstaller-exe-browser` | Single `.exe` with a browser terminal | Opens the default browser |
 | `nuitka-exe` | Single `.exe` | Smallest `.exe` |
 | `nuitka-exe-console` | Single `.exe` with a console | The same with a console |
+| `nuitka-exe-browser` | Single `.exe` with a browser terminal | Opens the default browser |
 | `nuitka-exe-optimized` | Single `.exe` | Fastest code, slowest compile. Try `nuitka-exe` first |
-| `nuitka-folder` | Folder | Fastest start. Share the **whole `.dist` folder** |
-| `nuitka-folder-console` | Folder with a console | The same with a console; the default for Linux |
-| `nuitka-folder-optimized` | Folder | Fastest code, slowest compile. Try `nuitka-folder` first |
+| `nuitka-exe-optimized-console` | Single `.exe` with a console | Optimized Nuitka with console input and output |
+| `nuitka-exe-optimized-browser` | Single `.exe` with a browser terminal | Optimized Nuitka with input and output in the default browser |
 
 "Smallest" and "fastest" come from building the template's small example window on one PC; other apps can differ:
 
@@ -102,9 +102,6 @@ from the same compiler and only starts slower.
 | `pyinstaller-exe` | 14.3 MB | 1.4 s | 12 s |
 | `nuitka-exe` | 11.7 MB | 0.9 s | 91 s |
 | `nuitka-exe-optimized` | 11.9 MB | 0.9 s | 181 s |
-| `pyinstaller-folder` | 31.6 MB | 0.7 s | 12 s |
-| `nuitka-folder` | 37.8 MB | 0.5 s | 73 s |
-| `nuitka-folder-optimized` | 38.7 MB | 0.5 s | 155 s |
 
 If prints of a console program appear late, e.g. because another program reads them, set `"unbuffered": true` (Nuitka).
 
@@ -128,10 +125,10 @@ calculations were about 5 % faster; code that mostly waits for NumPy or the disk
 
 ### Custom presets
 
-Choose *compilation-edit* in Compilation Tools to open `modifiable_presets.json`.
-It starts with an editable `custom-<name>` copy of every preset; PyApp creates the file if it is missing.
-Save your changes and press Enter in Compilation Tools to reload the list. Your presets are
-listed below the standard ones; an unchanged copy builds the same as its original. Select yours by number, or use
+Choose **Edit build settings** in Compilation Tools to open `modifiable_presets.json`.
+It starts with an editable `custom-<name>` copy of each standard preset. PyApp creates the file if it is missing.
+Save your changes and press Enter in Compilation Tools to reload the list. Your Windows presets appear
+under **Custom** for each launch mode. An unchanged copy builds the same as its original. Select yours by number, or use
 `compile-app --preset custom-nuitka-exe`. The Linux picker shows compatible presets only: Nuitka with a console.
 
 Use the same fields as in `presets.json`, with a distinct name for each custom preset. The
@@ -145,8 +142,8 @@ These go into `all-windows-builds` or `all-linux-builds`:
 | --- | --- |
 | `preset` | The default preset. Windows: `"pyinstaller-exe"`; use `"pyinstaller-exe-console"` for an app that needs a console. Linux: `"nuitka-folder-console"` |
 | `backend` | `null` keeps the preset's compiler; `"nuitka"` or `"pyinstaller"` overrides it |
-| `mode` | `null` keeps the preset; `"standalone"` or `"onefile"` overrides it |
-| `variant` | `null` keeps the preset; `"terminal"` or `"no_terminal"` overrides it |
+| `mode` | `null` keeps the preset. Windows builds use `"onefile"`. Linux supports `"standalone"` and `"onefile"`. |
+| `variant` | `null` keeps the preset. Use `"terminal"`, `"no_terminal"` or `"browser"` (Windows single-file builds). |
 | `jobs` | `null` lets Nuitka choose parallelism; a positive integer caps build jobs (ignored by PyInstaller) |
 | `unbuffered` | `null` keeps the preset; `true` writes Python stdout/stderr immediately (Nuitka only) |
 | `plugins` | Nuitka plugins, e.g. `["pyside6"]` if the app uses PySide6; otherwise empty (PyInstaller finds its hooks itself) |
@@ -156,7 +153,6 @@ These go into `all-windows-builds` or `all-linux-builds`:
 | `include_data_dirs` | Whole data directories, e.g. `["assets=assets"]` |
 | `jump_list` | `true` (default) gives the program a right-click menu in the taskbar, see [below](#taskbar-menu); `false` leaves it out |
 | `logs` | `true` (default) lets the program write logs and crash reports, see [below](#logs-and-crash-reports); `false` leaves them out |
-| `also_folder` | For GitHub builds and local `--release` builds: `true` builds a single `.exe` also as a folder, published as a `.zip`. It starts faster, because nothing is unpacked, and virus scanners complain less. |
 | `start_test` | For GitHub builds and local `--release` builds: `true` (default) starts the finished program once for up to 30 seconds. The build fails when it crashes or ends with an error. Use `false` if your app cannot start there, e.g. without its hardware. |
 | `extra_args` | Additional arguments for the preset's compiler; leave empty until a specific need appears |
 
@@ -186,8 +182,15 @@ output/report paths and automatic execution flags are reserved by the tool.
 
 ## Commands and precedence
 
-The menu has one entry for each preset. Enter builds the default Windows preset. *release-build*
-builds that same local preset with `--release`, which applies `start_test` and `also_folder`.
+The Windows menu groups presets and custom builds under **Console**, **No console**, and **Browser**.
+Enter builds the configured Windows default when it appears in the list.
+**Build release locally** uses `github_compilation_preset` and the same startup test setting as the GitHub Actions
+compile workflow. An empty list skips the build. Results are saved under `output/github-windows/`.
+GitHub Actions handles uploads and attaches the executables to the tagged release.
+The startup test for a browser build runs the app without opening a browser on the build PC.
+**Make portable** (option 0) bundles Python, uv and the packages with the regular launcher so the project
+can run offline on another PC after Setup. When upgrading an app configured for a Windows folder build, choose
+a single-file preset in `all-windows-builds` and `github_compilation_preset` and remove any `also_folder` setting.
 Use `compile-app --github --dry-run` to preview the presets selected for GitHub.
 
 From a terminal in `code/pyapp`:
@@ -197,7 +200,7 @@ From a terminal in `code/pyapp`:
 "Open Developer Tools Menu.cmd" compilation-presets
 "Open Developer Tools Menu.cmd" validate-syntax
 "Open Developer Tools Menu.cmd" compile-app --dry-run
-"Open Developer Tools Menu.cmd" compile-app --preset pyinstaller-folder-console
+"Open Developer Tools Menu.cmd" compile-app --preset pyinstaller-exe-browser
 "Open Developer Tools Menu.cmd" compile-app --preset nuitka-exe --keep
 "Open Developer Tools Menu.cmd" compile-app --release
 "Open Developer Tools Menu.cmd" compile-app terminal --preset nuitka-exe-optimized
@@ -206,7 +209,7 @@ From a terminal in `code/pyapp`:
 
 CLI mode/variant choices override settings, which override preset defaults. Extra arguments are
 additive: preset, structured options, then the settings' extra arguments.
-`--release` applies `also_folder` and `start_test` to the selected local preset.
+`--release` applies `start_test` to the selected local preset.
 `--dry-run` prints the effective command without preparing/installing an environment or compiling.
 
 ## What happens
@@ -225,9 +228,55 @@ additive: preset, structured options, then the settings' extra arguments.
 This builds the **app entry script**, not the complete PyApp launcher. From the launcher, a Windows build gets
 [logs and crash reports](#logs-and-crash-reports), the [splash screen](#splash-screen), the
 [license texts](#license-texts), [version details and the update check](#version-details-and-update-check) and the
-[taskbar menu](#taskbar-menu). Tray controls, the browser terminal, Stop shortcuts and developer settings are not part of it. Compilation does not protect embedded secrets.
-`main_args` and `main_environment` are launch settings, not compiler options:
-provide the required runtime arguments/environment when starting the executable.
+[taskbar menu](#taskbar-menu). Browser builds bundle the terminal page and serve it locally in your default browser.
+They require Windows 10 version 1809 or later and work offline. Closing the terminal tab ends the app after a
+short reconnection window. Use **Make portable** to retain the regular launcher's shortcuts and developer settings.
+Compilation does not protect embedded secrets.
+Windows builds prepend `main_args` to the launch arguments and embed the literal values in
+`main_environment`. Pass machine-specific configuration and secrets in the executable's runtime environment.
+
+Windows builds apply the folder launcher's app name to default window titles and honor its settings for
+window icons, title-bar theme, placement, always-on-top, startup state and close-to-tray. An app-supplied title
+is kept. Window placement is saved with the compiled app's active data.
+
+The compiled executable applies `instance_policy` to copies of itself. With a focus or cancelled duplicate
+start, `pyapp_api.on_new_start()` receives the extra arguments and starting folder. Replace requests run
+registered shutdown cleanup before closing the windows or interrupting the app. If you configure
+`after_interpreter_crash_script`, the build includes its source and runs it in a separate process after a
+native interpreter crash. It receives the launch arguments followed by `crashed` and writes a log under
+`%LOCALAPPDATA%/PyApp/recovery/`. Add any packages used only by the recovery script to the build's
+`include_packages` list.
+
+These settings also apply to compiled Windows apps:
+
+| Setting | In the compiled program |
+| --- | --- |
+| `restart_after_crash` | A second process watches the program and starts it again after 3 seconds. The crash message appears only after the last attempt. |
+| `prevent_sleep`, `keep_display_awake` | As in folder launches |
+| `start_with_windows` | Registered at each start of the program, so it follows a moved `.exe`; removed by a build without the setting and by `pyapp_api.uninstall()`. `windows_startup_launch_mode` does not apply. |
+| `execution_timeout_seconds` | The program is asked to close, ended after `stop_timeout_seconds` if necessary, and counts as failed. It is not started again. |
+| `working_directory` | Relative to the folder of the `.exe`. An absolute folder must exist on every PC, otherwise the program shows a message and ends. |
+| `on_success`, `on_failure`, `on_ctrl_c` | `sound`, `notify`, `open_log` and `open_crash_log`; in console and browser builds also `close`, `flash`, `highlight` and `to_front` for the [program's own window](#console-window) |
+| `print_prefix`, `input_prefix` and their `postfix` settings | In console and browser builds |
+| `log_print_prefix`, `log_print_postfix` | In the log, so only in builds without a console |
+| `log_file_name`, `crash_log_file_name` | As in folder launches, but with a number instead of the ID of the run when the name exists |
+
+Every exit code other than 0 is a failure. After `raise SystemExit(...)` a short second start of the `.exe` reads
+the exit code and runs the actions, so they come a moment later; in browser builds the page can be closed by then.
+After `os._exit()` or a crash of the interpreter no actions run.
+
+### Console window
+
+A console build that opens its own window (a double-click, a shortcut or the taskbar menu) looks and ends like a normal
+start in the terminal: colors, title, banner, `wrap_terminal_output`, `confirm_on_close`, the caption buttons,
+`always_on_top`, `terminal_opacity` and the taskbar animation. At the end it shows the result and stays open until
+Enter, unless `on_success`, `on_failure` or `on_ctrl_c` contains `close`.
+
+- Started from a script, a pipe or a terminal that is already open, the program changes nothing about the window and
+  never waits. Only the prefixes apply there.
+- When Windows opens the program in Windows Terminal, the options of the window itself (opacity, buttons, always on
+  top, `confirm_on_close`) do not apply, because that window can hold other tabs.
+- `confirm_on_close = "prompt"` works only in browser builds. *compile-app* warns and uses `close` otherwise.
 
 ## Taskbar menu
 
@@ -239,18 +288,38 @@ the launcher, with your `jump_list_labels` and jump list pictures (`icons/README
 | --- | --- |
 | `logs`, `crash_logs` | Opens the folder of the program's [logs or crash logs](#logs-and-crash-reports), when it writes them |
 | `project_folder` | Opens the folder of the `.exe` |
+| `settings` | Opens this run's editable settings file in VS Code, or in Notepad without it, if configured |
 | `report_problem`, `request_feature` | Opens the issue form of `github_repository` in the browser |
-| `check_for_updates` | Opens the newest release of `github_repository` in the browser |
+| `check_for_updates` | Looks for a newer release of `github_repository` and offers to [install it](#version-details-and-update-check). The title shows the program's version. Without `app_version` it opens the newest release in the browser. |
+| `change_version` | Opens the list of all releases in the browser, with the program's version in the title |
 | `help` | Opens `help_url_or_path` in the browser, when it is a web address (a file is not part of the build) |
+| `minimize_to_tray`, `always_on_top` | Hides the windows of the running program in the notification area, or keeps them on top. The last choice for *Always on top* counts at the next start. Not in browser builds. |
+| `restart` | Closes the running copies and starts the program |
+| `stop` | Closes the running copies; ends them after `stop_timeout_seconds` |
 | *GitHub page* | Opens `github_repository`; always above the last entry |
 | *Version 1.2.0 and licenses* | Always the last entry; shows `app_version` and opens the [license texts](#license-texts) |
 
 The GitHub entries need `github_repository` to be set: a repository only found through the git remote
 could be private, so it is not built into a program you share. *compile-app* prints the entries.
 
-Not in Nuitka's single `.exe` (it runs from a temporary folder, where Windows cannot keep a menu) and
-not in Linux builds. In PyInstaller's single `.exe` the entries show the program's icon. Windows
-Terminal shows its own menu; the classic console and GUI windows show the program's.
+The icons are saved in `%LOCALAPPDATA%\<program_name>\icons`, because a single `.exe` unpacks its files into
+a temporary folder. Linux builds have no menu. Windows Terminal shows its own menu; the classic console
+and GUI windows show the program's.
+
+Settings that the user's file does not name come from the `default_settings.py` of the build.
+Windows builds also support `pyapp_api.open_settings()` for an in-app button, including builds
+without a taskbar menu. `on_settings_changed()` watches the active file and reloads an imported
+`settings` module before running the callback. With build logging enabled, `open_log()` and
+`open_crash_logs()` open folders in the selected data location. `open_log()` selects this run's
+file when it exists.
+
+A Windows EXE app can call `confirm_close()` or `on_close()` for its GUI window, and
+`minimize_to_tray()` or `close_to_tray()` to keep a running window in the notification area.
+`report_error()`, `report_issue()`, `keep_awake()`, `set_title()` (with a console) and `instance_count()`
+work too. `report_issue()` needs `github_repository`. With
+`instance_policy = "focus"` at build time, another start of the same EXE path restores the
+running window when available.
+`restart()` restarts the EXE with its original command-line arguments and working directory.
 
 ## Building on GitHub, with proof of origin
 
@@ -274,9 +343,8 @@ runs only on `main`. The original `"compile"` setting is an alias for `"compile-
 1. Add your chosen compile option to `github_actions`, run Setup, commit `.github/workflows/pyapp-app-compile.yml`
    and push.
 2. Tag a release and push the tag: `git tag v1.2.0` and `git push origin v1.2.0`.
-3. The workflow builds, starts the finished program once (`start_test`), packs a folder build into
-   `<repository>-v1.2.0-windows.zip`. A single-file build stays an `.exe`, and `also_folder`
-   publishes both. When the workflow builds multiple presets, it adds the list position and preset
+3. The workflow builds each executable as `<repository>-v1.2.0-windows.exe` and starts it once
+   when `start_test` is enabled. When the workflow builds multiple presets, it adds the list position and preset
    name to each filename, such as `<repository>-v1.2.0-windows-1-nuitka-exe-optimized.exe`.
    The workflow attests each file, keeps it as a workflow artifact and adds it to the tag's release
    (created when missing).
@@ -285,7 +353,7 @@ Anyone can then check that a downloaded file was built from your repository by t
 from which commit:
 
 ```bat
-gh attestation verify my-app-v1.2.0-windows.zip --repo you/my-app
+gh attestation verify my-app-v1.2.0-windows.exe --repo you/my-app
 ```
 
 The attestation proves where the file came from, not that its code is harmless, and it covers the
@@ -297,9 +365,8 @@ runner; in CI it may download its helpers without asking. Build with the preset 
 
 A rebuild is faster than the first build: Nuitka keeps compiled C objects in its cache
 (`%LOCALAPPDATA%\Nuitka`), PyInstaller keeps its analysis of DLLs in its own cache, and uv keeps
-the compiler packages in its download cache. Only the preset's output folder is emptied. To make
-a rebuild faster still, use a `folder` preset while trying things out (a single `.exe` packs
-everything again each time, and the `-optimized` presets take longest), and leave `jobs` at `null` (all CPU cores).
+the compiler packages in its download cache. Only the preset's output folder is emptied. The `-optimized`
+presets take longest. Leave `jobs` at `null` to let the compiler choose parallelism.
 If PyInstaller ever packs an outdated file, add `"--clean"` to `extra_args` once.
 
 ## Logs and crash reports
@@ -311,6 +378,7 @@ A compiled program runs without the launcher, so with `"logs": true` it writes i
 | --- | --- |
 | `logs\log_<date>_<time>.txt` | Everything the program printed, and errors. Only for builds without a console; not kept when the program printed nothing. |
 | `crash logs\crash_log_<date>_<time>.txt` | The log with the traceback, after an error that ended the program |
+| `crash logs\crash_log_<date>_<time>_variables.txt` | The values of the variables at the error, as in folder launches. Not saved above 1 MB. |
 | `licenses.txt` | The [license texts](#license-texts) |
 
 - **An error that ends the main script:** a message shows the error with a button that opens the crash log. With
@@ -320,6 +388,8 @@ A compiled program runs without the launcher, so with `"logs": true` it writes i
 - **Errors in button clicks, threads etc.**, after which the program continues, are only in the log.
 - **Hard crashes** (an access violation in a C extension) end the program at once, so the next start saves
   the crash log and shows the message.
+- The file with the variable values can contain private data. The message names it, and *Report the problem* does not
+  send it.
 - The newest 50 logs and 50 crash logs are kept.
 
 If your app sets its own `sys.excepthook`, that one is used: call the previous hook in it to keep the crash
@@ -331,8 +401,21 @@ Explorer shows the app's name, `app_version` and the first copyright line of you
 *Properties → Details* of the `.exe`. With Nuitka this needs `app_version`.
 
 With `check_for_app_updates`, `app_version` and `github_repository` set, a program without a console asks GitHub
-at most once a day for the newest release. It tells about each newer version once and offers to open the
-release page; it never updates itself. Offline it shows nothing.
+at most once a day for the newest release. It tells about each newer version once and offers to install it.
+Offline it shows nothing. *Check for updates* in the [taskbar menu](#taskbar-menu) asks at any time, in every build.
+
+To install a release, the program downloads its `.exe`, compares it with the checksum that GitHub shows for the file
+and asks before it restarts. The new version closes all running copies, replaces the old file under its old name and
+starts. If something fails, the old version stays. The program offers only the release page instead when:
+
+- the release has no `.exe` that clearly belongs to this build: either exactly one `.exe`, or the one that the
+  [GitHub workflow](#building-on-github-with-proof-of-origin) named after the same preset. Files with `setup` or
+  `install` in their name do not count.
+- GitHub has no checksum for the file (it was uploaded before June 2025).
+
+The user needs permission to change the folder of the `.exe`; in `C:\Program Files` the program says so and offers
+the release page. The checksum finds damaged downloads. Whoever can publish releases in your repository can also
+publish an update, so protect that account.
 
 ## Splash screen
 
@@ -351,7 +434,9 @@ closed in the same way.
 A build contains other people's software, and most licenses ask you to pass their text on. *compile-app*
 collects the texts of Python and of every package in the app's environment. The program saves them as
 `licenses.txt` beside its logs, with the program's version and compiler at the top, and the last entry of
-the taskbar menu opens them. Check the result: a
+the taskbar menu opens them. The file starts with the address of `github_repository`, if set, and your own
+license: the `LICENSE` file in the project folder, once you have replaced its placeholder. The MIT license of
+PyApp-Template follows, because the program contains its code. Check the result: a
 package without a text is listed with the name of its license only, and some licenses ask for more. For
 example, the LGPL of PySide6 asks you to say that you use it and to let people replace it.
 
@@ -409,13 +494,12 @@ if pyapp_api.can_uninstall():  # only in a compiled program
 It lists everything that will be deleted and asks; *No* is the default. Then the app ends, its `.exe` starts once
 more, waits until every copy is closed, and moves the files to the Recycle Bin: the `.exe`, installed packages,
 logs and licenses, and what you name in `also`. Name your app's settings there, but not people's own files. Other files in
-`Documents\<program_name>`, such as measurements, stay, and the question says so. The folder of a folder build
-also stays, because it could hold other files; the user gets it shown. A single `.exe` leaves a copy in the PC's
+`Documents\<program_name>`, such as measurements, stay, and the question says so. An uninstall leaves a copy in the PC's
 temporary folder, because Windows cannot delete a running program; people can delete it with Windows' disk cleanup.
 
 Without the button, people delete these themselves; tell them in your README:
 
-1. the `.exe`, or the folder of a folder build
+1. the `.exe`
 2. `%LOCALAPPDATA%\<program_name>`: installed packages, and settings if your app saves them there
 3. `Documents\<program_name>`: logs and crash logs, and whatever your app saves there
 
@@ -465,20 +549,22 @@ tray, browser console and its supervision/settings are not embedded or ported to
 The resulting program runs on compatible Linux systems without a separately installed Python.
 Windows-only imports and dependencies in your app still need Linux alternatives or platform guards.
 
-To only see the app run on Linux (no build), use *test-linux* in the developer tools.
+**Test a Linux build** (`run-linux-build`) starts a finished build from `output/linux/` in WSL, and asks which one if there are several.
 
 1. If Ubuntu is not installed: open an **administrator** Windows terminal and run
    `"Open Developer Tools Menu.cmd" setup-linux --install-wsl` in `code\pyapp`. Restart Windows if requested; start Ubuntu once and finish
    its user/password setup. This uses [Microsoft's WSL installation](https://learn.microsoft.com/en-us/windows/wsl/basic-commands).
-2. Run *setup-linux* in Compilation Tools. This installs
-   `build-essential`, `patchelf`, `python3`, `curl`, `ca-certificates`, and `git` through Ubuntu's apt;
-   sudo can ask for your Ubuntu password. These build prerequisites remain installed.
+2. Run **Set up Linux builds** in the Linux build tools. This installs
+   `build-essential`, `patchelf`, `python3`, `python3-tk`, `curl`, `ca-certificates`, and `git` through Ubuntu's apt;
+   sudo asks once for your Ubuntu password. These build prerequisites remain installed.
 3. Edit `all-linux-builds` in [`modifiable_presets.json`](modifiable_presets.json). It has the same options
    as `all-windows-builds` and is independent of it. Default: standalone folder, terminal variant. Windows-only
    options such as `--msvc`, `--mingw` and `--windows-*`, and presets without `-console`, are rejected.
    A Linux GUI app can still be built with its Qt/Tk plugins; desktop launch behavior is a separate concern.
-4. Run *compile-linux* in Compilation Tools and select a Linux-compatible preset. Press `e` to open
-   your own presets. The result goes to `code/pyapp/compilation/output/linux/<preset>/`.
+4. Open **Linux build tools** in Compilation Tools and choose a build under **Linux Folder executable** or
+   **Linux Single executable**; both list the standard presets and your custom ones.
+   Start with the folder format so you can inspect bundled libraries and data. Apps that import tkinter
+   get the Tcl/Tk runtime files automatically. The result goes to `code/pyapp/compilation/output/linux/<preset>/`.
 
 Examples, from a terminal in `code\pyapp`:
 

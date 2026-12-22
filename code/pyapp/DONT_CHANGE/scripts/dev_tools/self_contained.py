@@ -17,8 +17,9 @@ from types import ModuleType, SimpleNamespace
 from typing import Dict, List, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import CHOICES, default_setting_expressions, display_path, edit_settings, settings
+from pyapp.DONT_CHANGE.scripts.config import CHOICES, default_setting_expressions, display_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
+    finish_tool,
     print_fields,
     print_heading,
     print_info,
@@ -46,6 +47,7 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
     sync,
 )
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import atomic_json
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import recorded_request
 
@@ -101,6 +103,7 @@ def cmd_make_self_contained(_arguments: List[str]) -> None:
         print("So that every start uses these copies, these settings in developer_settings.py change:")
         print_fields([(name, f'"{getattr(s, name)}"  ->  "{value}"') for name, value in changes.items()])
     if not confirm("Continue?"):
+        finish_tool("CANCELLED")
         print_info("Nothing was changed.")
         return
     refuse_mutation_while_running()
@@ -150,6 +153,7 @@ def cmd_make_self_contained(_arguments: List[str]) -> None:
         print_settings_diff(edit_settings(changes))
     print()
     print_success("The project is self-contained: uv, Python and all packages are inside this folder.")
+    finish_tool("DONE", folder=Path(paths.BACKEND_DIR).parents[1])
     print_info("To use it on another PC:")
     print_info("  1. Copy the whole project folder, e.g. as a zip. A Git clone is not enough: Git ignores")
     print_info("     the copies in code/pyapp/generated (uv, pythons, .venv).")
@@ -171,6 +175,7 @@ def cmd_undo_self_contained(_arguments: List[str]) -> None:
     print_info("The next Setup rebuilds the environment for them with the same package versions. It needs")
     print_info("internet if something is missing on this PC. Your code, packages and other settings stay.")
     if not confirm("Continue?"):
+        finish_tool("CANCELLED")
         print_info("Nothing was changed.")
         return
     refuse_mutation_while_running()

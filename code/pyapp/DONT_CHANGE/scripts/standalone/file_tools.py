@@ -1,16 +1,17 @@
 """Filesystem helpers: a cross-process file lock, atomic JSON writes, safe folder removal, paths.
 
-Standalone: copy this file anywhere. Standard library only; FileLock is Windows only (msvcrt).
+Standalone: copy this file anywhere. Standard library only.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, TypeVar, Union
+from typing import IO, Any, Dict, List, Optional, TypeVar, Union
 
 _local_locks = threading.local()
 
@@ -20,7 +21,7 @@ _FileLockT = TypeVar("_FileLockT", bound="FileLock")
 
 
 class FileLock:
-    """A reentrant, process-shared lock; Windows releases it after a crash."""
+    """A reentrant, process-shared lock; the system releases it after a crash."""
 
     def __init__(self, path: Union[str, Path], timeout: float = 120) -> None:
         """Store the normalized lock path and acquisition timeout."""
@@ -29,10 +30,8 @@ class FileLock:
 
     def __enter__(self: _FileLockT) -> _FileLockT:
         """Acquire or reenter the checkout's file lock, waiting up to the configured timeout."""
-        # msvcrt.locking locks the first byte of the lock file. Windows releases such a lock by itself when
-        # the process ends, even after a crash, so a crashed launcher can never block the others forever.
-        import msvcrt
-
+        # The system releases the lock on the file by itself when the process ends, even after a crash, so a
+        # crashed launcher can never block the others forever.
         held: Optional[Dict[str, List[Any]]] = getattr(_local_locks, "held", None)
         if held is None:
             held = {}
@@ -48,8 +47,7 @@ class FileLock:
         deadline = time.monotonic() + self.timeout
         while True:
             try:
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                _lock_file(stream)
                 held[self.path] = [stream, 1]
                 return self
             except OSError:
@@ -60,14 +58,11 @@ class FileLock:
 
     def __exit__(self, *exc: object) -> None:
         """Release one acquisition and close the file lock when the final nested context exits."""
-        import msvcrt
-
         stream, count = _local_locks.held[self.path]
         if count > 1:
             _local_locks.held[self.path][1] -= 1
         else:
-            stream.seek(0)
-            msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+            _unlock_file(stream)
             stream.close()
             del _local_locks.held[self.path]
 
@@ -102,6 +97,31 @@ def remove_tree_inside(path: str, base: str) -> None:
     if not _strictly_inside(target, root):
         raise ValueError(f'Refusing to delete "{path}": it is not inside "{base}".')
     shutil.rmtree(target)
+
+
+def _lock_file(stream: IO[bytes]) -> None:
+    """Lock the open file for this process, or raise OSError at once when another one holds it."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _unlock_file(stream: IO[bytes]) -> None:
+    if sys.platform == "win32":
+        import msvcrt
+
+        stream.seek(0)
+        msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
 
 
 def _strictly_inside(path: str, root: str) -> bool:

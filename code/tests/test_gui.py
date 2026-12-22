@@ -5142,7 +5142,7 @@ def test_select_folder_keeps_the_file_name(
     from src.gui.sidebar.saving import SavePathSelector
 
     selector = SavePathSelector("snapshots", "beam", "")
-    assert "captures" in selector.folder_label.text()
+    assert selector.folder_label.toolTip() == str(config.CAPTURES_DIR / "snapshots")
     monkeypatch.setattr(
         "src.gui.sidebar.saving.QFileDialog.getExistingDirectory",
         returns(str(tmp_path)),

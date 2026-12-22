@@ -36,8 +36,8 @@ class RunFileTests(unittest.TestCase):
         # The test runner itself is started through run.bat, which sets this variable.
         environment = {"PYAPP_BATCH_PAUSES_ON_FAILURE": "1" if batch_pauses else ""}
         with mock.patch.object(entrypoint, "acknowledge", prompts.append), mock.patch.object(
-            entrypoint, "_show_console"
-        ), mock.patch.dict(os.environ, environment):
+            entrypoint, "_wait_for_enter", prompts.append
+        ), mock.patch.object(entrypoint, "_show_console"), mock.patch.dict(os.environ, environment):
             code = entrypoint.run_file(self.tool(source), arguments)
         return code, prompts
 
@@ -79,6 +79,23 @@ class RunFileTests(unittest.TestCase):
             self.run_tool("pause_on_success = True\ndef main():\n    pass\n", batch_pauses=True)[1],
             ["Press Enter to close this window."],
         )
+
+    def test_after_ctrl_c_the_tool_waits_before_cmd_offers_to_close_the_window(self):
+        for source in ("def main():\n    raise KeyboardInterrupt\n", "def main():\n    return 130\n"):
+            for no_pause, outer_waits, hidden, prompts in (
+                ("", "", "", 1),
+                ("1", "", "", 0),  # automation
+                ("1", "1", "", 1),  # Setup and the other batch files that wait themselves
+                ("", "", "1", 0),  # nobody sees this console
+            ):
+                environment = {
+                    "PYAPP_ENTRYPOINT_NO_PAUSE": no_pause,
+                    "PYAPP_PAUSE_AFTER_CTRL_C": outer_waits,
+                    "PYAPP_HIDDEN_START": hidden,
+                }
+                with self.subTest(source=source, **environment), mock.patch.dict(os.environ, environment):
+                    code, shown = self.run_tool(source, batch_pauses=True)
+                    self.assertEqual((code, len(shown)), (130, prompts))
 
     def test_a_hidden_start_that_needs_a_window_fails_without_waiting(self):
         # Nobody could answer a prompt in a console without a window; run.bat starts again visibly.

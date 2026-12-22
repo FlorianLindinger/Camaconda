@@ -3,9 +3,9 @@
 Started by "Start without launcher.cmd" or "Start without launcher --LINUX.sh" in code/pyapp/fallback_start.
 The Windows script tries the app's environment before system Python; the Linux script uses its
 python_command setting or system Python on PATH. This file is the
-only one of DONT_CHANGE that runs: it imports nothing else from the launcher, and
-developer_settings.py is only read, never executed, so a broken launcher or a mistake in the
-settings cannot stop this start.
+only one of DONT_CHANGE that must work: developer_settings.py is only read, never executed, and
+the one launcher helper it uses (the place of the user's settings.py) is optional, so a broken
+launcher or a mistake in the settings cannot stop this start.
 
 What the launcher would add is missing on purpose: setup, installing or syncing packages, the
 log and crash log, tracebacks reports, single-instance rules, the STOP shortcut and window styling.
@@ -47,6 +47,9 @@ DEFAULTS: Dict[str, object] = {
     "main_environment": {},
     "packages": "",
     "requirements_path": "",
+    "user_settings_path": "..\\settings.py",
+    "user_state_mode": "prompt_installed",
+    "user_data_folder": "",
 }
 # Set by the fallback start scripts: chosen Python and state of the app's environment.
 SOURCES = {
@@ -62,6 +65,7 @@ VENV_STATES = {
     "broken": "the app's environment exists, but its Python does not start (moved or removed base Python?)",
 }
 
+_interrupted: List[bool] = []  # not empty once Ctrl+C was pressed while the app ran
 USE_COLOR = sys.stdout.isatty()
 # Windows Terminal turns these escape sequences into clickable links; the classic console would not.
 USE_LINKS = USE_COLOR and bool(os.environ.get("WT_SESSION"))
@@ -156,6 +160,46 @@ def configured_path(value: str) -> Path:
     return (PYAPP_DIR / value).resolve()
 
 
+def user_settings_file(settings: Dict[str, object], program: str) -> Optional[Path]:
+    """The editable file behind "import settings", created from the shipped defaults if missing.
+
+    None when the app has no such file or its place cannot be found.
+    """
+    portable = configured_path(text_setting(settings, "user_settings_path"))
+    if portable.name != "settings.py" or portable.is_file():
+        return portable if portable.is_file() else None
+    defaults = PYAPP_DIR / "default_settings.py"
+    target = portable
+    if "portable" not in text_setting(settings, "user_state_mode"):
+        try:
+            sys.path.append(str(PYAPP_DIR.parent))
+            from pyapp.DONT_CHANGE.scripts.standalone.user_state import installed_directory
+
+            target = installed_directory(program, text_setting(settings, "user_data_folder")) / portable.name
+        except Exception as error:  # the launcher may be what is broken
+            if defaults.is_file():
+                warn(f'"import settings" cannot find the user settings ({type(error).__name__}: {error}).')
+            return None
+    if not target.is_file():
+        if not defaults.is_file():
+            return None
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("xb") as stream:
+                stream.write(defaults.read_bytes())
+        except OSError as error:
+            warn(f"The user settings could not be created: {error}")
+            if target == portable or text_setting(settings, "user_state_mode") == "installed":
+                return None
+            # As with the launcher, another folder is better than no settings.
+            try:
+                portable.write_bytes(defaults.read_bytes())
+            except OSError:
+                return None
+            return portable
+    return target
+
+
 def enable_color_sequences() -> None:
     """Let the classic Windows console interpret color sequences (Windows Terminal always does)."""
     if os.name != "nt":
@@ -202,9 +246,12 @@ def main() -> int:
     row("Arguments", " ".join(arguments) if arguments else "(none)")
     row("Environment", ", ".join(f"{k}={v}" for k, v in extra_env.items()) if extra_env else "(none extra)")
     row("Settings", link(SETTINGS_PATH), "read only, not run")
+    user_settings = user_settings_file(settings, program)
+    if user_settings:
+        row("User settings", link(user_settings))
     if settings_problem:
         warn(f"developer_settings.py could not be read ({settings_problem}); using defaults.")
-    row("Launcher", link(LAUNCHER_DIR), "not used (only this script from its actions folder)")
+    row("Launcher", link(LAUNCHER_DIR), "not used (only this script and the path of the user settings)")
 
     heading("Python")
     source = os.environ.get("PYAPP_FALLBACK_SOURCE", "")
@@ -266,8 +313,10 @@ def main() -> int:
     env.update(extra_env)
     # Direct Python keeps the script folder first; add code next and preserve existing extra imports.
     code_folder = str(PYAPP_DIR.parent)
-    existing_pythonpath = env.get("PYTHONPATH", "")
-    env["PYTHONPATH"] = code_folder + (os.pathsep + existing_pythonpath if existing_pythonpath else "")
+    folders = [code_folder, env.get("PYTHONPATH", "")]
+    if user_settings and user_settings.name == "settings.py":
+        folders.append(str(user_settings.parent))  # last: only "import settings" should find something there
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, folders))
     # The variables the launcher gives the app, as far as they make sense without it.
     directory = text_setting(settings, "working_directory")
     working = configured_path(directory) if directory else main_script.parent
@@ -297,7 +346,7 @@ def main() -> int:
             code = process.wait()
             break
         except KeyboardInterrupt:  # Ctrl+C reaches the app too; wait for it to end
-            continue
+            _interrupted.append(True)
     seconds = time.monotonic() - started
     print(style(" " + "─" * 70, "90"))
     if code == 0:
@@ -315,8 +364,13 @@ if __name__ == "__main__":
     try:
         exit_code = main()
     finally:
-        # Double-clicked, the window would close before anything could be read.
-        if os.name == "nt" and sys.stdin.isatty() and not (exit_code != 0 and batch_pauses_on_failure):
+        # Double-clicked, the window would close before anything could be read. After Ctrl+C the batch file
+        # is too late: cmd first asks whether to terminate it, and "Y" closes the window.
+        if (
+            os.name == "nt"
+            and sys.stdin.isatty()
+            and not (exit_code != 0 and batch_pauses_on_failure and not _interrupted)
+        ):
             with contextlib.suppress(EOFError, KeyboardInterrupt):
                 input(style("\n Press Enter to close this window.", "90"))
     sys.exit(exit_code)

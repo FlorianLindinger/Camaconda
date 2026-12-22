@@ -10,9 +10,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple, cast
@@ -25,7 +27,14 @@ from project_location import DONT_CHANGE
 
 from pyapp.DONT_CHANGE import app_api
 from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
-from pyapp.DONT_CHANGE.scripts.dev_tools import build_jump_list, build_parts, compilation, license_texts
+from pyapp.DONT_CHANGE.scripts.compiled import lifecycle
+from pyapp.DONT_CHANGE.scripts.dev_tools import (
+    build_jump_list,
+    build_parts,
+    compilation,
+    compile_presets,
+    license_texts,
+)
 from pyapp.DONT_CHANGE.scripts.dev_tools.named_modules import named_modules
 from pyapp.DONT_CHANGE.scripts.standalone import (
     app_logs,
@@ -42,12 +51,70 @@ WINDOWLESS = """import sys
 sys.path.insert(0, {folder!r})
 from pathlib import Path
 import app_logs
-app_logs._show_message = lambda app, text, path, details: Path({root!r}, "message.txt").write_text(
+app_logs._show_message = lambda app, text, path, details, *_: Path({root!r}, "message.txt").write_text(
     f"{{text}}|{{path}}|{{details}}", "utf-8")
 sys.stdout = sys.stderr = None
-app_logs.start("My App", {root!r}, "1.2")
+app_logs.start("My App", {root!r}, "1.2"{options})
 {body}
 """
+
+
+class CompiledRecovery(unittest.TestCase):
+    def test_a_crashed_program_is_started_again_until_it_ends_on_request(self):
+        cases: Tuple[Tuple[str, List[int], str, int], ...] = (
+            ("always crashes", [1, 1, 1, 1], "", 3),
+            ("recovers", [1, 0], "", 2),
+            ("stopped", [1, 1], "stop-requested", 1),
+            ("Ctrl+C or a missing package", [1, 1], "no-restart", 1),
+            ("closed console", [0xC000013A, 0], "", 1),
+        )
+        for title, codes, marker, starts in cases:
+            seen: List[Tuple[str, str]] = []
+
+            def run(
+                _arguments: object,
+                env: Dict[str, str],
+                seen: List[Tuple[str, str]] = seen,
+                codes: List[int] = codes,
+                marker: str = marker,
+            ) -> int:
+                seen.append((env[lifecycle._RESTARTS_LEFT], env[lifecycle._RESTARTED]))
+                if marker:
+                    Path(env[lifecycle._RUN_FOLDER], marker).touch()
+                return codes[len(seen) - 1]
+
+            with self.subTest(title), mock.patch.dict(os.environ, {}, clear=False), mock.patch.object(
+                lifecycle, "_wait_for_app", run
+            ), mock.patch.object(lifecycle, "RESTART_DELAY_SECONDS", 0), self.assertRaises(SystemExit):
+                lifecycle.supervise(Path("app.exe"), None, "app", [], lambda: None, 2)
+            self.assertEqual(seen, [("2", ""), ("1", "1"), ("0", "1")][:starts])
+
+    def test_the_restart_argument_is_not_passed_to_the_app(self):
+        with mock.patch.dict(os.environ):
+            for arguments, left in (
+                (["app.exe", "--pyapp-restart", "x"], ["app.exe", "x"]),
+                (["app.exe"], ["app.exe"]),
+            ):
+                os.environ.pop(lifecycle._REPLACE, None)
+                replaces = len(arguments) > 1
+                lifecycle.take_restart_argument(arguments)
+                self.assertEqual((arguments, lifecycle._REPLACE in os.environ), (left, replaces))
+
+    def test_only_a_native_crash_starts_the_recovery_process(self):
+        for code in (1, 0xC0000005):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder, mock.patch.dict(
+                os.environ, {"LOCALAPPDATA": folder}, clear=True
+            ), mock.patch.object(sys, "argv", ["app.exe", "extra"]), mock.patch.object(
+                lifecycle.subprocess, "Popen"
+            ) as start, self.assertRaises(SystemExit):
+                start.return_value.wait.return_value = code
+                lifecycle.supervise(Path("app.exe"), Path("recover.txt"), "app", ["configured"], lambda: None)
+            self.assertEqual(start.call_count, 2 if code != 1 else 1)
+            self.assertEqual(start.call_args_list[0].kwargs["env"][lifecycle.RECOVERY_STAGE], "child")
+            if code != 1:
+                recovery = start.call_args.kwargs["env"]
+                self.assertEqual(recovery[lifecycle.RECOVERY_STAGE], "recover")
+                self.assertEqual(recovery["CRASH_EXIT_CODE"], str(code))
 
 
 @unittest.skipUnless(os.name == "nt", "Windows programs")
@@ -57,10 +124,12 @@ class ProgramLogs(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
 
-    def run_program(self, body: str) -> subprocess.CompletedProcess[str]:
+    def run_program(self, body: str, options: str = "") -> subprocess.CompletedProcess[str]:
         script = self.root / "program.py"
         folder = str(DONT_CHANGE / "scripts" / "standalone")
-        script.write_text(WINDOWLESS.format(folder=folder, root=str(self.root), body=body), encoding="utf-8")
+        script.write_text(
+            WINDOWLESS.format(folder=folder, root=str(self.root), body=body, options=options), encoding="utf-8"
+        )
         # Fixed code in this interpreter.
         return subprocess.run(  # noqa: S603
             [sys.executable, "-X", "utf8", str(script)], capture_output=True, text=True, encoding="utf-8", check=False
@@ -87,6 +156,28 @@ class ProgramLogs(unittest.TestCase):
         self.assertEqual(report.count("ValueError: wrong ä"), 1)
         message = (self.root / "message.txt").read_text(encoding="utf-8")
         self.assertIn("My App stopped because of an error:\n\nValueError: wrong ä|", message)
+
+    def test_variable_values_are_saved_beside_the_crash_log_and_deleted_with_it(self):
+        for number in range(2):
+            with self.subTest(number=number):
+                keep = "app_logs.KEEP = 1\n" if number else ""
+                self.run_program(
+                    f"{keep}secret = 42\nraise ValueError('wrong')",
+                    ", variables=lambda error, details: f'{details}secret = {error.__traceback__.tb_frame.f_globals[chr(115) + chr(101) + chr(99) + chr(114) + chr(101) + chr(116)]}'",
+                )
+        reports = [path for path in (self.root / "crash logs").glob("*.txt") if "_variables" not in path.name]
+        self.assertEqual(len(reports), 2)
+        for report in reports:
+            values = report.with_name(report.stem + "_variables.txt").read_text(encoding="utf-8")
+            self.assertTrue(values.endswith("secret = 42"))
+            self.assertNotIn("secret = 42", report.read_text(encoding="utf-8").replace("secret = 42\n", "", 1))
+        with mock.patch.object(app_logs, "KEEP", 1):
+            app_logs._delete_old(self.root / "crash logs", app_logs.CRASH_LOG_NAME)
+        self.assertEqual(len(list((self.root / "crash logs").glob("*.txt"))), 2)
+
+    def test_too_large_variable_values_are_not_saved(self):
+        self.run_program("raise ValueError('wrong')", ", variables=lambda error, details: 'x' * 1_000_001")
+        self.assertEqual(len(self.texts("crash logs")), 1)
 
     def test_an_error_after_which_the_program_continues_is_only_logged(self):
         # What a GUI toolkit does with an error in a button's function.
@@ -141,6 +232,37 @@ class ProgramLogs(unittest.TestCase):
         self.assertIn(f"Crash log: {path}", result.stderr)
         self.assertEqual(self.texts("logs"), [])
 
+    def test_configured_names_are_used_and_only_own_files_are_deleted(self):
+        names = ("run %Y-%m-%d.log", "%d.%m. crash 100%%.txt")
+        with mock.patch.object(app_logs, "KEEP", 2):
+            folder = self.root / "logs"
+            folder.mkdir()
+            own = ["run 2026-01-01.log", "run 2026-01-01_2.log", "log_2025-01-01_00-00-00.txt"]
+            for age, name in enumerate([*own, "run notes.log", "log_notes.txt"]):
+                (folder / name).touch()
+                os.utime(folder / name, (1e9 - age, 1e9 - age))
+            app_logs._delete_old(folder, names[0])
+            self.assertEqual({path.name for path in folder.iterdir()}, {*own[:2], "run notes.log", "log_notes.txt"})
+        self.assertTrue(app_logs._free_path(self.root, names[1]).name.endswith(" crash 100%.txt"))
+        folder.rename(self.root / "earlier")
+        options = f", file_names={names!r}, on_crash=lambda path, error: print(path.name, error) or True"
+        result = self.run_program("raise ValueError('quiet')", options)
+        self.assertEqual(result.returncode, 1)
+        (log,) = folder.glob("run *.log")
+        self.assertIn("crash 100%.txt ValueError: quiet", log.read_text(encoding="utf-8"))
+        self.assertFalse((self.root / "message.txt").exists())
+
+    def test_a_handled_error_gets_a_crash_log(self):
+        self.run_program(
+            "print('before')\ntry:\n    1 / 0\nexcept ZeroDivisionError as error:\n"
+            "    print(app_logs.save_error(error, 'while testing').name)"
+        )
+        (report,) = self.texts("crash logs")
+        for expected in ("before\n", "(the program kept running): while testing", "ZeroDivisionError"):
+            self.assertIn(expected, report)
+        (log,) = self.texts("logs")
+        self.assertIn("crash_log_", log)
+
     def test_the_problem_report_is_filled_in_without_personal_data(self):
         line = '  File "C:\\Users\\bob\\x.py"\n'  # leak-check: ignore
         error = "Traceback (most recent call last):\n" + line * 400 + "ValueError: wrong"
@@ -160,13 +282,23 @@ class ProgramLogs(unittest.TestCase):
 
     def test_the_message_stays_open_until_it_is_closed(self):
         app = app_logs._App("My App", "", "https://example.com/new")
-        with mock.patch.object(app_logs, "_ask", side_effect=[0, 1, None]) as ask, mock.patch.object(
+        clipboard = "pyapp.DONT_CHANGE.scripts.standalone.clipboard.copy_to_clipboard"
+        with mock.patch.object(app_logs, "_ask", side_effect=[0, 1, 2, None]) as ask, mock.patch.object(
             os, "startfile"
-        ) as opened, mock.patch.object(app_logs.webbrowser, "open") as reported:
+        ) as opened, mock.patch.object(app_logs.webbrowser, "open") as reported, mock.patch(clipboard) as copied:
             app_logs._show_message(app, "It crashed.", self.root, "ValueError: wrong")
-        self.assertEqual(ask.call_args.args[2], ["Open the crash log", "Report the problem ..."])
+        self.assertEqual(ask.call_args.args[2], ["Open the crash log", "Report the problem ...", "Copy traceback"])
         opened.assert_called_once_with(self.root)
         reported.assert_called_once()
+        copied.assert_called_once_with("ValueError: wrong")
+
+    def test_traceback_can_be_copied_when_no_crash_log_was_saved(self):
+        app = app_logs._App("My App", "", "")
+        clipboard = "pyapp.DONT_CHANGE.scripts.standalone.clipboard.copy_to_clipboard"
+        with mock.patch.object(app_logs, "_ask", side_effect=[0, None]) as ask, mock.patch(clipboard) as copied:
+            app_logs._show_message(app, "It crashed.", None, "ValueError: wrong")
+        self.assertEqual(ask.call_args.args[2], ["Copy traceback"])
+        copied.assert_called_once_with("ValueError: wrong")
 
     def test_only_the_newest_files_are_kept(self):
         (self.root / "logs").mkdir()
@@ -256,7 +388,7 @@ class UpdateHint(unittest.TestCase):
     def check(self, newest: str, state: Path, version: str = "1.0", answer: bool = True) -> Tuple[int, int]:
         """How often GitHub was asked and the message shown."""
         with mock.patch.object(
-            app_update_hint, "_newest_release", return_value=(newest, "https://example.com")
+            app_update_hint, "newest_release", return_value=app_update_hint.Release(newest, "https://example.com")
         ) as asked, mock.patch.object(app_update_hint, "_ask", return_value=answer) as shown, mock.patch.object(
             app_update_hint.webbrowser, "open"
         ):
@@ -273,9 +405,49 @@ class UpdateHint(unittest.TestCase):
                 state.write_text(json.dumps({**saved, "checked": 1}), encoding="utf-8")
                 self.assertEqual(self.check(newest, state), (1, shown), newest)
 
+    def test_only_a_file_that_clearly_belongs_to_this_build_is_installed(self):
+        digest = "sha256:" + "a" * 64
+
+        def files(*names: str, checksum: str = digest) -> List[Dict[str, Any]]:
+            return [{"name": name, "digest": checksum, "browser_download_url": name} for name in names]
+
+        first, second = "app-v2-windows-1-fast.exe", "app-v2-windows-2-my-own.exe"
+        for title, assets, preset, expected in (
+            ("one program", files("app-v2-windows.exe", "app-v2.zip"), "any", "app-v2-windows.exe"),
+            ("the same preset", files(first, second), "my own", second),
+            ("another preset", files(first, second), "other", ""),
+            ("unknown preset", files(first, second), "", ""),
+            ("an installer", files("app-setup.exe"), "any", ""),
+            ("no checksum", files("app.exe", checksum=""), "any", ""),
+            ("nothing", files(), "any", ""),
+        ):
+            with self.subTest(title):
+                self.assertEqual(app_update_hint.program_file(assets, preset)[0], expected)
+
+    def test_a_release_from_another_address_is_only_shown(self):
+        for address, installs in (
+            ("https://github.com/me/app/releases/download/v2/a.exe", True),
+            ("https://x.y/a.exe", False),
+        ):
+            asset = {"name": "a.exe", "digest": "sha256:" + "a" * 64, "browser_download_url": address}
+            answer = io.BytesIO(json.dumps({"tag_name": "v2", "assets": [asset]}).encode())
+            with self.subTest(address), mock.patch("urllib.request.urlopen", return_value=answer):
+                self.assertEqual(bool(app_update_hint.newest_release("me/app").file), installs)
+        self.assertRaises(ValueError, app_update_hint.newest_release, "https://github.com/me/app")
+
+    def test_the_person_chooses_between_installing_and_the_page(self):
+        release = app_update_hint.Release("v2", "https://example.com", "https://example.com/a.exe", "a" * 64)
+        for answer, installed, opened in ((0, 1, 0), (1, 0, 1), (2, 0, 0), (-1, 0, 0)):
+            install = mock.Mock()
+            with self.subTest(answer=answer), mock.patch.object(
+                text_dialog, "show", return_value=answer
+            ), mock.patch.object(app_update_hint.webbrowser, "open") as page:
+                app_update_hint.offer("App", "1", release, install)
+                self.assertEqual((install.call_count, page.call_count), (installed, opened))
+
     def test_problems_show_nothing(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
-            app_update_hint, "_newest_release", side_effect=OSError("offline")
+            app_update_hint, "newest_release", side_effect=OSError("offline")
         ), mock.patch.object(app_update_hint, "_ask") as shown:
             app_update_hint._check("App", "1.0", "me/app", Path(folder, "state.json"), 0)
             shown.assert_not_called()
@@ -421,6 +593,9 @@ class TextDialog(unittest.TestCase):
                     get_text, command = 0xD, 0x111
                     box = ctypes.c_void_p(user.GetDlgItem(ctypes.c_void_p(window), 100))
                     user.SendMessageW(box, get_text, 200, read)
+                    if not read.value:
+                        time.sleep(0.05)  # the window exists before it has its text
+                        continue
                     user.PostMessageW(ctypes.c_void_p(window), command, answer, 0)
                     return
                 time.sleep(0.05)
@@ -512,9 +687,13 @@ class BuildParts(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
 
+    def with_launcher(self, env: Dict[str, str]) -> Dict[str, str]:
+        """The environment of a build's test, which has the launcher's modules like the program."""
+        return {**os.environ, **env, "PYTHONPATH": env["PYTHONPATH"] + os.pathsep + str(DONT_CHANGE.parents[1])}
+
     def add(self, parts: build_parts.Parts, backend: str, *extra: str) -> Tuple[List[str], Dict[str, str]]:
         env: Dict[str, str] = {}
-        return build_parts.add_to_build(parts, self.folder, sys.executable, backend, "onefile", env, extra), env
+        return build_parts.add_to_build(parts, self.folder, sys.executable, backend, env, extra), env
 
     def test_program_names_become_file_names(self):
         self.assertEqual(build_parts.file_name("Bau Test ü"), "Bau Test ü")
@@ -522,10 +701,23 @@ class BuildParts(unittest.TestCase):
 
     def test_the_exe_is_named_after_the_app(self):
         for backend, option in (("nuitka", "--output-filename=My App.exe"), ("pyinstaller", "--name=My App")):
-            command = compilation.build_command(
-                "python", Path("main.py"), "onefile", False, [], Path("out"), backend, "My App"
-            )
+            command = compilation.build_command("python", Path("main.py"), False, [], Path("out"), backend, "My App")
             self.assertIn(option, command)
+
+    def test_nuitka_startup_exit_stops_before_main(self):
+        code = (
+            "import sys\nfrom types import SimpleNamespace\n"
+            "def start():\n    raise SystemExit(0)\n"
+            f"sys.modules[{build_parts.PACKAGE!r}] = SimpleNamespace(start=start)\n"
+            "try:\n"
+            f"{textwrap.indent(build_parts.NUITKA_START_CODE, '    ')}"
+            "except BaseException:\n    pass\n"
+            "raise RuntimeError('main ran')\n"
+        )
+        result = subprocess.run(  # noqa: S603 - fixed launcher hook and test fixture
+            [sys.executable, "-B", "-c", code], capture_output=True, timeout=10, check=False
+        )
+        self.assertEqual(result.returncode, 0, result.stderr.decode(errors="replace"))
 
     @unittest.skipUnless(os.name == "nt", "the splash is drawn with Windows")
     def test_the_splash_of_a_normal_start_becomes_a_picture(self):
@@ -535,14 +727,21 @@ class BuildParts(unittest.TestCase):
             tkinter.Tk().destroy()
         except Exception as error:
             self.skipTest(f"no Tk window: {error}")
-        for backend, size in (("pyinstaller", (560, 300)), ("nuitka", (648, 388))):
-            with self.subTest(backend), tempfile.TemporaryDirectory() as folder:
-                options = build_parts._splash_options(build_parts.Parts("App"), Path(folder), backend)
+        sizes = {"pyinstaller": (560, 300), "nuitka": (648, 388)}
+        folders = {backend: self.folder / backend for backend in sizes}
+        for folder in folders.values():
+            folder.mkdir()
+        parts = build_parts.Parts("App")
+        with ThreadPoolExecutor() as pool:  # drawing one takes several seconds
+            drawn = {name: pool.submit(build_parts._splash_options, parts, folders[name], name) for name in sizes}
+        for backend, size in sizes.items():
+            options = drawn[backend].result()
+            with self.subTest(backend):
                 self.assertTrue(options[0].startswith(build_parts.SPLASH_OPTIONS[backend]))
                 picture = Path(options[0].split("=", 1)[1]).read_bytes()
                 self.assertEqual(picture[:8], b"\x89PNG\r\n\x1a\n")
                 self.assertEqual((int.from_bytes(picture[16:20], "big"), int.from_bytes(picture[20:24], "big")), size)
-                hook = Path(folder, "hooks", f"hook-{build_parts.PACKAGE}.py")
+                hook = Path(folders[backend], "hooks", f"hook-{build_parts.PACKAGE}.py")
                 self.assertEqual(hook.is_file(), backend == "pyinstaller")
                 if hook.is_file():
                     self.assertIn("pyapp_move_bar", hook.read_text(encoding="utf-8"))
@@ -556,42 +755,159 @@ class BuildParts(unittest.TestCase):
 
     def test_only_a_single_file_without_console_shows_it(self):
         shown = SimpleNamespace(show_splash_screen_for_no_terminal_start=True)
-        self.assertTrue(build_parts.splash_wanted(shown, "onefile", "no_terminal"))
-        self.assertFalse(build_parts.splash_wanted(shown, "standalone", "no_terminal"))
-        self.assertFalse(build_parts.splash_wanted(shown, "onefile", "terminal"))
+        self.assertTrue(build_parts.splash_wanted(shown, "no_terminal"))
+        self.assertFalse(build_parts.splash_wanted(shown, "terminal"))
         hidden = SimpleNamespace(show_splash_screen_for_no_terminal_start=False)
-        self.assertFalse(build_parts.splash_wanted(hidden, "onefile", "no_terminal"))
+        self.assertFalse(build_parts.splash_wanted(hidden, "no_terminal"))
 
     @unittest.skipUnless(os.name == "nt", "Windows programs")
     def test_the_package_runs_without_the_launcher(self):
         entry = ("Logs", "folder", f"{build_parts.DATA_FOLDER}\\logs", "logs")
+        settings = ("Open Settings", "editor", build_jump_list.SETTINGS_TARGET, "settings")
         wish = ("Request a feature", "url", f"https://example.com/?version={build_jump_list.SYSTEM}", "")
-        parts = build_parts.Parts("My App", "1.0", [entry, wish], logs=True, console=True, build="Nuitka, one folder")
+        licenses = ("Version and licenses", "folder", build_jump_list.LICENSES_TARGET, "")
+        documents = self.folder / "OneDrive" / "Documents"
+        data = documents / "My App"
+        folder_setting = "{documents}/{program_name}"
+        settings_seed = self.folder / "default_settings.py"
+        settings_seed.write_text("answer = 42\n", encoding="utf-8")
+        parts = build_parts.Parts(
+            "My App",
+            "1.0",
+            [entry, settings, wish, licenses],
+            logs=True,
+            console=True,
+            build="Nuitka, one folder",
+            user_state_id="org.app",
+            user_state_mode="prompt_installed",
+            user_data_folder=folder_setting,
+            user_settings_file=self.folder / "settings.py",
+            user_settings_defaults=settings_seed,
+        )
         options, env = self.add(parts, "pyinstaller")
         self.assertTrue(any("licenses.txt" in option for option in options))
         texts = (self.folder / "licenses.txt").read_text(encoding="utf-8")
         self.assertTrue(texts.startswith("My App 1.0 (Nuitka, one folder)\n"))
-        data = self.folder / "data"
-        data.mkdir()
         code = (
-            f"import json, pyapp_build as p, pyapp_build.app_logs as logs, pyapp_build.app_jump_list as menu\n"
-            f"from pathlib import Path\n"
-            f"logs.data_folder = lambda name: Path({str(data)!r})\n"
-            f"menu.start = lambda entries, icons: print(json.dumps(entries))\n"
-            f"p.start()"
+            "import json, pyapp_build as p, pyapp_build.app_jump_list as menu\n"
+            "from pathlib import Path\n"
+            "from pyapp_build import app_logs\n"
+            f"app_logs.documents_folder = lambda: Path({str(documents)!r})\n"
+            "menu.start = lambda entries, icons, program: print(json.dumps(entries))\n"
+            "p.start()\nimport settings\nassert settings.answer == 42\nprint(json.dumps(p.INFO))"
         )
         (self.folder / build_parts.PACKAGE / "licenses.txt").write_text("texts", encoding="utf-8")
         # Fixed code in this interpreter.
         shown = subprocess.run(  # noqa: S603
-            [sys.executable, "-c", code], env={**os.environ, **env}, capture_output=True, text=True, check=True
+            [sys.executable, "-c", code], env=self.with_launcher(env), capture_output=True, text=True, check=True
         )
-        logs, filled = json.loads(shown.stdout)
+        menu, info = shown.stdout.splitlines()
+        # A file from an older version of the app gets what it does not name from the build.
+        (data / "settings.py").write_text("own = 1\n", encoding="utf-8")
+        older = code.replace("settings.answer == 42", "(settings.answer, settings.own) == (42, 1)")
+        subprocess.run([sys.executable, "-c", older], env=self.with_launcher(env), capture_output=True, check=True)  # noqa: S603
+        (data / "settings.py").write_bytes(settings_seed.read_bytes())
+        logs, open_settings, filled, licenses_entry = json.loads(menu)
+        metadata = json.loads(info)
+        self.assertEqual(metadata["user_state_id"], "org.app")
+        self.assertEqual(metadata["user_state_mode"], "prompt_installed")
+        self.assertEqual(metadata["user_data_folder"], folder_setting)
+        self.assertEqual((data / "settings.py").read_bytes(), settings_seed.read_bytes())
         self.assertEqual(logs, ["Logs", "folder", f"{data}\\logs", "logs"])
+        self.assertEqual(open_settings, ["Open Settings", "editor", str(data / "settings.py"), "settings"])
         version = parse_qs(urlsplit(filled[2]).query)["version"][0]
         self.assertTrue(version.startswith("App: My App 1.0, Python: "))
         self.assertTrue(version.endswith("(Nuitka, one folder)"))
+        self.assertEqual(licenses_entry[2], str(data / "licenses.txt"))
         self.assertEqual((data / "licenses.txt").read_text(encoding="utf-8"), "texts")
         self.assertTrue((data / "crash logs").is_dir(), "the logs started")
+
+    def test_licenses_name_the_app_its_license_and_the_template(self):
+        project = self.folder / "project"
+        project.mkdir()
+        parts = build_parts.Parts("App", "1.0", github_page="https://github.com/me/app", browser=True)
+        placeholder = f"# Licensing\n{build_parts.LICENSE_PLACEHOLDER}\n"
+        with mock.patch.object(build_parts.paths, "SHORTCUT_OUTPUT_DIR", str(project)), mock.patch.object(
+            build_parts, "_write_licenses", return_value=False
+        ):
+            for text, included in (("My own license", True), (placeholder, False)):
+                (project / "LICENSE.md").write_text(text, encoding="utf-8")
+                with self.subTest(included=included):
+                    licenses = build_parts._licenses(parts, self.folder, sys.executable)
+                    self.assertTrue(licenses.startswith("App 1.0\nhttps://github.com/me/app\n"))
+                    self.assertEqual("License of App" in licenses, included)
+                    self.assertEqual("My own license" in licenses, included)
+                    self.assertIn("MIT License\n\nCopyright (c) 2026", licenses)
+                    self.assertIn("The above copyright notice and this permission notice shall be included", licenses)
+                    self.assertNotIn("The license above covers", licenses)
+                    self.assertIn("xterm.js", licenses)
+            private = build_parts._licenses(parts._replace(github_page="", browser=False), self.folder, sys.executable)
+        self.assertNotIn("github.com", private)
+
+    def test_a_console_build_knows_its_window_and_the_end_of_the_main_script(self):
+        s = SimpleNamespace(
+            program_name="App",
+            app_version="1.2",
+            terminal_text_color="A",
+            show_program_name_banner=True,
+            confirm_on_close="prompt",
+            close_after_success=True,
+            bring_to_front_after_failure=True,
+            open_log_file_after_keyboard_interrupt=True,
+            print_prefix="%H | ",
+        )
+        with contextlib.redirect_stdout(io.StringIO()) as warning:
+            options = build_parts._options(s, True, "terminal")
+        self.assertIn("confirm_on_close", warning.getvalue())
+        console = options["console"]
+        self.assertEqual((console["colors"], console["confirm_on_close"]), ("0A", "close"))
+        self.assertEqual(console["below_banner"], "v1.2\n\n")
+        self.assertTrue(console["banner"])
+        end = options["end"]
+        self.assertEqual(
+            (end["success"], end["failure"], end["keyboard_interrupt"]), (["close"], ["to_front"], ["open_log"])
+        )
+        self.assertEqual(options["output"]["print_prefix"], "%H | ")
+        self.assertEqual(build_parts._options(s, True, "browser")["console"]["confirm_on_close"], "prompt")
+        self.assertEqual(build_parts._options(s, True)["end"]["failure"], [])
+        self.add(build_parts.Parts("App", console=True, options=options), "pyinstaller")
+        self.assertTrue((self.folder / "outcome-failure.ico").is_file())
+        (script,) = build_parts.end_scripts(self.folder, "pyinstaller")
+        compile(Path(script).read_text(encoding="utf-8"), script, "exec")
+        self.assertEqual(build_parts.end_scripts(self.folder, "nuitka"), [])
+        self.assertIn(repr("\n" + build_parts.END_CODE), build_parts.NUITKA_PLUGIN)
+
+    def test_license_copy_is_only_needed_for_a_taskbar_entry(self):
+        for has_entry in (True, False):
+            with self.subTest(has_entry=has_entry), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                data = root / "data"
+                bundled = root / build_parts.PACKAGE / "licenses.txt"
+                entries = [("Licenses", "folder", build_jump_list.LICENSES_TARGET, "")] if has_entry else []
+                parts = build_parts.Parts(
+                    "App", entries=entries, user_state_mode="installed", user_data_folder=str(data)
+                )
+                env: Dict[str, str] = {}
+                options = build_parts.add_to_build(parts, root, sys.executable, "pyinstaller", env, [])
+                self.assertTrue(any("licenses.txt" in option for option in options))
+                bundled.write_text("bundled notices", encoding="utf-8")
+                code = (
+                    "import json, pyapp_build as p, pyapp_build.app_jump_list as menu\n"
+                    "menu.start = lambda entries, icons, program: print(json.dumps(entries))\n"
+                    "p.start()"
+                )
+                shown = subprocess.run(  # noqa: S603
+                    [sys.executable, "-c", code],
+                    env=self.with_launcher(env),
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                actual = json.loads(shown.stdout or "null")
+                self.assertEqual(
+                    actual, [["Licenses", "folder", str(data / "licenses.txt"), ""]] if has_entry else None
+                )
+                self.assertEqual((data / "licenses.txt").exists(), has_entry)
 
     def test_the_settings_decide_what_a_build_gets(self):
         values: Dict[str, object] = {
@@ -602,17 +918,51 @@ class BuildParts(unittest.TestCase):
             "taskbar_jump_list": {"project_folder": "on"},
             "show_splash_screen_for_no_terminal_start": True,
         }
-        parts = build_parts.parts_for(SimpleNamespace(**values), "onefile", "no_terminal")
+        parts = build_parts.parts_for(SimpleNamespace(**values), "no_terminal")
         self.assertEqual((parts.splash, parts.update_repository), (True, "me/app"))
         self.assertIn("github.com/me/app/issues/new?template=bug.yml", parts.report_url)
+        self.assertEqual(parts.entries[0][0], "Open app folder")
         self.assertEqual(parts.build, "single file, no console")
         self.assertEqual([entry[0] for entry in parts.entries][-2:], ["GitHub page", "Version 1.2 and licenses"])
         self.assertEqual((parts.github_page, parts.help_url), ("https://github.com/me/app", ""))
-        console = build_parts.parts_for(SimpleNamespace(**values), "onefile", "terminal")
+        console = build_parts.parts_for(SimpleNamespace(**values), "terminal")
         self.assertEqual((console.splash, console.update_repository), (False, ""))
+        self.assertTrue(parts.update_hint)
+        values["taskbar_jump_list"] = {"check_for_updates": "on"}
+        asked = build_parts.parts_for(SimpleNamespace(**values), "terminal", preset="fast")
+        self.assertEqual((asked.update_repository, asked.update_hint, asked.preset), ("me/app", False, "fast"))
         values["github_repository"] = ""  # one found through the git remote may be private
-        unnamed = build_parts.parts_for(SimpleNamespace(**values), "onefile", "no_terminal")
+        unnamed = build_parts.parts_for(SimpleNamespace(**values), "no_terminal")
         self.assertEqual((unnamed.update_repository, unnamed.report_url, unnamed.github_page), ("", "", ""))
+
+    @unittest.skipUnless(os.name == "nt", "Windows paths")
+    def test_the_settings_for_a_running_and_ending_program_are_built_in(self):
+        sound = self.folder / "done.wav"
+        sound.write_bytes(b"RIFF")
+        s = SimpleNamespace(
+            program_name="App",
+            restart_after_crash=2,
+            log_path="C:\\old\\run %Y.txt",
+            play_sound_after_success=True,
+            sound_after_success=str(sound),
+            play_sound_after_failure=True,
+            sound_after_failure=r"%WINDIR%\Media\notify.wav",
+            windows_notification_on_failure=True,
+            windows_notification_message_on_failure="{message}",
+        )
+        parts = build_parts.Parts("App", options=build_parts._options(s, True))
+        options, data = build_parts._bundled_options(parts, self.folder)
+        self.assertEqual(options["log_file_names"], ("run %Y.txt", app_logs.CRASH_LOG_NAME))
+        self.assertEqual((options["end"]["success"], options["end"]["failure"]), (["sound"], ["sound", "notify"]))
+        self.assertEqual(options["end"]["sounds"]["success"], "sound-success.wav")
+        self.assertEqual(options["end"]["sounds"]["failure"].lower(), r"%windir%\media\notify.wav")
+        self.assertEqual([path.name for path in data], ["sound-success.wav"])
+        self.assertIsNone(options["console"])
+        self.add(parts._replace(update_repository="me/app", update_hint=True, preset="fast"), "nuitka")
+        code = (self.folder / build_parts.PACKAGE / "__init__.py").read_text(encoding="utf-8")
+        self.assertIn("preset='fast'", code)
+        compile(code, "package", "exec")
+        self.assertIn("'restart_after_crash': 2", code)
 
     def test_the_files_details_name_the_app_and_its_version(self):
         parts = build_parts.Parts("My App", "v1.2.3rc1", copyright="Copyright (c) 2026 Me")
@@ -631,17 +981,17 @@ class BuildParts(unittest.TestCase):
     def test_relative_pictures_start_at_the_code_folder_like_the_data_files(self):
         settings = self.folder / "settings.json"
         settings.write_text(json.dumps({"extra_args": ["--splash=own.png"]}), encoding="utf-8")
-        build = compilation.load_options("pyinstaller-exe", None, None, settings)
+        build = compile_presets.load_options("pyinstaller-exe", None, None, settings)
         self.assertIn(f"--splash={Path(compilation.paths.PYTHON_SCRIPTS_DIR) / 'own.png'}", build.extra_args)
 
     def test_the_logs_setting(self):
         settings = self.folder / "settings.json"
         for content, expected in (("{}", True), ('{"logs": false}', False)):
             settings.write_text(content, encoding="utf-8")
-            self.assertIs(compilation.load_options("nuitka-folder", None, None, settings).logs, expected)
+            self.assertIs(compile_presets.load_options("nuitka-exe", None, None, settings).logs, expected)
         settings.write_text('{"logs": "yes"}', encoding="utf-8")
         with self.assertRaisesRegex(compilation.SetupError, "logs"):
-            compilation.load_options("nuitka-folder", None, None, settings)
+            compile_presets.load_options("nuitka-exe", None, None, settings)
 
     @unittest.skipUnless(os.name == "nt", "Windows programs")
     def test_the_start_test_notices_a_broken_program(self):
@@ -665,6 +1015,11 @@ class BuildParts(unittest.TestCase):
         report.parent.mkdir()
         code = f"import time; open({str(report)!r}, 'w').write('ValueError: wrong'); time.sleep(60)"
         with self.assertRaisesRegex(compilation.SetupError, "ValueError: wrong"):
+            start(code)
+        # The log exists before its text: as when the PC is busy.
+        report.unlink()
+        code = f"import time; f = open({str(report)!r}, 'w'); time.sleep(1); f.write('ValueError: late'); f.close(); time.sleep(60)"
+        with self.assertRaisesRegex(compilation.SetupError, "ValueError: late"):
             start(code)
 
     def test_license_texts_of_the_packages_are_complete(self):

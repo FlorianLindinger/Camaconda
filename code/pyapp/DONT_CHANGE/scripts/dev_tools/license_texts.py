@@ -26,7 +26,7 @@ def collect(shared: Path) -> str:
     python = Path(sys.base_prefix)
     for name in ("LICENSE.txt", "LICENSE"):
         if (python / name).is_file():
-            parts.append(_section(f"Python {sys.version.split()[0]}", _read(python / name)))
+            parts.append(section(f"Python {sys.version.split()[0]}", _read(python / name)))
             break
     named: Set[str] = set()
     for name in sorted(packages, key=str.lower):
@@ -41,7 +41,7 @@ def collect(shared: Path) -> str:
         short = declared.splitlines()[0][:200] if declared else "see the project's website"
         address = field("Home-page").strip()
         head = f"License: {short}" + (f"\nWebsite: {address}" if address.startswith("http") else "")
-        parts.append(_section(f"{name} {package.version}", "\n\n".join([head, *texts])))
+        parts.append(section(f"{name} {package.version}", "\n\n".join([head, *texts])))
         if not any("GNU GENERAL PUBLIC LICENSE" in text.upper() for text in texts):
             # e.g. PySide6 names the LGPL without including it; the LGPL refers to the GPL.
             match = re.search(r"\b(L?)GPL|(Lesser )?General Public License", declared, re.IGNORECASE)
@@ -49,8 +49,13 @@ def collect(shared: Path) -> str:
                 named.add("GPL-3.0")
                 if match.group(1) or match.group(2):
                     named.add("LGPL-3.0")
-    parts += [_section(name, _read(shared / f"{name}.txt")) for name in sorted(named)]
+    parts += [section(name, _read(shared / f"{name}.txt")) for name in sorted(named)]
     return "\n".join(parts)
+
+
+def section(title: str, text: str) -> str:
+    """One license text below its title."""
+    return f"{'=' * 80}\n{title}\n{'=' * 80}\n\n{text.strip()}\n"
 
 
 # --- Private helpers ---
@@ -72,10 +77,6 @@ def _texts(package: metadata.Distribution) -> Iterator[str]:
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
-
-
-def _section(title: str, text: str) -> str:
-    return f"{'=' * 80}\n{title}\n{'=' * 80}\n\n{text.strip()}\n"
 
 
 def main(arguments: List[str]) -> None:

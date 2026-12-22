@@ -183,7 +183,7 @@ class SaveControls:
         )
         self.snapshot_path_selector.setObjectName("snapshot_path")
         self.snapshot_path_selector.setToolTip(
-            "Relative paths are saved in captures/snapshots"
+            "Relative paths are saved in Documents/Camaconda/snapshots"
         )
         self.file_naming_dropdown = file_naming_dropdown("file_naming")
         self.screenshot_checkbox = Checkbox(label="Also Save Annotated Screenshot")
@@ -204,7 +204,7 @@ class SaveControls:
         )
         self.screenshot_path_selector.setObjectName("screenshot_path")
         self.screenshot_path_selector.setToolTip(
-            "Relative paths are saved in captures/screenshots"
+            "Relative paths are saved in Documents/Camaconda/screenshots"
         )
         self.screenshot_naming_dropdown = file_naming_dropdown("screenshot_file_naming")
 
@@ -250,7 +250,7 @@ class SaveControls:
         )
         self.record_path_selector.setObjectName("recording_path")
         self.record_path_selector.setToolTip(
-            "Relative paths are saved in captures/recordings"
+            "Relative paths are saved in Documents/Camaconda/recordings"
         )
         self.record_naming_dropdown = file_naming_dropdown("recording_file_naming")
 
@@ -261,7 +261,7 @@ class SavePathSelector(FilePathSelector):
     Parameters
     ----------
     group
-        Folder in captures/ for names without a folder.
+        Folder in the captures folder for names without a folder.
     start_value
         The file name at first, without an ending. A label replaces it.
     placeholder

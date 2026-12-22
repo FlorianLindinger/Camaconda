@@ -29,6 +29,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "test_terminal_window.py",
         "test_runtime_options.py",
         "test_build_parts.py",
+        "test_compiled_extras.py",
         "test_system_tray.py",
         "test_completion.py",
         "test_banner.py",
@@ -39,6 +40,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "test_fallback.py",
         "test_hidden_caches.py",
         "test_app_api.py",
+        "test_user_state.py",
         "test_example_app.py",
     ),
     # developer_settings.py, the environment, uv and Python, and what Setup changes in the project.
@@ -49,6 +51,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
         "test_pyapp_command.py",
         "test_packages.py",
         "test_update_check.py",
+        "test_update_app.py",
         "test_resolve_runtime.py",
         "test_uv_fallback.py",
         "test_imports.py",
@@ -60,6 +63,8 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
     # The Git hooks and the checks they run.
     "git": (
         "test_git_snapshots.py",
+        "test_app_gate.py",
+        "test_app_gate_settings.py",
         "test_settings_snapshots.py",
         "test_git.py",
         "test_app_hooks.py",
@@ -74,7 +79,7 @@ GROUPS: Dict[str, Tuple[str, ...]] = {
     # Static checks of the shipped files: Python 3.8, line endings, references, what must stay stable.
     "files": ("test_files.py", "test_python38.py", "test_template_contract.py"),
     # Real uv, PyPI and a second Python download: skipped unless PYAPP_SLOW_TESTS=1 (run_slow.bat).
-    "slow": ("test_dev_tools_real_uv.py",),
+    "slow": ("test_dev_tools_real_uv.py", "test_real_download.py"),
 }
 
 

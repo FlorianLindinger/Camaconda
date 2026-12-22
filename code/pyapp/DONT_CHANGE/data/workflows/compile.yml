@@ -22,12 +22,13 @@ jobs:
   compile:
     name: PyApp compile
     runs-on: windows-latest
-    timeout-minutes: 120
+    # Presets build in sequence, and Nuitka C compilation can run for over an hour.
+    timeout-minutes: 180
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - name: Sync the app environment
@@ -35,7 +36,7 @@ jobs:
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
         run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
-      # The release build honors "start_test" and "also_folder" from the Windows build settings.
+      # The release build honors "start_test" from the Windows build settings.
       - name: Compile the Windows app presets
         shell: cmd
         env:
@@ -54,31 +55,19 @@ jobs:
           foreach ($preset in $presets) {
             $artifact = if ($presets.Count -gt 1) { "$name-$($preset.Name)" } else { $name }
             $onefile = Join-Path $preset.FullName onefile
-            $standalone = Join-Path $preset.FullName standalone
-            if (Test-Path -LiteralPath $onefile) {
-              # A single-file build; Nuitka leaves its large work folders beside it.
-              $single = @(Get-ChildItem -LiteralPath $onefile -File -Filter *.exe)
-              if ($single.Count -ne 1) { throw "Expected one executable in $onefile." }
-              Copy-Item -LiteralPath $single[0].FullName "dist/$artifact.exe"
-            }
-            if (Test-Path -LiteralPath $standalone) {
-              $stage = Join-Path $env:RUNNER_TEMP "app-$($preset.Name)"
-              New-Item -ItemType Directory $stage | Out-Null
-              # The compilers' work files and the build's bookkeeping are not part of the program.
-              Get-ChildItem -LiteralPath $standalone | Where-Object {
-                $_.Name -notin "build", "compilation-report.xml", ".pyapp-compilation" -and $_.Name -notlike "*.build" -and $_.Name -notlike "*.spec"
-              } | Copy-Item -Destination $stage -Recurse
-              Compress-Archive -Path "$stage/*" -DestinationPath "dist/$artifact.zip"
-            }
+            # Nuitka leaves its work folders beside the executable.
+            $single = @(Get-ChildItem -LiteralPath $onefile -File -Filter *.exe)
+            if ($single.Count -ne 1) { throw "Expected one executable in $onefile." }
+            Copy-Item -LiteralPath $single[0].FullName "dist/$artifact.exe"
           }
           Get-ChildItem dist | ForEach-Object { "$($_.Name)  $((Get-FileHash $_.FullName).Hash)" }
           "built=true" >> $env:GITHUB_OUTPUT
       - name: Attest build provenance
         if: steps.package.outputs.built == 'true'
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/*
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.package.outputs.built == 'true'
         with:
           name: windows-build

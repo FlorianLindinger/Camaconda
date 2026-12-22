@@ -16,10 +16,10 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - name: Build
@@ -29,14 +29,15 @@ jobs:
         run: |
           uvx --from dist/*.whl pyapp-template new "Test App" --no-setup
           test -f "Test App/code/pyapp/DONT_CHANGE/B/run.bat"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/
           if-no-files-found: error
 
   publish:
-    if: endsWith(github.repository, '/PyApp-Template')
+    # Only on main, like the environment "pypi": on another branch the package is just built and tried.
+    if: endsWith(github.repository, '/PyApp-Template') && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -44,14 +45,12 @@ jobs:
     permissions:
       id-token: write  # signs in to PyPI
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist/
-      - uses: astral-sh/setup-uv@v10.4.2
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
       - name: Upload to PyPI
-        # On another branch, everything but the upload runs.
-        if: github.ref == 'refs/heads/main'
         run: uv publish --trusted-publishing always dist/*.whl dist/*.tar.gz

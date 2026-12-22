@@ -39,6 +39,8 @@ PLACEHOLDER = re.compile(
 )
 # The user name ends at punctuation that usually follows a path in text, e.g. "(see C:\Users\bob)".
 HOME_FOLDER = re.compile(r"(?i)\b[A-Z]:[\\/]+Users[\\/]+([^\\/\s\"'<>|:*?`(),;]+)|(?<![\w.])/home/([a-z_][\w.-]*)")
+# A whole folder name, which may contain spaces: "C:\Users\First Last\x".
+_HOME_IN_PATH = re.compile(r"(?i)\b[A-Z]:[\\/]+Users[\\/]+[^\\/:*?\"'<>|\r\n]+(?=[\\/])")
 PLACEHOLDER_USERS = {"public", "default", "all users", "name", "user", "username", "you", "yourname", "me", "runner"}
 # Not after ":" or "/" (the password of a URL), and not ending like a file name.
 EMAIL = re.compile(
@@ -79,6 +81,7 @@ def clean_text(text: str, private: Iterable[str] = ()) -> str:
     (e.g. settings the user typed in) <hidden>.
     """
     text = "\n".join(redacted_source(line) for line in text.split("\n"))
+    text = _HOME_IN_PATH.sub("%USERPROFILE%", _without_own_home(text))
     text = HOME_FOLDER.sub(lambda match: "%USERPROFILE%" if match.group(1) else "~", text)
     text = EMAIL.sub(lambda match: match.group(0) if HARMLESS_EMAIL.search(match.group(0)) else "<email>", text)
     names = [(os.environ.get("COMPUTERNAME", ""), "<computer>"), (os.environ.get("USERNAME", ""), "<user>")]
@@ -87,3 +90,23 @@ def clean_text(text: str, private: Iterable[str] = ()) -> str:
         if len(value) >= 3:  # "a" or "pc" would also match inside ordinary words
             text = re.sub(re.escape(value), replacement, text, flags=re.IGNORECASE)
     return text
+
+
+# --- Private helpers ---
+
+
+def _without_own_home(text: str) -> str:
+    """Replace this user's home folder, wherever it is and also at the end of a path.
+
+    Slashes in either direction and the doubled backslashes of a repr() match too.
+    """
+    windows = os.name == "nt"
+    home = os.environ.get("USERPROFILE" if windows else "HOME", "")
+    parts = [part for part in re.split(r"[\\/]+" if windows else "/+", home) if part]
+    if len(parts) < 2:  # no home folder, or a whole drive
+        return text
+    if windows:
+        pattern, replacement = r"[\\/]+".join(map(re.escape, parts)), "%USERPROFILE%"
+    else:
+        pattern, replacement = "/" + "/".join(map(re.escape, parts)), "~"
+    return re.sub(pattern + r"(?!\w)", replacement, text, flags=re.IGNORECASE if windows else 0)

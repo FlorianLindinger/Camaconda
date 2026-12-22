@@ -19,6 +19,8 @@
       "src/licenses=src/licenses"
     ],
     "jump_list": true,
+    "logs": true,
+    "start_test": true,
     "extra_args": []
   },
   "all-linux-builds": {
@@ -35,7 +37,7 @@
     "extra_args": []
   },
   "custom-pyinstaller-exe": {
-    "description": "Slowest start, fastest compile",
+    "description": "Fastest build, slowest startup.",
     "backend": "pyinstaller",
     "mode": "onefile",
     "variant": "no_terminal",
@@ -56,38 +58,30 @@
     ]
   },
   "custom-pyinstaller-exe-console": {
-    "description": "Slowest start, fastest compile",
+    "description": "Fastest build, slowest startup.",
     "backend": "pyinstaller",
     "mode": "onefile",
     "variant": "terminal",
     "unbuffered": false,
     "extra_args": []
   },
-  "custom-pyinstaller-folder": {
-    "description": "Fast start, fastest compile, smallest folder",
+  "custom-pyinstaller-exe-browser": {
+    "description": "Fastest build, slowest startup.",
     "backend": "pyinstaller",
-    "mode": "standalone",
-    "variant": "no_terminal",
-    "unbuffered": false,
-    "extra_args": []
-  },
-  "custom-pyinstaller-folder-console": {
-    "description": "Fast start, fastest compile, smallest folder",
-    "backend": "pyinstaller",
-    "mode": "standalone",
-    "variant": "terminal",
+    "mode": "onefile",
+    "variant": "browser",
     "unbuffered": false,
     "extra_args": []
   },
   "custom-nuitka-exe": {
-    "description": "Slow start, slow compile, smallest exe",
+    "description": "Slower build, faster startup, smallest build.",
     "mode": "onefile",
     "variant": "no_terminal",
     "unbuffered": false,
     "extra_args": []
   },
   "custom-nuitka-exe-console": {
-    "description": "Slow start, slow compile, smallest exe",
+    "description": "Slower build, faster startup, smallest build.",
     "mode": "onefile",
     "variant": "terminal",
     "unbuffered": false,
@@ -106,8 +100,15 @@
       "--include-distribution-metadata=comtypes"
     ]
   },
+  "custom-nuitka-exe-browser": {
+    "description": "Slower build, faster startup, smallest build.",
+    "mode": "onefile",
+    "variant": "browser",
+    "unbuffered": true,
+    "extra_args": []
+  },
   "custom-nuitka-exe-optimized": {
-    "description": "Slow start, slowest compile, fastest code",
+    "description": "Slowest build, faster startup, fastest Python code with LTO.",
     "mode": "onefile",
     "variant": "no_terminal",
     "unbuffered": false,
@@ -116,28 +117,31 @@
       "--lto=yes"
     ]
   },
-  "custom-nuitka-folder": {
-    "description": "Fastest start, slow compile",
-    "mode": "standalone",
-    "variant": "no_terminal",
-    "unbuffered": false,
-    "extra_args": []
-  },
-  "custom-nuitka-folder-console": {
-    "description": "Fastest start, slow compile",
-    "mode": "standalone",
+  "custom-nuitka-exe-optimized-console": {
+    "description": "Slowest build, faster startup, fastest Python code with LTO.",
+    "mode": "onefile",
     "variant": "terminal",
-    "unbuffered": false,
-    "extra_args": []
-  },
-  "custom-nuitka-folder-optimized": {
-    "description": "Fastest start, slowest compile, fastest code",
-    "mode": "standalone",
-    "variant": "no_terminal",
     "unbuffered": false,
     "extra_args": [
       "--deployment",
       "--lto=yes"
     ]
+  },
+  "custom-nuitka-exe-optimized-browser": {
+    "description": "Slowest build, faster startup, fastest Python code with LTO.",
+    "mode": "onefile",
+    "variant": "browser",
+    "unbuffered": true,
+    "extra_args": [
+      "--deployment",
+      "--lto=yes"
+    ]
+  },
+  "custom-nuitka-folder-console": {
+    "description": "Linux standalone build",
+    "mode": "standalone",
+    "variant": "terminal",
+    "unbuffered": false,
+    "extra_args": []
   }
 }

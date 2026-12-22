@@ -15,7 +15,8 @@ import time
 import traceback
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
+from types import SimpleNamespace
+from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 DONT_CHANGE = Path(__file__).resolve().parents[1]
 # Forwarded starts: a listener file per running app, and one small JSON file per forwarded start.
@@ -24,6 +25,7 @@ FORWARD_DIR = DONT_CHANGE / "tmp" / "forwarded"
 PROGRESS_STATES = {"none": 0, "indeterminate": 1, "normal": 2, "error": 4, "paused": 8}
 
 
+_noted_failures: Set[str] = set()  # note_failure
 _shutdown_thread: Optional[threading.Thread] = None
 _shutdown_folder: Optional[Path] = None
 _shutdown_done = threading.Event()
@@ -150,6 +152,8 @@ def own_gui_window() -> int:
     import ctypes
     from ctypes import wintypes
 
+    from .desktop.windows_focus import NOT_THE_APPS
+
     user = ctypes.WinDLL("user32", use_last_error=True)
     pid = os.getpid()
     found: List[int] = []
@@ -164,12 +168,28 @@ def own_gui_window() -> int:
         owner = wintypes.DWORD()
         user.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         if owner.value == pid and user.IsWindowVisible(hwnd) and not user.GetWindow(hwnd, 4):  # GW_OWNER
-            found.append(hwnd)
-            return False
+            name = ctypes.create_unicode_buffer(64)
+            user.GetClassNameW(hwnd, name, 64)
+            if name.value not in NOT_THE_APPS:
+                found.append(hwnd)
+                return False
         return True
 
     user.EnumWindows(callback_type(check), 0)
     return found[0] if found else 0
+
+
+def note_failure(context: str) -> None:
+    """Record why a pyapp_api function returns its neutral value: once per context, in diagnostics.log.
+
+    A compiled program has no such log.
+    """
+    if context in _noted_failures or "pyapp_build" in sys.modules:
+        return
+    _noted_failures.add(context)  # e.g. set_progress in a loop must not fill the log
+    from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+
+    note_ignored("pyapp_api: " + context)
 
 
 def with_taskbar(action: Callable[[Any, Any, int], None]) -> bool:
@@ -250,6 +270,7 @@ def with_taskbar(action: Callable[[Any, Any, int], None]) -> bool:
             com.co_uninitialize(initialized)
         return True
     except Exception:
+        note_failure("taskbar progress or badge")
         return False
 
 
@@ -347,8 +368,11 @@ def close_behavior() -> Dict[str, Any]:
     }
 
 
-def show_in_explorer(folder: str, select: str = "") -> bool:
-    """Open ``folder`` in Explorer (created if missing), with the file ``select`` selected if it exists."""
+def show_in_explorer(folder: str, select: str = "", *, new_window: bool = False) -> bool:
+    """Open ``folder`` in Explorer (created if missing), with the file ``select`` selected if it exists.
+
+    ``new_window``: do not reuse an open Explorer window, which can stay behind the terminal.
+    """
     explorer = os.environ.get("WINDIR", "C:\\Windows") + "\\explorer.exe"
     if select and Path(select).is_file():
         # Explorer reads "/select," and the path as one argument, so the command line is built here;
@@ -360,6 +384,11 @@ def show_in_explorer(folder: str, select: str = "") -> bool:
     if not folder:
         return False
     Path(folder).mkdir(parents=True, exist_ok=True)
+    if new_window:
+        import subprocess
+
+        subprocess.Popen(f'"{explorer}" /n,"{folder}"')  # noqa: S603 - one argument, as for /select above
+        return True
     os.startfile(folder)  # noqa: S606 - the launcher's own log folder
     return True
 
@@ -379,14 +408,17 @@ def instance_count() -> int:
 def watch_file(path: Path, on_change: Callable[[], None], interval: float = 1.0) -> None:
     """Call on_change() on a background thread whenever the file's modification time changes."""
 
-    def stamp() -> float:
+    def stamp() -> Optional[Tuple[int, int, int]]:
         try:
-            return path.stat().st_mtime
+            entry = path.stat()
         except OSError:
-            return 0.0
+            return None
+        return entry.st_mtime_ns, entry.st_size, entry.st_ino
+
+    initial = stamp()
 
     def watch() -> None:
-        last = stamp()
+        last = initial
         while True:
             time.sleep(interval)
             current = stamp()
@@ -428,7 +460,7 @@ subprocess.Popen(command, cwd=folder, creationflags=0x08000000)
 """
 
 
-def start_after_exit(launch_mode: str, app_id: str) -> None:
+def start_after_exit(launch_mode: str, app_id: str, arguments: Sequence[str] = ()) -> None:
     """Start a detached helper that starts the app again (same shortcut target) once this process ended."""
     batch = DONT_CHANGE / "B" / SHORTCUT_TARGETS.get(launch_mode, "W.bat")
     folder = os.environ.get("START_DIR") or str(Path.cwd())
@@ -441,6 +473,7 @@ def start_after_exit(launch_mode: str, app_id: str) -> None:
     command = batch_command(str(batch), [app_id])
     subprocess.Popen(  # noqa: S603
         [sys.executable, "-I", "-c", RESTART_HELPER, str(os.getpid()), command, folder],
+        env={**os.environ, "PYAPP_RESTART_ARGS": json.dumps(list(arguments))},
         creationflags=flags,
         close_fds=True,
     )
@@ -470,14 +503,20 @@ def alive(pid: int) -> bool:
         ctypes.windll.kernel32.CloseHandle(handle)
 
 
-def listen_for_starts(callback: Callable[[List[str], str], None]) -> None:
+def listen_for_starts(callback: Callable[[List[str], str], None], folder: Optional[Path] = None) -> None:
     """App side: announce this process as a listener and call back for every forwarded start."""
-    FORWARD_DIR.mkdir(parents=True, exist_ok=True)
-    (FORWARD_DIR / f"listener-{os.getpid()}").write_text("", encoding="utf-8")
+    directory = folder or FORWARD_DIR
+    directory.mkdir(parents=True, exist_ok=True)
+    listener = directory / f"listener-{os.getpid()}"
+    listener.touch()
+    if folder is not None:
+        import atexit
+
+        atexit.register(listener.unlink, missing_ok=True)
 
     def watch() -> None:
         while True:
-            for message in sorted(FORWARD_DIR.glob(f"{os.getpid()}-*.json")):
+            for message in sorted(directory.glob(f"{os.getpid()}-*.json")):
                 try:
                     data = json.loads(message.read_text(encoding="utf-8"))
                     message.unlink()
@@ -492,12 +531,13 @@ def listen_for_starts(callback: Callable[[List[str], str], None]) -> None:
     threading.Thread(target=watch, name="pyapp-new-start", daemon=True).start()
 
 
-def forward_start(arguments: List[str], start_folder: str) -> int:
+def forward_start(arguments: List[str], start_folder: str, folder: Optional[Path] = None) -> int:
     """Launcher side: pass a cancelled start's arguments to every running listener; returns how many."""
-    if not FORWARD_DIR.is_dir():
+    directory = folder or FORWARD_DIR
+    if not directory.is_dir():
         return 0
     delivered = 0
-    for listener in FORWARD_DIR.glob("listener-*"):
+    for listener in directory.glob("listener-*"):
         try:
             pid = int(listener.name.split("-", 1)[1])
         except ValueError:
@@ -506,7 +546,7 @@ def forward_start(arguments: List[str], start_folder: str) -> int:
             with contextlib.suppress(OSError):
                 listener.unlink()
             continue
-        target = FORWARD_DIR / f"{pid}-{time.time_ns()}-{os.urandom(3).hex()}.json"
+        target = directory / f"{pid}-{time.time_ns()}-{os.urandom(3).hex()}.json"
         # Written under another name first, so the listener never reads a half-written file.
         temporary = target.with_suffix(".tmp")
         temporary.write_text(json.dumps({"arguments": list(arguments), "start_folder": start_folder}), encoding="utf-8")
@@ -539,6 +579,21 @@ def record_output(text: str) -> None:
     _partial_line[0] = _partial_line[0][:OUTPUT_LINE_LIMIT]
 
 
+def record_printed_output(lines: int) -> None:
+    """Keep the last ``lines`` lines that this program prints, for a program without the launcher's wrapper."""
+    record_output_lines(lines)
+    # Both can be the same log file.
+    streams: Dict[int, Any] = {id(stream): stream for stream in (sys.stdout, sys.stderr) if stream is not None}
+    for stream in streams.values():
+
+        def write(text: str, original: Callable[[str], int] = stream.write) -> int:
+            record_output(text)
+            return original(text)
+
+        with contextlib.suppress(AttributeError):  # a stream that cannot be extended
+            stream.write = write
+
+
 def report_issue(
     kind: str,
     title: str,
@@ -547,15 +602,26 @@ def report_issue(
     attach: Optional[str],
     extra: Dict[str, str],
     launch_mode: str,
+    compiled: Any = None,
 ) -> bool:
-    """pyapp_api.report_issue: open the prefilled issue, and copy or save the full cleaned report."""
+    """pyapp_api.report_issue: open the prefilled issue, and copy or save the full cleaned report.
+
+    ``compiled``: the build's package in a compiled program, which has no settings file.
+    """
     import webbrowser
 
-    from pyapp.DONT_CHANGE.scripts.config import settings
     from pyapp.DONT_CHANGE.scripts.github import issues
 
-    s = settings()
-    standard = issues.system_lines(s, launch_mode or "terminal")
+    if compiled is None:
+        from pyapp.DONT_CHANGE.scripts.config import settings
+
+        s: Any = settings()
+        standard = issues.system_lines(s, launch_mode or "terminal")
+    else:
+        if not compiled.INFO["issues"]:
+            return False
+        s = SimpleNamespace(program_name=compiled.NAME, app_version=compiled.INFO["version"], **compiled.INFO["issues"])
+        standard = {**issues.system_lines(s), "Started": f"compiled .exe ({compiled.INFO['build']})"}
     system = {"App": standard["App"], **extra, **{k: v for k, v in standard.items() if k != "App"}}
     output = recent_output() if include_log else []
     short = issues.problem_report(kind, system=system, output=output, lines=issues.ISSUE_OUTPUT_LINES)
@@ -569,13 +635,14 @@ def report_issue(
         return False
     if attach and kind != "feature" and output:
         # Only the full report has room for the package versions.
-        full = issues.problem_report(kind, system={**system, "Packages": _package_versions(s)}, output=output)
+        packages = {"Packages": _package_versions(s)} if compiled is None else {}
+        full = issues.problem_report(kind, system={**system, **packages}, output=output)
         if attach == "clipboard":
             from pyapp.DONT_CHANGE.scripts.standalone.clipboard import copy_to_clipboard
 
             copy_to_clipboard(full)
         else:  # "folder": a file to drag into the issue
-            folder = DONT_CHANGE / "tmp" / "reports"
+            folder = DONT_CHANGE / "tmp" / "reports" if compiled is None else Path(compiled.FOLDER) / "reports"
             folder.mkdir(parents=True, exist_ok=True)
             path = folder / time.strftime("report_%Y-%m-%d_%H-%M-%S.txt")
             path.write_text(full, encoding="utf-8")

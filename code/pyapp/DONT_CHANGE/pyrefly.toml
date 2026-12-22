@@ -14,6 +14,7 @@ project-excludes = ["**/node_modules", "**/__pycache__", "**/venv/**", "**/.[!/.
 search-path = ["../..", "scripts/bootstrap", "scripts/runtime", "pyapp_tools/tests/src", "pyapp_tools/src", "pyapp_tools/cli", "browser_terminal"]
 # It runs on every Python uv can install on Windows, from 3.8 on, with the standard library only
 # (no packages of the app's environment), so check against 3.8 without querying an interpreter.
+# Its type data starts at 3.10: verify_launcher.py looks for functions missing in 3.8 with an older mypy.
 python-version = "3.8"
 python-platform = "windows"
 skip-interpreter-query = true

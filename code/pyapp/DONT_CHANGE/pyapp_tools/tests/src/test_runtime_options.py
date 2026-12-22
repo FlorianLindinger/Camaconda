@@ -27,8 +27,16 @@ from project_location import DONT_CHANGE
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
 from pyapp.DONT_CHANGE.scripts import config, console_tools, instance_policy
+from pyapp.DONT_CHANGE.scripts.compiled import extras
 from pyapp.DONT_CHANGE.scripts.desktop import batch_shortcuts, splash, terminal_window, windows_focus
-from pyapp.DONT_CHANGE.scripts.dev_tools import build_jump_list, build_parts, compilation, linux_build, linux_worker
+from pyapp.DONT_CHANGE.scripts.dev_tools import (
+    build_jump_list,
+    build_parts,
+    compilation,
+    compile_presets,
+    linux_build,
+    linux_worker,
+)
 from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog
 from pyapp.DONT_CHANGE.scripts.runtime._pyapp import ExitMode
 from pyapp.DONT_CHANGE.scripts.standalone import app_jump_list, jump_list, power, processes
@@ -37,21 +45,21 @@ from pyapp.DONT_CHANGE.scripts.standalone import app_jump_list, jump_list, power
 class LinuxCompilation(unittest.TestCase):
     def test_menu_preset_choice_by_number_enter_or_cancel(self):
         presets: Dict[str, Dict[str, object]] = {
-            "first": {},
-            "nuitka-folder-console": {},
-            "nuitka-exe-console": {},
-            "nuitka-folder": {},
+            "first": {"mode": "onefile"},
+            "nuitka-folder-console": {"mode": "standalone"},
+            "nuitka-exe-console": {"mode": "onefile"},
+            "nuitka-exe": {"mode": "onefile"},
         }
         for answer, expected in (
-            ("4", "nuitka-folder"),
-            ("", "nuitka-folder-console"),
+            ("3", "nuitka-exe"),
+            ("", "nuitka-exe-console"),
             ("q", None),
             ("nuitka-exe-console", "nuitka-exe-console"),
         ):
             with self.subTest(answer=answer), mock.patch.object(
-                compilation, "_presets", return_value=presets
+                compile_presets, "all_presets", return_value=presets
             ), mock.patch.object(
-                compilation, "configured_preset", return_value="nuitka-folder-console"
+                compile_presets, "configured_preset", return_value="nuitka-exe-console"
             ), mock.patch.object(compilation, "ask", return_value=answer), mock.patch("builtins.print"):
                 self.assertEqual(compilation.choose_build_preset(), expected)
 
@@ -59,7 +67,7 @@ class LinuxCompilation(unittest.TestCase):
         with mock.patch.object(compilation, "ask", side_effect=["h", "1"]), mock.patch("builtins.print") as shown:
             self.assertEqual(compilation.choose_build_preset(), "pyinstaller-exe")
         text = "\n".join(str(call.args[0]) for call in shown.call_args_list if call.args)
-        for word in ("exe", "folder", "console", "pyinstaller", "optimized"):
+        for word in ("exe", "browser", "console", "pyinstaller", "optimized"):
             self.assertIn(word, text)
 
     def test_rebuild_shortcut_returns_to_the_preset_list(self):
@@ -75,67 +83,83 @@ class LinuxCompilation(unittest.TestCase):
         self.assertEqual(table.call_count, 2)
 
     def test_the_descriptions_start_in_the_same_column(self):
-        presets = compilation._base_presets()
+        presets = compile_presets.base_presets()
         with contextlib.redirect_stdout(io.StringIO()) as shown:
-            compilation._print_preset_table(compilation._presets(), "", numbered=True)
+            compilation._print_preset_table(compile_presets.all_presets(), "", numbered=True)
         lines = _ui.strip_ansi(shown.getvalue()).splitlines()
         texts = [str(value["description"]) for value in presets.values() if isinstance(value, dict)]
         columns = {line.index(text) for text in texts for line in lines if line.endswith(text)}
         self.assertEqual(len(columns), 1)
 
-    def test_edit_custom_presets_copies_each_preset_and_reloads_after_save(self):
+    def test_edit_custom_presets_copies_exe_presets_and_reloads_after_save(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             custom = root / "modifiable_presets.json"
             settings = root / "settings.json"
-            settings.write_text('{"preset": "nuitka-folder"}', encoding="utf-8")
+            settings.write_text('{"preset": "nuitka-exe"}', encoding="utf-8")
             opened = []
 
             def edit_file(path: str) -> None:
                 file = Path(path)
                 presets = json.loads(file.read_text(encoding="utf-8"))
-                opened.append(presets["custom-nuitka-folder"]["extra_args"])
-                presets["custom-nuitka-folder"]["extra_args"] = ["--jobs=2"]
+                opened.append(presets["custom-nuitka-exe-browser"]["extra_args"])
+                presets["custom-nuitka-exe-browser"]["extra_args"] = ["--jobs=2"]
                 file.write_text(json.dumps(presets), encoding="utf-8")
 
-            with mock.patch.object(compilation, "CUSTOM_PRESETS", custom), mock.patch.object(
-                compilation, "CONFIG", settings
+            with mock.patch.object(compile_presets, "CUSTOM_PRESETS", custom), mock.patch.object(
+                compile_presets, "CONFIG", settings
             ), mock.patch.object(compilation, "open_in_editor", side_effect=edit_file), mock.patch.object(
                 compilation, "wait_for_enter"
             ) as pause, mock.patch.object(
-                compilation, "ask", side_effect=["e", "custom-nuitka-folder"]
+                compilation, "ask", side_effect=["e", "custom-nuitka-exe-browser"]
             ), contextlib.redirect_stdout(io.StringIO()) as shown:
-                self.assertEqual(compilation.choose_build_preset(), "custom-nuitka-folder")
-                build = compilation.load_options("custom-nuitka-folder", None, None)
+                self.assertEqual(compilation.choose_build_preset(), "custom-nuitka-exe-browser")
+                build = compile_presets.load_options("custom-nuitka-exe-browser", None, None)
                 compilation.cmd_compilation_edit([])
             pause.assert_called()
-            self.assertEqual((build.mode, build.variant, build.backend), ("standalone", "no_terminal", "nuitka"))
+            self.assertEqual((build.mode, build.variant, build.backend), ("onefile", "browser", "nuitka"))
             self.assertIn("--jobs=2", build.extra_args)
             self.assertIn("e = Edit your presets", shown.getvalue())
             listing = shown.getvalue().rsplit("Choose a build preset", 1)[1]
-            self.assertIn("custom-nuitka-folder", listing)
-            self.assertIn("custom-nuitka-folder-console", listing)
+            self.assertIn("custom-nuitka-exe-browser", listing)
+            self.assertNotIn("custom-nuitka-folder", listing)
             self.assertIn(f"Your presets (change them in compilation/{custom.name})", listing)
             self.assertEqual(opened, [[], ["--jobs=2"]])
             copies = json.loads(custom.read_text(encoding="utf-8"))
-            names = {f"custom-{name}" for name in compilation._base_presets()}
+            names = set(compile_presets.custom_copies(compile_presets.base_presets()))
             # The settings file above provides the Windows settings.
-            self.assertEqual(set(copies), {compilation.LINUX_SETTINGS, *names})
+            self.assertEqual(set(copies), {compile_presets.LINUX_SETTINGS, *names})
             self.assertEqual(copies["custom-pyinstaller-exe"]["backend"], "pyinstaller")
-            self.assertEqual(copies["custom-nuitka-folder-console"]["variant"], "terminal")
+            self.assertEqual(copies["custom-nuitka-exe-browser"]["variant"], "browser")
 
-    def test_shipped_custom_presets_are_copies_of_every_preset(self):
+    def test_shipped_custom_presets_are_copies_of_the_standard_presets(self):
         # The launcher's copy of the starter files: an app may have changed its own.
         folder = Path(paths.DATA_DIR) / "project_files/code/pyapp/compilation"
-        base = compilation._without_settings(json.loads((folder / "presets.json").read_text(encoding="utf-8")))
-        with mock.patch.object(compilation, "PRESETS", folder / "presets.json"), mock.patch.object(
-            compilation, "CUSTOM_PRESETS", folder / "modifiable_presets.json"
+        base = compile_presets._without_settings(json.loads((folder / "presets.json").read_text(encoding="utf-8")))
+        with mock.patch.object(compile_presets, "PRESETS", folder / "presets.json"), mock.patch.object(
+            compile_presets, "CUSTOM_PRESETS", folder / "modifiable_presets.json"
         ):
-            copies = compilation._custom_copies(base)
-            self.assertEqual(compilation._presets(), {**base, **copies})
-            windows = compilation.load_options(None, None, None, compilation.CONFIG)
+            copies = compile_presets.custom_copies(base)
+            self.assertEqual(compile_presets.all_presets(), {**base, **copies})
+            windows = compile_presets.load_options(None, None, None, compile_presets.CONFIG)
             self.assertEqual((windows.mode, windows.variant), ("onefile", "no_terminal"))  # ready to hand over
             self.assertEqual(linux_build._linux_options(None, None).preset, "nuitka-folder-console")
+
+    def test_linux_pickers_list_only_presets_and_custom_builds_of_the_chosen_format(self):
+        base = compile_presets.base_presets()
+        with mock.patch.object(compile_presets, "_custom_presets", return_value=compile_presets.custom_copies(base)):
+            for mode, preset, other in (
+                ("standalone", "nuitka-folder-console", "nuitka-exe-console"),
+                ("onefile", "nuitka-exe-console", "nuitka-folder-console"),
+            ):
+                with self.subTest(mode=mode), mock.patch.object(
+                    compilation, "ask", side_effect=["1", "q"]
+                ), mock.patch.object(linux_build, "wsl") as wsl, contextlib.redirect_stdout(io.StringIO()) as output:
+                    linux_build.cmd_compile_linux(["--choose", "--mode", mode, "--dry-run"])
+                self.assertIn(f"preset: {preset}; mode: {mode}", output.getvalue())
+                self.assertIn(f"custom-{preset}", output.getvalue())
+                self.assertNotIn(other, output.getvalue())
+                wsl.assert_not_called()
 
     def test_settings_for_all_builds_are_in_the_custom_preset_file_unless_an_old_file_exists(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -152,43 +176,42 @@ class LinuxCompilation(unittest.TestCase):
                 encoding="utf-8",
             )
             old = root / "settings.json"
-            with mock.patch.object(compilation, "CUSTOM_PRESETS", custom), mock.patch.object(
-                compilation, "CONFIG", old
-            ), mock.patch.object(compilation, "LINUX_CONFIG", root / "linux_settings.json"):
-                windows = compilation.load_options(None, None, None)
+            with mock.patch.object(compile_presets, "CUSTOM_PRESETS", custom), mock.patch.object(
+                compile_presets, "CONFIG", old
+            ), mock.patch.object(compile_presets, "LINUX_CONFIG", root / "linux_settings.json"):
+                windows = compile_presets.load_options(None, None, None)
                 self.assertEqual((windows.preset, windows.mode, windows.extra_args), ("mine", "onefile", ["--jobs=2"]))
-                linux = compilation.load_options(None, None, None, compilation.LINUX_CONFIG)
+                linux = compile_presets.load_options(None, None, None, compile_presets.LINUX_CONFIG)
                 self.assertEqual((linux.preset, linux.extra_args), ("nuitka-exe-console", ["--jobs=3"]))
-                self.assertFalse(windows.also_folder)  # not set here: from presets.json
                 standard = root / "presets.json"
                 standard.write_text(
-                    '{"all-windows-builds": {"preset": "nuitka-folder", "also_folder": true}, "nuitka-folder": {}}',
+                    '{"all-windows-builds": {"preset": "nuitka-exe", "also_folder": true}, "nuitka-exe": {}}',
                     encoding="utf-8",
                 )
-                with mock.patch.object(compilation, "PRESETS", standard):
-                    merged = compilation.load_options(None, None, None)
-                self.assertEqual((merged.preset, merged.also_folder), ("mine", True))
-                self.assertNotIn("all-windows-builds", compilation._presets())
-                old.write_text('{"preset": "nuitka-folder"}', encoding="utf-8")
-                self.assertEqual(compilation.load_options(None, None, None).preset, "nuitka-folder")
-                self.assertIn(str(old), compilation.settings_source())
+                with mock.patch.object(compile_presets, "PRESETS", standard):
+                    merged = compile_presets.load_options(None, None, None)
+                self.assertEqual(merged.preset, "mine")
+                self.assertNotIn("all-windows-builds", compile_presets.all_presets())
+                old.write_text('{"preset": "nuitka-exe"}', encoding="utf-8")
+                self.assertEqual(compile_presets.load_options(None, None, None).preset, "nuitka-exe")
+                self.assertIn(str(old), compile_presets.settings_source())
 
     def test_invalid_custom_presets_can_be_edited_and_leave_builtin_presets_available(self):
-        for content in ('{"nuitka-folder": {}}', "{broken"):
+        for content in ('{"nuitka-exe": {}}', "{broken"):
             with self.subTest(content=content), tempfile.TemporaryDirectory() as folder:
                 custom = Path(folder) / "modifiable_presets.json"
                 custom.write_text(content, encoding="utf-8")
-                with mock.patch.object(compilation, "CUSTOM_PRESETS", custom), mock.patch.object(
+                with mock.patch.object(compile_presets, "CUSTOM_PRESETS", custom), mock.patch.object(
                     compilation, "open_in_editor"
                 ) as editor, mock.patch.object(compilation, "wait_for_enter"), contextlib.redirect_stdout(
                     io.StringIO()
                 ) as shown:
-                    self.assertIn("nuitka-folder", compilation._presets())
+                    self.assertIn("nuitka-exe", compile_presets.all_presets())
                     if content == "{broken":  # never build without the app's settings
                         with self.assertRaises(compilation.SetupError):
-                            compilation.load_options("nuitka-folder", None, None)
+                            compile_presets.load_options("nuitka-exe", None, None)
                     else:
-                        self.assertEqual(compilation.load_options("nuitka-folder", None, None).variant, "no_terminal")
+                        self.assertEqual(compile_presets.load_options("nuitka-exe", None, None).variant, "no_terminal")
                     compilation.cmd_compilation_edit([])
                 editor.assert_called_once_with(str(custom))
                 self.assertEqual(custom.read_text(encoding="utf-8"), content)
@@ -196,7 +219,7 @@ class LinuxCompilation(unittest.TestCase):
 
     def test_cancelled_menu_choice_builds_nothing(self):
         with mock.patch.object(compilation, "choose_build_preset", return_value=None), mock.patch.object(
-            compilation, "load_options"
+            compile_presets, "load_options"
         ) as load, mock.patch("builtins.print"):
             compilation.cmd_compile_app(["--choose"])
         load.assert_not_called()
@@ -224,11 +247,11 @@ class LinuxCompilation(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with mock.patch.object(compilation, "CUSTOM_PRESETS", custom), mock.patch.object(
-                compilation, "LINUX_CONFIG", root / "linux_settings.json"
-            ), mock.patch.object(compilation, "ask", return_value="custom-nuitka-folder-console"), mock.patch.object(
-                linux_build, "wsl"
-            ) as wsl, contextlib.redirect_stdout(io.StringIO()) as shown:
+            with mock.patch.object(compile_presets, "CUSTOM_PRESETS", custom), mock.patch.object(
+                compile_presets, "LINUX_CONFIG", root / "linux_settings.json"
+            ), mock.patch.object(
+                compilation, "ask", side_effect=["custom-nuitka-folder-console", "q"]
+            ), mock.patch.object(linux_build, "wsl") as wsl, contextlib.redirect_stdout(io.StringIO()) as shown:
                 linux_build.cmd_compile_linux(["--choose", "--dry-run"])
             output = shown.getvalue()
             for text in (
@@ -264,12 +287,79 @@ class LinuxCompilation(unittest.TestCase):
             confirm.assert_called_once()
             wsl.assert_not_called()
 
+    def test_missing_linux_packages_are_installed_with_one_sudo_call(self):
+        def only_wsl_works(_distribution: str, arguments: List[str]) -> bool:
+            return arguments == ["true"]
+
+        for command in (linux_build.cmd_setup_linux, linux_build.cmd_test_linux):
+            with self.subTest(command=command.__name__), mock.patch.object(
+                linux_build, "_wsl_succeeds", side_effect=only_wsl_works
+            ), mock.patch.object(linux_build, "_ask_yes", return_value=True), mock.patch.object(
+                linux_build, "wsl", return_value="/linux/path"
+            ) as wsl, contextlib.redirect_stdout(io.StringIO()):
+                command([])
+            with_sudo = [call.args[1] for call in wsl.call_args_list if "sudo" in call.args[1]]
+            self.assertEqual(len(with_sudo), 1)  # each WSL call would ask for the password again
+            self.assertTrue(set(linux_build.LINUX_PACKAGES) <= set(with_sudo[0]))
+
+    def test_linux_setup_asks_for_no_password_when_everything_is_installed(self):
+        with mock.patch.object(linux_build, "_wsl_succeeds", return_value=True), mock.patch.object(
+            linux_build, "wsl"
+        ) as wsl, contextlib.redirect_stdout(io.StringIO()):
+            linux_build.cmd_setup_linux([])
+        wsl.assert_not_called()
+
+    def test_a_finished_linux_build_is_started_and_several_are_offered(self):
+        def build_name(_distribution: str, path: Path) -> str:
+            return path.parent.name
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            compilation, "OUTPUT", Path(folder)
+        ), mock.patch.object(linux_build, "_wsl_succeeds", return_value=True), mock.patch.object(
+            linux_build, "linux_path", side_effect=build_name
+        ), mock.patch.object(linux_build, "wsl") as wsl, mock.patch.object(
+            compilation, "ask"
+        ) as ask, contextlib.redirect_stdout(io.StringIO()) as shown:
+            linux_build.cmd_run_linux_build([])
+            self.assertIn("There is no Linux build yet.", shown.getvalue())
+            wsl.assert_not_called()
+            for age, name in enumerate(("newer", "older")):
+                archive = Path(folder) / "linux" / name / "my-linux-app-linux-x86_64.tar.gz"
+                archive.parent.mkdir(parents=True)
+                archive.touch()
+                os.utime(archive, (1_000_000 - age, 1_000_000 - age))
+                if name == "newer":
+                    linux_build.cmd_run_linux_build([])
+                    ask.assert_not_called()
+                    self.assertEqual(wsl.call_args.args[1][-2:], ["newer", "my-linux-app"])
+            ask.return_value = "2"
+            linux_build.cmd_run_linux_build([])
+            self.assertEqual(wsl.call_args.args[1][-2:], ["older", "my-linux-app"])
+            ask.return_value = ""
+            linux_build.cmd_run_linux_build([])
+            self.assertEqual(wsl.call_count, 2)
+
+    def test_tkinter_is_found_in_every_import_form(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "app.py"
+            for text, expected in (
+                ("import tkinter as tk", True),
+                ("def f():\n    from tkinter import ttk", True),
+                ("import tkinter.ttk", True),
+                ("from . import tkinter", False),
+                ("import tkinterdnd2", False),
+                ("not python", False),
+            ):
+                with self.subTest(text=text):
+                    source.write_text(text, encoding="utf-8")
+                    self.assertEqual(linux_build._imports_tkinter([source]), expected)
+
     def test_windows_flags_and_gui_preset_rejected_before_wsl(self):
         for build in (
-            compilation.BuildOptions("nuitka-folder", "standalone", "no_terminal", []),
-            compilation.BuildOptions("standalone", "standalone", "terminal", ["--msvc=latest"]),
+            compile_presets.BuildOptions("nuitka-exe", "onefile", "no_terminal", []),
+            compile_presets.BuildOptions("standalone", "standalone", "terminal", ["--msvc=latest"]),
         ):
-            with mock.patch.object(compilation, "load_options", return_value=build), mock.patch.object(
+            with mock.patch.object(compile_presets, "load_options", return_value=build), mock.patch.object(
                 linux_build, "wsl"
             ) as wsl, self.assertRaises(linux_build.SetupError):
                 linux_build.cmd_compile_linux([])
@@ -289,8 +379,11 @@ class LinuxCompilation(unittest.TestCase):
                 root = Path(folder)
                 output = root / "compilation" / "output"
 
-                def fake_wsl(_distribution: str, arguments: List[str]) -> str:
+                def fake_wsl(_distribution: str, arguments: List[str], **_options: object) -> str:
                     job = json.loads(Path(arguments[-1]).read_text(encoding="utf-8"))
+                    # The example app is a Tkinter window that reads its settings through pyapp_api.
+                    self.assertIn("--enable-plugin=tk-inter", job["extra"])
+                    self.assertIn("--include-module=pyapp.developer_settings", job["extra"])
                     destination = Path(job["output"])
                     (destination / archive_name).touch()
                     (destination / "compilation-report.xml").touch()
@@ -303,7 +396,7 @@ class LinuxCompilation(unittest.TestCase):
                 ), contextlib.redirect_stdout(io.StringIO()) as shown:
                     linux_build.cmd_compile_linux(["--preset", preset])
 
-                summary = shown.getvalue().split("Build complete", 1)[1]
+                summary = shown.getvalue().split("Build done", 1)[1]
                 self.assertIn("Linux archive to share", summary)
                 self.assertIn(f"  {output / 'linux' / preset / archive_name}", summary.splitlines())
                 self.assertIn("compilation-report.xml", summary)
@@ -328,12 +421,17 @@ class LinuxCompilation(unittest.TestCase):
                         "mode": "standalone",
                         "script": str(root / "hello.py"),
                         "extra": [],
+                        "settings": str(root / "default_settings.py"),
                     }
                 )
             )
+            (root / "default_settings.py").write_text("volume = 3\n")
             commands = []
+            importable = []
 
-            def fake_run(arguments: List[str], cwd: Optional[Path] = None) -> None:
+            def fake_run(
+                arguments: List[str], cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None
+            ) -> None:
                 commands.append(arguments)
                 if "nuitka" in arguments and "-m" in arguments:
                     build_output = Path(next(a.split("=", 1)[1] for a in arguments if a.startswith("--output-dir=")))
@@ -341,6 +439,8 @@ class LinuxCompilation(unittest.TestCase):
                     artifact.mkdir()
                     (artifact / "hello.bin").write_bytes(b"fixture")
                     (build_output / "compilation-report.xml").write_text("report")
+                    folders = (env or {}).get("PYTHONPATH", "").split(os.pathsep)
+                    importable.extend(p.read_text() for p in (Path(f) / "settings.py" for f in folders) if p.is_file())
 
             with mock.patch.object(linux_worker.sys, "platform", "linux"), mock.patch.object(
                 linux_worker.Path, "home", return_value=root
@@ -353,12 +453,15 @@ class LinuxCompilation(unittest.TestCase):
             with tarfile.open(next(output.glob("*.tar.gz"))) as archive:
                 self.assertIn("hello.dist/hello.bin", archive.getnames())
             self.assertEqual((output / "compilation-report.xml").read_text(), "report")
+            self.assertEqual(importable, ["volume = 3\n"])  # the shipped defaults, as "import settings"
             self.assertEqual(list((root / ".cache/pyapp-compilation").glob("build-*")), [])
             self.assertTrue(any("--constraint" in command for command in commands))
             self.assertFalse(any(any(a.startswith("--windows-") for a in command) for command in commands))
             self.assertEqual((output / "linux-requirements.txt").read_text(), "example==1\n")
 
-            def failing_run(arguments: List[str], cwd: Optional[Path] = None) -> None:
+            def failing_run(
+                arguments: List[str], cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None
+            ) -> None:
                 fake_run(arguments, cwd)
                 if "nuitka" in arguments and "-m" in arguments:
                     raise subprocess.CalledProcessError(1, arguments)
@@ -728,7 +831,7 @@ class CompilationTools(unittest.TestCase):
             with self.subTest(answer=answer), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 target = root / "output" / "release"
-                program = target / "main.dist" / "App.exe"
+                program = target / "App.exe"
                 program.parent.mkdir(parents=True)
                 program.touch()
                 s = SimpleNamespace(
@@ -737,7 +840,7 @@ class CompilationTools(unittest.TestCase):
                     taskbar_jump_list={},
                     github_repository="",
                 )
-                build = compilation.BuildOptions("release", "standalone", "terminal", ["--lto=yes"])
+                build = compile_presets.BuildOptions("release", "onefile", "terminal", ["--lto=yes"])
                 commands: List[List[str]] = []
 
                 def run(command: List[str], made: List[List[str]] = commands, **_options: object):
@@ -795,12 +898,12 @@ class CompilationTools(unittest.TestCase):
             s = SimpleNamespace(
                 main_script_path=str(root / "main.py"), program_name="App", taskbar_jump_list={}, github_repository=""
             )
-            build = compilation.BuildOptions("standalone", "standalone", "terminal", [])
+            build = compile_presets.BuildOptions("nuitka-exe", "onefile", "terminal", [])
             with mock.patch.object(compilation, "OUTPUT", output), mock.patch.object(
                 compilation.paths, "BACKEND_DIR", str(root)
             ), mock.patch.object(compilation, "settings", return_value=s), mock.patch.object(
                 compilation, "prepare", return_value=SimpleNamespace(exe=sys.executable)
-            ), mock.patch.object(compilation, "load_options", return_value=build), mock.patch.object(
+            ), mock.patch.object(compile_presets, "load_options", return_value=build), mock.patch.object(
                 compilation, "validate_sources"
             ), mock.patch.object(compilation, "installed_packages", return_value={}), mock.patch.object(
                 compilation, "run_uv"
@@ -816,7 +919,7 @@ class CompilationTools(unittest.TestCase):
                 self.assertTrue((output / compilation.MARKER).is_file())
 
     def test_build_preview_warns_in_orange_only_when_replacing_output(self):
-        build = compilation.BuildOptions("nuitka-folder", "standalone", "no_terminal", [])
+        build = compile_presets.BuildOptions("nuitka-exe", "onefile", "no_terminal", [])
         settings = SimpleNamespace(
             main_script_path="main.py", program_name="App", taskbar_jump_list={}, github_repository=""
         )
@@ -826,41 +929,37 @@ class CompilationTools(unittest.TestCase):
             for replace in (True, False):
                 with self.subTest(replace=replace), contextlib.redirect_stdout(io.StringIO()) as shown:
                     compilation._build(
-                        build, settings, sys.executable, Path("output") / "nuitka-folder", True, replace=replace
+                        build, settings, sys.executable, Path("output") / "nuitka-exe", True, replace=replace
                     )
                 orange = f"{console_tools.ANSI_CAUTION}the previous build of this preset{console_tools.ANSI_RESET}"
                 self.assertEqual(orange in shown.getvalue(), replace)
 
     def test_windows_build_summary_identifies_what_to_share(self):
-        for preset, distribution, complete in (
-            ("nuitka-folder", "main.dist", True),
-            ("nuitka-exe-console", "", True),
-            ("nuitka-exe-console", "", False),
-            ("pyinstaller-folder-console", "App", True),
-            ("pyinstaller-exe", "", True),
+        for preset, complete in (
+            ("nuitka-exe-console", True),
+            ("nuitka-exe-console", False),
+            ("pyinstaller-exe", True),
         ):
             with self.subTest(preset=preset, complete=complete), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 output = root / "compilation" / "output"
                 target = output / "windows" / preset
-                program = target / distribution / "App.exe"
-                artifact = program.parent if distribution else program
+                program = target / "App.exe"
                 settings = SimpleNamespace(
                     main_script_path=str(root / "main.py"),
                     program_name="App",
                     taskbar_jump_list={},
                     github_repository="",
                 )
-                build = compilation.load_options(preset, None, None)
+                build = compile_presets.load_options(preset, None, None)
 
                 program.parent.mkdir(parents=True)
                 if complete:
                     program.touch()
                 (target / "helper.exe").touch()
                 unpacked_program = target / "main.dist" / program.name
-                if not distribution:
-                    unpacked_program.parent.mkdir()
-                    unpacked_program.touch()
+                unpacked_program.parent.mkdir()
+                unpacked_program.touch()
 
                 with mock.patch.object(compilation, "OUTPUT", output), mock.patch.object(
                     compilation.paths, "BACKEND_DIR", str(root)
@@ -873,51 +972,48 @@ class CompilationTools(unittest.TestCase):
                 ), mock.patch.object(compilation, "reserve_output"), mock.patch.object(
                     compilation.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)
                 ), contextlib.redirect_stdout(io.StringIO()) as shown:
+                    if not complete:
+                        with self.assertRaisesRegex(compilation.SetupError, "without the expected executable"):
+                            compilation._build(build, settings, sys.executable, target, False, replace=False)
+                        self.assertNotIn("Windows executable to share", shown.getvalue())
+                        continue
                     result = compilation._build(build, settings, sys.executable, target, False, replace=False)
-                self.assertEqual(result, program if complete else unpacked_program)
-                if not complete:
-                    self.assertIn("could not find the expected App.exe output", shown.getvalue())
-                    self.assertNotIn("Windows executable to share", shown.getvalue())
-                    continue
+                self.assertEqual(result, program)
 
-                summary = shown.getvalue().split("Build complete", 1)[1]
-                label = "Windows app folder to share" if distribution else "Windows executable to share"
-                self.assertIn(label, summary)
-                self.assertIn(f"  {artifact}", summary.splitlines())
+                summary = shown.getvalue().split("Build done", 1)[1]
+                self.assertIn("Windows executable to share", summary)
+                self.assertIn(f"  {program}", summary.splitlines())
                 self.assertEqual(summary.count(str(target)), 1)
-                if distribution:
-                    self.assertIn("Run from this folder", summary)
-                    self.assertIn(program.name, summary)
                 self.assertNotIn("helper.exe", summary)
 
     def test_presets_and_cli_precedence_produce_distinct_expected_builds(self):
         with tempfile.TemporaryDirectory() as folder:
             config_file = Path(folder) / "settings.json"
-            with mock.patch.object(compilation, "CONFIG", config_file):
+            with mock.patch.object(compile_presets, "CONFIG", config_file):
                 for preset, mode, variant in (
-                    ("nuitka-folder-console", "standalone", "terminal"),
+                    ("nuitka-exe-browser", "onefile", "browser"),
                     ("nuitka-exe-console", "onefile", "terminal"),
-                    ("nuitka-folder", "standalone", "no_terminal"),
+                    ("nuitka-exe", "onefile", "no_terminal"),
                 ):
-                    selected = compilation.load_options(preset, None, None)
+                    selected = compile_presets.load_options(preset, None, None)
                     self.assertEqual((selected.mode, selected.variant), (mode, variant))
                     target = compilation.output_folder(selected)
                     self.assertEqual(target, compilation.OUTPUT / "windows" / preset)
                     command = compilation.build_command(
-                        "python", Path("main.py"), mode, variant == "terminal", selected.extra_args, target
+                        "python", Path("main.py"), variant != "no_terminal", selected.extra_args, target
                     )
                     self.assertIn(f"--output-dir={target}", command)
                 config_file.write_text(
-                    json.dumps({"preset": "nuitka-folder", "mode": "onefile", "variant": "terminal"}), encoding="utf-8"
+                    json.dumps({"preset": "nuitka-exe", "mode": "onefile", "variant": "terminal"}), encoding="utf-8"
                 )
-                selected = compilation.load_options(None, None, None)
+                selected = compile_presets.load_options(None, None, None)
                 self.assertEqual(
-                    (selected.preset, selected.mode, selected.variant), ("nuitka-folder", "onefile", "terminal")
+                    (selected.preset, selected.mode, selected.variant), ("nuitka-exe", "onefile", "terminal")
                 )
-                selected = compilation.load_options("nuitka-exe-console", "standalone", "no_terminal")
+                selected = compile_presets.load_options("nuitka-exe-console", "onefile", "no_terminal")
                 self.assertEqual(
                     (selected.preset, selected.mode, selected.variant),
-                    ("nuitka-exe-console", "standalone", "no_terminal"),
+                    ("nuitka-exe-console", "onefile", "no_terminal"),
                 )
 
     def test_structured_options_and_extra_arguments_are_preserved(self):
@@ -926,6 +1022,7 @@ class CompilationTools(unittest.TestCase):
             config_file.write_text(
                 json.dumps(
                     {
+                        "preset": "nuitka-exe",
                         "jobs": 2,
                         "plugins": ["pyside6"],
                         "include_packages": ["my_plugins"],
@@ -937,8 +1034,8 @@ class CompilationTools(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with mock.patch.object(compilation, "CONFIG", config_file):
-                selected = compilation.load_options(None, None, None)
+            with mock.patch.object(compile_presets, "CONFIG", config_file):
+                selected = compile_presets.load_options(None, None, None)
             for option in (
                 "--jobs=2",
                 "--enable-plugin=pyside6",
@@ -960,21 +1057,23 @@ class CompilationTools(unittest.TestCase):
                 {"unbuffered": "yes"},
                 {"preset": "unknown"},
                 {"mode": ""},
+                {"mode": "standalone"},
+                {"preset": "nuitka-folder-console"},
                 {"variant": False},
                 {"typo": 1},
                 {"include_data_dirs": ["assets"]},
-                {"extra_args": ["--output-dir=elsewhere"]},
-                {"extra_args": ["--mode=onefile"]},
-                {"extra_args": ["--run"]},
+                {"preset": "nuitka-exe", "extra_args": ["--output-dir=elsewhere"]},
+                {"preset": "nuitka-exe", "extra_args": ["--mode=onefile"]},
+                {"preset": "nuitka-exe", "extra_args": ["--run"]},
                 {"backend": "cython"},
                 # Nuitka-only settings and PyInstaller's own reserved options.
-                {"preset": "pyinstaller-folder-console", "plugins": ["pyside6"]},
-                {"preset": "pyinstaller-folder-console", "unbuffered": True},
-                {"preset": "pyinstaller-folder-console", "include_data_files": ["a.json=data/b.json"]},
-                {"preset": "pyinstaller-folder-console", "extra_args": ["--distpath=elsewhere"]},
-                {"preset": "pyinstaller-folder-console", "extra_args": ["--onefile"]},
+                {"preset": "pyinstaller-exe-console", "plugins": ["pyside6"]},
+                {"preset": "pyinstaller-exe-console", "unbuffered": True},
+                {"preset": "pyinstaller-exe-console", "include_data_files": ["a.json=data/b.json"]},
+                {"preset": "pyinstaller-exe-console", "extra_args": ["--distpath=elsewhere"]},
+                {"preset": "pyinstaller-exe-console", "extra_args": ["--onefile"]},
             )
-            with mock.patch.object(compilation, "CONFIG", config_file), mock.patch.object(
+            with mock.patch.object(compile_presets, "CONFIG", config_file), mock.patch.object(
                 compilation, "prepare"
             ) as prepare:
                 for value in invalid:
@@ -995,13 +1094,11 @@ class CompilationTools(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            settings = SimpleNamespace(
-                github_compilation_preset=["my-release", "nuitka-folder"], program_name="Example"
-            )
+            settings = SimpleNamespace(github_compilation_preset=["my-release", "nuitka-exe"], program_name="Example")
             root = Path(folder) / "compilation/output"
             program = Path(folder) / "Example.exe"
-            with mock.patch.object(compilation, "CONFIG", Path(folder) / "settings.json"), mock.patch.object(
-                compilation, "CUSTOM_PRESETS", custom
+            with mock.patch.object(compile_presets, "CONFIG", Path(folder) / "settings.json"), mock.patch.object(
+                compile_presets, "CUSTOM_PRESETS", custom
             ), mock.patch.object(compilation, "settings", return_value=settings), mock.patch.object(
                 compilation, "OUTPUT", root
             ), mock.patch.object(compilation.paths, "BACKEND_DIR", folder), mock.patch.object(
@@ -1014,16 +1111,21 @@ class CompilationTools(unittest.TestCase):
                     [(call.args[0].preset, call.args[3].relative_to(root).as_posix()) for call in build.call_args_list],
                     [
                         ("my-release", "github-windows/1-my-release/onefile"),
-                        ("my-release", "github-windows/1-my-release/standalone"),
-                        ("nuitka-folder", "github-windows/2-nuitka-folder/standalone"),
+                        ("nuitka-exe", "github-windows/2-nuitka-exe/onefile"),
                     ],
                 )
-                self.assertEqual(start.call_count, 3)
+                self.assertEqual(start.call_count, 2)
+
+                build.reset_mock()
+                settings.github_compilation_preset = ["my-release", "nuitka-folder-console"]
+                with self.assertRaisesRegex(compilation.SetupError, "single .exe"):
+                    compilation.cmd_compile_app(["--github"])
+                build.assert_not_called()
 
                 cases: List[Tuple[List[str], List[str], str]] = [
                     ([], ["my-release"], "pyinstaller-exe"),
-                    (["--github"], ["nuitka-folder"], "nuitka-folder"),
-                    (["--github", "--preset", "nuitka-folder"], ["my-release"], "nuitka-folder"),
+                    (["--github"], ["nuitka-exe"], "nuitka-exe"),
+                    (["--github", "--preset", "nuitka-exe"], ["my-release"], "nuitka-exe"),
                 ]
                 for flags, configured, expected in cases:
                     with self.subTest(flags=flags, configured=configured):
@@ -1047,7 +1149,7 @@ class CompilationTools(unittest.TestCase):
             code.mkdir()
             settings = code / "settings.json"
             settings.write_text(json.dumps({"extra_args": ["--splash=../src/gui/splash.png"]}), encoding="utf-8")
-            with mock.patch.object(compilation, "CONFIG", settings), mock.patch.object(
+            with mock.patch.object(compile_presets, "CONFIG", settings), mock.patch.object(
                 compilation.paths, "PYTHON_SCRIPTS_DIR", str(code)
             ), mock.patch.object(compilation, "prepare") as prepare, mock.patch.object(
                 compilation, "reserve_output"
@@ -1074,8 +1176,8 @@ class CompilationTools(unittest.TestCase):
                 ),
                 encoding="utf-8",
             )
-            with mock.patch.object(compilation, "CONFIG", config_file):
-                build = compilation.load_options(None, None, None)
+            with mock.patch.object(compile_presets, "CONFIG", config_file):
+                build = compile_presets.load_options(None, None, None)
             code = Path(compilation.paths.PYTHON_SCRIPTS_DIR)
             self.assertEqual((build.backend, build.mode, build.variant), ("pyinstaller", "onefile", "no_terminal"))
             self.assertEqual(
@@ -1090,7 +1192,7 @@ class CompilationTools(unittest.TestCase):
             )
             output = Path(folder) / "out"
             command = compilation.build_command(
-                "python", Path("main.py"), build.mode, False, build.extra_args, output, build.backend
+                "python", Path("main.py"), False, build.extra_args, output, build.backend
             )
             self.assertEqual(command[:3], ["python", "-m", "PyInstaller"])
             for option in ("--onefile", "--windowed", "--name=main", f"--distpath={output}", f"--specpath={output}"):
@@ -1138,7 +1240,7 @@ class CompilationTools(unittest.TestCase):
             root = Path(folder)
             output = root / "compilation" / "output"
             policy = root / "generated" / "compilation-rebuild.json"
-            build = compilation.BuildOptions("nuitka-folder", "standalone", "no_terminal", [])
+            build = compile_presets.BuildOptions("nuitka-exe", "onefile", "no_terminal", [])
             with mock.patch.object(compilation, "OUTPUT", output), mock.patch.object(
                 compilation.paths, "BACKEND_DIR", str(root)
             ), mock.patch.object(compilation, "REBUILD_POLICY", policy), contextlib.redirect_stdout(io.StringIO()):
@@ -1151,7 +1253,7 @@ class CompilationTools(unittest.TestCase):
                 with mock.patch.object(compilation, "ask", return_value="1"):
                     self.assertEqual(compilation.select_build_output(build, "prompt"), (target, True))
                 self.assertFalse(policy.exists())
-                numbered = target.with_name("nuitka-folder-2")
+                numbered = target.with_name("nuitka-exe-2")
                 with mock.patch.object(compilation, "ask", return_value="2"):
                     self.assertEqual(compilation.select_build_output(build, "prompt"), (numbered, False))
                 compilation.reserve_output(numbered, replace=False)
@@ -1161,19 +1263,19 @@ class CompilationTools(unittest.TestCase):
                 self.assertEqual((numbered / "App.exe").read_bytes(), b"numbered build")
                 self.assertEqual((target / "App.exe").read_bytes(), b"old build")
                 with mock.patch.object(compilation, "ask", return_value="5"):
-                    next_number = target.with_name("nuitka-folder-3")
+                    next_number = target.with_name("nuitka-exe-3")
                     self.assertEqual(compilation.select_build_output(build, "prompt"), (next_number, False))
                 with mock.patch.object(compilation, "ask") as ask:
                     self.assertEqual(compilation.select_build_output(build, "prompt"), (next_number, False))
                     ask.assert_not_called()
-                with mock.patch.object(compilation, "_presets", return_value={"nuitka-folder": {}}), mock.patch.object(
-                    compilation, "ask", side_effect=["1", "2"]
-                ):
+                with mock.patch.object(
+                    compile_presets, "all_presets", return_value={"nuitka-exe": {}}
+                ), mock.patch.object(compilation, "ask", side_effect=["1", "2"]):
                     compilation.cmd_compilation_rebuild([])
                 self.assertEqual(compilation.select_build_output(build, "prompt"), (target, True))
-                with mock.patch.object(compilation, "_presets", return_value={"nuitka-folder": {}}), mock.patch.object(
-                    compilation, "ask", side_effect=["1", "1"]
-                ):
+                with mock.patch.object(
+                    compile_presets, "all_presets", return_value={"nuitka-exe": {}}
+                ), mock.patch.object(compilation, "ask", side_effect=["1", "1"]):
                     compilation.cmd_compilation_rebuild([])
                 with mock.patch.object(compilation, "ask", return_value="3") as ask:
                     self.assertIsNone(compilation.select_build_output(build, "prompt"))
@@ -1185,18 +1287,18 @@ class CompilationTools(unittest.TestCase):
             with mock.patch.object(compilation, "OUTPUT", output), mock.patch.object(
                 compilation.paths, "BACKEND_DIR", folder
             ):
-                build = compilation.BuildOptions("nuitka-folder", "standalone", "no_terminal", [])
+                build = compile_presets.BuildOptions("nuitka-exe", "onefile", "no_terminal", [])
                 target = compilation.output_folder(build)
-                self.assertEqual(target, output / "windows" / "nuitka-folder")
+                self.assertEqual(target, output / "windows" / "nuitka-exe")
                 compilation.reserve_output(target)
                 (target / "old.exe").write_text("previous build", encoding="utf-8")
                 compilation.reserve_output(target)
                 self.assertEqual(list(target.iterdir()), [], "no file of the previous build may remain")
-                changed = compilation.BuildOptions("nuitka-folder", "onefile", "terminal", [])
-                self.assertEqual(compilation.output_folder(changed).name, "nuitka-folder-onefile-terminal")
-                self.assertEqual(compilation.output_folder(build, platform="linux"), output / "linux" / "nuitka-folder")
+                changed = compile_presets.BuildOptions("nuitka-exe", "onefile", "terminal", [])
+                self.assertEqual(compilation.output_folder(changed).name, "nuitka-exe-terminal")
+                self.assertEqual(compilation.output_folder(build, platform="linux"), output / "linux" / "nuitka-exe")
                 kept = compilation.output_folder(build, keep=True)
-                self.assertRegex(kept.name, r"^nuitka-folder-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
+                self.assertRegex(kept.name, r"^nuitka-exe-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}$")
 
     def test_renaming_unowned_output_allows_a_build_and_preserves_old_files(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -1228,7 +1330,7 @@ class CompilationTools(unittest.TestCase):
 
     def test_build_variants_and_clean_refuse_unowned_output(self):
         for terminal in (False, True):
-            command = compilation.build_command("python.exe", Path("main.py"), "standalone", terminal, ["--jobs=2"])
+            command = compilation.build_command("python.exe", Path("main.py"), terminal, ["--jobs=2"])
             self.assertIn("--windows-console-mode=" + ("force" if terminal else "disable"), command)
             self.assertEqual(command[-1], "main.py")
         with tempfile.TemporaryDirectory() as folder:
@@ -1324,6 +1426,9 @@ class PrestartedWatchdog(unittest.TestCase):
 
         settings = config.settings()
         with tempfile.TemporaryDirectory() as folder, contextlib.ExitStack() as stack:
+            installed = Path(folder) / "data"
+            stack.enter_context(mock.patch.object(settings, "user_state_mode", "installed"))
+            stack.enter_context(mock.patch.object(settings, "user_data_folder", str(installed)))
             stack.enter_context(mock.patch.dict(os.environ))
             stack.enter_context(mock.patch.object(start_program, "settings", return_value=settings))
             stack.enter_context(mock.patch.object(start_program, "validate"))
@@ -1352,6 +1457,8 @@ class PrestartedWatchdog(unittest.TestCase):
             ensure.assert_called_once_with(interactive=True, fast_only=True)
             hide.assert_called_once_with(settings.hide_root_items)
             env = prestarted.release.call_args.args[0]
+            self.assertEqual((env["PYAPP_DATA_MODE"], env["PYAPP_DATA_DIR"]), ("installed", str(installed)))
+            self.assertTrue((installed / "settings.py").is_file())
             self.assertFalse({"PYAPP_HIDDEN_START", "PYAPP_VISIBLE_RESTART"} & set(env))
             self.assertEqual(env["PYAPP_RUN_DIR"], folder)
             self.assertEqual(json.loads(env["PYAPP_APP_PYTHON"])["exe"], "app-python.exe")
@@ -1396,10 +1503,24 @@ class CompiledJumpList(unittest.TestCase):
 
     def test_only_entries_that_work_without_the_launcher_are_built_in(self):
         entries = self.entries()
-        self.assertEqual([kind for _, kind, _, _ in entries], ["folder", "separator", "url", "url"])
-        self.assertEqual(entries[2][0], "Tell us")
-        self.assertIn("github.com/me/app/issues/new", entries[2][2])
-        self.assertEqual(entries[3][2], "https://github.com/me/app/releases/latest")
+        self.assertEqual(
+            [kind for _, kind, _, _ in entries], ["folder", "separator", "signal", "separator", "url", "start"]
+        )
+        self.assertEqual(entries[4][0], "Tell us")
+        self.assertIn("github.com/me/app/issues/new", entries[4][2])
+        self.assertEqual(entries[5][2], "--pyapp-update")
+
+    def test_the_update_entries_show_the_version_and_update_or_open_the_releases(self):
+        menu = {"check_for_updates": "on", "change_version": "on"}
+        entries = self.entries(taskbar_jump_list=menu, app_version="v1.2.0")
+        self.assertEqual(
+            [(title, address) for title, _, address, _ in entries],
+            [
+                ("Check for updates (v1.2.0)", "--pyapp-update"),
+                ("Change version (v1.2.0)", "https://github.com/me/app/releases"),
+            ],
+        )
+        self.assertEqual(self.entries(taskbar_jump_list=menu, app_version=None), [])
 
     def test_the_folders_the_program_writes_are_in_the_menu(self):
         menu = {"logs": "auto", "crash_logs": "auto"}
@@ -1409,7 +1530,7 @@ class CompiledJumpList(unittest.TestCase):
         self.assertEqual([title for title, *_ in entries], ["Logs", "Crash Logs", "", *last])
         unversioned = self.entries(written=True, taskbar_jump_list=menu, app_version=None, check_for_app_updates=False)
         self.assertEqual([title for title, *_ in unversioned][-2:], ["GitHub page", "Licenses"])
-        self.assertEqual(entries[1][2], f"{build_jump_list.DATA_FOLDER}\\crash logs")
+        self.assertEqual(entries[1][:3], ("Crash Logs", "folder", f"{build_jump_list.DATA_FOLDER}\\crash logs"))
         self.assertEqual(self.entries(written=True, taskbar_jump_list={}), [], "{} means no menu")
 
     def test_only_a_web_address_for_help_is_built_in(self):
@@ -1424,32 +1545,28 @@ class CompiledJumpList(unittest.TestCase):
 
         with mock.patch.object(issues, "detected_repository", return_value="me/private"):
             entries = self.entries(github_repository="")
-        self.assertEqual([kind for _, kind, _, _ in entries], ["folder"])
+        self.assertEqual([kind for _, kind, _, _ in entries], ["folder", "separator", "signal"])
+
+    def test_the_running_program_is_controlled_from_the_menu(self):
+        menu = dict.fromkeys(("minimize_to_tray", "always_on_top", "restart", "stop"), "on")
+        values = SimpleNamespace(program_name="App", github_repository="", taskbar_jump_list=menu)
+        entries = build_jump_list.menu_entries(values)
+        self.assertEqual([kind for _, kind, _, _ in entries], ["signal", "signal", "start", "signal"])
+        self.assertEqual([icon for *_, icon in entries], list(menu))
+        browser = build_jump_list.menu_entries(values, browser=True)
+        self.assertEqual([title for title, *_ in browser], ["Restart", "Stop"], "the browser has other tabs too")
 
     def test_the_package_and_compiler_options(self):
         entries = self.entries()
-        for backend, mode in (("nuitka", "standalone"), ("pyinstaller", "standalone"), ("pyinstaller", "onefile")):
-            with self.subTest(backend=backend, mode=mode), tempfile.TemporaryDirectory() as folder:
+        for backend in ("nuitka", "pyinstaller"):
+            with self.subTest(backend=backend), tempfile.TemporaryDirectory() as folder:
                 env = {"PYTHONPATH": "compiler"}
                 parts = build_parts.Parts("App", entries=entries)
-                options = build_parts.add_to_build(parts, Path(folder), sys.executable, backend, mode, env, [])
+                options = build_parts.add_to_build(parts, Path(folder), sys.executable, backend, env, [])
                 self.assertEqual(env["PYTHONPATH"], folder + os.pathsep + "compiler")
-                self.assertEqual(any("report_problem.ico" in option for option in options), mode == "standalone")
-
-    def test_the_apps_own_pictures_are_built_in(self):
-        from pyapp.DONT_CHANGE.scripts.desktop import shortcuts
-
-        with tempfile.TemporaryDirectory() as folder:
-            own = Path(folder, "made_from_own_picture.ico")
-            own.write_bytes(b"own")
-            with mock.patch.object(shortcuts, "jump_list_icon", return_value=str(own)):
-                parts = build_parts.Parts("App", entries=self.entries())
-                options = build_parts.add_to_build(
-                    parts, Path(folder), sys.executable, "pyinstaller", "standalone", {}, []
-                )
-            for name in ("project_folder", "report_problem", "check_for_updates"):
-                self.assertEqual(Path(folder, f"{name}.ico").read_bytes(), b"own")
-                self.assertTrue(any(f"{name}.ico" in option for option in options), name)
+                icons = [option for option in options if "menu-" in option]
+                self.assertEqual(len(icons), 3, icons)  # Stop, Report a problem and Check for updates
+                self.assertTrue(any("menu-report_problem.ico" in option for option in icons))
 
     @unittest.skipUnless(os.name == "nt", "Windows jump lists")
     def test_the_program_writes_its_menu_and_survives_every_problem(self):
@@ -1464,21 +1581,56 @@ class CompiledJumpList(unittest.TestCase):
         with mock.patch.object(sys, "argv", ["app.exe", "--multiprocessing-fork"]):
             self.assertIsNone(app_jump_list.start(entries))
 
-    def test_the_setting_is_on_by_default_and_off_for_nuitkas_single_file(self):
+    @unittest.skipUnless(os.name == "nt", "Windows jump lists")
+    def test_a_signal_task_writes_the_file_it_names(self):
+        with tempfile.TemporaryDirectory(prefix="with&(special)^") as folder:
+            signal = extras.MenuRequests(Path(folder)).path("stop")
+            entries = [("Stop", "signal", str(signal), "stop"), ("Restart", "start", "--again", "restart")]
+            with mock.patch.object(jump_list, "set_tasks") as write:
+                self.wait_for(app_jump_list.start(entries, delay=0, program="C:\\app.exe"))
+            stop, restart = write.call_args.args[1]
+            self.assertEqual((restart.program, restart.arguments), ("C:\\app.exe", "--again"))
+            self.assertTrue(stop.minimized and stop.program.endswith("conhost.exe"))
+            hidden = subprocess.STARTUPINFO()
+            hidden.dwFlags = subprocess.STARTF_USESHOWWINDOW
+            # What Windows runs for a click: the fixed command of the menu.
+            subprocess.run(f'"{stop.program}" {stop.arguments}', startupinfo=hidden, timeout=20, check=True)  # noqa: S603
+            end = time.monotonic() + 10
+            while not signal.is_file() and time.monotonic() < end:
+                time.sleep(0.05)
+            self.assertTrue(signal.is_file())
+
+    @unittest.skipUnless(os.name == "nt", "Windows jump lists")
+    def test_settings_open_in_vs_code_when_it_is_installed(self):
+        entries = [("Open Settings", "editor", "C:\\data\\settings.py", "settings")]
+        with tempfile.TemporaryDirectory() as folder:
+            program, command = Path(folder).resolve() / "Code.exe", Path(folder) / "bin" / "code.cmd"
+            command.parent.mkdir()
+            program.touch()
+            command.touch()
+            for found, expected in ((str(command), str(program)), (None, "notepad.exe")):
+                with self.subTest(found=found), mock.patch("shutil.which", return_value=found), mock.patch.object(
+                    jump_list, "set_tasks"
+                ) as write:
+                    self.wait_for(app_jump_list.start(entries, delay=0))
+                    task = write.call_args.args[1][0]
+                    self.assertTrue(task.program.endswith(expected), task.program)
+                    self.assertEqual(task.arguments, '"C:\\data\\settings.py"')
+
+    def test_the_setting_is_on_by_default(self):
         with tempfile.TemporaryDirectory() as folder:
             config_file = Path(folder) / "settings.json"
             for preset, content, expected in (
-                ("nuitka-folder", "{}", True),
-                ("nuitka-folder", '{"jump_list": false}', False),
-                ("nuitka-exe-console", "{}", False),
+                ("nuitka-exe", "{}", True),
+                ("pyinstaller-exe", '{"jump_list": false}', False),
                 ("pyinstaller-exe", "{}", True),
             ):
                 config_file.write_text(content, encoding="utf-8")
                 with self.subTest(preset=preset, content=content):
-                    self.assertIs(compilation.load_options(preset, None, None, config_file).jump_list, expected)
+                    self.assertIs(compile_presets.load_options(preset, None, None, config_file).jump_list, expected)
             config_file.write_text('{"jump_list": "yes"}', encoding="utf-8")
             with self.assertRaisesRegex(compilation.SetupError, "jump_list"):
-                compilation.load_options("nuitka-folder", None, None, config_file)
+                compile_presets.load_options("nuitka-exe", None, None, config_file)
 
 
 class StartupSplash(unittest.TestCase):
@@ -1514,6 +1666,7 @@ class StartupSplash(unittest.TestCase):
 
         settings = config.settings()
         with contextlib.ExitStack() as stack:
+            stack.enter_context(mock.patch.object(settings, "user_state_mode", "portable"))
             stack.enter_context(mock.patch.object(start_program, "settings", return_value=settings))
             stack.enter_context(mock.patch.object(start_program, "resolve_mode", return_value="no_terminal"))
             stack.enter_context(mock.patch.object(start_program, "set_terminal_appearance_once"))

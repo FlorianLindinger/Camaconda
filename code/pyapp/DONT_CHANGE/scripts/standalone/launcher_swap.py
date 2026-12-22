@@ -1,8 +1,7 @@
 """Swap a folder for a prepared new version once a process has ended, keeping the old one as a backup.
 
-The developer tool update-launcher copies this file to the temporary folder and starts it there, so
-it runs outside the folder it replaces, after the tool's own window (whose batch file lives in that
-folder) has closed.
+Run the helper from outside the folder it replaces. PyApp passes a status callback and waits
+for the developer tool's window to close because its batch file lives inside that folder.
 
 Standalone: copy this file anywhere. Standard library only; waiting for the process is Windows only.
 
@@ -22,7 +21,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional
+from typing import Callable, Dict, List, NamedTuple, Optional
 
 SYNCHRONIZE = 0x00100000
 WAIT_SECONDS = 600  # how long the developer may keep the old window open
@@ -157,15 +156,17 @@ def swap(
     return None
 
 
-def main(argv: Optional[List[str]] = None) -> int:
+def main(argv: Optional[List[str]] = None, *, status: Optional[Callable[[str, str], None]] = None) -> int:
     arguments = sys.argv[1:] if argv is None else argv
     current, new, backup = (Path(value) for value in arguments[:3])
     wait_pid, after = int(arguments[3]), arguments[4:]
     title = "Update PyApp launcher"
-    if os.name == "nt":
-        ctypes.windll.kernel32.SetConsoleTitleW(title)
+    if status is None:
+        status = _standalone_status
+    status(title, "INPUT REQUIRED")
     print("Waiting for the developer tool's window to close ...")
     wait_for_process(wait_pid)
+    status(title, "RUNNING")
     transaction = None
     if after[:1] == ["--versions"]:
         transaction = UpdateTransaction(current, new, backup, after[1], after[2], after[3], after[4])
@@ -181,6 +182,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             )
         else:
             print("Close running apps and editors before retrying.")
+        status(title, "FAILED")
         input("Press Enter to close this window.")
         return 1
     if transaction and new.name == "new":
@@ -192,12 +194,27 @@ def main(argv: Optional[List[str]] = None) -> int:
     if cache_problem is not None:
         print(f"\nThe local caches (tmp) were not all copied over: {cache_problem}")
         print(f"The new version works without them; they are still in {backup / 'tmp'}.")
+    result = "CHECK OUTPUT" if cache_problem is not None else "DONE"
+    if after:
+        status(title, "INPUT REQUIRED")
     if after and input("\nPress Enter to run Setup with the new version now (s = skip): ").strip().lower() != "s":
         # The command the developer tool named: the new launcher's own Setup.
         env = {**os.environ, "PYAPP_TERMINAL_TITLE": title}
-        subprocess.run(after, cwd=str(current.parent), env=env, check=False)  # noqa: S603
+        status("Setup", "RUNNING")
+        setup = subprocess.run(after, cwd=str(current.parent), env=env, check=False)  # noqa: S603
+        if setup.returncode:
+            result = "CHECK OUTPUT"
+    status(title, result)
     input("\nPress Enter to close this window.")
     return 0
+
+
+# --- Private helpers ---
+
+
+def _standalone_status(title: str, outcome: str) -> None:
+    if os.name == "nt":
+        ctypes.windll.kernel32.SetConsoleTitleW(f"{outcome} - {title}")
 
 
 if __name__ == "__main__":

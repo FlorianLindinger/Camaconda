@@ -55,6 +55,7 @@ SYMBOL_PLACEHOLDER_HASHES = {
     "1c55a1342b35ecc11ecf2a13a6386f8612104eb15fb9f5a0c2189d328ccb2379",  # success_symbol.png
     "93a53209dc903fc7c6675f7dadb3d503ebf1f1979c3ef80c579d03e4be21d5b4",  # always_on_top_symbol.png
     "93c102633331ec737ce4fba3675144ad7236c051049ba3f84055e0ad8d782735",  # check_for_updates_symbol.png
+    "3e0ed5d44577496d0ea5d1b14930ebdcc0b75ce38a51779e90983ed9ce27b3be",  # change_version_symbol.png
     "2c42d78721516d6a3db6a6caa0c5a1abfeb57e0a729558473ca7079b3dec9c9a",  # help_symbol.png
     "89a71fdf2d8511549c090ecea46c0c8d31f9b93bd403e3ffd8e6f3d08f443990",  # help_symbol.png before 1.0.0
     "55e0d5d64353a0bb274df5b40e5251930d6fc12c0177d2b5e7bead1714cfed38",  # minimize_to_tray_symbol.png

@@ -1,85 +1,87 @@
-# AGENTS.md: working on the launcher
+# PyApp-Template maintainers
 
-**In an app made from PyApp-Template** (`program_name` in `code/pyapp/developer_settings.py` is
-not `"PyApp-Template"`), do not edit this folder: updates replace it. Follow the root
-[AGENTS.md](../../../AGENTS.md), and report launcher problems with
-`code/pyapp/report/Report PyApp-Template problem.cmd` instead.
+**In an app** (`program_name` differs from `"PyApp-Template"` in `code/pyapp/developer_settings.py`),
+never edit this folder. Updates replace it. Follow [root AGENTS.md](../../../AGENTS.md) and report
+launcher issues via `code/pyapp/bugs_and_feature_requests/Report PyApp-Template problem.cmd`.
 
-The rest is for developing PyApp-Template itself.
+**In the template**, use these rules for launcher and template changes. Paths below are relative
+to `code/pyapp/DONT_CHANGE/` unless marked otherwise.
+See [startup](README.md#what-happens-when-you-start-the-app) and [file map](README.md#every-file).
 
-## Orientation
+## Before editing
 
-- [README.md](README.md) is the map: "What happens when you start the app" for the flow from the
-  shortcut to the completion window, "Every file" for what each file does.
-- To run a launcher script or test directly, use the Python in `tmp\runtime.cmd` (`PYAPP_PYTHON`),
-  e.g. `<python> -B -X utf8 pyapp_tools\tests\src\run_regressions.py -q -j 0 test_settings.py`.
-  The file exists after the first Setup or start.
+- Keep launcher code Python 3.8 compatible and standard-library only. It runs before package
+  installation. `scripts/app_api_support.py` also runs under the app's Python.
+- Limit `scripts/config.py` top-level imports to modules available in the snapshot fixture
+  (`copy_app_checker` in `pyapp_tools/tests/src/snapshot_fixture.py`).
+- Keep `browser_terminal/` self-contained: copied into another project, the folder must still work. Use only the
+  standard library and imports within the folder, and pass launcher values in as arguments or environment
+  variables. The same applies to `scripts/standalone/` (rules in its README). `test_files.py` checks both.
+- Put private helpers below `# --- Private helpers ---` unless needed at import. Use NumPy docstrings.
+- Preserve line endings per file (`.bat` and `.cmd` require CRLF). Prefer byte edits.
+  Windows files hidden by `hide_root_items` can reject `"w"`. Use `"r+b"` and truncate.
 
-## Commands
+## Commands and checks
 
-Run them from the repository root. Set `PYAPP_ENTRYPOINT_NO_PAUSE=1` first (PowerShell:
-`$env:PYAPP_ENTRYPOINT_NO_PAUSE='1'`). The `pyapp_tools` batches end with "Press Enter to run
-again"; closed input ends them.
+From the repository root in PowerShell, set `$env:PYAPP_ENTRYPOINT_NO_PAUSE='1'` and
+`$tools = '.\code\pyapp\DONT_CHANGE\pyapp_tools'`. Close stdin to exit batch repeat prompts.
 
-| Task | Command (in `code\pyapp\DONT_CHANGE\pyapp_tools\`) |
-| --- | --- |
-| Launcher tests: all, or groups and files | `tests\run_all.bat [test_shortcuts.py ...]` (all: about 75 s) |
-| Ruff lint and format, strict Pyrefly (Python 3.8 target) | `checks\single\verify_launcher.bat [--fix]` |
-| Static checks and all regular tests (development pushes default to smoke) | `checks\check_quick.bat` |
-| Sync `data/project_files` with the files outside `DONT_CHANGE` | `maintain\update_project_files.bat [--check]` |
-| Regenerate the icons | `..\B\run.bat icons` |
+- `& "$tools\tests\run_all.bat" test_settings.py` runs selected files or groups. Omit
+  selectors for all launcher tests. Add a regression test for bug fixes.
+- `& "$tools\checks\single\verify_launcher.bat"` runs Ruff lint/format, strict Pyrefly and a Python 3.8 check (mypy)
+  targeting 3.8. `--fix` applies Ruff fixes and formatting.
+- `& "$tools\checks\check_quick.bat"` runs static checks and regular tests.
+  Development pushes default to smoke.
+- For direct runs use `PYAPP_PYTHON` from `tmp\runtime.cmd` after Setup or first launch,
+  e.g. `& $python -B -X utf8 "$tools\tests\src\run_regressions.py" -q -j 0 test_settings.py`
+  with `$python` set to that path.
+- Reproduce CI failures with that job's Python and dependency versions before changing code.
 
-## Rules
+After editing tracked files outside `DONT_CHANGE` (except `.ico`), run
+`& "$tools\maintain\update_project_files.bat"`.
+Use `--check` to verify `data/project_files/`. Commit both copies together.
+Record template changes under `## unreleased` in [the launcher changelog](CHANGELOG.md),
+including changes to the bundled example app, project files and launcher settings. The root
+`CHANGELOG.md` is the starter release log for downstream apps. Its mirror in `data/project_files/`
+ships that same starter file.
 
-- Python 3.8 and the standard library only: the launcher runs before any package is installed, and
-  `scripts/app_api_support.py` runs in the app's own Python.
-- `.bat` and `.cmd` files use CRLF. Other files differ: check a file's line endings before editing
-  it. Git Bash's `sed -i` and Python's `read_text()`/`write_text()` turn CRLF into LF without
-  notice; edit with bytes (`read_bytes()`/`write_bytes()`) or an editor that keeps them.
-  The files `hide_root_items` hides (`AGENTS.md`, `.gitignore`, ...) refuse Python's "w" modes with
-  `PermissionError`; open them with `"r+b"` and truncate.
-- `scripts/config.py` is copied into snapshot tests with only the files of `copy_app_checker` in
-  `pyapp_tools/tests/src/test_git_snapshots.py`. Import nothing else at its top.
-- Files outside `DONT_CHANGE` have a copy in `data/project_files`. After changing one, run
-  `update_project_files.bat` and commit both.
-- `code/pyapp/developer_settings.py` and `data/developer_settings_default.py` must match in settings,
-  values and comments; only the defaults file has type annotations.
-- Every launcher change needs an entry in `CHANGELOG.md`, under the newest dated heading.
-- Asked for release notes, follow [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md).
-- The `PROTECTED_*` lists in `pyapp_settings.py` are what existing projects rely on: add entries
-  freely, but removing or renaming one needs a MAJOR version.
+## Compatibility
 
-## Adding a setting
+Removing or renaming any `PROTECTED_*` entry in `pyapp_settings.py` requires a MAJOR version.
 
-1. Add it to `code/pyapp/developer_settings.py` and `data/developer_settings_default.py` with the same
-   comment, then run `update_project_files.bat`.
-2. Validate it in `scripts/config.py` (`validate`; path texts, shortcut names and lists have
-   shared loops).
-3. Add it to `PROTECTED_SETTING_NAMES`.
-4. Document it in the root `README.md` if people set it, and in `CHANGELOG.md`.
-5. Tests that build settings as a `SimpleNamespace` may need it: search for a sibling setting.
+**Settings**
 
-## Removing or renaming a setting
+1. Match names, values and comments in `../developer_settings.py` and `data/developer_settings_default.py`.
+   Only defaults have annotations. Sync project files as above.
+2. Update `scripts/config.py` (`validate`, shared name tuples and loops), consumers and
+   `PROTECTED_SETTING_NAMES`. Search for the old name or a sibling setting in `SimpleNamespace` fixtures.
+3. Update tests. Document user-facing settings in the root README. For renames or removals
+   also update `../README.md` and give migration steps in the changelog. Unknown settings are ignored.
 
-1. Remove or rename it in `code/pyapp/developer_settings.py` and `data/developer_settings_default.py`,
-   then run `update_project_files.bat`.
-2. Remove it from `scripts/config.py` (the bool/list name tuples and `validate`) and from the code
-   that reads it; search the launcher for its name.
-3. Take it off `PROTECTED_SETTING_NAMES` (a MAJOR version; see Rules for the baseline).
-4. Update references in the root `README.md`, `code/pyapp/README.md` and the tests that name it.
-5. In `CHANGELOG.md`, say what projects do: e.g. "Delete the line from `developer_settings.py`".
-   An unknown setting is ignored, so an old line does no harm, but it no longer does anything.
+**Entry batches, shortcuts and icons**
 
-## Adding a shortcut, entry batch or icon
+- Add `B\<name>.bat`, its `LAUNCHER_*` constant and `PROTECTED_PATHS` entry. Use single letters
+  for shortcut targets to limit path length. Register new external `.cmd` folders in
+  `scripts_outside` in `pyapp_tools/tests/src/test_template_contract.py`.
+- For shortcuts update `shortcut_definitions` in `scripts/desktop/shortcuts.py` and
+  `SHORTCUT_KINDS` and `SHORTCUT_NAME_SETTINGS` in `scripts/config.py`.
+- For icons add an untiled overlay PNG to `data/icons/`. Update `*_ICON_PATH`, `SUB_ICONS`
+  and `PROTECTED_PROJECT_FILES` in `pyapp_settings.py`,
+  `ICON_GENERATION_SETTINGS` in `scripts/actions/gen_icons.py`,
+  `ICON_FILES` in `scripts/actions/create_project_files.py` and `../icons/README.md`.
+  Regenerate with `& "$tools\..\B\run.bat" icons`.
 
-1. Add `B\<name>.bat` (CRLF). Shortcut targets get one letter, because the path counts against
-   Windows' length limit; other entry batches can have a descriptive name.
-2. Add its `LAUNCHER_*` constant and `PROTECTED_PATHS` entry. `test_template_contract.py`
-   checks both; a new folder of `.cmd` files outside `DONT_CHANGE` goes into its
-   `scripts_outside`.
-3. Add a row to `shortcut_definitions` in `scripts/desktop/shortcuts.py`, the kind to
-   `SHORTCUT_KINDS` and the name setting to `SHORTCUT_NAME_SETTINGS` in `scripts/config.py`.
-4. For an icon: the overlay PNG in `data/icons` (no tile of its own, the generator adds it), `*_ICON_PATH`, `SUB_ICONS`,
-   `ICON_GENERATION_SETTINGS` in `scripts/actions/gen_icons.py`, `ICON_FILES` in
-   `scripts/actions/create_project_files.py`, `PROTECTED_PROJECT_FILES` and the table in
-   `code/pyapp/icons/README.md`. Then regenerate the icons.
+## Releases
+
+Follow the [release checklist](docs/RELEASE_CHECKLIST.md) for evidence, reruns and full checks
+on a clean commit. Follow [release notes](docs/RELEASE_NOTES.md) when writing them.
+The [PyPI CLI](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi) has a separate version
+and publication step. Publish only when authorized.
+
+### Publishing the CLI
+
+The PyPI CLI has its own version. If publishing it alongside a launcher release,
+match the GitHub tag without the v prefix in
+[the CLI's pyproject.toml](pyapp_tools/cli/pyproject.toml). Follow the
+[PyPI section of the release checklist](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi)
+to publish on `main` and smoke-test the exact package version.

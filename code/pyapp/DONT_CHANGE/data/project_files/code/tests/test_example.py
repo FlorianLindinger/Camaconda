@@ -118,7 +118,10 @@ class SafetyNetTests(unittest.TestCase):
                     with self.subTest(file=str(path.relative_to(CODE))):
                         compile(path.read_bytes(), str(path), "exec", dont_inherit=True)
 
-    @unittest.skipUnless(TEST_APP_START, "set TEST_APP_START = True to start the app")
+    @unittest.skipUnless(
+        TEST_APP_START,
+        "TEST_APP_START is off because starting the real app can open windows, access devices and change files.",
+    )
     def test_app_starts_without_an_error(self) -> None:
         """Find errors that appear only when the app runs, such as a missing package."""
         command = [sys.executable, str(CODE / "main.py")]

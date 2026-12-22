@@ -1,11 +1,11 @@
 """Console output of the development tools, with the same look as the launcher's own windows.
 
-Standalone on purpose (not scripts/console_tools.py): verify_launcher must keep working while the
-launcher code it checks is broken.
+Launcher status indicators are optional. Verification must still work when launcher imports fail.
 """
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import sys
@@ -48,8 +48,14 @@ def run(main: Callable[[], Optional[int]], failure_context: str = "") -> Optiona
 
     In a terminal, a check that takes a while first says how long it usually does.
     """
+    inner = False
     if interactive():
-        import _durations  # only the tools, which have this folder on their import path, get here
+        import _hidden_desktop  # only the tools, which have this folder on their import path, get here
+
+        # A run on the hidden desktop belongs to the same tool outside it, which prints and waits for both.
+        inner = _hidden_desktop.is_hidden()
+    if interactive() and not inner:
+        import _durations
 
         note = _durations.announcement(sys.argv)
         if note:
@@ -59,15 +65,61 @@ def run(main: Callable[[], Optional[int]], failure_context: str = "") -> Optiona
 
         main = _github_summary.reporting(main, Path(sys.argv[0]).stem)
     try:
+        if interactive() and not inner and os.environ.get("PYAPP_TOOL") == Path(sys.argv[0]).name:
+            return _run_interactive(main)
         return main()
     except KeyboardInterrupt:
         warn("Stopped with Ctrl+C.")
+        if not inner:
+            _wait_after_interrupt()
         return 130
     except (OSError, RuntimeError) as problem:  # includes timeouts and missing files
         if failure_context:
             info(f'{failure_context} Click "Show Command Output" for details.')
         error(problem)
         return 1
+
+
+def _run_interactive(main: Callable[[], Optional[int]]) -> Optional[int]:
+    """Only the tool named by the batch wrapper owns the window, not its child checks."""
+    from _paths import CODE_DIR
+
+    sys.path.insert(0, str(CODE_DIR))
+    try:
+        from pyapp.DONT_CHANGE.scripts import console_tools
+    except Exception:
+        # Keep the checker usable even if the launcher being checked has a syntax error.
+        console_tools = None
+    finally:
+        sys.path.pop(0)
+    if console_tools is None:
+        return main()
+
+    name = Path(sys.argv[0]).stem
+    title = Path(os.environ.get("PYAPP_TERMINAL_TITLE") or name).stem
+    with console_tools.tool_progress(title.replace("_", " ")):
+        code = main()
+        if code == 130:
+            console_tools.finish_tool("CANCELLED")
+        elif code == 2 and name in ("check_all", "verify_launcher"):
+            console_tools.finish_tool("CHECK OUTPUT")
+        elif code:
+            console_tools.finish_tool("FAILED")
+        elif name == "release" and ("--quick" in sys.argv or "--skip-tests" in sys.argv):
+            console_tools.finish_tool("CHECK OUTPUT")
+        elif name.startswith(("check_", "test_", "verify_")):
+            console_tools.finish_tool("PASSED")
+        return code
+
+
+def _wait_after_interrupt() -> None:
+    """Keep the output readable: cmd's "Terminate batch job (Y/N)?" comes next, and "Y" closes the window."""
+    owns_window = os.environ.get("PYAPP_TOOL") == Path(sys.argv[0]).name
+    if not owns_window or os.environ.get("PYAPP_ENTRYPOINT_NO_PAUSE") == "1" or not interactive():
+        return
+    if sys.stdin is not None and sys.stdin.isatty():
+        with contextlib.suppress(EOFError, KeyboardInterrupt):
+            input("Press Enter to continue.")
 
 
 def _interactive() -> bool:
@@ -188,12 +240,22 @@ def fields(rows: Iterable[Tuple[str, object]], indent: int = 2) -> None:
 def table(headers: Sequence[str], rows: Iterable[Sequence[object]], indent: int = 2) -> None:
     """Columns as wide as their content; every column but the last is aligned right."""
     text_rows = [[str(cell) for cell in row] for row in rows]
-    widths = [max([len(header)] + [len(row[i]) for row in text_rows]) for i, header in enumerate(headers)]
+    widths = [max([len(header)] + [len(strip_ansi(row[i])) for row in text_rows]) for i, header in enumerate(headers)]
 
     def line(cells: Sequence[str]) -> str:
-        parts = [cell.rjust(width) for cell, width in zip(cells[:-1], widths)]
+        parts = [" " * (width - len(strip_ansi(cell))) + cell for cell, width in zip(cells[:-1], widths)]
         return " " * indent + "  ".join([*parts, cells[-1]])
 
     _say(styled(line(headers), DIM))
     for row in text_rows:
         _say(line(row))
+
+
+def check_result(result: str) -> str:
+    """Highlight a check outcome and keep any explanation readable."""
+    if result == "passed":
+        return styled(result, GOOD)
+    status, separator, detail = result.partition(":")
+    if status.lower() == "failed":
+        return styled(status, ERROR) + separator + detail
+    return result

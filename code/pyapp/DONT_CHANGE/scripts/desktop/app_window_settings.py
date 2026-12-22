@@ -63,7 +63,11 @@ PM_REMOVE = 0x0001
 
 
 def _move_new_windows(
-    rect: Tuple[int, int, int, int], process_ids: Callable[[], Set[int]], running: Callable[[], bool], timeout: float
+    rect: Tuple[int, int, int, int],
+    process_ids: Callable[[], Set[int]],
+    running: Callable[[], bool],
+    timeout: float,
+    own_process: bool,
 ) -> None:
     """RememberedPlacement.place_early: the hook and its message loop, on their own thread."""
     try:
@@ -138,7 +142,7 @@ def _move_new_windows(
             callback,
             0,
             0,
-            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+            WINEVENT_OUTOFCONTEXT | (0 if own_process else WINEVENT_SKIPOWNPROCESS),
         )
         if not hook:
             return
@@ -164,6 +168,9 @@ def manage_app_windows(
     poll_seconds: float = 0.5,
     app_id: str = "",
     on_first_window: Optional[Callable[[], None]] = None,
+    *,
+    compiled_icon: str = "",
+    compiled_placement: str = "",
 ) -> None:
     """Apply the window settings to the app's windows as they appear, until the app ends; never raises.
 
@@ -192,23 +199,28 @@ def manage_app_windows(
     if app_id:
         actions.append(TaskbarIdentity(s, launch_mode, app_id).apply)
     if s.set_app_window_icon:
-        actions.append(ProjectIcon().apply)
+        actions.append(ProjectIcon(compiled_icon).apply)
     if s.set_app_window_title:
         actions.append(ProgramNameTitle(s.program_name).apply)
     if s.app_window_title_bar:
         dark = windows_uses_dark_mode() if s.app_window_title_bar == "windows" else s.app_window_title_bar == "dark"
         actions.append(lambda hwnd, _first: set_title_bar_theme(hwnd, dark))
-    if on_top_at_start(s.app_window_always_on_top):
+    topmost = s.app_window_always_on_top if compiled_placement else on_top_at_start(s.app_window_always_on_top)
+    if topmost:
 
         def keep_on_top(hwnd: int, _first: bool) -> None:
             set_topmost(hwnd, True)
 
         actions.append(keep_on_top)
-    placement = RememberedPlacement() if s.remember_app_window_placement else None
+    placement = RememberedPlacement(compiled_placement) if s.remember_app_window_placement else None
     if placement:
-        placement.place_early(process_ids, running)  # moves the window as it is created, before it shows
+        placement.place_early(process_ids, running, own_process=bool(compiled_placement))
         actions.append(placement.restore)  # before the start state, which may then minimize or maximize
         pollers.append(placement.record)
+        if compiled_placement:
+            import atexit
+
+            atexit.register(placement.save)
     no_terminal = launch_mode == "no_terminal"
     start_state = SW_MAXIMIZE if s.start_maximized else SW_SHOWMINNOACTIVE if s.start_minimized else 0
     if no_terminal and start_state:
@@ -223,7 +235,7 @@ def manage_app_windows(
         seen = follow_app_windows(process_ids, running, actions, poll_seconds, pollers)
         if animate:
             taskbar_status.clear_app_windows(seen)
-        if placement:
+        if placement and not compiled_placement:
             placement.save()
     except Exception:
         note_ignored("settings for the app's windows")
@@ -401,7 +413,12 @@ class RememberedPlacement:
             _set_placement(hwnd, saved[0], SW_SHOWMAXIMIZED if saved[1] else SW_SHOWNORMAL)
 
     def place_early(
-        self, process_ids: Callable[[], Set[int]], running: Callable[[], bool], timeout: float = 60.0
+        self,
+        process_ids: Callable[[], Set[int]],
+        running: Callable[[], bool],
+        timeout: float = 60.0,
+        *,
+        own_process: bool = False,
     ) -> None:
         """Move the app's first window to the saved place while Windows creates it, before it is shown.
 
@@ -416,7 +433,7 @@ class RememberedPlacement:
             return
         threading.Thread(
             target=_move_new_windows,
-            args=(saved[0], process_ids, running, timeout),
+            args=(saved[0], process_ids, running, timeout, own_process),
             name="PyApp window placement",
             daemon=True,
         ).start()
@@ -479,6 +496,8 @@ class ProjectIcon:
         program = _program_of_window(hwnd)
         if program not in self._defaults:
             files = [Path(program), *Path(program).parent.glob("DLLs/*tk*.dll"), *Path(program).parent.glob("*tk*.dll")]
+            # A compiled single .exe unpacks its modules and DLLs into a temporary folder.
+            files += Path(__file__).parents[4].glob("*tk*.dll")
             defaults = {_render(handle) for file in files for handle in _file_icons(file)}
             defaults.add(_render(_user32().LoadIconW(None, ctypes.c_void_p(IDI_APPLICATION))))
             self._defaults[program] = defaults

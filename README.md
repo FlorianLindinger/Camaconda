@@ -101,8 +101,7 @@ because it is not signed. Captures go to `Documents\Camaconda`, settings and cam
 `%LOCALAPPDATA%\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
-Grey cameras. Cameras that need an extra Python package work only with the launcher version above,
-which also writes logs and crash reports.
+Grey cameras. Cameras that need an extra Python package work only with the launcher version above.
 
 #### Uninstall the single .exe
 
@@ -110,7 +109,7 @@ Close Camaconda and delete:
 
 1. the `.exe`
 2. `%LOCALAPPDATA%\Camaconda`: settings and camera calibrations (**Advanced → Open Data Folder**)
-3. `Documents\Camaconda`: your captures, only if you no longer need them
+3. `Documents\Camaconda`: your captures and logs, only if you no longer need them
 
 ### Existing Python environment
 
@@ -396,7 +395,9 @@ exposure** shortens the exposure when the peak exceeds a target level.
 
 ### Capture
 
-Files are saved under `captures/` unless another folder is selected.
+Files are saved in `Documents\Camaconda` unless another folder is selected. **Open Captures Folder**
+in the sidebar opens it. Logs and crash logs are in its `logs` and `crash logs` folders. Up to version
+1.1.1, captures and logs were in the Camaconda folder; files that are already there stay there.
 
 - **Snapshot** (Ctrl+S) averages the image over a set time. The default TIFF contains a color
   preview, the raw camera values, an optional background-subtracted image and the settings as
@@ -423,7 +424,8 @@ File names may contain placeholders, which the **{ }** button inserts: `{date}`,
 example, `{date}_{label}_{num}` gives `2026-12-17_GaSe_001`. The line below the field shows the
 next name.
 
-**Session → New Session** saves everything with a relative path in one new folder in `captures/`
+**Session → New Session** saves everything with a relative path in one new folder in
+`Documents\Camaconda`
 until the session ends or Camaconda closes: snapshots, screenshots, recordings, long-term runs
 and M² measurements. The folder also gets `session.json` with the cameras and their calibration,
 `settings.json`, which **Advanced** can import, and `notes.txt` once **Notes** is opened.
@@ -457,7 +459,7 @@ pages. The RGB preview is for viewing.
 import json
 import tifffile
 
-with tifffile.TiffFile("captures/snapshots/snapshot.tif") as tif:
+with tifffile.TiffFile("snapshots/snapshot.tif") as tif:
     info = json.loads(tif.pages[0].description)["camaconda_snapshot"]
     preview = tif.pages.first.photometric == tifffile.PHOTOMETRIC.RGB
     color = tif.pages.first.asarray() if preview else None
@@ -499,7 +501,7 @@ the settings at the start. All recording formats write a timing CSV with
 `saved_frame`, `camera_frame`, `elapsed_s` and `dropped_total`.
 
 ```python
-with tifffile.TiffFile("captures/recordings/recording.tif") as tif:
+with tifffile.TiffFile("recordings/recording.tif") as tif:
     video = json.loads(tif.pages[0].description)["camaconda_video"]
     frames = tif.asarray()  # (frames, height, width), raw values
 fps = video["fps"]  # as saved, after frame decimation
@@ -518,7 +520,7 @@ import cv2
 import numpy as np
 import tifffile
 
-source = "captures/recordings/recording.tif"
+source = "recordings/recording.tif"
 with tifffile.TiffFile(source) as tif:
     video = json.loads(tif.pages[0].description)["camaconda_video"]
     frames = tif.asarray()
@@ -544,7 +546,7 @@ cv2.COLOR_GRAY2BGR)` instead of `applyColorMap` for grayscale video.
 ### CSV files
 
 Long-term runs and M² sessions are CSV files with a header row, for example
-`pandas.read_csv("captures/long-term/long_term.csv", parse_dates=["date and time"])`. The powers
+`pandas.read_csv("long-term/long_term.csv", parse_dates=["date and time"])`. The powers
 `max`, `mean` and `frame_max_percent` are camera power in percent. The ROI `sum` is the sum of the
 percentages of all pixels in the analyzed region, given in k% (1000 percentage points;
 *%·px/1000* in CSV headings).

@@ -260,7 +260,7 @@ class MetricsControls:
         )
         self.run_path_selector.setObjectName("stability_path")
         self.run_path_selector.setToolTip(
-            "Relative paths are saved in captures/long-term. The statistics go into "
+            "Relative paths are saved in Documents/Camaconda/long-term. The statistics go into "
             "a second file ending in _stats.csv."
         )
         self.run_naming_dropdown = file_naming_dropdown("stability_file_naming")

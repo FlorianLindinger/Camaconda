@@ -35,15 +35,13 @@ import _git
 import _ui
 import check_report
 import test_clean_windows
-from _paths import DONT_CHANGE_DIR, PROJECT_ROOT
+from _paths import DONT_CHANGE_DIR, PROJECT_ROOT, RELEASES_FOLDER
 
 SETTINGS_PATH = DONT_CHANGE_DIR / "pyapp_settings.py"
 CHANGELOG_PATH = DONT_CHANGE_DIR / "CHANGELOG.md"
 BASELINE_PATH = DONT_CHANGE_DIR / "data" / "protected_baseline.json"
 CHECK_ALL = Path(__file__).with_name("check_all.py")
 LAUNCHER_FOLDER = "code/pyapp/DONT_CHANGE/"
-# Inside the launcher, but ignored by Git (DONT_CHANGE/.gitignore), so a zip never contains older zips.
-RELEASES_FOLDER = "pyapp_tools/maintain/zip_releases"
 VERSION_LINE = re.compile(r'^LAUNCHER_VERSION = "(\d+\.\d+\.\d+)"', flags=re.MULTILINE)
 # "## unreleased", or "## 1.2.3 - unreleased" while LAUNCHER_VERSION already names that coming version.
 UNRELEASED = re.compile(r"^## (?:(\d+\.\d+\.\d+) - )?unreleased[ \t]*$", flags=re.MULTILINE | re.IGNORECASE)

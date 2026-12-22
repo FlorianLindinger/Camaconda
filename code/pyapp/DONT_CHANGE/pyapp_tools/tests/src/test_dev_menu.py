@@ -1,9 +1,11 @@
 """The dev tools menu offers every command exactly once."""
 
 import contextlib
+import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import types
@@ -13,7 +15,8 @@ from typing import Any, Dict, List, Optional
 from unittest import mock
 
 import project_location  # also makes this checkout's code importable
-from pyapp.DONT_CHANGE.scripts.dev_tools import app_checks, app_tests, common, compilation
+from pyapp.DONT_CHANGE.scripts import console_tools
+from pyapp.DONT_CHANGE.scripts.dev_tools import app_checks, app_tests, common, compilation, compile_presets, linux_build
 from pyapp.DONT_CHANGE.scripts.dev_tools import main as dev_tools
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
@@ -22,64 +25,189 @@ class MenuTests(unittest.TestCase):
     def test_every_command_is_in_the_menu_once_except_template_development(self):
         names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
         names += [name for _, group in dev_tools.COMPILATION_GROUPS for name in group]
+        names += [name for _, group in dev_tools.LINUX_COMPILATION_GROUPS for name in group]
         self.assertNotIn("test", names)  # the launcher's own tests: run_all.bat
         self.assertEqual(sorted(names + list(dev_tools.COMMAND_LINE_ONLY)), sorted(dev_tools.COMMANDS))
 
-    def test_the_compilation_menu_lists_every_preset_and_the_linux_tools(self):
+    def test_the_compilation_menu_groups_windows_builds_and_offers_the_github_build(self):
         with mock.patch.object(dev_tools, "_run_menu") as show:
             dev_tools.cmd_compilation_menu([])
-        entries = [entry for _, group in show.call_args.args[0]() for entry in group]
-        release, *builds = [entry.arguments for entry in entries if entry.command == "compile-app"]
-        self.assertEqual(release, ("--on-existing", "prompt", "--release"))  # the default preset
-        self.assertEqual(sorted(arguments[-1] for arguments in builds), sorted(compilation._presets()))
+            groups = dict(show.call_args.args[0]())
+            default, release = groups["Build"]
+            self.assertTrue(default.default_name)
+            self.assertEqual(release.arguments, ("--on-existing", "prompt", "--github"))
+            names = set()
+            for entry, variant in zip(groups["Windows builds"], ("Console", "No console", "Browser")):
+                self.assertTrue(entry.line.startswith(f"Windows {variant}"))
+                entry.submenu()
+                (rows,) = [rows for _, rows in show.call_args.args[0]()]
+                for name, row in zip(("PyInstaller", "Nuitka", "Nuitka optimized"), rows):
+                    self.assertIn(name.ljust(24), row.line)
+                    self.assertNotIn(".exe", row.line)
+                names |= {row.arguments[-1] for row in rows}
+        base = compile_presets.base_presets()
+        self.assertEqual(names, {name for name, value in compile_presets.windows_presets().items() if name in base})
         self.assertEqual(
-            [entry.command for entry in entries[len(builds) + 1 :]],
+            [entry.command for title, _ in dev_tools.COMPILATION_GROUPS for entry in groups[title]],
             [name for _, group in dev_tools.COMPILATION_GROUPS for name in group],
         )
 
-    def test_the_default_preset_comes_first_in_its_group(self):
-        with mock.patch.object(compilation, "configured_preset", return_value="pyinstaller-exe"):
-            title, presets = compilation.preset_menu_groups()[0]
-        self.assertIn("single .exe", title)
-        self.assertEqual(presets[0][0], "pyinstaller-exe")
+    def test_the_first_menu_is_short_and_typed_names_reach_every_tool(self):
+        listed = [name for _, group in dev_tools.MENU_GROUPS for name in group]
+        self.assertLessEqual(set(dev_tools.COMMON_COMMANDS) | set(dev_tools.RISKY_COMMANDS), set(listed))
+        self.assertLessEqual(set(listed), set(dev_tools.MENU_LABELS))
+        # An exact name, a unique part, one of several matches, the full menu, nothing found.
+        answers = ["sync", "startup-p", "ruff", "1", "q", str(len(dev_tools.COMMON_COMMANDS) + 1), "1", "q", "xyz", "q"]
+        with mock.patch.object(dev_tools, "ask", side_effect=answers), mock.patch.object(
+            dev_tools, "run_command"
+        ) as run, mock.patch.object(dev_tools, "wait_for_enter"), contextlib.redirect_stdout(
+            io.StringIO()
+        ) as output, contextlib.redirect_stderr(io.StringIO()) as errors:
+            dev_tools.cmd_menu([])
+        self.assertEqual(
+            [call.args[0] for call in run.call_args_list], ["sync", "startup-profile", "check-ruff", listed[0]]
+        )
+        self.assertIn("the name of a tool", output.getvalue() + errors.getvalue())
+
+    def test_zero_runs_make_portable_from_the_top_of_the_compilation_menu(self):
+        with mock.patch.object(dev_tools, "ask", side_effect=["0", "q"]), mock.patch.object(
+            dev_tools, "run_command"
+        ) as run, mock.patch.object(dev_tools, "wait_for_enter"), contextlib.redirect_stdout(io.StringIO()) as output:
+            dev_tools.cmd_compilation_menu([])
+        run.assert_called_once_with("make-self-contained", [])
+        self.assertLess(output.getvalue().index("Make portable"), output.getvalue().index("Build release locally"))
+
+    def test_the_linux_menu_lists_every_build_directly_and_returns_after_each(self):
+        with mock.patch.object(dev_tools, "ask", side_effect=["", "2", "q"]) as ask, mock.patch.object(
+            dev_tools, "run_command"
+        ) as run, mock.patch.object(dev_tools, "wait_for_enter") as pause, contextlib.redirect_stdout(
+            io.StringIO()
+        ) as shown:
+            dev_tools.cmd_linux_compilation_menu([])
+        ask.assert_called_with("Choose a number (Enter = Linux Folder executable / Nuitka, b = back):")
+        self.assertEqual(shown.getvalue().count("<- Enter"), 3)  # one default in each of the three drawings
+        self.assertNotIn("from source", shown.getvalue())
+        self.assertEqual(
+            run.call_args_list,
+            [
+                mock.call("compile-linux", ["--on-existing", "prompt", "--preset", preset])
+                for preset in ("nuitka-folder-console", "custom-nuitka-folder-console")
+            ],
+        )
+        titles = [title for title, _ in linux_build.linux_menu_groups()]
+        self.assertEqual(
+            titles,
+            [
+                f"Linux {kind} · {origin}"
+                for kind in ("Folder executable", "Single executable")
+                for origin in ("Presets", "Custom")
+            ],
+        )
+        offered = [row for _, rows in linux_build.linux_menu_groups() for row in rows]
+        self.assertFalse([name for name, _, _ in offered if "pyinstaller" in name or "console" not in name])
+        self.assertEqual(pause.call_count, 2)
+
+    def test_cancelling_a_linux_build_redraws_its_menu_without_a_pause(self):
+        def cancel(*_args: object, **_kwargs: object) -> None:
+            console_tools.finish_tool("CANCELLED")
+
+        with mock.patch.object(dev_tools, "ask", side_effect=["1", "q"]), mock.patch.object(
+            compilation,
+            "select_build_output",
+            side_effect=cancel,
+        ), mock.patch.object(dev_tools, "wait_for_enter") as pause, contextlib.redirect_stdout(io.StringIO()):
+            dev_tools.cmd_linux_compilation_menu([])
+        pause.assert_not_called()
+
+    def test_completed_build_can_open_its_output_folder_before_returning(self):
+        folder = Path("build output")
+
+        def finish(_name: str, _arguments: List[str]) -> None:
+            console_tools.finish_tool("DONE", folder=folder)
+
+        with mock.patch.object(dev_tools, "ask", side_effect=["1", "", "b"]), mock.patch.object(
+            dev_tools, "run_command", side_effect=finish
+        ), mock.patch.object(dev_tools, "wait_for_enter") as pause, mock.patch(
+            "pyapp.DONT_CHANGE.scripts.app_api_support.show_in_explorer", return_value=True
+        ) as explorer, contextlib.redirect_stdout(io.StringIO()):
+            dev_tools.cmd_linux_compilation_menu([])
+        pause.assert_not_called()
+        explorer.assert_called_once_with(str(folder), "", new_window=True)
+
+    def test_b_and_q_leave_the_output_folder_closed(self):
+        for answer in ("b", "q", "n", EOFError()):
+            with self.subTest(answer=answer), mock.patch.object(
+                dev_tools, "ask", side_effect=[answer]
+            ) as ask, mock.patch("pyapp.DONT_CHANGE.scripts.app_api_support.show_in_explorer") as explorer:
+                dev_tools._offer_output_folder(Path("build output"), "b = back")
+                self.assertEqual(ask.call_args.args[0], "Open the output folder? (Enter = open, b = back):")
+                explorer.assert_not_called()
+
+    def test_a_generated_file_is_selected_in_explorer(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(dev_tools, "ask", return_value=""), mock.patch(
+            "pyapp.DONT_CHANGE.scripts.app_api_support.show_in_explorer", return_value=True
+        ) as explorer:
+            program = Path(folder) / "app.exe"
+            program.touch()
+            dev_tools._offer_output_folder(program, "b = back")
+        explorer.assert_called_once_with(str(program.parent), str(program), new_window=True)
 
     def test_the_copies_have_the_order_of_their_originals_and_other_presets_follow(self):
-        base = compilation._base_presets()
-        own = {"mine": {"mode": "onefile"}, **compilation._custom_copies(base)}
-        with mock.patch.object(compilation, "_custom_presets", return_value=own):
-            single, folder, yours = ([name for name, _ in rows] for _, rows in compilation.preset_menu_groups())
-        self.assertEqual(yours, [*(f"custom-{name}" for name in single + folder), "mine"])
+        base = compile_presets.base_presets()
+        own = {
+            "mine": {"mode": "onefile", "variant": "browser"},
+            "old-folder": {"mode": "standalone"},
+            **{name: {**copy, "lto": "changed"} for name, copy in compile_presets.custom_copies(base).items()},
+        }
+        with mock.patch.object(compile_presets, "_custom_presets", return_value=own):
+            groups = dict(compile_presets.preset_menu_groups())
+            single = [name for name, _, _ in groups["Windows Browser · Presets"]]
+            yours = [name for name, _, _ in groups["Windows Browser · Custom"]]
+        self.assertEqual(yours, [*(f"custom-{name}" for name in single), "mine"])
+
+    def test_unchanged_copies_are_hidden_unless_one_is_the_default(self):
+        copies = compile_presets.custom_copies(compile_presets.base_presets())
+        with mock.patch.object(compile_presets, "_custom_presets", return_value=copies):
+            for default in ("nuitka-exe", "custom-nuitka-exe"):
+                with self.subTest(default=default), mock.patch.object(
+                    compile_presets, "configured_preset", return_value=default
+                ):
+                    groups = compile_presets.preset_menu_groups()
+                    shown = [row[0] for title, rows in groups if "Custom" in title for row in rows]
+                    self.assertEqual(shown, [default] if default in copies else [])
 
     def test_enter_builds_the_default_preset_and_q_quits(self):
-        with mock.patch.object(dev_tools, "configured_preset", return_value="nuitka-folder"), mock.patch.object(
+        with mock.patch.object(dev_tools, "configured_preset", return_value="nuitka-exe-browser"), mock.patch.object(
             dev_tools, "ask", side_effect=["", "q"]
         ) as ask, mock.patch.object(dev_tools, "run_command") as run, mock.patch.object(
             dev_tools, "wait_for_enter"
-        ), mock.patch("builtins.print"):
+        ), mock.patch.dict(os.environ, {"NO_COLOR": "1"}), contextlib.redirect_stdout(io.StringIO()) as shown:
             dev_tools.cmd_compilation_menu([])
-        self.assertEqual(ask.call_args.args[0], "Choose a number (Enter = nuitka-folder):")
-        run.assert_called_once_with("compile-app", ["--on-existing", "prompt", "--preset", "nuitka-folder"])
+        marked = [line for line in shown.getvalue().splitlines() if line.endswith("<- Enter")]
+        self.assertEqual(len(marked), 2)  # one line each time the menu is shown
+        self.assertIn("/ Nuitka", marked[0])
+        self.assertEqual(ask.call_args.args[0], "Choose a number (Enter = Windows Browser · Presets / Nuitka):")
+        run.assert_called_once_with("compile-app", ["--on-existing", "prompt", "--preset", "nuitka-exe-browser"])
 
     def test_the_main_menu_opens_the_compilation_menu_without_an_extra_pause(self):
-        names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
-        with mock.patch.object(
-            dev_tools, "ask", side_effect=[str(names.index("compilation") + 1), "q", ""]
-        ), mock.patch.object(dev_tools, "wait_for_enter") as pause, mock.patch("builtins.print"):
+        with mock.patch.object(dev_tools, "ask", side_effect=["compilation", "q", ""]), mock.patch.object(
+            dev_tools, "wait_for_enter"
+        ) as pause, mock.patch("builtins.print"):
             dev_tools.cmd_menu([])
         pause.assert_not_called()
         self.assertIn("compilation", dev_tools.NO_PAUSE)
 
     def test_a_failed_build_returns_to_the_compilation_menu(self):
-        groups = [("Build", [("nuitka-folder", "nuitka-folder"), ("pyinstaller", "pyinstaller")])]
+        groups = [("Windows Console · Presets", [("nuitka-exe", "Nuitka", ""), ("pyinstaller-exe", "PyInstaller", "")])]
         with mock.patch.object(dev_tools, "preset_menu_groups", return_value=groups), mock.patch.object(
-            dev_tools, "ask", side_effect=["2", "3", "q"]
+            dev_tools, "ask", side_effect=["3", "1", "2", "q", "q"]
         ), mock.patch.object(
             compilation, "_compile_selected", side_effect=[SetupError("Build failed"), None]
         ) as build, mock.patch.object(common, "wait_for_enter") as failure_pause, mock.patch.object(
             dev_tools, "wait_for_enter"
         ) as success_pause, contextlib.redirect_stdout(io.StringIO()) as output:
             dev_tools.cmd_compilation_menu([])
-        self.assertEqual([call.args[1] for call in build.call_args_list], ["nuitka-folder", "pyinstaller"])
+        self.assertEqual([call.args[1] for call in build.call_args_list], ["nuitka-exe", "pyinstaller-exe"])
         self.assertEqual(build.call_args.args[0].on_existing, "prompt")
         self.assertIn("Build failed", output.getvalue())
         failure_pause.assert_called_once()
@@ -154,12 +282,10 @@ class MenuTests(unittest.TestCase):
     def test_github_report_menu_entries_open_the_matching_app_forms(self):
         from pyapp.DONT_CHANGE.scripts.actions import report_issue
 
-        names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
         for command, kind in (("report-problem", "bug"), ("request-feature", "feature")):
             url = f"https://github.com/owner/app/issues/new?template={kind}.yml"
-            selection = str(names.index(command) + 1)
             with self.subTest(command=command), mock.patch.object(
-                dev_tools, "ask", side_effect=[selection, ""]
+                dev_tools, "ask", side_effect=[command, ""]
             ), mock.patch.object(dev_tools, "wait_for_enter"), mock.patch("builtins.print"), mock.patch.object(
                 report_issue, "report_url", return_value=url
             ) as resolve, mock.patch("os.startfile", create=True) as open_browser:
@@ -170,11 +296,9 @@ class MenuTests(unittest.TestCase):
     def test_github_update_menu_entry_prints_the_app_release_result(self):
         from pyapp.DONT_CHANGE.scripts.actions import check_for_updates
 
-        names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
-        selection = str(names.index("check-for-updates") + 1)
         settings = types.SimpleNamespace(program_name="App")
         url = "https://github.com/owner/app/releases/tag/v2.0"
-        with mock.patch.object(dev_tools, "ask", side_effect=[selection, ""]), mock.patch.object(
+        with mock.patch.object(dev_tools, "ask", side_effect=["check-for-updates", ""]), mock.patch.object(
             dev_tools, "wait_for_enter"
         ), mock.patch("builtins.print"), mock.patch(
             "pyapp.DONT_CHANGE.scripts.config.settings", return_value=settings
@@ -193,15 +317,245 @@ class MenuTests(unittest.TestCase):
             dev_tools._set_window_title_and_icon("menu")
         self.assertEqual(title.call_args_list, [mock.call("run_browser.bat")] * 2)
 
+    def test_tool_progress_waits_for_input_and_restores_the_menu(self):
+        def answer(_prompt):
+            title.assert_called_with("INPUT REQUIRED - Change Python")
+            self.assertTrue(output.getvalue().endswith("\033]9;4;4;100\a"))
+            return "q"
+
+        with mock.patch.object(console_tools, "_interactive_terminal", return_value=True), mock.patch.dict(
+            os.environ, {"WT_SESSION": "test", "PYAPP_TERMINAL_TITLE": "Tools.cmd"}
+        ), mock.patch.object(console_tools, "set_terminal_title") as title, mock.patch(
+            "builtins.input", side_effect=answer
+        ), contextlib.redirect_stdout(io.StringIO()) as output:
+            with console_tools.tool_progress("Change Python"):
+                self.assertEqual(console_tools.ask("Choose"), "q")
+                title.assert_called_with("RUNNING - Change Python")
+                console_tools.finish_tool("CANCELLED")
+            title.assert_called_with("CANCELLED - Change Python")
+            self.assertEqual(output.getvalue().count("\033]9;4;3;0\a"), 2)
+            self.assertTrue(output.getvalue().endswith("\033]9;4;0;0\a"))
+            self.assertNotIn("1;100", output.getvalue())
+            console_tools.clear_tool_result()
+            title.assert_called_with("Tools.cmd")
+
+    def test_steps_show_on_the_taskbar_and_the_last_line_names_result_time_and_place(self):
+        with mock.patch.object(console_tools, "_interactive_terminal", return_value=True), mock.patch.dict(
+            os.environ, {"WT_SESSION": "test"}
+        ), mock.patch.object(console_tools, "set_terminal_title") as title, mock.patch.object(
+            console_tools, "_notify_in_background"
+        ) as notify, contextlib.redirect_stdout(io.StringIO()) as output:
+            console_tools.tool_step(1, 4)  # no tool runs: nothing to show
+            self.assertEqual(output.getvalue(), "")
+            with console_tools.tool_progress("Windows build"):
+                console_tools.tool_step(1, 4)
+                title.assert_called_with("RUNNING 1/4 - Windows build")
+                self.assertTrue(output.getvalue().endswith("\033]9;4;1;25\a"))
+                console_tools.finish_tool("DONE", folder=Path("app.exe"))
+            notify.assert_called_once_with("Windows build", "DONE")
+            self.assertIn("Windows build · 0 s · app.exe", output.getvalue())
+            console_tools.clear_tool_result()
+
+    def test_only_long_operations_behind_another_window_notify(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import win_notifications
+
+        for seconds, behind, outcome, shown in (
+            (40, True, "DONE", True),
+            (40, True, "FAILED", True),
+            (40, True, "CANCELLED", False),
+            (40, False, "DONE", False),
+            (10, True, "DONE", False),
+        ):
+            with self.subTest(seconds=seconds, behind=behind, outcome=outcome), mock.patch.object(
+                console_tools, "_busy_since", 100
+            ), mock.patch.object(console_tools.time, "monotonic", return_value=100 + seconds), mock.patch.object(
+                console_tools, "_terminal_in_background", return_value=behind
+            ), mock.patch.object(win_notifications, "show") as show:
+                console_tools._notify_in_background("App tests", outcome)
+                self.assertEqual(show.called, shown)
+
+    def test_a_test_run_reports_its_progress(self):
+        for framework in ("unittest", "pytest"):
+            if framework == "pytest" and importlib.util.find_spec("pytest") is None:
+                continue
+            with self.subTest(framework=framework), tempfile.TemporaryDirectory() as folder:
+                tests, target = Path(folder), Path(folder) / "progress"
+                (tests / "test_two.py").write_text(
+                    "import os, unittest\nclass T(unittest.TestCase):\n"
+                    "    def test_a(self): self.assertNotIn('PYAPP_TEST_PROGRESS', os.environ)\n"
+                    "    def test_b(self): pass\n",
+                    encoding="utf-8",
+                )
+                script = str(Path(app_tests.__file__).with_name("suite_runner.py"))
+                # --rootdir: pytest would also look at the temporary folder's other content, which other tests delete.
+                pytest_options = ["-p", "no:cacheprovider", f"--rootdir={folder}", folder]
+                extra = ["discover", "-s", folder] if framework == "unittest" else pytest_options
+                result = subprocess.run(  # noqa: S603
+                    [sys.executable, "-B", script, "all", framework, *extra],
+                    env={**os.environ, "PYAPP_TEST_PROGRESS": str(target)},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(target.read_text(encoding="utf-8"), "1 2")  # the next one is too soon to write
+
+    def test_long_commands_report_real_outcome_and_quick_queries_stay_quiet(self):
+        with mock.patch.object(console_tools, "_interactive_terminal", return_value=True), mock.patch.object(
+            console_tools, "_display_tool"
+        ) as display, mock.patch.dict(
+            dev_tools.COMMANDS,
+            {"sync": mock.Mock(), "status": mock.Mock(), "upgrade": mock.Mock(side_effect=SetupError("failed"))},
+        ), mock.patch.object(dev_tools, "print_heading"):
+            dev_tools.run_command("status", [])
+            display.assert_not_called()
+            dev_tools.run_command("sync", [])
+            with self.assertRaises(SetupError):
+                dev_tools.run_command("upgrade", [])
+            self.assertEqual(
+                display.call_args_list,
+                [
+                    mock.call("Sync packages", "RUNNING"),
+                    mock.call("Sync packages", "DONE"),
+                    mock.call("Upgrade packages", "RUNNING"),
+                    mock.call("Upgrade packages", "FAILED"),
+                ],
+            )
+            console_tools.clear_tool_result()
+
+    def test_setup_marks_errors_and_declined_self_contained_setup_never_shows_success(self):
+        from pyapp.DONT_CHANGE.scripts.actions import setup
+        from pyapp.DONT_CHANGE.scripts.dev_tools import self_contained
+
+        with mock.patch.object(console_tools, "_interactive_terminal", return_value=True), mock.patch.object(
+            console_tools, "_display_tool"
+        ) as display, mock.patch.object(setup, "_setup", side_effect=SetupError("stopped")), mock.patch.object(
+            self_contained, "settings", return_value=mock.Mock()
+        ), mock.patch.object(self_contained, "confirm", return_value=False), mock.patch("builtins.print"):
+            with self.assertRaises(SetupError):
+                setup.main()
+            display.assert_called_with("Setup", "FAILED")
+            dev_tools.run_command("make-self-contained", [])
+            display.assert_called_with("Make self-contained", "CANCELLED")
+            console_tools.clear_tool_result()
+
+    def test_terminal_result_is_visible_until_the_menu_returns(self):
+        with mock.patch.dict(
+            os.environ, {"WT_SESSION": "test", "PYAPP_TERMINAL_TITLE": "Tools.cmd"}
+        ), mock.patch.object(console_tools, "set_terminal_title") as title, mock.patch.object(
+            console_tools, "_interactive_terminal", return_value=True
+        ), contextlib.redirect_stdout(io.StringIO()) as output:
+            common.show_tool_result("App tests", "PASSED")
+            self.assertIn("\033]9;4;1;100\a", output.getvalue())
+            self.assertIn("PASSED", title.call_args.args[0])
+            common.clear_tool_result()
+            title.assert_called_with("Tools.cmd")
+            self.assertTrue(output.getvalue().endswith("\033]9;4;0;0\a"))
+
+    def test_double_clicked_tests_signal_terminal_without_wt_session(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status
+
+        env = {"PYAPP_TERMINAL_TITLE": "run_all_tests.cmd", "PYAPP_ENTRYPOINT_NO_PAUSE": "1"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            taskbar_status, "terminal_window", return_value=0
+        ), mock.patch.object(console_tools, "set_terminal_title"), mock.patch.object(
+            os, "name", "nt"
+        ), contextlib.redirect_stdout(io.StringIO()) as output, mock.patch.object(output, "isatty", return_value=True):
+            os.environ.pop("WT_SESSION", None)
+            os.environ.pop("CI", None)
+            common.show_tool_result("App tests", "PASSED")
+            common.clear_tool_result()
+        self.assertEqual(output.getvalue(), "\033]9;4;1;100\a\033]9;4;0;0\a")
+
+    def test_interactive_menu_can_signal_done_with_the_batch_pause_disabled(self):
+        env = {"WT_SESSION": "test", "PYAPP_ENTRYPOINT_NO_PAUSE": "1"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(os, "name", "nt"), mock.patch.object(
+            sys.stdin, "isatty", return_value=True
+        ), mock.patch.object(console_tools, "set_terminal_title") as title, contextlib.redirect_stdout(
+            io.StringIO()
+        ) as output, mock.patch.object(output, "isatty", return_value=True):
+            os.environ.pop("CI", None)
+            with console_tools.menu_operation(), console_tools.tool_progress("Windows build"):
+                console_tools.finish_tool("DONE")
+            title.assert_called_with("DONE - Windows build")
+            self.assertIn("\033]9;4;1;100\a", output.getvalue())
+            console_tools.clear_tool_result()
+
+    def test_failed_menu_command_marks_failure_during_acknowledgement(self):
+        with mock.patch.object(console_tools, "_interactive_terminal", return_value=True), mock.patch.dict(
+            os.environ, {"WT_SESSION": "test"}
+        ), mock.patch.object(console_tools, "set_terminal_title") as title, contextlib.redirect_stdout(
+            io.StringIO()
+        ) as output:
+
+            def check_pause(_prompt):
+                self.assertIn("FAILED", title.call_args.args[0])
+                self.assertIn("\033]9;4;2;100\a", output.getvalue())
+
+            with mock.patch.object(common, "wait_for_enter", side_effect=check_pause) as pause:
+                self.assertFalse(common.run_menu_action(mock.Mock(side_effect=SetupError("check failed"))))
+            pause.assert_called_once()
+            self.assertTrue(output.getvalue().endswith("\033]9;4;0;0\a"))
+
+    def test_no_terminal_results_in_captured_output(self):
+        with contextlib.redirect_stdout(io.StringIO()) as output, mock.patch.object(
+            console_tools, "set_terminal_title"
+        ) as title:
+            common.show_tool_result("App tests", "PASSED")
+        title.assert_not_called()
+        self.assertEqual(output.getvalue(), "")
+
+    def test_classic_console_uses_the_current_window_and_clears_its_progress(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status
+        from pyapp.DONT_CHANGE.scripts.standalone import taskbar
+
+        with mock.patch.dict(os.environ, {"WT_SESSION": ""}), mock.patch.object(
+            taskbar_status, "terminal_window", return_value=42
+        ), mock.patch.object(taskbar, "set_progress") as progress, mock.patch.object(taskbar, "flash") as flash:
+            for state in ("RUNNING", "INPUT REQUIRED", "CHECK OUTPUT", "PASSED", "DONE", "FAILED", "CANCELLED", ""):
+                console_tools._highlight(state)
+        self.assertEqual(flash.call_args_list, [mock.call(42), mock.call(42)])
+        self.assertEqual(
+            progress.call_args_list,
+            [
+                mock.call(42, state)
+                for state in (
+                    taskbar.TBPF_INDETERMINATE,
+                    taskbar.TBPF_PAUSED,
+                    taskbar.TBPF_PAUSED,
+                    taskbar.TBPF_NORMAL,
+                    taskbar.TBPF_NORMAL,
+                    taskbar.TBPF_ERROR,
+                    taskbar.TBPF_NOPROGRESS,
+                    taskbar.TBPF_NOPROGRESS,
+                )
+            ],
+        )
+
+    def test_successful_app_tests_mark_the_window_and_empty_runs_do_not_claim_success(self):
+        with mock.patch.object(app_tests, "show_tool_result") as result, mock.patch.object(
+            app_tests, "settings", return_value=types.SimpleNamespace(test_runs={})
+        ), mock.patch.object(app_tests, "pytest_config", return_value=None), mock.patch.object(
+            app_tests, "test_folders", return_value=[Path("tests")]
+        ), mock.patch.object(
+            app_tests, "prepare", return_value=types.SimpleNamespace(exe="python", flags=[])
+        ), mock.patch.object(app_tests, "has_pytest", return_value=False), mock.patch.object(
+            app_tests.subprocess, "run"
+        ) as run, contextlib.redirect_stdout(io.StringIO()):
+            run.return_value.returncode = 0
+            app_tests.cmd_run_tests([])
+            result.assert_called_once_with("App tests", "PASSED")
+            run.return_value.returncode = 5
+            app_tests.cmd_run_tests([])
+            result.assert_called_with("App tests", "NO TESTS")
+
     def test_headings_belong_to_commands(self):
         self.assertLessEqual(set(dev_tools.HEADINGS), set(dev_tools.COMMANDS))
 
 
 class AppCheckMenuTests(unittest.TestCase):
     def test_combined_menu_choice_passes_both_levels_to_the_checker(self):
-        names = [name for _, group in dev_tools.MENU_GROUPS for name in group]
-        selection = str(names.index("check-ruff-pyrefly") + 1)
-        with mock.patch.object(dev_tools, "ask", side_effect=[selection, ""]), mock.patch.object(
+        with mock.patch.object(dev_tools, "ask", side_effect=["check-ruff-pyrefly", ""]), mock.patch.object(
             app_checks, "ask", side_effect=["3", "4"]
         ), mock.patch.object(
             app_checks, "prepare", return_value=types.SimpleNamespace(exe="app-python")
@@ -738,7 +1092,7 @@ class AppTestsTests(unittest.TestCase):
         folders = [Path("C:/code/tests"), Path("C:/code/pyapp/tests")]
         self.assertEqual(
             app_tests.test_commands(["py.exe"], ["-E"], folders, True, ["-k", "x"]),
-            [["py.exe", "-E", "-m", "pytest", str(folders[0]), str(folders[1]), "-k", "x"]],
+            [["py.exe", "-E", "-m", "pytest", "-rfEs", str(folders[0]), str(folders[1]), "-k", "x"]],
         )
         commands = app_tests.test_commands(["py.exe"], [], folders, False, [])
         self.assertEqual(len(commands), 2)
@@ -813,7 +1167,7 @@ class AppTestsTests(unittest.TestCase):
         # The launcher's own tests stay out even without testpaths.
         ignore = "--ignore=" + str(Path(app_tests.paths.PYTHON_SCRIPTS_DIR) / "pyapp")
         prefix = app_tests.pytest_for_this_run("uv.exe", "app.exe")
-        self.assertEqual(command, [*prefix, "-E", "-m", "pytest", ignore, "-v"])
+        self.assertEqual(command, [*prefix, "-E", "-m", "pytest", "-rfEs", ignore, "-v"])
         self.assertEqual((options["cwd"], options["env"]), (folder, {"UV": "1"}))
 
     def test_the_migration_check_finds_what_an_existing_app_still_needs(self):
@@ -983,6 +1337,30 @@ class AppTestsTests(unittest.TestCase):
                 self.assertEqual(code, 0 if expected else 5, errors.getvalue())
                 self.assertIn(f"Ran {expected} test", errors.getvalue())
                 self.assertEqual("test_manual_hardware" in errors.getvalue(), suite == "manual")
+
+    def test_unittest_skip_reason_is_visible_once_in_discovery_and_suites(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "test_skip_reason.py").write_text(
+                "import unittest\nclass Sample(unittest.TestCase):\n"
+                "    @unittest.skip('needs a camera')\n"
+                "    def test_smoke_camera(self): pass\n"
+                "    def test_other(self): pass\n",
+                encoding="utf-8",
+            )
+            for suite, flags in ((None, ()), ("smoke", ()), ("all", ("-v",))):
+                (command,) = app_tests.test_commands([sys.executable], ["-B"], [Path(folder)], False, flags, suite)
+                result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr.count("needs a camera"), 1, result.stderr)
+                self.assertIn("test_smoke_camera", result.stderr)
+                self.assertIn("skipped=1", result.stderr)
+
+    def test_pytest_skip_summary_respects_explicit_report_flags(self):
+        for args in (["-ra"], ["-r", "f"], ["--disable-warnings", "-rA"]):
+            (command,) = app_tests.test_commands(["python"], [], [], True, args)
+            self.assertNotIn("-rfEs", command)
+        (command,) = app_tests.test_commands(["python"], [], [], True, [], "smoke")
+        self.assertIn("-rfEs", command)
 
     def test_failed_tests_reach_the_github_summary(self):
         from pyapp.DONT_CHANGE.scripts.dev_tools import suite_runner

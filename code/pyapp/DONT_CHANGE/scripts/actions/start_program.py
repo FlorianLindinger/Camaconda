@@ -172,7 +172,9 @@ def _python_version_note() -> str:
     return ""
 
 
-def browser_command(s: Union[ModuleType, SimpleNamespace], run_dir: Path, command: List[str]) -> List[str]:
+def browser_command(
+    s: Union[ModuleType, SimpleNamespace], run_dir: Path, command: List[str], *, installed: Optional[Path] = None
+) -> List[str]:
     """The command line that runs `command` in the browser terminal, after writing its settings.
 
     The browser_terminal package fills in everything not set here (see its host.complete_config).
@@ -190,9 +192,23 @@ def browser_command(s: Union[ModuleType, SimpleNamespace], run_dir: Path, comman
     if start_link != browser_links.scheme(app_id):
         start_link = ""  # recorded for an earlier program name; Setup has not run since
     # The page's open buttons match the shortcuts: each only if its shortcut is wanted.
-    targets = shortcut_targets(s)
-    log_folder = get_log_folder_path(s.log_path, s.log_path_is_relative_to_start_folder_if_relative) or ""
-    crash_folder = get_log_folder_path(s.crash_log_path, s.crash_log_path_is_relative_to_start_folder_if_relative) or ""
+    targets = shortcut_targets(s, installed=installed)
+    log_folder = (
+        get_log_folder_path(
+            s.log_path,
+            s.log_path_is_relative_to_start_folder_if_relative,
+            folder=installed / "logs" if installed is not None else None,
+        )
+        or ""
+    )
+    crash_folder = (
+        get_log_folder_path(
+            s.crash_log_path,
+            s.crash_log_path_is_relative_to_start_folder_if_relative,
+            folder=installed / "crash logs" if installed is not None else None,
+        )
+        or ""
+    )
     info = [
         ["Program", targets["open_code"]],
         ["Python", paths.VENV_PYTHON_EXE + _python_version_note()],
@@ -302,6 +318,15 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         if errors:
             raise RuntimeError("Could not stop the running instance(s): " + "; ".join(errors))
 
+    from pyapp.DONT_CHANGE.scripts.app_data import DATA_DIR, DATA_MODE, prepare_settings, select_storage
+    from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
+
+    try:
+        storage = select_storage(s, interactive=True)
+    except UserStateCancelled:
+        return 0
+    installed = storage.installed if storage.mode == "installed" else None
+
     with startup_splash(s, mode) as splash_shown:
         # --- 3. Housekeeping, then the environment: ensure_environment() creates code/pyapp/generated/.venv
         # and installs the packages from uv.lock when something changed; usually it only checks and returns.
@@ -315,6 +340,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
 
             mark("environment")
         app = ensure_environment(interactive=True, fast_only=hidden)
+        prepare_settings(s, installed)
         if os.environ.get("PYAPP_STARTUP_PROFILE"):
             from pyapp.DONT_CHANGE.scripts.startup_profile import mark
 
@@ -328,6 +354,8 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         run_dir = prestarted.run_dir if prestarted is not None else new_run_dir()
         # Information for the watchdog travels as environment variables, which a started process inherits.
         env = os.environ.copy()
+        env[DATA_MODE] = storage.mode
+        env[DATA_DIR] = str(installed) if installed is not None else ""
         env["PYAPP_RUN_DIR"] = str(run_dir)
         env["PYAPP_START_DIR"] = env.get("PYAPP_START_DIR", str(Path.cwd()))
         env.pop(paths.INSTANCE_DECISION_ENV_VAR, None)
@@ -337,7 +365,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         # Shortcut argument 1 is the app ID. Batch launchers use the same protocol and append
         # application arguments; JSON preserves empty strings and quoted spaces across hosts.
         extra = sys.argv[2:] if os.environ.pop("PYAPP_BATCH_ARGUMENTS", "") == "1" else []
-        env["PYAPP_EXTRA_ARGS"] = json.dumps(extra)
+        env["PYAPP_EXTRA_ARGS"] = env.pop("PYAPP_RESTART_ARGS", "") or json.dumps(extra)
         if prestarted is not None:
             # Already running hidden; it continues with the environment it would have been started with.
             prestarted.release(env)
@@ -356,7 +384,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         elif mode == "conhost":
             args = [paths.CONHOST_EXE, *args]
         elif mode == "browser":
-            args = browser_command(s, run_dir, args)
+            args = browser_command(s, run_dir, args, installed=installed)
             # Windows lets the process started by the click bring windows to the front; the browser
             # opens later from the hidden host, so this process passes that right on (ASFW_ANY).
             try:

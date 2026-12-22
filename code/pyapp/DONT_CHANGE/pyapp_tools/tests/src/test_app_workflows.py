@@ -186,6 +186,7 @@ class SettingTests(unittest.TestCase):
                 text.index("git merge-base --is-ancestor HEAD refs/remotes/origin/main"), text.index("dev sync")
             )
             self.assertIn('tags: ["v*"]', text)
+            self.assertIn("timeout-minutes: 180", text)
             sync_app_workflows(["compile-all"], str(source), str(target))
             self.assertEqual(path.read_bytes(), (source / "compile.yml").read_bytes())
 
@@ -196,10 +197,10 @@ class SettingTests(unittest.TestCase):
         text = (DONT_CHANGE / "data/gitleaks.toml").read_text(encoding="utf-8")
         self.assertIn("useDefault = true", text)
         patterns = re.findall(r"^    '''(.+)''',$", text, flags=re.MULTILINE)
-        self.assertEqual(len(patterns), 3)
+        self.assertEqual(len(patterns), 4)
         for pattern in patterns:
             with self.subTest(pattern=pattern):
-                self.assertRegex(pattern, r"^\^code/pyapp/DONT_CHANGE/[\w/\\.]+\$$")
+                self.assertRegex(pattern, r"^\^code/pyapp/DONT_CHANGE/[\w/\\.-]+\$$")
                 path = pattern[1:-1].replace("\\.", ".")
                 self.assertTrue((DONT_CHANGE.parents[2] / path).is_file(), path)
 
@@ -231,7 +232,7 @@ class SettingTests(unittest.TestCase):
         from pyapp.DONT_CHANGE.scripts.dev_tools import compilation
 
         def command() -> List[str]:
-            return compilation.build_command("python", Path("main.py"), "standalone", True, [], Path("out"))
+            return compilation.build_command("python", Path("main.py"), True, [], Path("out"))
 
         with mock.patch.dict(os.environ, {"CI": "true"}):
             self.assertIn("--assume-yes-for-downloads", command())

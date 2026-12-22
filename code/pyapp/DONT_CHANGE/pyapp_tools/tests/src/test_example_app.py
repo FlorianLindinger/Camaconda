@@ -34,6 +34,7 @@ except Exception as error:
     print(json.dumps({"skip": f"no usable Tk: {error}"}))
     raise SystemExit(0)
 import pyapp_api
+pyapp_api.open_user_state = lambda: None
 calls = []
 
 def record(name):
@@ -42,6 +43,7 @@ def record(name):
 
 for name in ("notify", "minimize_to_tray", "ask_yes_no", "message_box"):
     setattr(pyapp_api, name, lambda *args, _name=name, **kwargs: record(_name))
+pyapp_api.open_settings = lambda: record("open_settings") or True
 result = {"buttons": [], "calls": calls}
 
 def widgets(widget):
@@ -89,11 +91,12 @@ class ExampleAppTests(unittest.TestCase):
             self.skipTest(result["skip"])
         self.assertEqual(
             result["buttons"],
-            ["Send a notification", "Minimize to tray", "Ask a question", "Show a message", "Crash"],
+            ["Open Settings", "Send a notification", "Minimize to tray", "Ask a question", "Show a message", "Crash"],
         )
         # The notification goes to a worker thread: its first call can take a second (see notify()).
         self.assertEqual(
-            sorted(result["calls"]), sorted(["notify (background)", "minimize_to_tray", "ask_yes_no", "message_box"])
+            sorted(result["calls"]),
+            sorted(["open_settings", "notify (background)", "minimize_to_tray", "ask_yes_no", "message_box"]),
         )
         # Crash closes the window, then raises outside the Tkinter callback, so the launcher sees it.
         self.assertEqual(result.get("error"), "Deliberate crash from the example app")

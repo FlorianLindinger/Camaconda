@@ -11,10 +11,11 @@ import sys
 from pathlib import Path
 
 from pyapp.DONT_CHANGE.pyapp_settings import DEV_SETTINGS_PATH
+from pyapp.DONT_CHANGE.scripts.app_data import installed_data, prepare_settings
 from pyapp.DONT_CHANGE.scripts.config import help_target, main_script_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import open_in_editor
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
-from pyapp.DONT_CHANGE.scripts.standalone.file_tools import make_abs_path_relative_to_file
+from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
 
 fail_message = "Failed to open the file: {e}"
 
@@ -32,10 +33,15 @@ def main() -> None:
         os.startfile(target)  # noqa: S606
         return
     if kind == "settings":
-        user_settings_path = settings().user_settings_path
+        s = settings()
+        user_settings_path = s.user_settings_path
         if not user_settings_path:
             raise SettingsError(f'There is no settings file: user_settings_path is "" in "{DEV_SETTINGS_PATH}".')
-        path = make_abs_path_relative_to_file(user_settings_path, DEV_SETTINGS_PATH)
+        try:
+            installed = installed_data(s, interactive=True, developer_file=DEV_SETTINGS_PATH)
+        except UserStateCancelled:
+            return
+        path = prepare_settings(s, installed, developer_file=DEV_SETTINGS_PATH)
     else:
         path = main_script_path()
     if not Path(path).is_file():

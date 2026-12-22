@@ -7,6 +7,8 @@
 DONT_CHANGE folder. The copy holds every file Git tracks outside DONT_CHANGE, except the .ico
 files (the tool builds them from icon.png). Git checks both out with the same .gitattributes
 rules, so the copy's files match the originals in the repository download too.
+Also keeps code/pyapp/DEVELOPER_SETTINGS_EXPLANATION.md, the table of all settings, up to date
+(settings_table.py).
 Only in the template itself: an app's own files differ from the template's on purpose.
 """
 
@@ -20,6 +22,7 @@ from typing import Dict, List, NamedTuple, Optional
 
 import _git
 import _ui
+import settings_table
 from _paths import DONT_CHANGE_DIR, PROJECT_ROOT
 
 COPY_DIR = DONT_CHANGE_DIR / "data" / "project_files"
@@ -83,18 +86,25 @@ def main(argv: Optional[List[str]] = None) -> int:
     if not is_template():
         _ui.info("Not the template itself: an app's files differ from the copy on purpose, so nothing to do.")
         return 0
+    # The table first: it is one of the files to copy.
+    table_changed = not settings_table.current() if arguments.check else settings_table.update()
     found = differences() if arguments.check else update()
     rows = [("Missing", found.missing), ("Changed", found.changed), ("Not tracked", found.extra)]
     for label, names in rows:
         for name in names:
             _ui.info(f"{label + ':':12} data/project_files/{name}")
-    if not any(names for _label, names in rows):
-        _ui.success("data/project_files matches the files outside DONT_CHANGE.")
+    if table_changed:
+        _ui.info(f"Changed:     code/pyapp/{settings_table.TABLE.name}")
+    if not table_changed and not any(names for _label, names in rows):
+        _ui.success(f"data/project_files and {settings_table.TABLE.name} are up to date.")
         return 0
     if arguments.check:
-        _ui.error("data/project_files is out of date. Run pyapp_tools/maintain/update_project_files.bat.")
+        _ui.error(
+            f"data/project_files or {settings_table.TABLE.name} is out of date. "
+            "Run pyapp_tools/maintain/update_project_files.bat."
+        )
         return 1
-    _ui.success("data/project_files updated. Commit it together with the files it copies.")
+    _ui.success("Updated. Commit it together with the files it is made from.")
     return 0
 
 

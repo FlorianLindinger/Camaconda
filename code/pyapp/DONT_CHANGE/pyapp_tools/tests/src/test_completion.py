@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import ctypes
 import io
 import json
@@ -15,7 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Dict, List, Optional, Protocol, Tuple
 from unittest import mock
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 from xml.etree import ElementTree as ET
 
 from project_location import CODE
@@ -275,6 +276,30 @@ class TaskbarTests(unittest.TestCase):
                     mock.call(5, windows.WM_SETICON, windows.ICON_BIG, 2),
                 ]
                 self.assertEqual(send.call_args_list, expected if replaced else [])
+
+    def test_a_compiled_program_finds_tks_icon_in_its_unpacked_folder(self):
+        from pyapp.DONT_CHANGE.scripts.desktop import app_window_settings as windows
+
+        def file_icons(file: Path) -> List[int]:
+            return [7] if file.name == "tk86t.dll" else []
+
+        def render(handle: int) -> bytes:
+            return b"feather" if handle in (7, 8) else b"generic"
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            windows, "_window_icon", return_value=8
+        ), mock.patch.object(
+            windows, "_program_of_window", return_value=str(Path(folder) / "app.exe")
+        ), mock.patch.object(windows, "_file_icons", side_effect=file_icons), mock.patch.object(
+            windows, "_render", side_effect=render
+        ), mock.patch.object(windows, "_user32"):
+            unpacked = Path(folder) / "_MEI1"
+            unpacked.mkdir()
+            (unpacked / "tk86t.dll").touch()
+            self.assertFalse(windows.ProjectIcon("icon.ico").shows_default_icon(5))
+            module = unpacked / "pyapp" / "DONT_CHANGE" / "scripts" / "desktop" / "app_window_settings.pyc"
+            with mock.patch.object(windows, "__file__", str(module)):
+                self.assertTrue(windows.ProjectIcon("icon.ico").shows_default_icon(5))
 
     def test_app_windows_can_stay_on_top_whatever_framework_made_them(self):
         from pyapp.DONT_CHANGE.scripts.desktop import app_window_settings as windows
@@ -686,6 +711,30 @@ class CrashSharingTests(unittest.TestCase):
         self.assertIn("%USERPROFILE%\\app\\main.py", text)
         self.assertNotIn("bob", text)
         self.assertIn(f"&{issues.VERSION_FIELD}=App: Example {{app}} 1.2.0, Launcher: PyApp-Template", url)
+
+    def test_the_title_of_an_issue_is_cleaned_before_it_is_shortened(self):
+        report = crash_report()
+        path = "C:\\Users\\" + "First Last" + "\\app\\"
+        # The path crosses the length limit: cut first, it would no longer be recognized.
+        message = "FileNotFoundError: " + "x" * 80 + " " + path + "y" * 100
+        report["chain"][-1]["exception_only"] = [message]  # type: ignore[index]
+        s = settings(github_repository="you/app", app_version="1.2.0")
+        with mock.patch.object(process_exit, "settings", return_value=s):
+            for template in (False, True):
+                url = process_exit.issue_form_url(s, report, template=template)
+                (title,) = parse_qs(urlsplit(url).query)["title"]
+                self.assertIn("%USERPROFILE%", title)
+                self.assertNotIn("First", title)
+                self.assertLessEqual(len(title), 120)
+
+    def test_the_report_link_of_a_launcher_error_has_a_clean_title(self):
+        from pyapp.DONT_CHANGE.scripts import entrypoint
+
+        error = PermissionError("Access denied: C:\\Users\\" + "First Last" + "\\app\\file.txt")
+        with contextlib.redirect_stderr(io.StringIO()) as output:
+            entrypoint._print_template_report_link(error)
+        self.assertIn("%USERPROFILE%", unquote(output.getvalue()))
+        self.assertNotIn("First", unquote(output.getvalue()))
 
     def test_an_error_in_the_launchers_code_can_be_reported_to_the_template(self):
         from pyapp.DONT_CHANGE.scripts.github import issues

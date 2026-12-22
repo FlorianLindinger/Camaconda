@@ -2,18 +2,24 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import io
 import json
 import os
+import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
 from pathlib import Path
 from typing import Dict, List, Optional
 from unittest import mock
 
-from project_location import DONT_CHANGE  # noqa: F401 - puts the code folder on sys.path
+from project_location import PROJECT_ROOT  # also puts the code folder on sys.path
 
 # isort: split
 
@@ -101,6 +107,38 @@ class UpdateCheckTests(unittest.TestCase):
                 self.assertIsNone(release)
                 self.assertIn(expected, problem)
         self.assertIn("not a GitHub repository", update_check.fetch_release("not a repository")[1])
+
+    def test_the_launcher_download_is_compared_with_githubs_checksum(self):
+        data = b"the archive"
+        address = "https://example.com/launcher.zip"
+        good = hashlib.sha256(data).hexdigest()
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "release.zip"
+            for digest, content, problem in (
+                ("sha256:" + "0" * 64, data, "wrong checksum"),
+                ("sha256:" + good, IncompleteRead(b"the"), "download failed"),
+                ("sha256:" + good, data, ""),
+                (None, data, ""),  # GitHub's archive of a tag has none
+            ):
+                release = {
+                    "tag_name": "v3.0.0",
+                    "assets": [{"name": "launcher.zip", "browser_download_url": address, "digest": digest}],
+                }
+                answers = [mock.MagicMock(), mock.MagicMock()]
+                answers[0].__enter__.return_value.read.return_value = json.dumps(release).encode()
+                answers[1].__enter__.return_value.read.side_effect = [content]
+                with self.subTest(digest=digest, problem=problem), mock.patch(
+                    "urllib.request.urlopen", side_effect=answers
+                ), contextlib.redirect_stdout(io.StringIO()) as output:
+                    if problem:
+                        with self.assertRaisesRegex(SetupError, problem):
+                            update_launcher._download_latest(target)
+                        self.assertFalse(target.exists())
+                    else:
+                        update_launcher._download_latest(target)
+                        self.assertEqual(target.read_bytes(), data)
+                        self.assertEqual("no checksum" in output.getvalue(), digest is None)
+                        target.unlink()
 
     def test_same_or_older_releases_are_not_shown(self):
         with mock.patch.object(update_check.paths, "LAUNCHER_VERSION", "2.0.0"):
@@ -222,6 +260,38 @@ class UpdateLauncherTests(unittest.TestCase):
             (launcher / name).parent.mkdir(parents=True, exist_ok=True)
             (launcher / name).write_text(text, encoding="utf-8")
         return launcher
+
+    def test_update_window_starts_outside_the_launcher_and_honors_skip_setup(self):
+        root = self.folder() / "App & tools"
+        current = self.launcher(root, "1.0", {})
+        new = self.launcher(root / "update", "2.0", {})
+        backup = root / "backup"
+        transaction = launcher_swap.UpdateTransaction(
+            current,
+            new,
+            backup,
+            "1.0",
+            "2.0",
+            launcher_swap.fingerprint(launcher_swap.file_hashes(current)),
+            launcher_swap.fingerprint(launcher_swap.file_hashes(new)),
+        )
+        with mock.patch.object(update_launcher.os, "getppid", return_value=0), mock.patch.object(
+            subprocess, "Popen"
+        ) as start, mock.patch("builtins.print"):
+            update_launcher._start_swap(transaction)
+        # Exercise the actual isolated interpreter command without opening a desktop window.
+        result = subprocess.run(  # noqa: S603
+            start.call_args.args[0],
+            cwd=start.call_args.kwargs["cwd"],
+            input=b"s\n\n",
+            capture_output=True,
+            check=False,
+            timeout=15,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(b"run Setup", result.stdout)
+        self.assertEqual(update_launcher.launcher_version(current), "2.0")
+        self.assertEqual(update_launcher.launcher_version(backup), "1.0")
 
     def test_only_newer_versions_and_majors_only_when_allowed(self):
         self.assertEqual(update_launcher.update_problem("1.2.3", "1.3.0", False), "")
@@ -365,6 +435,40 @@ class UpdateLauncherTests(unittest.TestCase):
         self.assertEqual((current / "tmp" / "cache.txt").read_text(encoding="utf-8"), "local")
         self.assertFalse(new.exists())
 
+    def test_a_swap_cut_off_between_its_renames_leaves_a_complete_backup_that_setup_names(self):
+        root = self.folder()
+        launcher = root / "code" / "pyapp"
+        current = self.launcher(launcher, "1.2.3", {})
+        new = self.launcher(launcher / "generated" / "update", "1.3.0", {})
+        backup = launcher / "generated" / "backups" / "DONT_CHANGE-1.2.3"
+        code = (
+            "import os, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import launcher_swap\n"
+            "rename = Path.rename\n"
+            "def stop(path, target):\n"
+            "    rename(path, target); os._exit(9)\n"
+            "Path.rename = stop; launcher_swap.swap(*map(Path, sys.argv[2:]))\n"
+        )
+        folders = [Path(launcher_swap.__file__).parent, current, new, backup]
+        ended = subprocess.run([sys.executable, "-B", "-c", code, *map(str, folders)], check=False)  # noqa: S603
+        self.assertEqual(ended.returncode, 9)
+        self.assertFalse(current.exists())
+        self.assertEqual(update_launcher.launcher_version(backup), "1.2.3")
+        self.assertEqual(update_launcher.launcher_version(new), "1.3.0")
+
+        setup = next(PROJECT_ROOT.glob("Setup*.cmd"))
+        shutil.copyfile(setup, root / setup.name)
+        shown = subprocess.run(  # noqa: S603
+            [os.environ.get("COMSPEC", "cmd.exe"), "/d", "/c", str(root / setup.name)],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=60,
+            check=False,
+        )
+        self.assertIn("generated\\backups", shown.stdout)
+        self.assertEqual(shown.returncode, 1)
+
     def test_a_failed_swap_puts_the_old_folder_back(self):
         root = self.folder()
         current = self.launcher(root, "1.2.3", {})
@@ -391,11 +495,14 @@ class UpdateLauncherTests(unittest.TestCase):
         with mock.patch.object(launcher_swap.shutil, "copytree", side_effect=PermissionError("locked")), mock.patch(
             "builtins.input", return_value=""
         ), mock.patch("builtins.print") as printed, mock.patch.object(
-            launcher_swap.ctypes, "windll", create=True
-        ) as windows, mock.patch.object(launcher_swap.subprocess, "run") as setup:
-            self.assertEqual(launcher_swap.main(arguments), 0)
-        if os.name == "nt":
-            windows.kernel32.SetConsoleTitleW.assert_called_once_with("Update PyApp launcher")
+            launcher_swap.subprocess, "run", return_value=mock.Mock(returncode=0)
+        ) as setup:
+            status = mock.Mock()
+            self.assertEqual(launcher_swap.main(arguments, status=status), 0)
+        self.assertEqual(
+            [call.args[1] for call in status.call_args_list],
+            ["INPUT REQUIRED", "RUNNING", "INPUT REQUIRED", "RUNNING", "CHECK OUTPUT"],
+        )
         self.assertEqual(setup.call_args.kwargs["env"]["PYAPP_TERMINAL_TITLE"], "Update PyApp launcher")
         output = "\n".join(str(call.args[0]) for call in printed.call_args_list if call.args)
         self.assertIn("Updated", output)

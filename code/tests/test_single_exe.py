@@ -72,6 +72,12 @@ def test_the_build_includes_modules_that_are_imported_by_name():
     assert f"--hidden-import={_FIT_FUNCTION[0]}" in build["extra_args"]
 
 
+def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
+    settings = runpy.run_path(str(PYAPP / "developer_settings.py"))
+    captures = Path(runpy.run_path(config.__file__)["CAPTURES_DIR"])
+    assert Path(settings["open_folder_path"]) == captures
+
+
 def test_nuitka_build_uses_persistent_data_folders():
     settings = runpy.run_path(config.__file__, init_globals={"__compiled__": object()})
     assert settings["COMPILED"]

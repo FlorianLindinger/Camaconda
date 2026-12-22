@@ -55,7 +55,7 @@ def is_the_template_itself() -> bool:
 def scripts_outside() -> List[Path]:
     """The .cmd files of a project outside DONT_CHANGE (kept when DONT_CHANGE is replaced)."""
     scripts = list(PROJECT_ROOT.glob("*.cmd")) + list((CODE / "pyapp").glob("*.cmd"))
-    for folder in ("icons", "compilation", "fallback_start", "report"):
+    for folder in ("icons", "compilation", "fallback_start", "bugs_and_feature_requests", "report"):
         scripts += (CODE / "pyapp" / folder).rglob("*.cmd")
     scripts += (CODE / "tests").rglob("*.cmd")
     return scripts
@@ -165,6 +165,7 @@ class ExistingProjectTests(unittest.TestCase):
     def test_protected_setting_names_still_exist(self):
         defaults = config.default_setting_expressions(pyapp_settings.DEFAULT_SETTINGS_PATH)
         older = {name for actions in config.EVENT_ACTIONS.values() for name in actions.values()}  # still accepted
+        older |= set(config.OLDER_SETTINGS)
         self.assertEqual(sorted(set(pyapp_settings.PROTECTED_SETTING_NAMES) - set(defaults) - older), [])
 
     def test_scripts_outside_use_only_protected_paths(self):
@@ -194,7 +195,19 @@ class ExistingProjectTests(unittest.TestCase):
     def test_the_fallback_start_needs_nothing_else_from_the_launcher(self):
         path = DONT_CHANGE / pyapp_settings.FALLBACK_START_PATH.replace("\\", "/")
         imported = set()
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        # A guarded import is optional. test_fallback.py starts an app without the launcher's modules.
+        optional = {
+            child
+            for guard in ast.walk(tree)
+            if isinstance(guard, ast.Try)
+            and any(isinstance(handler.type, ast.Name) and handler.type.id == "Exception" for handler in guard.handlers)
+            for statement in guard.body
+            for child in ast.walk(statement)
+        }
+        for node in ast.walk(tree):
+            if node in optional:
+                continue
             if isinstance(node, ast.Import):
                 imported.update(alias.name.split(".")[0] for alias in node.names)
             elif isinstance(node, ast.ImportFrom):

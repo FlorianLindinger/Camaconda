@@ -31,7 +31,6 @@ from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.config import (
     DEV_SETTINGS_PATH,
     all_packages,
-    edit_settings,
     package_entries,
     parse_requirements,
     project_source,
@@ -39,11 +38,11 @@ from pyapp.DONT_CHANGE.scripts.config import (
     requirement_key,
     requirements_file_entries,
     requirements_file_path,
-    set_list_setting,
     settings,
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
+    finish_tool,
     print_choices,
     print_heading,
     print_info,
@@ -53,6 +52,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 from pyapp.DONT_CHANGE.scripts.dev_tools import pyproject_import as project
 from pyapp.DONT_CHANGE.scripts.env.project_dependencies import legacy_array
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings, set_list_setting
 
 # Where to look, and for which names (exact names, then requirements*.txt).
 SEARCH_FOLDERS = (paths.PYTHON_SCRIPTS_DIR, paths.SHORTCUT_OUTPUT_DIR)  # code/ and the project folder
@@ -495,6 +495,8 @@ def check_package_files(*, always: bool = False, answer: Optional[Callable[[str]
                 entries = [pinned(e, versions) if pin else e for e in missing]
                 if _apply("add" if pin else choice, found, entries, settings(), None, write_indexes):
                     dismiss(found)
+                elif always:  # the package-files tool, not Setup's offer
+                    finish_tool("CANCELLED")
             else:
                 write_indexes()
                 dismiss(found)

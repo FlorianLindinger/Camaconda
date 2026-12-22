@@ -36,7 +36,7 @@ TEMPLATE = {
     ".gitignore": b"/*.lnk\n",
     ".gitattributes": b"*.cmd text eol=crlf\n",
     "code/main.py": b"example",
-    "code/settings.py": b"example",
+    "code/pyapp/default_settings.py": b"example",
     "code/pyapp_api.py": b"api",
     "code/pyapp/developer_settings.py": SETTINGS,
     "code/pyapp/DONT_CHANGE/B/run.bat": b"@exit /b 0\r\n",
@@ -75,6 +75,14 @@ class CommandTests(unittest.TestCase):
         changed = SETTINGS.replace(b'"PyApp-Template"', '"Größe & Co"'.encode())
         self.assertEqual(files["code/pyapp/developer_settings.py"], changed)  # line endings kept too
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["Größe & Co", "template.zip"])
+
+    def test_smoke_new_without_a_name_uses_the_default(self):
+        with mock.patch.object(Path, "cwd", return_value=self.root), mock.patch.object(tool, "run_setup") as setup:
+            self.assertEqual(tool.main(["new", "--zip", str(self.archive)]), 0)
+        setup.assert_not_called()
+        project = self.root / "App built with PyApp-Template"
+        settings = (project / tool.SETTINGS).read_bytes()
+        self.assertIn(b'program_name = "App built with PyApp-Template"', settings)
 
     def test_python_and_packages_are_set_before_the_first_setup(self):
         packages = ["pandas>=2", 'tzdata; sys_platform == "win32"']
@@ -138,7 +146,9 @@ class CommandTests(unittest.TestCase):
         tool.add_launcher(project, None, None, self.archive)
         files = files_in(project)
         self.assertEqual({name: files[name] for name in mine}, mine)
-        added = {name for name in TEMPLATE if name.startswith("code/pyapp/")} | {
+        added = {
+            name for name in TEMPLATE if name.startswith("code/pyapp/") and name != "code/pyapp/default_settings.py"
+        } | {
             "Setup - run first.cmd",
             ".gitattributes",
         }
@@ -200,12 +210,23 @@ class CommandTests(unittest.TestCase):
             release = tool.latest_release()
         self.assertEqual(release, tool.Release("1.2.0", "https://x/" + names[2], names[2]))
 
+    def test_add_creates_files_without_running_setup(self):
+        for arguments in ((), ("--no-setup",)):
+            with self.subTest(arguments=arguments), tempfile.TemporaryDirectory() as folder:
+                project = Path(folder)
+                (project / "code").mkdir()
+                (project / "code/main.py").write_bytes(b"pass\n")
+                with mock.patch.object(tool, "run_setup") as setup:
+                    self.assertEqual(tool.main(["add", folder, "--zip", str(self.archive), *arguments]), 0)
+                setup.assert_not_called()
+                self.assertTrue((project / tool.SETTINGS).is_file())
+
     @unittest.skipUnless(os.name == "nt", "Setup needs Windows")
-    def test_main_runs_setup_in_the_new_folder(self):
+    def test_main_runs_setup_in_the_new_folder_when_requested(self):
         with mock.patch.object(tool.subprocess, "run") as run, mock.patch.object(
             tool.Path, "cwd", return_value=self.root
         ):
             run.return_value.returncode = 3
-            self.assertEqual(tool.main(["new", "R&D", "--zip", str(self.archive)]), 3)
+            self.assertEqual(tool.main(["new", "R&D", "--zip", str(self.archive), "--setup"]), 3)
         self.assertEqual(run.call_args.kwargs["cwd"], str(self.root / "R&D"))
         self.assertEqual(run.call_args.args[0][-2:], ["code\\pyapp\\DONT_CHANGE\\B\\run.bat", "setup"])

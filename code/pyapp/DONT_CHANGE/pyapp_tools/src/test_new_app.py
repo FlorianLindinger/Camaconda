@@ -6,9 +6,10 @@ workflows in a fresh checkout, as GitHub would:
     on Windows  Setup, then the app checks workflow (environment, Ruff, Pyrefly, the example tests)
     on Linux    the leak check workflow, over the whole history as for a new branch
 
-GitHub runs both (pyapp-template-launcher-tests.yml). Only committed files are tested.
+GitHub runs both (pyapp-template-launcher-tests.yml). On Windows --linux runs the second one in WSL.
+Only committed files are tested.
 
-Usage: test_new_app.bat [--keep]
+Usage: test_new_app.bat [--keep] [--linux] [--distribution Ubuntu]
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from typing import Dict, List, NamedTuple
 import _git
 import _ui
 import test_fresh_clone as fresh
+import test_linux
 from _paths import PROJECT_ROOT
 
 APP_NAME = "New App"
@@ -153,10 +155,22 @@ def check_linux(app: Path, checkout: Path, temporary: Path) -> None:
     run_workflow(checkout / "code" / "pyapp" / "DONT_CHANGE" / "data" / "workflows" / "leaks.yml", checkout, temporary)
 
 
+def check_in_wsl(distribution: str, keep: bool) -> None:
+    """Run this file in WSL, which checks the Linux workflow of the same commit."""
+    script = test_linux.linux_path(distribution, Path(__file__))
+    command = ["env", "FORCE_COLOR=1", "python3", "-B", script, *(["--keep"] if keep else [])]
+    _ui.info(test_linux.run_linux(distribution, command, timeout=STEP_TIMEOUT_SECONDS, include_stderr=True))
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--keep", action="store_true", help="keep the temporary app")
+    parser.add_argument("--linux", action="store_true", help="on Windows: run the Linux part in WSL")
+    parser.add_argument("--distribution", default="Ubuntu", help="the WSL distribution (default Ubuntu)")
     arguments = parser.parse_args()
+    if arguments.linux and os.name == "nt":
+        check_in_wsl(arguments.distribution, arguments.keep)
+        return 0
     _ui.heading("New app on GitHub")
     fresh.report_uncommitted()
     # Resolved: a short name such as RUNNER~1 would not match the paths the tools print.
