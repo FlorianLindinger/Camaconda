@@ -1,6 +1,33 @@
 # App TODO
 
+%USERPROFILE%\Downloads\camaconda-social-preview.png
 
+
+
+
+ORCID and DOI (about 15 minutes, free)
+An ORCID is a permanent ID for you as an author. A DOI makes Camaconda citable. Do this before publishing 1.2.0, because Zenodo only archives releases made after you switch it on.
+
+Register at orcid.org and copy your ID (0000-0000-0000-0000).
+Send me the ID and I'll add it to CITATION.cff, or add this line yourself under your name, indented like family-names: orcid: "https://orcid.org/0000-0000-0000-0000"
+Log in to zenodo.org with GitHub.
+Open Zenodo's GitHub page and switch Camaconda on.
+Publish 1.2.0 on GitHub. Zenodo then archives it and creates the DOI.
+Zenodo gives one DOI per version and one for all versions. Put the one for all versions in the README and CITATION.cff.
+
+Code signing
+Option	Cost	Shown as publisher	For you?
+SignPath Foundation	Free for open source	SignPath Foundation	Best fit
+Microsoft Artifact Signing	From $9.99 a month	You	Individuals only in the US or Canada, organizations also in the EU
+Certificate from a certificate authority	Usually a few hundred a year
+
+Steps for SignPath
+
+Publish 1.2.0 unsigned first. They require that the project is already released in the form to be signed, here the .exe.
+Turn on two-factor login for GitHub, and later for SignPath.
+Add a "Code signing policy" section to the README with their required sentence, who approves releases, and a privacy note.
+Apply on signpath.org. Mention that the bundled Aravis files are unmodified open-source (LGPL) builds.
+Once accepted, the build needs one more step: GitHub builds the .exe, you approve it at SignPath, and the signed file comes back. The proof of origin must then be made for the signed file.
 
 -------------
 
