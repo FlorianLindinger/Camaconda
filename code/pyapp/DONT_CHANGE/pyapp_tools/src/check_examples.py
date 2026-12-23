@@ -1,38 +1,24 @@
-"""Exercise the quick start exactly as published, with dialogs replaced by test inputs."""
+"""Check the settings that the README shows, and that the guide names only existing commands."""
 
 from __future__ import annotations
 
 import ast
-import os
 import re
-import shutil
-import subprocess
+import runpy
 import sys
 import tempfile
 from pathlib import Path
-from typing import List
+from types import SimpleNamespace
+from typing import Any, Dict, List, Set
 
 import _ui
 from _paths import CODE_DIR, PROJECT_ROOT
 
 sys.path.insert(0, str(CODE_DIR))
+from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.dev_tools.main import COMMANDS
 
-RUNNER = """import runpy
-import sys
-from pathlib import Path
-from unittest.mock import patch
-
-sys.path.insert(0, sys.argv[1])
-import pyapp_api
-
-print("Python", sys.version)
-with patch("tkinter.filedialog.askopenfilename", return_value="weekly.csv"), patch.object(pyapp_api, "message_box") as dialog:
-    runpy.run_path("example.py")
-    dialog.assert_called_once()
-    if "weekly.csv" not in dialog.call_args.args[0] or not dialog.call_args.args[0].endswith("1 of 3"):
-        raise RuntimeError("The README promises 1 of 3")
-"""
+SETTINGS = CODE_DIR / "pyapp" / "developer_settings.py"
 
 
 def documented_commands(guide: str) -> List[str]:
@@ -41,56 +27,41 @@ def documented_commands(guide: str) -> List[str]:
     return re.findall(r"^\| `([a-z-]+)(?=[ `])", "\n".join(tables), re.MULTILINE)
 
 
+def with_examples(settings: str, examples: List[str]) -> Dict[str, Any]:
+    """The values of developer_settings.py after pasting the README's examples into it, in their order."""
+    known = _assigned(settings)
+    for example in examples:
+        unknown = _assigned(example) - known
+        if unknown:
+            raise RuntimeError(f"The README names settings that do not exist: {sorted(unknown)}")
+    with tempfile.TemporaryDirectory(prefix="pyapp-example-") as folder:
+        path = Path(folder) / SETTINGS.name
+        path.write_text("\n".join([settings, *examples]), encoding="utf-8")
+        return runpy.run_path(str(path))
+
+
 def main() -> int:
     text = (PROJECT_ROOT / "README.md").read_text(encoding="utf-8")
-    config, example = re.findall(r"^```python\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
-    (sample,) = re.findall(r"^```csv\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
-    settings = ast.parse((CODE_DIR / "pyapp/developer_settings.py").read_text(encoding="utf-8"))
-    names = {node.id for node in ast.walk(settings) if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
-    values = {}
-    for item in ast.parse(config).body:
-        if (
-            not isinstance(item, ast.Assign)
-            or not isinstance(item.targets[0], ast.Name)
-            or item.targets[0].id not in names
-        ):
-            raise RuntimeError(f"Unknown README setting at line {item.lineno} of the example.")
-        values[item.targets[0].id] = ast.literal_eval(item.value)
+    examples = re.findall(r"^```python\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
+    if not examples:
+        raise RuntimeError("The README shows no settings. Adapt this check when its examples move.")
+    values = with_examples(SETTINGS.read_text(encoding="utf-8"), examples)
+    config.validate(SimpleNamespace(**{name: value for name, value in values.items() if not name.startswith("__")}))
     guide = (CODE_DIR / "pyapp/README.md").read_text(encoding="utf-8")
     commands = documented_commands(guide)
     if not commands or set(commands) - COMMANDS.keys():
         raise RuntimeError(f"Check the documented commands: {sorted(set(commands) - COMMANDS.keys())}")
-    print(f"{len(commands)} documented commands, settings {sorted(values)}")
-    uv = os.environ.get("PYAPP_UV") or shutil.which("uv")
-    if not uv:
-        raise RuntimeError("The isolated README example needs uv.")
-    with tempfile.TemporaryDirectory(prefix="pyapp-example-") as folder:
-        work = Path(folder)
-        (work / "weekly.csv").write_text(sample, encoding="utf-8")
-        (work / "example.py").write_text(example, encoding="utf-8")
-        (work / "runner.py").write_text(RUNNER, encoding="utf-8")
-        # Only the trusted checkout's example runs. Do not install anything in the app.
-        return subprocess.run(  # noqa: S603
-            [
-                uv,
-                "run",
-                "--no-project",
-                "--isolated",
-                "--python",
-                values["python_version"],
-                "--with",
-                values["packages"].strip(),
-                "python",
-                "-B",
-                "-X",
-                "utf8",
-                "runner.py",
-                str(CODE_DIR),
-            ],
-            cwd=work,
-            check=False,
-            timeout=600,
-        ).returncode
+    shown = sorted(name for example in examples for name in _assigned(example))
+    print(f"{len(commands)} documented commands, settings {shown}")
+    return 0
+
+
+# --- Private helpers ---
+
+
+def _assigned(code: str) -> Set[str]:
+    nodes = ast.walk(ast.parse(code))
+    return {node.id for node in nodes if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)}
 
 
 if __name__ == "__main__":

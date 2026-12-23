@@ -329,6 +329,7 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
                 except (OSError, RuntimeError):
                     return b""  # a VM that cannot even take a screenshot counts as unchanged
 
+            run("modifyvm", clone, "--vm-process-priority", "low")  # whoever uses this PC goes first
             try:
                 run("startvm", clone, "--type", "headless")
             except RuntimeError:

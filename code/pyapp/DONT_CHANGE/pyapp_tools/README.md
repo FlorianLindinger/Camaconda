@@ -79,7 +79,7 @@ logs, screenshots and `results.json`. To choose another empty directory, pass
 | History | The leak check over every commit on every branch and tag: the quick check reads only outgoing commits, a release publishes all of them. |
 | Latest tools | Fresh isolated Ruff and Pyrefly via uv. The monthly GitHub workflow runs `verify_launcher.py --latest` too. |
 | Candidate | Exact ZIP contents against tracked working files. The real updater extracts and swaps the launcher in a customized fixture, encounters a Windows sharing violation, retries and rolls back. Checks app code, settings, dependencies, lock file, icon and a read-only ZIP destination. |
-| Documentation | Checks the quick-start setting names and developer commands, then runs the CSV example with the documented Python and pandas in an isolated environment. Replaces the dialogs with the sample file and checks the result. |
+| Documentation | Pastes the README's settings examples into `developer_settings.py` and validates the result, as a start does. Checks that the guide names only existing developer commands. |
 | Workflows | The syntax of the template's and the apps' GitHub workflow files (actionlint) |
 | App checks | Run `dev check-ruff-pyrefly` with the app's own lint, format and type rules. App Pyrefly warnings remain informational. |
 | Slow | Real downloads, supported Python checks, a fresh clone of HEAD, path lengths, Node.js browser tests, the app's tests and Linux in WSL (shell tests, fallback start and build) |
@@ -106,13 +106,20 @@ after testing it unless you use `--keep`. After a compiler's first build two run
 still fails the check, but independent versions and builds continue.
 
 `check_all` and `check_slow` first run the quick checks one after the other. Then the long ones run side
-by side: as many as fit into the free memory (1.5 GB stay free) and the processors. Their output is
+by side: as many as fit into the free memory (3 GB stay free) and the processors. Their output is
 in the logs; the window shows what starts and ends. Use `--one-at-a-time` to run them one after the
 other. With `PYAPP_STARTUP_BASELINE` set, the Windows guest runs without other checks beside it, so
 its startup time stays comparable.
 
 On GitHub, the run's summary page shows the result on each Python, the failed tests with their
 reasons and which other check failed (`src/_github_summary.py`).
+
+### Using the PC during the checks
+
+The tests, `check_all`, `test_compilation_presets` and `test_compiled_app` run with low priority on half of
+the processors (`src/_background.py`), and so does everything they start. The virtual machines get a low priority, too.
+Your other programs therefore go first. The checks take longer that way; set `PYAPP_CHECKS_FULL_SPEED=1` to use the
+whole PC when nobody needs it. This does not limit the virus scanner, which reads every file that the checks create.
 
 ### Windows during the tests
 

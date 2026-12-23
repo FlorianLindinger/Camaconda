@@ -346,8 +346,9 @@ runs only on `main`. The original `"compile"` setting is an alias for `"compile-
 3. The workflow builds each executable as `<repository>-v1.2.0-windows.exe` and starts it once
    when `start_test` is enabled. When the workflow builds multiple presets, it adds the list position and preset
    name to each filename, such as `<repository>-v1.2.0-windows-1-nuitka-exe-optimized.exe`.
-   The workflow attests each file, keeps it as a workflow artifact and adds it to the tag's release
-   (created when missing).
+   The workflow attests each file, keeps it as a workflow artifact and adds it to the tag's release.
+   Without one, it creates a draft, adds the files and then publishes it. If you saved a draft for the tag
+   before, it stays a draft, so that you can check it and publish it yourself.
 
 Anyone can then check that a downloaded file was built from your repository by that workflow, and
 from which commit:
@@ -435,8 +436,9 @@ A build contains other people's software, and most licenses ask you to pass thei
 collects the texts of Python and of every package in the app's environment. The program saves them as
 `licenses.txt` beside its logs, with the program's version and compiler at the top, and the last entry of
 the taskbar menu opens them. The file starts with the address of `github_repository`, if set, and your own
-license: the `LICENSE` file in the project folder, once you have replaced its placeholder. The MIT license of
-PyApp-Template follows, because the program contains its code. Check the result: a
+license: the `LICENSE` file in the project folder, once you have replaced its placeholder.
+`THIRD_PARTY_NOTICES.md` follows, where you list code and files from others. Then comes the MIT license of
+PyApp-Template, because the program contains its code. Check the result: a
 package without a text is listed with the name of its license only, and some licenses ask for more. For
 example, the LGPL of PySide6 asks you to say that you use it and to let people replace it.
 

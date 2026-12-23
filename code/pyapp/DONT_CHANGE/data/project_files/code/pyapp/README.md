@@ -15,6 +15,7 @@ environment it runs in, its icons and tools. Your own code lives one folder up, 
 - [generated/](#generated)
 - [fallback_start/ and Linux](#fallback_start-and-linux)
 - [Git](#git)
+  - [Screenshots for your README](#screenshots-for-your-readme)
 - [What you can delete](#what-you-can-delete)
 - [DONT_CHANGE/](#dont_change)
 
@@ -581,6 +582,42 @@ These rules make untracked files eligible for `git add`; they do not stage, comm
 anything, and they do not remove files that are already tracked. To explain why a path is
 ignored, run `pyapp_tools/checks/single/check_repository.bat --why PATH` inside `DONT_CHANGE`.
 
+### Screenshots for your README
+
+For a public GitHub app, keep large screenshots and animated WebPs on a separate
+`media` branch. They appear in the README without adding files to your release ZIP.
+Readers need internet access to see them. Keep icons and any files the app opens
+in the app itself.
+
+1. In PowerShell, open your app repository. With a recent version of Git, use
+   [a worktree](https://git-scm.com/docs/git-worktree) to create a folder **beside**
+   your app. It starts on an empty branch. Your app folder stays on its usual branch.
+
+   ```powershell
+   git worktree add --orphan -b media ..\app-media
+   ```
+
+2. Copy a screenshot named `demo.png` into `app-media`. Check it for private information.
+   From your app folder, publish just that file to your own GitHub repository.
+
+   ```powershell
+   git -C ..\app-media add -- demo.png
+   git -C ..\app-media commit -m "Add demo screenshot"
+   git -C ..\app-media push -u origin media
+   ```
+
+3. In your app's `README.md`, replace `OWNER` and `REPO` with your GitHub account and
+   repository name. Describe what the screenshot shows.
+
+   ```markdown
+   ![The main window after opening a sample file](https://raw.githubusercontent.com/OWNER/REPO/media/demo.png)
+   ```
+
+Open the README on GitHub to check the image. To update it, replace `demo.png` in
+`app-media` and repeat step 2. If `media` already exists, use
+`git worktree add ..\app-media media` to open it in a new folder. A full Git clone
+can still download the [history of other branches](https://git-scm.com/docs/git-clone).
+
 ## What you can delete
 
 None of these is needed to run your app (paths from the project folder):
@@ -601,7 +638,7 @@ None of these is needed to run your app (paths from the project folder):
 | `code/pyapp/DONT_CHANGE/pyapp_tools` | Tools for maintaining the template (release, tests on all Pythons, leak check, Git hooks). It also holds the launcher's tests. Keep it for the Developer Tools app checks, `git_hooks`, or if a leak or app-check workflow is enabled in `github_actions`. |
 
 Anything deleted inside `DONT_CHANGE` returns when you update the launcher; delete it again then.
-Keep `LICENSE.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
+Keep `LICENSE`, `THIRD_PARTY_NOTICES.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
 
 ## DONT_CHANGE/
 

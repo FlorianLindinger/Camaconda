@@ -38,7 +38,7 @@ args = parser.parse_args()
 sys.path.insert(0, str(TESTS))
 from groups import FOLDERS, GROUPS, all_test_files, group_files
 from project_location import PROJECT_ROOT
-from pyapp.DONT_CHANGE.pyapp_tools.src import _durations, _hidden_desktop, _ui
+from pyapp.DONT_CHANGE.pyapp_tools.src import _background, _durations, _hidden_desktop, _ui
 
 
 def selected_files() -> List[Path]:
@@ -105,6 +105,8 @@ if args.smoke and args.names:
     parser.error("--smoke selects its own tests")
 files: List[Path] = [] if args.smoke else selected_files()
 exit_code = None
+if not args.folder:
+    _background.stay_in_background()
 needs_explorer = any(path.name in NEED_EXPLORER for path in files)
 if args.folder:  # a child process of -j, already where the others run
     exit_code = _hidden_desktop.run_visible() if needs_explorer else None
@@ -125,7 +127,7 @@ if not args.folder and (args.smoke or not args.names or args.names == ["slow"]):
             flush=True,
         )
 if args.jobs != 1 and len(files) > 1:
-    raise SystemExit(not run_in_parallel(files, args.jobs or os.cpu_count() or 1))
+    raise SystemExit(not run_in_parallel(files, args.jobs or _background.processors()))
 # One discovery per file: a selection may mix files of both folders. A new loader each time:
 # before Python 3.9, a loader keeps the first top-level folder and refuses the other folder.
 if args.smoke:

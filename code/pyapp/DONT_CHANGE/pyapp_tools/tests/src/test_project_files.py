@@ -68,6 +68,16 @@ class CreateMissingFilesTests(unittest.TestCase):
             self.assertEqual(tool.create_missing_files(source, root)[:2], ([], [tool.BUILD_SETTINGS]))
             self.assertEqual(tool.create_missing_files(source, Path(folder) / "new").created, [tool.BUILD_SETTINGS])
 
+    def test_an_app_with_a_license_gets_no_second_one(self):
+        files = dict.fromkeys(tool.LICENSE_FILES, b"template")
+        with tempfile.TemporaryDirectory() as folder:
+            source = write_files(Path(folder) / "files", files)
+            for name in ("LICENSE.md", "LICENSE", "LICENCE.txt"):
+                root = write_files(Path(folder) / name, {name: b"mine"})
+                with self.subTest(name=name):
+                    self.assertEqual(tool.create_missing_files(source, root).created, [])
+            self.assertEqual(tool.create_missing_files(source, Path(folder) / "new").created, list(files))
+
     def test_an_existing_rule_file_reports_only_the_rules_it_lacks(self):
         template = b"# comment\n* text=auto\n*.cmd text eol=crlf\n\n"
         with tempfile.TemporaryDirectory() as folder:

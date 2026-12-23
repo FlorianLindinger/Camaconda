@@ -62,6 +62,9 @@ BUILD_SETTINGS = "code/pyapp/compilation/modifiable_presets.json"
 OLD_BUILD_SETTINGS = "code/pyapp/compilation/settings.json"
 ISSUE_SHORTCUTS = "code/pyapp/bugs_and_feature_requests/"
 OLD_ISSUE_SHORTCUTS = "code/pyapp/report/"
+# An app with its own license file gets neither: LICENSE would add a placeholder beside it, and the
+# LICENSE.md of older launchers holds the notices too.
+LICENSE_FILES = ("LICENSE", "THIRD_PARTY_NOTICES.md")
 OWN_TOOL_SETTINGS = ("pyproject.toml", "ruff.toml", ".ruff.toml", "pyrefly.toml")
 
 fail_message = "Creating the project files failed: {e}"
@@ -82,7 +85,7 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
     """Copy each file below `source` to the same place below `root`, unless it exists there.
 
     TOOL_SETTINGS is also skipped when `root` has its own (OWN_TOOL_SETTINGS), and BUILD_SETTINGS
-    when `root` has OLD_BUILD_SETTINGS.
+    when `root` has OLD_BUILD_SETTINGS, and LICENSE_FILES when `root` has any license file.
 
     Parameters
     ----------
@@ -98,6 +101,7 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
         also the template's rules they lack.
     """
     own_tool_settings = any((root / name).exists() for name in OWN_TOOL_SETTINGS)
+    own_license = _has_license(root)  # before LICENSE is created
     created: List[str] = []
     skipped: List[str] = []
     lacking: Dict[str, List[str]] = {}
@@ -115,8 +119,10 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
                 if rules:
                     lacking[name] = rules
             continue
-        if (name == TOOL_SETTINGS and own_tool_settings) or (
-            name == BUILD_SETTINGS and (root / OLD_BUILD_SETTINGS).is_file()
+        if (
+            (name == TOOL_SETTINGS and own_tool_settings)
+            or (name == BUILD_SETTINGS and (root / OLD_BUILD_SETTINGS).is_file())
+            or (name in LICENSE_FILES and own_license)
         ):
             skipped.append(name)
             continue
@@ -193,6 +199,8 @@ def main() -> None:
             print_info(f"Skipped {name}: the project folder has its own checker settings.")
         elif name == BUILD_SETTINGS and not (PROJECT_ROOT / name).exists():
             print_info(f"Kept {OLD_BUILD_SETTINGS} as the build settings.")
+        elif name in LICENSE_FILES and not (PROJECT_ROOT / name).exists():
+            print_info(f"Skipped {name}: the project folder has its own license file.")
         else:
             print_warn(f"Skipped {name}: it already exists and was left unchanged.")
     print_success(f"{len(created)} created, {len(skipped)} skipped.")
@@ -218,6 +226,10 @@ def main() -> None:
 
 
 # --- Private helpers ---
+
+
+def _has_license(root: Path) -> bool:
+    return any(path.is_file() for path in root.glob("LICEN[CS]E*"))
 
 
 def _report_ignored(project_files: List[str]) -> None:

@@ -10,10 +10,12 @@ Then [check the code](#5-check-the-code-with-ruff-and-pyrefly),
 - [2. Make it yours](#2-make-it-yours)
 - [3. Choose how it behaves](#3-choose-how-it-behaves)
 - [4. Set up Git and GitHub](#4-set-up-git-and-github)
+  - [Secure the repository on GitHub](#secure-the-repository-on-github)
 - [5. Check the code with Ruff and Pyrefly](#5-check-the-code-with-ruff-and-pyrefly)
 - [6. Add tests](#6-add-tests)
 - [7. Before you share it](#7-before-you-share-it)
   - [Windows code signing](#optional--sign-the-windows-executable)
+  - [A DOI with Zenodo](#optional--make-your-app-citable-with-a-doi)
   - [Publishing to PyPI](#optional--publish-a-python-package-on-pypi)
 - [8. For each release](#8-for-each-release)
 - [9. Now and then](#9-now-and-then)
@@ -73,7 +75,10 @@ in the developer tools for Python, packages and shortcut problems.
       `import settings`. Set `user_settings_path = ""` if the app does not use a settings file.
 - [ ] **README.** Replace the template instructions with what your app does, what users need,
       how to start it and one example with an expected result.
-- [ ] **License:** replace the placeholder in the project's `LICENSE.md` with your chosen license.
+- [ ] **License:** replace everything in the project's `LICENSE` with the text of your chosen license, and
+      add nothing else: GitHub then recognizes it.
+- [ ] **Code and files from others:** list them in `THIRD_PARTY_NOTICES.md`, for example copied code, icons
+      or a manufacturer's DLL.
 - [ ] **AI agents:** describe your app under "This app" in `AGENTS.md`, or delete the file if you use none.
 - [ ] **Leftovers:** see [what you can delete](README.md#what-you-can-delete).
 
@@ -128,6 +133,77 @@ and on GitHub through **Actions**. You can use either or both.
       step. If a test passes locally, check for missing files or undeclared packages.
       With the defaults, pushing a different branch alone won't trigger these checks.
       Open a pull request targeting `main` to check the changes before merging.
+
+### Secure the repository on GitHub
+
+GitHub copies the template's files into your repository, but not its settings. Turn these on once
+for each repository, in this order. It takes about 10 minutes. The most useful ones come first.
+
+Everything here is free for a public repository. In a private one, GitHub offers secret scanning,
+CodeQL and rulesets only with some paid plans, so skip what you don't see.
+
+**1. Protect your account.** Whoever gets into your account can change your app for all its users.
+
+- [ ] Click your picture → **Settings → Password and authentication**. Turn on two-factor
+      authentication or add a passkey. Save the recovery codes somewhere other than this PC.
+
+**2. Let GitHub watch for problems.** In the repository, open **Settings → Advanced Security** and
+enable:
+
+| Setting | What it does | What you do later |
+| --- | --- | --- |
+| **Private vulnerability reporting** | People can tell you about a security problem without making it public. | Answer reports under the **Security** tab. |
+| **Dependabot alerts** | Warns you when a package in `uv.lock` has a known vulnerability. | Check whether your app uses the affected part. Update the package or dismiss the alert with a reason. |
+| **Dependabot security updates** | Opens a pull request when a fixed version exists. | Test your app with it before merging. You can also close it and run `upgrade` in Developer Tools. |
+| **Secret Protection** and its **Push protection** | Finds passwords and keys in the repository and stops a push that contains one. | If a secret was pushed, replace it where you got it. Deleting the file is not enough, because the history keeps it. |
+
+- [ ] All four are enabled. Leave **Dependabot version updates** off: it opens a pull request for
+      every new version, and PyApp's own actions are updated with the launcher.
+- [ ] **Optional:** add `.github/SECURITY.md` with the versions you still fix and how soon you usually
+      answer. Private reporting works without it.
+
+**3. Scan your code.** CodeQL looks for mistakes that attackers can use, for example a file name
+from the internet that is opened unchecked. It needs no file in your repository.
+
+- [ ] On the same page, next to **CodeQL analysis**, choose **Set up → Default → Edit**. Keep
+      **Python** and **GitHub Actions**. Leave out JavaScript unless you wrote some: the template
+      only brings a finished library. Then choose **Enable CodeQL**.
+- [ ] After a few minutes, open **Security → Code scanning** and read each alert. Fix those in your
+      own code. Report real ones in `code/pyapp/DONT_CHANGE/` to
+      [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template/security/advisories/new)
+      instead of editing them, since updates replace that folder. An alert can be a false alarm:
+      dismiss it and write down why.
+
+**4. Limit what workflows may do.** Open **Settings → Actions → General**.
+
+- [ ] Under **Workflow permissions**, choose read access only. PyApp's workflows ask for more
+      where they need it.
+- [ ] Under approval for pull requests from forks, choose **Require approval for all external
+      contributors**. Nobody else's code then runs in your Actions before you have looked at it.
+- [ ] Turn on the option that actions must be pinned to a **full-length commit SHA**. A changed or
+      hijacked action then can't slip in. PyApp's workflows already do this. If one of your own
+      stops working, pin its actions the same way.
+
+**5. Protect `main` and your version tags.** Open **Settings → Rules → Rulesets**. Do this after the
+checks have run once, because GitHub only suggests checks it has seen.
+
+- [ ] **New ruleset → New branch ruleset.** Set it to **Active** and add the default branch as target.
+      Turn on **Restrict deletions**, **Block force pushes** and **Require status checks to pass**.
+      Add the checks `leaks` and `PyApp app checks`. Changes that fail them can't reach `main`.
+      New commits then get there through a pull request from another branch.
+- [ ] **New ruleset → New tag ruleset.** Set it to **Active** and add the pattern `v*` as target.
+      Turn on **Restrict deletions**, **Restrict updates** and **Block force pushes**. A version then
+      always means the same code. A wrong tag needs a new version number.
+
+**6. Decide whether releases can be changed.** Immutable releases lock the files and the tag once a
+release is published, so nobody can swap your `.exe` later. You can still edit the text.
+
+- [ ] Open **Settings → General → Releases** and choose **Enable release immutability**. From then on,
+      attach all files to a **draft** release and publish it last.
+- [ ] **If GitHub builds your `.exe`** (`compile-main` or `compile-all` in `github_actions`), you
+      don't need to do anything: the build creates a draft, adds its files and then publishes it. To check
+      the files first, save a draft release for the tag *before* you push the tag. The build adds its files
+      to that draft, and you publish it.
 
 ## 5. Check the code with Ruff and Pyrefly
 
@@ -294,19 +370,106 @@ A compiled app includes its own launcher code. Rebuild and test it again to incl
 
 If you want Windows to show a verified publisher for your app, look into **code signing**.
 A signature identifies the signer and lets Windows detect changes to the signed file.
-It cannot guarantee that Windows will show no warnings. PyApp's GitHub build already
-provides a separate record of which workflow built the download (an *attestation*).
+It does not remove the Windows warning at once: Windows also warns about new signed files until enough
+people have used them. With the same signer, that trust carries over to your next versions.
+PyApp's GitHub build already provides a separate record of which workflow built the download
+(an *attestation*).
 
-- [ ] **Decide who should appear as publisher.** Check [SignPath Foundation's conditions](https://signpath.org/terms.html)
-      before applying for its open-source option. The Foundation appears as publisher.
-      Check bundled dependencies too, especially proprietary device libraries.
-- [ ] **If you use SignPath**, follow its [GitHub guide](https://docs.signpath.io/trusted-build-systems/github).
-      The template does not enable signing. A signing job uploads the unsigned build as a
-      GitHub artifact, submits its ID to SignPath, waits for approval and downloads the
-      signed output to a separate folder. Keep signing credentials in protected CI secrets.
-- [ ] **Verify the returned file.** Replace the sample path below with your executable.
-      Check that the status is `Valid` and the certificate subject matches the expected
-      publisher. Stop the release if either check fails. Test the signed app too.
+| Way | Cost | Shown as publisher | Who can use it |
+| --- | --- | --- | --- |
+| [SignPath Foundation](https://signpath.org) | Free | SignPath Foundation | Open-source projects that meet [its conditions](https://signpath.org/terms.html) |
+| [Microsoft Artifact Signing](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart) | Monthly fee | You | Individuals and organizations in [some countries](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart#prerequisites) |
+| Certificate from a certificate authority | Yearly fee | You | Anyone who passes the identity check |
+
+The steps below are for SignPath. The template can't do them for you, because the account and the
+approval of each release are yours.
+
+**1. Check that your app qualifies.**
+
+- [ ] The whole app has an [OSI-approved license](https://opensource.org/licenses), such as MIT, and
+      contains no proprietary parts. Look at bundled files too, for example a manufacturer's DLL.
+- [ ] Your license is easy to find. If GitHub doesn't show its name on the repository page, put the
+      license text alone in `LICENSE` and other notices in `THIRD_PARTY_NOTICES.md`.
+- [ ] You have already published a release with the unsigned `.exe`. SignPath requires this.
+- [ ] Everyone in the project uses two-factor authentication on GitHub.
+
+**2. Add a code signing policy.**
+
+- [ ] Put this into your README and link to it from your release texts. Delete the
+      privacy points that don't apply, and add everything else your app sends or connects to.
+
+```markdown
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+- Committers and reviewers: [your name](https://github.com/your-account)
+- Approvers: [your name](https://github.com/your-account)
+
+### Privacy
+
+This program does not collect or send usage data. It connects to other systems only for:
+
+- **Update check:** at most once a day, it asks GitHub for the newest release. The request contains no
+  data about you, but GitHub sees your IP address. Updates are installed only when you agree.
+- **Installation:** Setup downloads Python and packages from GitHub and the Python Package Index (PyPI).
+- **Problem reports:** a report opens in your browser as a GitHub form. Nothing is sent until you submit it.
+
+The privacy policies of
+[GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and
+[PyPI](https://policies.python.org/pypi.org/Privacy-Notice/) apply to their services.
+```
+
+The update check only runs with `check_for_app_updates = True`. If your app connects to nothing on its
+own, use SignPath's sentence instead: "This program will not transfer any information to other networked
+systems unless specifically requested by the user or the person installing or operating it."
+
+**3. Apply and set up SignPath.**
+
+- [ ] [Apply](https://signpath.org/apply.html) with the link to your repository. Wait for the answer
+      before you continue.
+- [ ] In SignPath, follow its [GitHub guide](https://docs.signpath.io/trusted-build-systems/github): add
+      **GitHub.com** as trusted build system, link it to your project and install the SignPath GitHub App.
+- [ ] Create an API token in SignPath. On GitHub, save it under **Settings → Secrets and variables →
+      Actions** as `SIGNPATH_API_TOKEN`. Never put it into a file.
+
+**4. Add signing to the build.**
+
+- [ ] Rename `.github/workflows/pyapp-app-compile.yml`, for example to `signed-build.yml`, and remove
+      the `compile` choice from `github_actions`. Setup then leaves your version alone. Compare it with
+      the template's workflow after launcher updates.
+- [ ] Move the `upload-artifact` step to right after **Package the build** and give it `id: unsigned`.
+      Add these steps after it, **before** the attestation: signing changes the file, so a proof made
+      earlier would not match.
+
+```yaml
+      - name: Sign with SignPath
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: signpath/github-action-submit-signing-request@<full commit SHA of its latest release>
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: <from SignPath>
+          project-slug: <from SignPath>
+          signing-policy-slug: <from SignPath>
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          output-artifact-directory: signed
+          wait-for-completion-timeout-in-seconds: 7200  # you approve by hand meanwhile
+      - name: Use the signed files
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        run: Copy-Item signed/*.exe dist/ -Force
+```
+
+- [ ] Allow at least the same extra time in the job's `timeout-minutes`.
+
+**5. For each release.**
+
+- [ ] Save a draft release for the tag, so that nothing is published before you have checked it.
+- [ ] Push the tag and wait for SignPath's request. Check the version and commit, then approve it.
+- [ ] Verify the file from the release. Replace the sample path below with your executable. The status
+      must be `Valid` and the subject must name the expected publisher. If not, don't publish it.
+- [ ] Start the signed app once and try its main function.
 
 ```powershell
 $signature = Get-AuthenticodeSignature -FilePath ".\signed\My App.exe"
@@ -314,9 +477,43 @@ $signature.Status
 $signature.SignerCertificate.Subject
 ```
 
-Generate the attestation for the **final** download and publish that same file. Signing an already
-attested executable changes its bytes. Keep any custom signing workflow separate from
-the files Setup regenerates, and make sure only the signed build goes to the release.
+### Optional — make your app citable with a DOI
+
+Useful if people use your app for research. A **DOI** is a permanent link to one exact version that
+papers can cite. [Zenodo](https://zenodo.org) creates it for free and keeps a copy of your code. An
+**ORCID** is a permanent ID for you as an author, so the citation is linked to the right person.
+
+Zenodo only archives releases that you publish **after** step 3, and only from public repositories.
+An archived version can't simply be deleted, so check that the repository contains nothing private.
+
+- [ ] **1. Get an ORCID.** Register at [orcid.org](https://orcid.org/register) and copy your ID.
+- [ ] **2. Describe your app.** Create `CITATION.cff` in the project folder. GitHub then shows
+      **Cite this repository**, and Zenodo takes the title and authors from it. Leave out `orcid` if you
+      have none.
+
+```yaml
+cff-version: 1.2.0
+message: "If you use this app in research, please cite the version you used."
+type: software
+title: "My App"
+authors:
+  - given-names: Your first name
+    family-names: Your last name
+    orcid: "https://orcid.org/0000-0000-0000-0000"
+version: "1.2.0"
+date-released: "2026-01-31"
+license: MIT
+repository-code: "https://github.com/your-account/your-repository"
+```
+
+- [ ] **3. Connect Zenodo.** Log in to [zenodo.org](https://zenodo.org) with GitHub, open
+      [its GitHub page](https://zenodo.org/account/settings/github/) and switch your repository **On**.
+- [ ] **4. Publish a release** on GitHub. A draft or a tag alone is not enough. Zenodo's GitHub page shows
+      the DOI after a few minutes. Check the title and authors there.
+- [ ] **5. Show the DOI.** Zenodo gives one DOI for each version and one for all versions. Put the one
+      for all versions into your README and into `CITATION.cff` as `doi: 10.5281/zenodo.1234567`.
+- [ ] **For each later release**, change `version` and `date-released` in `CITATION.cff` before you run
+      `release-app`. The tool does not change this file.
 
 ### Optional — publish a Python package on PyPI
 
@@ -377,6 +574,7 @@ download page for that tag, with your notes and any extra files you attach.
 
 - [ ] **Packages.** Close the app, check `list-packages --outdated` and try updating one package
       at a time with `upgrade`. Test your app before committing the new `uv.lock`.
+- [ ] **Security.** Open the **Security** tab on GitHub and go through new alerts.
 - [ ] **Python:** `update-python` for the latest patch of a fixed series such as 3.14. A loose version
       can also move to a newer series. Use `change-python` to choose another version.
 - [ ] **Launcher.** Commit your work first. Review the changes offered by `update-launcher`.

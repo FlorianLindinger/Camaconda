@@ -1,5 +1,5 @@
 {
-  "launcher_version": "2.1.0",
+  "launcher_version": "2.2.0",
   "note": "Written by pyapp_tools/release: what was protected at that release. Do not edit by hand.",
   "PROTECTED_PATHS": [
     "B\\run.bat",

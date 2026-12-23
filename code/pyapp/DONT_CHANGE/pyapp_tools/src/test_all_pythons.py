@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import _background
 import _github_summary
 import _parallel
 import _ui
@@ -274,4 +275,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    _background.stay_in_background()
     raise SystemExit(_ui.run(main))

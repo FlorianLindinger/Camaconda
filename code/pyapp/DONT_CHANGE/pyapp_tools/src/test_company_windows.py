@@ -195,6 +195,7 @@ def _boot(binary: Path, password: Path, archive: Path, output: Path, timeout: in
                 run("modifyvm", clone, "--nat-localhostreachable1", "on")  # the proxy listens only on this PC
                 windows.share_folder(run, clone, "PyAppInput", source, "Y:", readonly=True)
                 windows.share_folder(run, clone, "PyAppOutput", output, "Z:")
+                run("modifyvm", clone, "--vm-process-priority", "low")  # whoever uses this PC goes first
                 run("startvm", clone, "--type", "headless")
                 try:
                     _use_guest(run, clone, password, proxy.port, output, digest, timeout)

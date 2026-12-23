@@ -4,8 +4,8 @@
 # this repository's commit by this workflow, with
 #   gh attestation verify <file> --repo <owner>/<repository>
 # A pushed tag such as v1.2.0 also publishes the build as an asset of that tag's GitHub release
-# (created when missing). Attestations need a public repository, or GitHub Enterprise Cloud for
-# private ones. They prove where the file came from, not that its code is harmless.
+# (created when missing; a draft you saved for the tag stays a draft). Attestations need a public
+# repository, or GitHub Enterprise Cloud for private ones. They prove where the file came from, not that its code is harmless.
 name: Compile app
 
 on:
@@ -78,9 +78,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY *> $null
-          if ($LASTEXITCODE -ne 0) {
-            gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --verify-tag --generate-notes
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $draft = gh release view $tag --repo $repo --json isDraft --jq .isDraft 2> $null
+          $missing = $LASTEXITCODE -ne 0
+          # Publish last: with immutable releases, a published release accepts no more files.
+          if ($missing) {
+            gh release create $tag --repo $repo --draft --verify-tag --generate-notes
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           }
-          gh release upload $env:GITHUB_REF_NAME (Get-ChildItem dist).FullName --repo $env:GITHUB_REPOSITORY --clobber
+          gh release upload $tag (Get-ChildItem dist).FullName --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($missing) {
+            gh release edit $tag --repo $repo --draft=false
+          } elseif ($draft -eq 'true') {
+            "::notice::The files are on the draft release $tag. Check it and publish it on GitHub."
+          }

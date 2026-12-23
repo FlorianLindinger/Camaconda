@@ -4,6 +4,33 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 ## unreleased
 
+## 2.2.0 - 2026-12-23
+
+**What to do:** run `update-launcher`, then Setup. If GitHub builds your `.exe`, commit the changed workflow.
+
+The [developer checklist](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#secure-the-repository-on-github)
+explains step by step which security settings to turn on in your GitHub repository, and why.
+It also explains how to [sign your `.exe` with SignPath](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--sign-the-windows-executable),
+which is free for open-source apps, and how to [get a DOI from Zenodo](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--make-your-app-citable-with-a-doi),
+so that papers can cite your app.
+
+- **Works with immutable releases:** the build workflow creates a draft, adds the files and publishes it last.
+  A draft that you saved for the tag gets the files and stays a draft.
+- **`release-app` warns outside `main`:** with `compile-main`, GitHub refuses to build a tag that isn't in `main`.
+  The tool now tells you to merge first and to upload the tag afterwards.
+- **GitHub recognizes your license:** new apps get a `LICENSE` file for the license alone and a
+  `THIRD_PARTY_NOTICES.md` for code and files from others. Compiled apps show both under *Licenses*.
+  An existing `LICENSE.md` keeps working, and *Create missing project files* adds no second license file.
+
+**Clearer default icon:** the three cubes have dark outlines. Apps without their own `icon.png` get it
+with `code/pyapp/icons/regenerate icons.cmd`, then Setup.
+
+The [README](data/project_files/README.md) now walks you through the demo, your first GitHub release
+and updating an app while preserving user data. It also explains every developer setting.
+A 14-second animation shows the same demo crashing under `pythonw.exe` and PyApp-Template.
+The animation and terminal screenshot now load from GitHub, keeping both out of app and
+launcher ZIPs. [Use a media branch for your own app](../README.md#screenshots-for-your-readme).
+
 ## 2.1.0 - 2026-12-22
 
 **What to do:** run `update-launcher`, then Setup. Build compiled apps again to get their new features.

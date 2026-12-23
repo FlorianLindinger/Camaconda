@@ -27,6 +27,7 @@ from typing import Dict, List, Optional
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
+import _background
 import _parallel
 import _ui
 from _hidden_desktop import hidden
@@ -165,7 +166,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     # The first one alone: it downloads what the compiler needs and fills its cache.
                     results.append(build(names[0]))
                     # Then two at a time: more would only wait for the same processors.
-                    half = max(1, (os.cpu_count() or 1) // 2)
+                    half = max(1, _background.processors() // 2)
                     results += _parallel.run_jobs(
                         [_parallel.Job(name, partial(build, name), BUILD_MEMORY_GB, half) for name in names[1:]]
                     )
@@ -323,4 +324,5 @@ def _exercise_browser(program: Path, marker: Path, env: Dict[str, str]) -> None:
 
 
 if __name__ == "__main__":
+    _background.stay_in_background()
     raise SystemExit(_ui.run(hidden(main)))

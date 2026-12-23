@@ -40,6 +40,7 @@ from pyapp.DONT_CHANGE.scripts.standalone.file_tools import sanitize_filename
 
 PACKAGE = "pyapp_build"
 LICENSE_PLACEHOLDER = "[Replace this notice with the complete text of your chosen project license."
+THIRD_PARTY_NOTICES = "THIRD_PARTY_NOTICES.md"  # in the project folder, beside LICENSE
 BROWSER_CHILD = "PYAPP_COMPILED_BROWSER_CHILD"
 # Own splash screens in extra_args win.
 SPLASH_OPTIONS = {"nuitka": "--onefile-windows-splash-screen-image", "pyinstaller": "--splash"}
@@ -1044,6 +1045,11 @@ def _licenses(parts: Parts, folder: Path, python: str) -> str:
             print_info(f"{path.name} still has the placeholder for your app's license, so the build contains none.")
         elif text.strip():
             sections.append(section(f"License of {parts.name}", text))
+    notices = Path(paths.SHORTCUT_OUTPUT_DIR) / THIRD_PARTY_NOTICES
+    if notices.is_file():
+        # The comment is the template's instruction for the developer.
+        text = re.sub(r"(?s)<!--.*?-->\s*", "", notices.read_text(encoding="utf-8", errors="replace"))
+        sections.append(section(f"Third-party notices of {parts.name}", text))
     sections.append(INTRODUCTION)
     launcher = Path(paths.SCRIPTS_DIR).parent
     # Below the rule, the file describes the launcher's folder.

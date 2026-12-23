@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+import _background
 import _durations
 import _parallel
 import _ui
@@ -566,7 +567,7 @@ def _run_long_steps(
         memory, processors = step.beside or (0.0, 1)
         if step.label == WINDOWS_STEP.label and "PYAPP_STARTUP_BASELINE" in os.environ:
             # A release compares the guest's startup time with the previous one: nothing may disturb it.
-            processors = os.cpu_count() or 1
+            processors = _background.processors()
         return memory, processors
 
     def running(step: Step) -> Callable[[], int]:
@@ -610,4 +611,5 @@ if __name__ == "__main__":
         from git_snapshot import push_checks
 
         raise SystemExit(_ui.run(lambda: push_checks(sys.stdin.read()), context))
+    _background.stay_in_background()
     raise SystemExit(_ui.run(main, context))

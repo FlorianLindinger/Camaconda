@@ -8,8 +8,10 @@ import time
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from typing import Any, Callable, Dict, List, NamedTuple, Optional, Sequence
 
+from _background import processors
+
 # Left for Windows and whatever else is open, so that nothing starts to swap.
-RESERVED_GB = 1.5
+RESERVED_GB = 3.0
 POLL_SECONDS = 5.0  # memory can also become free because another program ended
 
 
@@ -99,7 +101,7 @@ def free_memory_gb() -> float:
 
 def _fits(job: Job, running: Sequence[Job], budget: float) -> bool:
     """Whether the job fits beside the running ones: by their estimates, and by what is really free."""
-    if job.processors + sum(other.processors for other in running) > (os.cpu_count() or 1):
+    if job.processors + sum(other.processors for other in running) > processors():
         return False
     # Both: a job that just started has not taken its memory yet, and others may need more than estimated.
     planned = job.memory_gb + sum(other.memory_gb for other in running)

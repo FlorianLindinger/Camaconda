@@ -21,6 +21,7 @@ from unittest import mock
 from project_location import DONT_CHANGE
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
+    import _background
     import _durations
     import _parallel
     import _paths
@@ -45,6 +46,13 @@ class ReadmeExampleChecks(unittest.TestCase):
             "| `run-tests [arguments]` | Runs the app's tests. |\n"
         )
         self.assertEqual(check_examples.documented_commands(guide), ["package-files", "run-tests"])
+
+    def test_readme_examples_may_use_settings_above_them_but_no_unknown_ones(self):
+        settings = 'program_name = "Demo"\nshortcut = ""\n'
+        values = check_examples.with_examples(settings, ['program_name = "My App"\n', "shortcut = program_name\n"])
+        self.assertEqual(values["shortcut"], "My App")
+        with self.assertRaisesRegex(RuntimeError, "renamed"):
+            check_examples.with_examples(settings, ["renamed = 1\n"])
 
 
 class CompilationPresetChecks(unittest.TestCase):
@@ -651,7 +659,7 @@ class ParallelTests(unittest.TestCase):
             return index
 
         with mock.patch.object(_parallel, "free_memory_gb", return_value=free), mock.patch.object(
-            _parallel.os, "cpu_count", return_value=8
+            _parallel, "processors", return_value=8
         ):
             results = _parallel.run_jobs(
                 [_parallel.Job(str(i), functools.partial(work, i), *needs) for i, needs in enumerate(jobs)],
@@ -667,6 +675,30 @@ class ParallelTests(unittest.TestCase):
         self.assert_most_at_once(2, [(1, 4)] * 4, free=reserved + 10)
         self.assert_most_at_once(1, [(1, 1)] * 4, free=reserved + 10, one_at_a_time=True)
         self.assert_most_at_once(1, [(4, 99)] * 2, free=0)  # always one, even if too large
+
+    def test_the_later_half_of_the_processors_is_used(self):
+        for mask, half in ((0b1111, 0b1100), (0b111, 0b110), (0b1, 0b1), (0b1010, 0b1000), (0, 0)):
+            with self.subTest(mask=bin(mask)):
+                self.assertEqual(_background.second_half(mask), half)
+
+    @unittest.skipUnless(os.name == "nt", "priorities and processors of Windows")
+    def test_checks_and_what_they_start_leave_the_pc_to_others(self):
+        code = (
+            "import sys, subprocess; sys.path.insert(0, sys.argv[1]); import _background as b\n"
+            "b.stay_in_background()\n"  # the second process must not halve the processors again
+            "k, p = b._kernel(); print(k.GetPriorityClass(p), b.processors(), flush=True)\n"
+            "len(sys.argv) > 2 and subprocess.run([sys.executable, '-c', sys.argv[2], sys.argv[1]])\n"
+        )
+        # GitHub and a check that started this test may have limited it already.
+        env = {key: value for key, value in os.environ.items() if key not in ("CI", _background.FULL_SPEED)}
+        own, system = _background._affinity()
+        half = bin(_background.second_half(system) if own == system else own).count("1")
+        command = [sys.executable, "-c", code, str(Path(_background.__file__).parent), code]
+        shown = subprocess.run(command, env=env, capture_output=True, text=True, check=True).stdout  # noqa: S603
+        self.assertEqual(shown.split(), [str(_background._BELOW_NORMAL), str(half)] * 2)
+        env[_background.FULL_SPEED] = "1"
+        shown = subprocess.run(command[:-1], env=env, capture_output=True, text=True, check=True).stdout  # noqa: S603
+        self.assertEqual(shown.split()[1], str(bin(own).count("1")))
 
     def test_a_smaller_job_fills_the_gap(self):
         self.assert_most_at_once(2, [(4, 1), (4, 1), (1, 1)], free=_parallel.RESERVED_GB + 5)

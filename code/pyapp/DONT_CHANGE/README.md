@@ -642,8 +642,11 @@ wiring lives in the module that uses them.
 | `data/licenses/` | GPL and LGPL texts for builds whose packages name these licenses without including them. They do not apply to the launcher. |
 | `data/fonts/` | Banner font, an original drawing made for this project (see [Licensing](#licensing)). |
 | `data/icons/` | Bundled default PNGs: the default base image (used when the project's `icon.png` in `code/pyapp/icons` is missing or unchanged) and the overlays. The standalone jump list ICOs sit alongside their source PNGs. Project shortcuts use the same pictures as overlays, on `symbol_tile.png`. How to change the icons is in `code/pyapp/icons/README.md` (`run.bat icons-help` opens it). |
-| `data/readme_resources/` | Screenshots and images used by the project README. |
 | `pyapp_tools/` | Development tools and the regression tests ([tests/README.md](pyapp_tools/tests/README.md)) for the launcher itself, `.bat` files whose code is in `pyapp_tools/src`: `checks`, `inspect`, `maintain` and the template's Git hooks; see [pyapp_tools/README.md](pyapp_tools/README.md). The launcher never uses them, except the app checks and app Git hooks. |
+
+The template README loads its demo and terminal screenshot from the
+[media branch](https://github.com/FlorianLindinger/PyApp-Template/tree/media).
+Keep future README images there to leave them out of launcher updates.
 
 ## Versions
 

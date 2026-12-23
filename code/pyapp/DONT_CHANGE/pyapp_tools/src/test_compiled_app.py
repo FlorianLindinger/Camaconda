@@ -35,6 +35,7 @@ from types import SimpleNamespace
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from unittest import mock
 
+import _background
 import _ui
 from _hidden_desktop import hidden, is_hidden
 from _paths import CODE_DIR, DONT_CHANGE_DIR, VENV_PYTHON
@@ -1186,4 +1187,5 @@ def _empty_recycle_bin(drive: str, name: str) -> None:
 
 
 if __name__ == "__main__":
+    _background.stay_in_background()
     raise SystemExit(_ui.run(hidden(main)))

@@ -1,28 +1,29 @@
-# Licensing
+# Third-party notices
 
-This repository may contain components governed by different licenses. The sections below define which license applies to each part of the repository.
+The license of this project is in [LICENSE](LICENSE). It covers all files except those described here,
+which have other authors or licenses.
 
-## 1. Main project files
+## 1. Code and files from others
 
-Except for the files described in Sections 2 and 3, all files in this repository are governed by the license chosen by the project author:
+<!-- List what you took from others: copied code, icons, fonts, data or a manufacturer's DLL. Example:
 
-```text
-[Replace this notice with the complete text of your chosen project license.
+### Fit function in code/fitting.py
 
-Until that placeholder is replaced, no license is granted for those files beyond rights provided by applicable law.]
-```
+Adapted from [project name](https://github.com/owner/project), MIT License,
+Copyright (c) 2024 Name of the author.
 
-
+Paste the license text too when that license asks for it. Installed Python packages are not listed here:
+see Section 3. -->
 
 ## 2. PyApp-Template files
 
 The files in **`code/pyapp/DONT_CHANGE`** are provided by [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template). The backend is licensed under the MIT License; its text is in **`code/pyapp/DONT_CHANGE/LICENSE.md`**, which also names the bundled third-party files (xterm.js, MIT as well).
 
-The other files that come with PyApp-Template, such as Setup, `developer_settings.py`, the icons, the example app and the documentation, are provided by PyApp-Template under the same MIT License. The placeholder in Section 1 does not restrict their use. It is for your own code and the changes you make.
+The other files that come with PyApp-Template, such as Setup, `developer_settings.py`, the icons, the example app and the documentation, are provided by PyApp-Template under the same MIT License. A placeholder in `LICENSE` does not restrict their use. `LICENSE` is for the project's own code and changes.
 
 ## 3. Python distributions and third-party packages
 
-The following directories, including all files and subdirectories within them, are not covered by the licenses described in Sections 1 or 2:
+The following directories, including all files and subdirectories within them, are not covered by `LICENSE` or by Sections 1 and 2:
 
 * **`code/pyapp/generated/.venv`** (the app's virtual environment with third-party packages)
 * **`code/pyapp/generated/pythons`** (Python distributions installed by uv)

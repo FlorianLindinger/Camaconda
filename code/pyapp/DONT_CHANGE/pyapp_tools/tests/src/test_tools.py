@@ -298,7 +298,7 @@ class CleanWindowsTests(unittest.TestCase):
         def fake_vbox(command: List[str], **kwargs: object):
             nonlocal output
             _, op, *args = command
-            if op == "modifyvm":
+            if op == "modifyvm" and args[1].startswith("--nic"):
                 disabled.add(args[1])
             if op == "sharedfolder" and "PyAppOutput" in args:
                 self.assertEqual(args[-3:], ["--automount", "--auto-mount-point", "Z:"])

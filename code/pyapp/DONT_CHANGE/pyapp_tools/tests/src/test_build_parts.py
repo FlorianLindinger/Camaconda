@@ -826,12 +826,14 @@ class BuildParts(unittest.TestCase):
         project = self.folder / "project"
         project.mkdir()
         parts = build_parts.Parts("App", "1.0", github_page="https://github.com/me/app", browser=True)
-        placeholder = f"# Licensing\n{build_parts.LICENSE_PLACEHOLDER}\n"
+        placeholder = f"{build_parts.LICENSE_PLACEHOLDER}\n"
+        notices = "# Notices\n\n<!-- For the\ndeveloper. -->\n\nIcons by Someone\n"
+        (project / build_parts.THIRD_PARTY_NOTICES).write_text(notices, encoding="utf-8")
         with mock.patch.object(build_parts.paths, "SHORTCUT_OUTPUT_DIR", str(project)), mock.patch.object(
             build_parts, "_write_licenses", return_value=False
         ):
             for text, included in (("My own license", True), (placeholder, False)):
-                (project / "LICENSE.md").write_text(text, encoding="utf-8")
+                (project / "LICENSE").write_text(text, encoding="utf-8")
                 with self.subTest(included=included):
                     licenses = build_parts._licenses(parts, self.folder, sys.executable)
                     self.assertTrue(licenses.startswith("App 1.0\nhttps://github.com/me/app\n"))
@@ -840,6 +842,8 @@ class BuildParts(unittest.TestCase):
                     self.assertIn("MIT License\n\nCopyright (c) 2026", licenses)
                     self.assertIn("The above copyright notice and this permission notice shall be included", licenses)
                     self.assertNotIn("The license above covers", licenses)
+                    self.assertIn("Icons by Someone", licenses)
+                    self.assertNotIn("developer.", licenses)
                     self.assertIn("xterm.js", licenses)
             private = build_parts._licenses(parts._replace(github_page="", browser=False), self.folder, sys.executable)
         self.assertNotIn("github.com", private)
