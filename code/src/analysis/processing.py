@@ -312,6 +312,7 @@ def colormap_limits(
 
 
 _COLOR_BLOCK_ROWS = 64  # image rows colored at a time
+_COLOR_TABLE_MIN_PIXELS = 4 * 65536  # 16-bit images from this size on use a table
 LOG_COLOR_DECADES = 3  # the log color scale spans 1000:1 below the color maximum
 
 _DEFAULT_COLORMAP_RGB = bytes.fromhex(
@@ -458,7 +459,6 @@ def apply_colormap(
     ``log_scale`` spreads the colors logarithmically over ``LOG_COLOR_DECADES``
     decades below vmax (see ``log_color_levels``), which shows faint wings.
     """
-    vmin, vmax = limits
     pixels = np.asarray(image)
     if (
         colormap == "Default"
@@ -470,22 +470,25 @@ def apply_colormap(
         return cv2.applyColorMap(indices, colormap_lut(colormap))
     if pixels.dtype == np.uint8 and pixels.ndim == 2:
         # color the 256 possible values, then look the pixels up: same colors, and
-        # about 7x faster (for 16 bit, a table is slower than computing)
+        # about 7x faster
         values = np.arange(256, dtype=np.float32)[:, None]
         table = apply_colormap(values, limits, colormap, log_scale)
         return cv2.applyColorMap(pixels, table)
-    # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
-    # extra BGR->RGB conversion (matters for large machine vision sensors). Blocks of
-    # rows stay in the processor cache, which halves the time again.
-    indices = np.empty(pixels.shape, dtype=np.uint8)
-    for start in range(0, len(pixels), _COLOR_BLOCK_ROWS):
-        rows = slice(start, start + _COLOR_BLOCK_ROWS)
-        scaled = pixels[rows].astype(np.float32, copy=False) - np.float32(vmin)
-        scaled *= np.float32(255.0 / (vmax - vmin))
-        np.clip(scaled, 0.0, 255.0, out=scaled)
-        if log_scale:
-            log_color_levels(scaled)
-        indices[rows] = colormap_indices(scaled, colormap)
+    indices = None
+    if (
+        pixels.dtype == np.uint16
+        and pixels.ndim == 2
+        and pixels.size >= _COLOR_TABLE_MIN_PIXELS
+    ):
+        # same for the palette indices of the 65536 possible values: about 2x faster
+        values = np.arange(65536, dtype=np.uint16).reshape(256, 256)
+        table = _palette_indices(values, limits, colormap, log_scale)
+        try:
+            indices = cv2.LUT(pixels, table.reshape(1, -1))
+        except cv2.error:  # older OpenCV versions only look up 8 bit
+            pass
+    if indices is None:
+        indices = _palette_indices(pixels, limits, colormap, log_scale)
     return cv2.applyColorMap(indices, colormap_lut(colormap))
 
 
@@ -549,9 +552,19 @@ def beam_contours(
         ``config.MIN_CONTOUR_PIXELS`` are left out. Empty when the peak is within
         8 noise σ (of the border) of the baseline: no beam.
     """
+    return beam_contours_and_levels(image, fractions, baseline, reference)[0]
+
+
+def beam_contours_and_levels(
+    image: ArrayLike,
+    fractions: Sequence[float],
+    baseline: float | None = None,
+    reference: ArrayLike | None = None,
+) -> tuple[tuple[tuple[np.ndarray, ...], ...], tuple[float, ...]]:
+    """`beam_contours` and the image value of each outline; no values without a beam."""
     data = np.asarray(image, dtype=np.float32)
     if min(data.shape[:2], default=0) < 3:
-        return tuple(() for _ in fractions)
+        return tuple(() for _ in fractions), ()
     smooth, step = _smoothed(data)
     source = smooth if reference is None else _smoothed(reference)[0]
     border = np.concatenate((source[0], source[-1], source[1:-1, 0], source[1:-1, -1]))
@@ -562,7 +575,7 @@ def beam_contours(
     # float32 blurring also leaves a flat image a few ulps above its value
     noise = 1.4826 * float(np.median(np.abs(border - np.median(border))))
     if peak - baseline <= max(8 * noise, 1e-5 * max(1.0, abs(peak))):
-        return tuple(() for _ in fractions)
+        return tuple(() for _ in fractions), ()
     result = []
     for fraction in fractions:
         height = fraction * (peak - baseline)
@@ -589,7 +602,8 @@ def beam_contours(
                 if sizes[i] >= smallest
             )
         )
-    return tuple(result)
+    levels = tuple(baseline + fraction * (peak - baseline) for fraction in fractions)
+    return tuple(result), levels
 
 
 def draw_beam_contours(
@@ -665,7 +679,11 @@ def find_peak(image: np.ndarray, blur_px: float = 0.0) -> tuple[int, int]:
 
     The blur keeps a single hot pixel or noise from winning over the beam's center.
     """
-    data = np.asarray(image, dtype=np.float32)
+    image = np.asarray(image)
+    if blur_px <= 0 and image.dtype in (np.uint8, np.uint16) and image.size:
+        y, x = divmod(int(np.argmax(image)), image.shape[1])
+        return x, y
+    data = image.astype(np.float32, copy=False)
     if blur_px > 0 and min(data.shape[:2]) > 1:
         if blur_px >= _REDUCED_PEAK_BLUR_PX and min(data.shape) > 8 * blur_px:
             return _blurred_peak(_nan_to_num(data), float(blur_px))
@@ -1054,11 +1072,13 @@ def draw_fit_ellipse(
     on = (along // dash) % 2 == 0
     # each run of "on" points is one dash
     edges = np.flatnonzero(np.diff(on.astype(np.int8))) + 1
-    for run in np.split(np.arange(points.shape[0]), edges):
-        if run.size > 1 and on[run[0]]:
-            cv2.polylines(
-                image, [points[run]], False, colors[1], width, cv2.LINE_AA, shift
-            )
+    dashes = [
+        points[run]
+        for run in np.split(np.arange(points.shape[0]), edges)
+        if run.size > 1 and on[run[0]]
+    ]
+    if dashes:
+        cv2.polylines(image, dashes, False, colors[1], width, cv2.LINE_AA, shift)
 
 
 def invert_marker_inplace(
@@ -1198,6 +1218,26 @@ def _blurred_peak(data: np.ndarray, sigma: float) -> tuple[int, int]:
     part = part[y1 - top : y + search + 1 - top, x1 - left : x + search + 1 - left]
     row, col = divmod(int(np.argmax(part)), part.shape[1])
     return x1 + col, y1 + row
+
+
+def _palette_indices(
+    pixels: np.ndarray, limits: tuple[float, float], colormap: str, log_scale: bool
+) -> np.ndarray:
+    """uint8 indices of the pixels' colors in ``colormap_lut(colormap)``."""
+    vmin, vmax = limits
+    # float32 + a precomputed RGB lookup table: about 2x faster than float64 plus an
+    # extra BGR->RGB conversion (matters for large machine vision sensors). Blocks of
+    # rows stay in the processor cache, which halves the time again.
+    indices = np.empty(pixels.shape, dtype=np.uint8)
+    for start in range(0, len(pixels), _COLOR_BLOCK_ROWS):
+        rows = slice(start, start + _COLOR_BLOCK_ROWS)
+        scaled = pixels[rows].astype(np.float32, copy=False) - np.float32(vmin)
+        scaled *= np.float32(255.0 / (vmax - vmin))
+        np.clip(scaled, 0.0, 255.0, out=scaled)
+        if log_scale:
+            log_color_levels(scaled)
+        indices[rows] = colormap_indices(scaled, colormap)
+    return indices
 
 
 def _nan_to_num(data: np.ndarray) -> np.ndarray:

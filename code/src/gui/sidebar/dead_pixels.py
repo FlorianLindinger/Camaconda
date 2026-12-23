@@ -15,7 +15,10 @@ from src.core.log import PROBLEM
 from src.core.saving import load_background, save_dead_pixels
 from src.core.state import Settings, SharedData
 from src.gui.image_view import ImageView
-from src.gui.qt_widgets import Button, Checkbox, CollapsibleSection, FloatSelector
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox
+from src.gui.widgets.number_fields import FloatSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 log = logging.getLogger(__name__)
 
@@ -71,7 +74,7 @@ class DeadPixelControls:
         )
         self.detect_dead_button = Button(self.detect, "Detect in Background")
         self.detect_dead_button.setToolTip(
-            "Find hot/dead pixels in the saved background"
+            "Find hot/dead pixels in the saved background. They are saved for each camera."
         )
         self.clear_dead_button = Button(self.clear, "Clear Dead Pixels")
         self.clear_dead_button.setToolTip("Forget all marked pixels")

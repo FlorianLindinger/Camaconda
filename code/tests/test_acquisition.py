@@ -20,15 +20,23 @@ from src.analysis.processing import (
     apply_colormap,
     overlay_thickness,
 )
-from src.core import acquisition
-from src.core.acquisition import (
-    AcquisitionLoop,
-    CameraHandler,
-    FitLoop,
-    FrameCaptureResult,
-    MetricsLoop,
-    StabilityRun,
+from src.core import (
+    acquisition,
+    camera_handler,
+    fit_loop,
+    frame_timing,
+    metrics_loop,
+    power_watch,
+    saved_image,
 )
+from src.core.acquisition import AcquisitionLoop
+from src.core.camera_handler import CameraHandler
+from src.core.capture_requests import FrameCaptureResult
+from src.core.fit_loop import FitLoop
+from src.core.live_status import level_histogram
+from src.core.metrics_loop import MetricsLoop
+from src.core.saving import read_background
+from src.core.stability_run import StabilityRun
 from src.core.state import AppSignals, FitJob, FitResult, Settings, SharedData, Status
 
 from tests.helpers import present, records, returns
@@ -64,7 +72,7 @@ def patch_camera(monkeypatch: pytest.MonkeyPatch, camera: Camera) -> None:
     def create_camera(_key: str) -> Camera:
         return camera
 
-    monkeypatch.setattr(acquisition, "create_camera", create_camera)
+    monkeypatch.setattr(camera_handler, "create_camera", create_camera)
 
 
 def test_handler_reports_failed_connection_once(
@@ -183,7 +191,7 @@ def test_loop_retries_slow_down_and_minimized_loop_notices_lost_camera(
         tries.append(time.monotonic())
         return camera
 
-    monkeypatch.setattr(acquisition, "create_camera", create_camera)
+    monkeypatch.setattr(camera_handler, "create_camera", create_camera)
     loop = AcquisitionLoop(Settings(source="COM9"), SharedData(), AppSignals())
     for _ in range(3):
         loop.step()
@@ -331,7 +339,7 @@ def test_metrics_median_matches_numpy():
         (np.float32, (4, 4)),
     ):
         image = rng.integers(0, 255, shape).astype(dtype)[:, 1:]
-        assert acquisition._median(image) == np.median(image)
+        assert metrics_loop._median(image) == np.median(image)
 
 
 def test_line_width_follows_the_chosen_image_sizes():
@@ -423,7 +431,7 @@ def test_loop_reports_power_peak(
 
 
 def test_fit_intensity_limits_in_percent_become_counts():
-    counts = acquisition._fit_intensity_bounds_counts
+    counts = fit_loop._fit_intensity_bounds_counts
     scale = PowerScale(100.0, 1100.0)  # span 1000 counts
     settings = Settings(fit_intensity_bounds=((10.0, None), (None, 5.0), (50.0, 60.0)))
     assert settings.fit_intensity_unit == "%"
@@ -450,17 +458,12 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     loop, _settings, _shared = make_loop(monkeypatch, [])
     clock = [0.0]
     monkeypatch.setattr(
-        acquisition,
-        "time",
-        types.SimpleNamespace(
-            time=lambda: clock[0], perf_counter=time.perf_counter,
-            monotonic=time.monotonic, sleep=time.sleep,
-        ),
-    )  # fmt: skip
+        power_watch, "time", types.SimpleNamespace(time=lambda: clock[0])
+    )
 
     def frame(percent: float, limit: float, at: float) -> None:
         clock[0] = at
-        loop._track_power(percent, limit)
+        loop.power.track(percent, limit)
 
     frame(60, 56, 0.0)
     frame(55, 56, 0.1)  # brief dip
@@ -485,12 +488,12 @@ def test_power_banner_and_power_messages_are_disabled_separately(
     loop, _settings, _shared = make_loop(monkeypatch, [])
     alerts: list[float] = []
     loop.signals.power_saturated.connect(alerts.append)
-    loop._track_power(101, 99, enabled=False)  # banner off: the message stays
+    loop.power.track(101, 99, enabled=False)  # banner off: the message stays
     assert not alerts
     assert "Power above 99 %" in capsys.readouterr().out
 
-    loop._power_episode = None
-    loop._track_power(101, 99, enabled=True, messages=False)  # the alert stays
+    loop.power._episode = None
+    loop.power.track(101, 99, enabled=True, messages=False)  # the alert stays
     assert alerts == [101]
     assert "Power above" not in capsys.readouterr().out
     loop.shutdown()
@@ -605,14 +608,14 @@ def test_snapshot_measurements_belong_to_the_saved_average(
     monkeypatch.setattr(fitter, "_run", _fit_in_process)
     loop._fit_saved_image = fitter.fit
     texts: list[str] = []
-    detail_lines = acquisition.detail_lines
+    detail_lines = saved_image.detail_lines
 
     def record_lines(*args: Any) -> list[str]:
         lines = detail_lines(*args)
         texts.extend(lines)
         return lines
 
-    monkeypatch.setattr(acquisition, "detail_lines", record_lines)
+    monkeypatch.setattr(saved_image, "detail_lines", record_lines)
     loop.step()
     # live results of an earlier beam, as after it moved
     old = (8.0, 20.0, 30.0, 12.0, 12.0, 0.0, 10.0, 0.5)
@@ -772,6 +775,39 @@ def test_parts_of_the_annotations_can_be_left_out(qapp: QApplication):
     assert annotated({"min_max", "percentiles", "mean_median"}, []).shape[1] > 800
 
 
+@pytest.mark.parametrize("two_photon", [False, True])
+def test_contour_levels_are_marked_in_percent_of_the_camera_signal(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, two_photon: bool
+):
+    monkeypatch.setattr(config, "STATUS_UPDATE_PERIOD_S", 0)
+    y, x = np.mgrid[:120, :160]
+    beam = np.exp(-((x - 80) ** 2 + (y - 60) ** 2) / 400)
+    loop, settings, _shared = make_loop(monkeypatch, [10 + 8 * beam] * 2)  # 80 % peak
+    settings.two_photon_correction = two_photon
+    loop.step()
+    loop.step()
+    levels = dict(present(loop._last_status).contour_percents)
+    # of the peak; the correction takes the root, so its half is a quarter of the signal
+    expected = {0.5: 20, 0.135: 1.458} if two_photon else {0.5: 40, 0.135: 10.8}
+    assert levels == pytest.approx(expected, rel=0.03)
+    settings.shown_contours = frozenset()
+    loop.shutdown()
+
+
+def test_contour_marks_beside_the_color_bar_of_a_saved_image(qapp: QApplication):
+    from src.core.annotation import annotate_image
+
+    rgb = np.zeros((700, 800, 3), np.uint8)
+    percent = np.full((70, 80), 90.0)
+    image = annotate_image(
+        rgb, percent, (0, 100), "gray", False, [], contour_percents=[(0.135, 20.0)]
+    )
+    orange = dict(config.BEAM_CONTOURS)[0.135]
+    # a line across the bar; single pixels are the smoothed edges of letters
+    rows = np.flatnonzero((image == orange).all(axis=2).sum(axis=1) > 10)
+    assert rows.max() > 500  # low on the bar, below the same color of the color map
+
+
 def test_diff_reference_averages_raw_and_signed_background_subtracted_frames(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, qapp: QApplication
 ):
@@ -887,10 +923,14 @@ def test_exposure_read_back_from_the_camera_is_stored(
     assert (info["exposure"], info["requested_exposure"]) == (50, 52.0)
     settings.subtract_background = True
     for stored, accepted in ((50.0, True), (52.0, True), (60.0, False)):
-        loop._background = np.zeros((4, 5), np.float32)
-        loop._background_conditions = {"exposure": stored, "exposure_unit": "us"}
-        loop._background_rejected = False
-        valid = loop._valid_background(np.zeros((4, 5), np.uint16))
+        loop.background.image = np.zeros((4, 5), np.float32)
+        loop.background.conditions = {"exposure": stored, "exposure_unit": "us"}
+        loop.background.rejected = False
+        valid = loop.background.valid_for(
+            np.zeros((4, 5), np.uint16),
+            loop.controls.conditions(camera),
+            loop.controls.requested,
+        )
         assert (valid is not None) == accepted
     loop.shutdown()
 
@@ -927,7 +967,7 @@ def test_background_averages_frames_as_before(
     loop._save_executor.shutdown(wait=True)
     # the earlier calculation: mean over the stacked frames in float64
     expected = np.mean(np.stack(frames[1:]).astype(np.float64), axis=0)
-    saved = acquisition.read_background(request.camera)
+    saved = read_background(request.camera)
     assert saved is not None
     np.testing.assert_array_equal(saved[0], expected.astype(np.float32))
     loop.shutdown()
@@ -993,20 +1033,20 @@ def test_background_compares_units_and_reports_missing_conditions(
     try:
         loop.step()
         settings.subtract_background = True
-        loop._background = np.zeros((4, 4), np.float32)
-        loop._background_conditions = {"exposure": 100.0, "exposure_unit": "ms"}
+        loop.background.image = np.zeros((4, 4), np.float32)
+        loop.background.conditions = {"exposure": 100.0, "exposure_unit": "ms"}
         loop.step()
         assert not loop.shared.background_subtracted.get()
-        assert "ms" in loop._background_problem and "us" in loop._background_problem
+        assert "ms" in loop.background.problem and "us" in loop.background.problem
         sample = loop.shared.metrics_frame.get()
         assert sample is not None and sample[2]["background_subtracted"] == 0
-        loop._background_rejected = False
-        loop._background_conditions["exposure_unit"] = "µs"
+        loop.background.rejected = False
+        loop.background.conditions["exposure_unit"] = "µs"
         loop.step()
         sample = loop.shared.metrics_frame.get()
         assert sample is not None and sample[2]["background_subtracted"] == 1
         assert not loop.background_status()[1]
-        loop._background_conditions = {}
+        loop.background.conditions = {}
         loop.step()
         assert loop.shared.background_subtracted.get()
         _, warnings = loop.background_status()
@@ -1043,7 +1083,7 @@ def test_long_term_quality_survives_skipped_frames(
         loop.step()
         loop.step()
         settings.subtract_background = False
-        loop._last_read = time.perf_counter() - camera.warn_after_no_frames_s - 1
+        loop.timing.last_read = time.perf_counter() - camera.warn_after_no_frames_s - 1
         loop.step()
         metrics.step()
         loop.request_reconnect()
@@ -1063,6 +1103,33 @@ def test_long_term_quality_survives_skipped_frames(
         loop.shutdown()
 
 
+def test_saved_details_belong_to_the_frame_not_to_later_settings(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    camera = ExposureCamera([np.full((4, 6), 15, np.uint16)] * 4)
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", exposure=100.0)
+    loop = AcquisitionLoop(settings, SharedData(), AppSignals())
+    read = camera.read
+    loop.step()  # connects
+    before = camera.full_scale
+
+    def changed_during_read() -> np.ndarray | None:
+        camera.full_scale = 4000.0  # typed by the user while the frame arrives
+        return read()
+
+    monkeypatch.setattr(camera, "read", changed_during_read)
+    monkeypatch.setattr(config, "CAMERA_READ_AHEAD", False)
+    loop.step()
+    settings.rotation_deg, settings.mirror = 90, True
+    loop.controls.applied["exposure"] = 200.0  # for the next frame
+    info = loop.snapshot_info()
+    assert info["exposure"] == 100
+    assert info["power_full_scale"] == before != camera.full_scale
+    assert (info["rotation_deg"], info["mirror"]) == (0, False)
+    loop.shutdown()
+
+
 def test_failed_exposure_is_retried_and_resent_after_reconnect(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -1073,7 +1140,7 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
     loop = AcquisitionLoop(settings, SharedData(), AppSignals())
     loop.step()  # connects; the first write fails
     assert camera.exposures == [100.0]
-    assert "exposure" not in loop._applied_controls
+    assert "exposure" not in loop.controls.applied
     info = loop.snapshot_info()
     assert info["exposure"] is None and info["requested_exposure"] == 100
     loop.step()  # retried
@@ -1081,19 +1148,19 @@ def test_failed_exposure_is_retried_and_resent_after_reconnect(
     assert camera.exposures == [100.0, 100.0]
     for reset in (True, False):
         settings.reset_peak_on_exposure = reset
-        with loop._peak_lock:
-            loop._peak_hold = 99.0
-        changes = loop._exposure_changes
+        with loop.power._peak_lock:
+            loop.power.peak = 99.0
+        changes = loop.controls.exposure_changes
         settings.exposure = float(present(settings.exposure)) + 1
-        loop._apply_camera_controls(present(loop.camera.camera))
-        assert loop._peak_hold == (None if reset else 99)
-        assert loop._exposure_changes == changes + 1
-        assert loop._exposure_time(camera) == settings.exposure
+        loop.controls.apply(present(loop.camera.camera))
+        assert loop.power.peak == (None if reset else 99)
+        assert loop.controls.exposure_changes == changes + 1
+        assert loop.controls.conditions(camera).exposure_time == settings.exposure
     camera.exposure_unit = "OpenCV units"  # no time
-    assert np.isnan(loop._exposure_time(camera))
+    assert np.isnan(loop.controls.conditions(camera).exposure_time)
     camera.exposure_unit = "us"
     settings.exposure = 100.0
-    loop._apply_camera_controls(present(loop.camera.camera))
+    loop.controls.apply(present(loop.camera.camera))
     camera.exposures = [100.0, 100.0]
     loop.camera.disconnect()  # e.g. an automatic reconnect after lost frames
     loop.step()  # reconnects and sends it again
@@ -1163,7 +1230,7 @@ def test_contours_are_reused_up_to_the_chosen_rate(
 
     def left_edge(center: int, bounds: tuple[int, int, int, int] | None = None) -> int:
         beam = 100 * np.exp(-((x - center) ** 2 + (y - 30) ** 2) / 50)
-        return int(loop._beam_contours(beam, bounds)[0][0][:, 0, 0].min())
+        return int(loop.contours.measure(beam, bounds, None)[0][0][:, 0, 0].min())
 
     first = left_edge(30)
     now += 0.04
@@ -1361,16 +1428,21 @@ def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
     loop = MetricsLoop(settings, shared)
     loop.stability.start(0)
     measured = {"d4s": 0, "d80": 0}
-    measure = acquisition._measure_beam_sizes
+    measure = metrics_loop.measure_beam_sizes
 
     def count(
-        roi: np.ndarray, wanted: set[str], um: float | None, origin: tuple[int, int]
+        roi: np.ndarray,
+        wanted: set[str],
+        um: float | None,
+        origin: tuple[int, int],
+        *,
+        binned_d4s: bool,
     ) -> dict[str, float]:
         for key in wanted:
             measured[key.split("_")[0]] += 1
-        return measure(roi, wanted, um, origin)
+        return measure(roi, wanted, um, origin, binned_d4s=binned_d4s)
 
-    monkeypatch.setattr(acquisition, "_measure_beam_sizes", count)
+    monkeypatch.setattr(metrics_loop, "measure_beam_sizes", count)
     rows, columns = np.ogrid[-20:21, -20:21]
     frame = np.exp(-(rows**2 + columns**2) / 32)
     for _ in range(20):  # one second with 20 samples
@@ -1389,6 +1461,25 @@ def test_beam_sizes_have_their_own_rates(monkeypatch: pytest.MonkeyPatch):
         loop.step()
         now += 0.05
     assert measured["d80"] == before["d80"] + 3
+
+
+def test_fast_d4s_applies_to_the_next_sample():
+    settings = Settings(
+        d4s_rate_hz=0.1, stability_quantities=frozenset(["d4s_average"])
+    )
+    shared = SharedData()
+    loop = MetricsLoop(settings, shared)
+    loop.stability.start(0)
+    rows, columns = np.ogrid[-40:41, -40:41]
+    frame = np.exp(-(rows**2 + columns**2) / 50)
+    frame += np.random.default_rng(0).normal(0, 0.005, frame.shape)
+    widths = []
+    for index, settings.d4s_binning in enumerate((False, True)):
+        shared.metrics_frame.set((float(index), frame, {}))
+        loop.step()
+        widths.append(present(shared.beam_sizes.get())["d4s_average_px"])
+    assert widths[0] != widths[1]
+    assert widths[1] == pytest.approx(widths[0], rel=0.03)
 
 
 def test_run_keeps_beam_sizes_measured_between_its_samples():
@@ -1508,7 +1599,7 @@ def test_fit_worker_ends_when_the_app_is_killed(tmp_path: Path):
         "import os, sys, time\n"
         f"sys.path.insert(0, {str(Path(__file__).parents[1])!r})\n"
         "if __name__ == '__main__':\n"
-        "    from src.core.acquisition import FitLoop\n"
+        "    from src.core.fit_loop import FitLoop\n"
         "    from src.core.state import Settings, SharedData\n"
         "    pool = FitLoop(Settings(), SharedData())._get_executor()\n"
         "    print(pool.submit(os.getpid).result(), flush=True)\n"
@@ -1733,9 +1824,9 @@ def test_power_peak_uses_unaveraged_full_frame_even_with_roi(
     try:
         for _ in range(3):
             loop.step()
-        assert loop._peak_hold == 90
+        assert loop.power.peak == 90
         loop.reset_peak_hold()
-        assert loop._peak_hold is None
+        assert loop.power.peak is None
     finally:
         loop.shutdown()
 
@@ -1794,7 +1885,7 @@ def test_no_camera_image_says_why_there_are_no_frames(
         raise ConnectionError("unplugged")
 
     settings.source = "COM9"
-    monkeypatch.setattr(acquisition, "create_camera", unplugged)
+    monkeypatch.setattr(camera_handler, "create_camera", unplugged)
     loop.request_reconnect()
     loop.step()
     title, detail = present(loop._shown_message)
@@ -1806,7 +1897,7 @@ def test_no_camera_image_says_why_there_are_no_frames(
     loop._next_connect_try = 0.0  # skip the retry pause
     loop.step()  # connects
     loop.camera.disconnect(quiet=True)  # e.g. the cable was pulled
-    monkeypatch.setattr(acquisition, "create_camera", unplugged)
+    monkeypatch.setattr(camera_handler, "create_camera", unplugged)
     loop.step()
     assert present(loop._shown_message)[0] == "Camera Disconnected"
     loop.shutdown()
@@ -1911,6 +2002,116 @@ def test_control_changes_isolate_frames_and_cancel_averages(
     assert not (tmp_path / "mixed.tif").exists()
 
 
+def test_a_new_connection_is_measured_with_the_restored_exposure(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    class ReconnectedCamera(ExposureCamera):
+        control_settling_frames = 2
+
+        def read(self):
+            return np.full((6, 8), self.exposures[-1] if self.exposures else 99)
+
+    camera = ReconnectedCamera()
+    patch_camera(monkeypatch, camera)
+    settings = Settings(source="COM9", wait_for_controls=True)
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+    for _ in range(3):
+        loop.step()  # its own exposure: the saved one is not restored yet
+    assert shared.analysis_frame.get() is None and loop.power.peak is None
+    settings.exposure = 12
+    loop.controls_restored(camera)
+    loop.step()
+    loop.step()
+    assert shared.analysis_frame.get() is None
+    loop.step()
+    np.testing.assert_array_equal(shared.analysis_frame.get(), 12)
+    loop.shutdown()
+
+
+def test_sizes_from_before_an_exposure_change_are_measured_again(qapp: QApplication):
+    """Also if a sample taken before the change was still being measured then."""
+    y, x = np.mgrid[:60, :80]
+    small, large = (
+        (1000 * np.exp(-8 * ((x - 40) ** 2 + (y - 30) ** 2) / d**2)).astype(np.float32)
+        for d in (10, 20)
+    )
+    settings = Settings(show_d80_circle=True, d80_rate_hz=0.001)
+    loop = MetricsLoop(settings, SharedData())
+    before = present(loop._sample(small, state=1))["d80_px"]
+    assert present(loop._sample(large, state=1))["d80_px"] == before  # not due yet
+    assert present(loop._sample(large, state=2))["d80_px"] > 1.5 * before
+
+
+def test_cameras_with_an_exposure_control_skip_the_frames_from_before():
+    """Drivers queue frames: some with the old exposure arrive after a change."""
+    from cameras.aravis.camera import AravisCamera
+    from cameras.flir_pointgrey.camera import PointGreyCamera
+    from cameras.generic.camera import GenericCamera
+    from cameras.sdk_camera import SdkCamera
+
+    for kind in (AravisCamera, PointGreyCamera, GenericCamera, SdkCamera):
+        assert kind.control_settling_frames == 3
+
+
+@pytest.mark.parametrize("hold_s", [60.0, 0.0])
+def test_dragged_exposure_never_labels_frames_of_an_earlier_one(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication, hold_s: float
+):
+    class DelayedCamera(ExposureCamera):
+        """Applies each exposure three frames late, like FLIR/Point Grey."""
+
+        control_settling_frames = 3
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.pipeline = [0.0, 0.0, 0.0]
+
+        def read(self):
+            self.pipeline.append(self.exposures[-1])
+            return np.full((6, 8), self.pipeline.pop(0), np.uint16)
+
+    monkeypatch.setattr(config, "CAMERA_CONTROL_HOLD_S", hold_s)
+    monkeypatch.setattr(config, "CAMERA_READ_AHEAD", False)
+    patch_camera(monkeypatch, DelayedCamera())
+    settings = Settings(source="COM9", exposure=10)
+    shared = SharedData()
+    loop = AcquisitionLoop(settings, shared, AppSignals())
+
+    def measured_frames(steps: int, *, dragged: bool) -> int:
+        count = 0
+        for _ in range(steps):
+            if dragged:
+                settings.exposure = present(settings.exposure) + 1
+            shared.analysis_frame.set(None)
+            loop.step()
+            frame = shared.analysis_frame.get()
+            if frame is not None:
+                count += 1
+                np.testing.assert_array_equal(frame, loop.snapshot_info()["exposure"])
+        return count
+
+    # the image still updates while dragging, unless a camera is slower than the hold
+    assert measured_frames(20, dragged=True) == (5 if hold_s else 0)
+    assert measured_frames(8, dragged=False)
+    np.testing.assert_array_equal(shared.analysis_frame.get(), settings.exposure)
+    loop.shutdown()
+
+
+def test_a_connection_is_measured_when_no_controls_are_restored(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    monkeypatch.setattr(config, "CAMERA_RESTORE_TIMEOUT_S", 0.0)
+    patch_camera(monkeypatch, ExposureCamera([np.full((6, 8), 15, np.uint16)]))
+    shared = SharedData()
+    loop = AcquisitionLoop(
+        Settings(source="COM9", wait_for_controls=True), shared, AppSignals()
+    )
+    loop.step()
+    assert shared.analysis_frame.get() is not None
+    loop.shutdown()
+
+
 def test_capture_peak_includes_first_rolling_window_and_later_frames(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -1954,11 +2155,11 @@ def test_fit_overlay_contains_drawing_errors(
 
     with monkeypatch.context() as patch:
         patch.setattr(cv2, "polylines", fail)
-        loop._draw_fit_overlay(image, fit, settings)
-        loop._draw_fit_overlay(image, fit, settings)
+        loop._overlays.draw_fit(image, fit, settings)
+        loop._overlays.draw_fit(image, fit, settings)
     assert caplog.text.count("Couldn't draw the fit overlay") == 1
     assert shared.fit_result.get() == fit
-    loop._draw_fit_overlay(image, fit, settings)
+    loop._overlays.draw_fit(image, fit, settings)
     assert image.any()
     # Without a clear beam the fit is implausible: no overlay and no warning.
     caplog.clear()
@@ -1968,7 +2169,7 @@ def test_fit_overlay_contains_drawing_errors(
         (1, float("nan"), 32, 20, 30, 0, 0, 0),
         (1, 32, 32, 0.1, 30, 0, 0, 0),
     ):
-        loop._draw_fit_overlay(blank, implausible, settings)
+        loop._overlays.draw_fit(blank, implausible, settings)
     assert not blank.any()
     assert "fit overlay" not in caplog.text
     loop.shutdown()
@@ -2038,6 +2239,40 @@ def test_reconnect_refuses_a_replacement_unit(
     assert other.closed and not handler.connected
 
 
+def test_noise_that_hides_the_beam_size_asks_for_a_smaller_roi(
+    monkeypatch: pytest.MonkeyPatch, qapp: QApplication
+):
+    from src.core.metrics_loop import measure_beam_sizes
+
+    y, x = np.mgrid[:400, :400] - 200
+    noise = np.random.default_rng(1).normal(20, 1, x.shape)
+    beam = (15 * np.exp(-8 * (x * x + y * y) / 20**2) + noise).astype(np.float32)
+    wanted = frozenset(("d4s_average", "d80"))
+    sizes = measure_beam_sizes(beam, wanted, None, (0, 0))
+    assert sizes["d4s_peak_noise"] == pytest.approx(15, abs=3)
+    assert sizes["d4s_hidden"] and sizes["d80_hidden"]
+    assert "d4s_average_px" not in sizes and "d80_px" not in sizes
+    # following the advice gives a value, and no advice to enlarge the ROI again
+    small = measure_beam_sizes(beam[180:220, 180:220], wanted, None, (180, 180))
+    assert small["d4s_average_px"] == pytest.approx(20, rel=0.25)
+    empty = measure_beam_sizes(noise.astype(np.float32), wanted, None, (0, 0))
+    assert not {"d4s_hidden", "d80_hidden"} & empty.keys()  # no beam: no advice
+
+    loop, _, shared = make_loop(monkeypatch, [np.full((8, 10), 20, np.uint16)] * 2)
+    try:
+        loop.step()
+        loop.step()
+        shared.beam_sizes.set(sizes)
+        flags = loop.quality_flags()
+        assert "smaller ROI" in str(flags["D4σ"]) and "smaller ROI" in str(flags["D80"])
+        shared.beam_sizes.set({"d4s_truncated": 1.0, "d4s_peak_noise": 12.0})
+        assert "average frames" in str(loop.quality_flags()["D4σ"])
+        shared.beam_sizes.set({"d4s_truncated": 1.0, "d4s_peak_noise": 90.0})
+        assert "— enlarge ROI" in str(loop.quality_flags()["D4σ"])
+    finally:
+        loop.shutdown()
+
+
 def test_quality_flags_are_method_specific(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -2074,11 +2309,11 @@ def test_quality_flags_are_method_specific(
 
 def test_level_histogram_counts_pixels_between_0_and_100_percent():
     scale = PowerScale(0, 255)
-    counts = acquisition._level_histogram(np.arange(256, dtype=np.uint8), scale, False)
+    counts = level_histogram(np.arange(256, dtype=np.uint8), scale, False)
     assert len(counts) == config.POWER_HISTOGRAM_BINS
     assert set(counts) == {2}  # 8 bit: no gaps or spikes between the levels
     pixels = np.array([-20, 0, 127, 300, np.nan], np.float32)
-    counts = acquisition._level_histogram(pixels, scale, True)
+    counts = level_histogram(pixels, scale, True)
     assert (counts[0], counts[63], counts[-1], sum(counts)) == (2, 1, 1, 4)
 
 
@@ -2176,7 +2411,7 @@ def test_background_starts_its_own_rolling_mean(
     request.until = 0
     loop.step()
     loop.shutdown()
-    saved = present(acquisition.read_background(request.camera))
+    saved = present(read_background(request.camera))
     # Only the two post-request means (10 and 11.5) contribute.
     np.testing.assert_array_equal(saved[0], np.full((4, 4), 10.75, np.float32))
 
@@ -2348,7 +2583,8 @@ def test_max_framerate_limits_live_frames_and_can_be_changed(
     settings.camera_max_fps = 1
     clock = Mock(wraps=time)
     clock.sleep = Mock()
-    monkeypatch.setattr(acquisition, "time", clock)
+    for module in (acquisition, frame_timing):
+        monkeypatch.setattr(module, "time", clock)
     try:
         clock.perf_counter.return_value = 10.0
         loop.step()
@@ -2393,7 +2629,8 @@ def test_resumed_fps_excludes_minimized_pause(
 
     loop, settings, _ = make_loop(monkeypatch, [np.full((8, 8), 12, np.uint16)] * 6)
     clock = Mock(wraps=time)
-    monkeypatch.setattr(acquisition, "time", clock)
+    for module in (acquisition, frame_timing):
+        monkeypatch.setattr(module, "time", clock)
     monkeypatch.setattr(config, "FPS_AVERAGING_FRAMES", 3)
     for offset in (0, 60):
         for i in range(3):
@@ -2450,7 +2687,7 @@ def test_metrics_use_fit_frame_time_instead_of_completion_time(
     clock = Mock(wraps=time)
     clock.time.return_value = 100.0
     clock.sleep = Mock()
-    monkeypatch.setattr(acquisition, "time", clock)
+    monkeypatch.setattr(metrics_loop, "time", clock)
     settings = Settings(metrics_enabled=True, fit_enabled=True)
     shared = SharedData()
     metrics = MetricsLoop(settings, shared)
@@ -2470,6 +2707,45 @@ def test_metrics_use_fit_frame_time_instead_of_completion_time(
     shared.metrics_frame.set((12, frame, {"sequence": 10}))
     metrics.step()
     assert "fit_d_px" not in present(shared.latest_metrics.get())
+
+
+def test_recording_warns_about_lost_frames(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    qapp: QApplication,
+    caplog: pytest.LogCaptureFixture,
+):
+    from src.core.saving import RecordingFormat
+
+    frames = [np.full((8, 8), i, dtype=np.uint16) for i in range(8)]
+    loop, _, shared = make_loop(monkeypatch, frames)
+    count = 3
+    timing = type(loop.timing)
+    monkeypatch.setattr(timing, "missing_frames", property(lambda _self: count))
+
+    def record(name: str, lost: int) -> list[str]:
+        nonlocal count
+        caplog.clear()
+        path = loop.recorder.start(
+            tmp_path / name, RecordingFormat.RAW_TIFF, shared.power_scale.get(), 30
+        )
+        loop.step()
+        count += lost
+        loop.step()
+        loop.recorder.stop()
+        assert path.is_file()
+        return [r.message for r in caplog.records if r.levelname == "WARNING"]
+
+    loop.step()  # connects
+    assert record("complete", 0) == []  # the 3 before it do not count
+    (message,) = record("gap", 2)
+    assert "about 2 from the camera did not arrive" in message
+    assert record("complete again", 0) == []
+
+    loop.recorder.frames_dropped = 4
+    loop._on_recording_finished(tmp_path / "gone.tif")
+    assert "4 were not saved" in caplog.records[-1].message
+    loop.shutdown()
 
 
 def test_failed_replacement_does_not_link_to_the_old_recording(

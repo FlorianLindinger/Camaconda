@@ -14,7 +14,8 @@ from src import config
 from src.core import session
 from src.core.log import PROBLEM
 from src.gui.file_naming import file_name_text
-from src.gui.qt_widgets import Button, CollapsibleSection
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -86,7 +87,7 @@ class SessionControls:
         session.end_session()
         log.info(f"Session ended: {folder.name}")
         self._show()
-        self._window._on_session_changed()
+        self._window.captures.on_session_changed()
 
     def save_details(self) -> None:
         """Write the camera in use and its settings to session.json."""
@@ -111,7 +112,7 @@ class SessionControls:
         folder = session.captures_folder()
         log.info(f"Session: new files are saved in {folder.name}")
         self._show()
-        self._window._on_session_changed()
+        self._window.captures.on_session_changed()
 
     def _on_start_or_end(self) -> None:
         if session.active_session() is not None:

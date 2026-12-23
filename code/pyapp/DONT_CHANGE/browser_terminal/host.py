@@ -261,7 +261,13 @@ def complete_config(config: Dict[str, Any], command: List[str]) -> Dict[str, Any
     return config
 
 
-def run(config: Dict[str, Any], command: List[str], listener: Optional[socket.socket] = None) -> int:
+def run(
+    config: Dict[str, Any],
+    command: List[str],
+    listener: Optional[socket.socket] = None,
+    *,
+    child_env: Optional[Dict[str, str]] = None,
+) -> int:
     """Run command in a pseudoconsole shown in the browser; returns its exit code.
 
     listener: a socket from opener.listen() whose page the caller has already opened in the
@@ -271,7 +277,7 @@ def run(config: Dict[str, Any], command: List[str], listener: Optional[socket.so
     terminal_session.report_ignored = report_ignored
     config = complete_config(config, command)
     ui_file = Path(config["ui_file"])
-    env = dict(os.environ)
+    env = dict(os.environ if child_env is None else child_env)
     env[config["ui_env_var"]] = str(ui_file)
     session = Session(config)
     hosts: Set[str] = set()

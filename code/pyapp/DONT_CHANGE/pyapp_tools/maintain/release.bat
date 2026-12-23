@@ -8,6 +8,7 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
+set "PYAPP_TOOL=release.py"
 "%PYAPP_PYTHON%" "%~dp0..\src\release.py" %*
 set "exit_code=%ERRORLEVEL%"
 echo.

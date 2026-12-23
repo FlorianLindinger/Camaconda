@@ -11,11 +11,11 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 
-def run(arguments: List[str], cwd: Optional[Path] = None) -> None:
-    subprocess.run(arguments, cwd=cwd, check=True)  # noqa: S603 - compiler/tool argv, no shell
+def run(arguments: List[str], cwd: Optional[Path] = None, env: Optional[Dict[str, str]] = None) -> None:
+    subprocess.run(arguments, cwd=cwd, env=env, check=True)  # noqa: S603 - compiler/tool argv, no shell
 
 
 def build(job_path: Path) -> None:
@@ -86,6 +86,7 @@ def build(job_path: Path) -> None:
             "-m",
             "nuitka",
             "--mode=" + job["mode"],
+            "--output-filename=" + Path(job["script"]).stem + ".bin",
             "--output-dir=" + str(output),
             "--report=" + str(output / "compilation-report.xml"),
             *job["extra"],
@@ -95,14 +96,30 @@ def build(job_path: Path) -> None:
         destination = Path(job["output"])
         shutil.copy2(constraints, destination / "linux-requirements.txt")
         try:
-            run(command, cwd=code)
-            artifacts = list(output.glob("*.dist")) if job["mode"] == "standalone" else list(output.glob("*.bin"))
-            if not artifacts:
-                raise RuntimeError("Nuitka produced no expected application artifact.")
+            # As in a normal start, modules in code/ can be imported from a main script in a subfolder.
+            folders = [str(code), os.environ.get("PYTHONPATH")]
+            if job.get("settings"):
+                # The app's shipped defaults, under the name it imports them by.
+                modules = scratch / "modules"
+                modules.mkdir()
+                shutil.copyfile(job["settings"], modules / "settings.py")
+                folders.append(str(modules))
+            search_path = os.pathsep.join(filter(None, folders))
+            run(command, cwd=code, env={**os.environ, "PYTHONPATH": search_path})
+            executable = Path(job["script"]).stem + ".bin"
+            artifact = output / (Path(job["script"]).stem + ".dist" if job["mode"] == "standalone" else executable)
+            program = artifact / executable if job["mode"] == "standalone" else artifact
+            if not program.is_file() or not os.access(program, os.X_OK):
+                raise RuntimeError(f"Nuitka produced no runnable {program}.")
             name = Path(job["script"]).stem + "-linux-" + platform.machine() + ".tar.gz"
-            with tarfile.open(destination / name, "w:gz") as archive:
-                for artifact in artifacts:
+            with tempfile.NamedTemporaryFile(dir=destination, prefix=".archive-", delete=False) as staging:
+                temporary_archive = Path(staging.name)
+            try:
+                with tarfile.open(temporary_archive, "w:gz") as archive:
                     archive.add(artifact, arcname=artifact.name)
+                temporary_archive.replace(destination / name)
+            finally:
+                temporary_archive.unlink(missing_ok=True)
             (destination / "build-info.json").write_text(
                 json.dumps(
                     {

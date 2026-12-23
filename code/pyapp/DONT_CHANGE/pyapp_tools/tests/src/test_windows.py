@@ -68,6 +68,16 @@ def wait_for(condition: Callable[[], bool], seconds: float = 20.0):
     return False
 
 
+def take_text(file: Path) -> str:
+    """Read and delete it; "" while it is missing or another program, e.g. a virus scanner, still uses it."""
+    try:
+        text = file.read_text().strip()
+        file.unlink()
+        return text
+    except OSError:
+        return ""
+
+
 def running(pid: int):
     with runtime_state.process_identity(pid) as identity:
         return identity is not None
@@ -145,11 +155,7 @@ class RestartTests(unittest.TestCase):
                 self.assertEqual(popen.call_count, 2)
                 for call in popen.call_args_list:
                     subprocess.run(call.args[0], cwd=str(root), check=True, timeout=30)  # noqa: S603
-                    deadline = time.monotonic() + 15
-                    while not started.exists() and time.monotonic() < deadline:
-                        time.sleep(0.05)
-                    self.assertEqual(started.read_text().strip(), "my.app")
-                    started.unlink()
+                    self.assertTrue(wait_for(lambda file=started: take_text(file) == "my.app"))
 
 
 class WindowsProcessTests(unittest.TestCase):

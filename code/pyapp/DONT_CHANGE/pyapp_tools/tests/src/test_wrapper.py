@@ -45,6 +45,98 @@ class WrapperTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, output)
 
+    def test_settings_import_uses_only_the_configured_file_in_both_modes(self):
+        installed = Path(self.temporary_folder())
+        settings = installed / "my-settings.py"
+        settings.write_text("value = 'installed'\n", encoding="utf-8")
+        (installed / "neighbor.py").write_text("raise AssertionError('data folder is on sys.path')\n", encoding="utf-8")
+        source = "import settings, neighbor; print(settings.value, neighbor.value)"
+        # The fixture script stays first on sys.path; use the real code/ only for launcher imports.
+        for mode in ("installed", "portable"):
+            with self.subTest(mode=mode):
+                code, output, _ = self.run_app(
+                    source,
+                    extra_files={"settings.py": "value = 'portable'", "neighbor.py": "value = 'app'"},
+                    env={"USER_SETTINGS_PATH": str(settings)},
+                    data_mode=mode,
+                    app_root=str(DONT_CHANGE.parents[1]),
+                )
+                self.assertEqual(code, 0, output)
+                self.assertIn("installed app", output)
+
+    def test_settings_an_older_user_file_does_not_name_come_from_the_defaults(self):
+        folder = Path(self.temporary_folder())
+        user, defaults = folder / "settings.py", folder / "default_settings.py"
+        user.write_text("size = 9\nremoved_from_the_app = 1\n", encoding="utf-8")
+        defaults.write_text("size = 1\nadded_by_an_update = 2\n", encoding="utf-8")
+        source = """
+            import importlib
+            import settings
+            from pathlib import Path
+            print(settings.size, settings.added_by_an_update, settings.removed_from_the_app, Path(settings.__file__).name)
+            Path(settings.__file__).write_text("added_by_an_update = 5\\n", encoding="utf-8")
+            importlib.reload(settings)
+            print("reloaded", settings.size, settings.added_by_an_update)
+        """
+        code, output, _ = self.run_app(
+            source,
+            env={"USER_SETTINGS_PATH": str(user)},
+            settings_defaults=str(defaults),
+            app_root=str(DONT_CHANGE.parents[1]),
+        )
+        self.assertEqual(code, 0, output)
+        self.assertIn("9 2 1 settings.py", output)
+        self.assertIn("reloaded 1 5", output)
+        self.assertEqual(user.read_text(encoding="utf-8"), "added_by_an_update = 5\n", "only the app wrote to it")
+
+    def test_spawned_workers_import_the_same_settings_as_main(self):
+        selected = Path(self.temporary_folder()) / "user's settings.py"
+        selected.write_text("value = 'chosen'\n", encoding="utf-8")
+        defaults = selected.with_name("shipped defaults.py")
+        defaults.write_text("value = 'default'\nadded = True\n", encoding="utf-8")
+        source = """
+            import multiprocessing as mp
+            import os
+            from pathlib import Path
+            import settings
+
+            def report():
+                assert settings.value == "chosen" and settings.added
+                assert Path(settings.__file__) == Path(os.environ["USER_SETTINGS_PATH"])
+
+            def spawn_child():
+                child = mp.get_context("spawn").Process(target=report)
+                child.start()
+                child.join(10)
+                if child.is_alive():
+                    child.terminate()
+                    child.join()
+                assert child.exitcode == 0
+
+            if __name__ == "__main__":
+                report()
+                child = mp.get_context("spawn").Process(target=spawn_child)
+                child.start()
+                child.join(25)
+                if child.is_alive():
+                    child.terminate()
+                    child.join()
+                assert child.exitcode == 0
+            else:
+                report()
+        """
+        for mode in ("installed", "portable"):
+            with self.subTest(mode=mode):
+                code, output, _ = self.run_app(
+                    source,
+                    extra_files={"settings.py": "value = 'project default'"},
+                    env={"USER_SETTINGS_PATH": str(selected)},
+                    settings_defaults=str(defaults),
+                    data_mode=mode,
+                    app_root=str(DONT_CHANGE.parents[1]),
+                )
+                self.assertEqual(code, 0, output)
+
     def test_interrupt_policy_ignores_or_confirms_ctrl_c_but_stop_always_interrupts(self):
         with mock.patch.object(sys, "path", [str(WRAPPER.parent), *sys.path]):
             wrapper = runpy.run_path(str(WRAPPER), run_name="interrupt_policy_test")
@@ -103,14 +195,14 @@ class WrapperTests(unittest.TestCase):
     def test_native_focus_restores_only_a_visible_console_window(self):
         import ctypes
 
-        with mock.patch.object(sys, "path", [str(WRAPPER.parent), *sys.path]):
-            wrapper = runpy.run_path(str(WRAPPER), run_name="native_focus_test")
+        from pyapp.DONT_CHANGE.scripts.runtime import _pyapp_output
+
         for visible in (False, True):
             kernel, user = mock.Mock(), mock.Mock()
             kernel.GetConsoleWindow.return_value = 123
             user.IsWindowVisible.return_value = visible
             with self.subTest(visible=visible), mock.patch.object(ctypes, "WinDLL", side_effect=[kernel, user]):
-                wrapper["request_foreground"]("")
+                _pyapp_output.request_foreground("")
             if visible:
                 user.ShowWindow.assert_called_once_with(123, 9)
                 user.SetForegroundWindow.assert_called_once_with(123)

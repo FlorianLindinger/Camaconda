@@ -4,6 +4,226 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 ## unreleased
 
+## 2.2.0 - 2026-12-23
+
+**What to do:** run `update-launcher`, then Setup. If GitHub builds your `.exe`, commit the changed workflow.
+
+The [developer checklist](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#secure-the-repository-on-github)
+explains step by step which security settings to turn on in your GitHub repository, and why.
+It also explains how to [sign your `.exe` with SignPath](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--sign-the-windows-executable),
+which is free for open-source apps, and how to [get a DOI from Zenodo](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--make-your-app-citable-with-a-doi),
+so that papers can cite your app.
+
+- **Works with immutable releases:** the build workflow creates a draft, adds the files and publishes it last.
+  A draft that you saved for the tag gets the files and stays a draft.
+- **`release-app` warns outside `main`:** with `compile-main`, GitHub refuses to build a tag that isn't in `main`.
+  The tool now tells you to merge first and to upload the tag afterwards.
+- **GitHub recognizes your license:** new apps get a `LICENSE` file for the license alone and a
+  `THIRD_PARTY_NOTICES.md` for code and files from others. Compiled apps show both under *Licenses*.
+  An existing `LICENSE.md` keeps working, and *Create missing project files* adds no second license file.
+
+**Clearer default icon:** the three cubes have dark outlines. Apps without their own `icon.png` get it
+with `code/pyapp/icons/regenerate icons.cmd`, then Setup.
+
+The [README](data/project_files/README.md) now walks you through the demo, your first GitHub release
+and updating an app while preserving user data. It also explains every developer setting.
+A 14-second animation shows the same demo crashing under `pythonw.exe` and PyApp-Template.
+The animation and terminal screenshot now load from GitHub, keeping both out of app and
+launcher ZIPs. [Use a media branch for your own app](../README.md#screenshots-for-your-readme).
+
+## 2.1.0 - 2026-12-22
+
+**What to do:** run `update-launcher`, then Setup. Build compiled apps again to get their new features.
+
+**Compiled apps update themselves.** When a newer release has a matching `.exe`, the program offers to install it:
+it downloads the file, compares the checksum from GitHub, asks before the restart and replaces the old `.exe`.
+*Check for updates* in the taskbar menu does the same at any time. Before, both only opened the release page.
+Versions that are already installed still open the page, so their users get this with their next manual update. See
+[the requirements](../compilation/README.md#version-details-and-update-check).
+
+**Compiled apps follow more settings:**
+
+- `execution_timeout_seconds`, `working_directory`, `on_ctrl_c` and the prefixes for prints, input and logs.
+- Console builds that open their own window have its colors, title, banner, opacity, buttons and `confirm_on_close`,
+  show the result at the end and **stay open until Enter**, unless `on_success`, `on_failure` or `on_ctrl_c` contains
+  `close` for that end. Programs started from a script or an open terminal still end at once.
+- `close`, `flash`, `highlight` and `to_front` in `on_success` and `on_failure`, in console and browser builds.
+- Crash logs come with the values of the variables, in a second file that is never sent with a problem report.
+- `raise SystemExit(1)` counts as a failure, like `sys.exit(1)`.
+
+**Other changes:**
+
+- `import settings` also has the settings that an update of your app added to `default_settings.py`, when the user's
+  older `settings.py` does not name them. Before, the app failed with an `AttributeError`. The user's file stays as it is.
+- *Change version* also appears in the taskbar menu of apps whose `taskbar_jump_list` is older than this entry.
+  Set `"change_version": "off"` to hide it.
+
+## 2.0.0 - 2026-12-22
+
+**What to do:** run `update-launcher --allow-major`, then Setup.
+
+**Settings and logs move to Documents.** If `developer_settings.py` of your app has no `user_state_mode`, its settings,
+logs and crash logs are now in `Documents/<program_name>`:
+
+- The next start copies the existing settings file there. The old file and logs stay in the project folder.
+  If you edit the old file later, the app asks which one to use.
+- The folders of a custom `log_path` or `crash_log_path` are no longer used, only their file names. The files go to
+  `Documents/<program_name>/logs` and `crash logs`.
+- `developer_settings.py` no longer lists `log_path`, `crash_log_path` and their two `..._is_relative_to_start_folder...`
+  settings. Values your app already sets still work: the full path in portable mode, the file name otherwise.
+  To choose only the names of the files, set `log_file_name` and `crash_log_file_name`.
+- To keep everything where it was, add `user_state_mode = "portable"` to `developer_settings.py`, best before
+  the update. To use another folder than Documents, set `user_data_folder`.
+- If Documents cannot be written, for example because of Windows ransomware protection or an offline network folder,
+  the app uses the project folder for that run and says so.
+
+**New and changed**
+
+- Compiled Windows apps do more of what folder launches do:
+  - The taskbar menu has **Minimize to tray**, **Always on top**, **Restart** and **Stop**, and its entries show their own
+    icons. Nuitka's single `.exe` has the menu too.
+  - `restart_after_crash`, `prevent_sleep`, `keep_display_awake`, `start_with_windows`, `log_file_name` and
+    `crash_log_file_name` apply, and the actions `sound`, `notify`, `open_log` and `open_crash_log` of `on_success` and
+    `on_failure`. With the default settings, a compiled app now plays the failure sound after an error.
+  - `pyapp_api`: `report_error()`, `report_issue()`, `keep_awake()`, `set_title()`, `close_to_tray()` and
+    `instance_count()` work.
+- `licenses.txt` of compiled apps also has your app's license, the MIT license of PyApp-Template, whose code is in the
+  program, and the address of `github_repository`, if set. Replace the placeholder in `LICENSE.md` before you build.
+- Titles of prefilled GitHub issues are cleaned like the report. User names with spaces are removed completely.
+- `update-launcher` compares its download with the checksum GitHub reports. A download that ends early is a
+  clear message instead of a traceback.
+- The GitHub Actions of the workflows are pinned to commits, so a moved tag cannot change what they run.
+- Browser terminal: xterm.js 6. Full-screen programs that use synchronized output flicker less, and wrapped lines are
+  searched correctly. A program can show its progress as a bar and in the tab title (`ESC ] 9 ; 4 ; 1 ; 42 BEL`, as in
+  Windows Terminal) and copy text to the clipboard (OSC 52), but not read it. Alt+arrow keys reach the program as such
+  instead of as Ctrl+arrow keys.
+- New `code/pyapp/DEVELOPER_SETTINGS_EXPLANATION.md`: all settings in one table, to search. Setup adds it and keeps it at the
+  version of the launcher.
+- A `pyapp_api` function that returns `False` because of an error writes the reason to `tmp/diagnostics.log`.
+- The launcher's tests open their windows on a separate, invisible Windows desktop, so they are not in your way.
+- The template has a security policy (`.github/SECURITY.md`). Setup removes it from apps, like the contributing guide.
+- The browser terminal's description says that everyone who can read the project folder can read its key.
+- **update-app** installs another release of your app in a downloaded copy, newer or older, and `--undo` goes back.
+  *Check for updates* in the taskbar menu offers it to users, and the new entry *Change version* lists all releases.
+  Both show the installed version. Existing apps add `"change_version": "on"` to `taskbar_jump_list`. Only files your
+  releases contain change; settings, data and logs stay, also in portable mode. The new setting `keep_on_update` protects shipped files that users edit.
+  A running app is closed once the user confirms, and from the taskbar menu the first window closes itself.
+- `pyapp_api.data_folder()` returns the folder for files the app saves. It follows `user_state_mode`.
+- The developer menu starts with the common tools. **All tools** lists the rest, and typing a name or a part of it
+  works everywhere in it. Entries have readable names, and the ones that remove packages or shortcuts are orange.
+- The compilation menu asks for Console, No console or Browser first. Enter still builds the default preset. Copies of
+  standard presets are hidden until you change them.
+- Test runs and release builds with several presets show their progress on the taskbar. A tool that ran for more than
+  30 seconds sends a notification if another window is in front. Its last line shows result, duration and output path.
+- Linux: `import settings` works when starting without the launcher and in Linux builds. Data goes to
+  `~/.local/share/<program_name>`; an existing `~/Documents/<program_name>` stays in use. Differing profiles and
+  `ask_yes_no()` without a terminal no longer raise an error. Saved state is protected by a file lock.
+- The suggested release text no longer tells users to replace the app folder, which lost portable window layouts and logs.
+- Setup names the backup folder when an interrupted `update-launcher` left no launcher.
+- Starting an app from source on Linux no longer fails with "Could not determine home directory". Linux
+  builds include Tcl/Tk when the app imports tkinter, and the settings that `pyapp_api` reads.
+- The Linux submenu lists every folder and single-executable build directly. Linux setup installs all
+  packages in one step, so Linux asks for the password once, and not at all when everything is installed.
+  An app that fails in Linux is no longer reported as a missing setup.
+- Enter in the Linux submenu builds the preset of `all-linux-builds`, by default the folder built with
+  Nuitka: it starts without unpacking, and both formats are shared as one archive. `b` goes back.
+- *Open Settings* in a compiled app's taskbar menu uses VS Code when it is installed, like the launcher.
+- After a build, Enter opens the output folder and `b` goes back.
+- The Linux submenu no longer offers to run the app from source. The command `test-linux` still works.
+- GUI windows of compiled single `.exe` programs show the project's icon instead of Tk's feather.
+- After Ctrl+C, developer tools, checks, tests, Setup and the fallback start keep their window open until you
+  press Enter. Before, answering "Terminate batch job (Y/N)?" with Y closed it with its output. The Setup,
+  `regenerate icons.cmd` and `run_all_tests.cmd` of an existing app need a copy from the template for this.
+- **Test a Linux build** (`run-linux-build`) starts a finished Linux build in WSL and asks which one if
+  there are several.
+- The compilation menu marks the build that Enter starts in green.
+- Opening the output folder after a build uses a new Explorer window and selects the generated file.
+- Cancelling *clean* or *package-files* returns directly to the menu, and *export* offers to open its folder.
+- Cancelling a developer tool prompt returns directly to its menu. Completed builds show **Done**,
+  highlight the terminal in green, and offer to open the output folder. Failed builds show red.
+- Compiled Windows apps use the configured app name for default GUI titles, share window settings with
+  folder launches, and honor launch arguments, the configured environment, instance handling and
+  cooperative shutdown. Configured interpreter-crash recovery runs in a separate process.
+- The Linux compilation smoke test builds, extracts and starts both formats. The one-file probe also
+  checks bundled data, and the launcher workflow runs both build checks on Ubuntu.
+
+- **Compilation Tools Menu.bat** groups Windows presets and custom builds by Console, No console, and Browser.
+  Each mode offers PyInstaller, Nuitka, and Nuitka optimized. **Make portable** is option 0.
+  **Build release locally** uses the presets configured for GitHub Actions. The Linux submenu also
+  offers WSL setup and testing a finished build.
+
+- The offline Windows check for a self-contained copy now sends input through the Browser shortcut
+  and verifies that Stop ends both the app and the browser-terminal host.
+
+- The compiled-app check verifies that it dismisses the uninstall confirmation.
+
+- Check summaries mark passes in green and failures in red. Compiled-app checks clear their
+  temporary storage conflicts, and local release archives are checked against the Windows path
+  limit without reducing the headroom required for the shipped launcher.
+- Nuitka builds exit before the app starts when the startup dialog is cancelled or an existing
+  instance is focused.
+
+- Compiled apps can copy the traceback directly from the crash dialog. Folder-preset checks
+  include the compiled runtime used by the bundled example and print startup tracebacks.
+
+- Windows EXEs can reload editable settings, open their active log folders, intercept window close
+  and minimize to the tray. Builds with `instance_policy = "focus"` restore the existing instance
+  when launched again. `pyapp_api.restart()` preserves the launch arguments received by the app
+  in both distributions.
+
+- Settings and profile dialogs show the app name in both launcher and EXE runs. Compiled taskbar
+  menus and the bundled example's Open Settings button open the selected settings file.
+  Apps can expose this action with `pyapp_api.open_settings()`. Windows EXEs also support
+  `notify()` and `confirm_close()`.
+
+- Only single-file EXEs with a Licenses taskbar entry create a separate licenses file in app data.
+  Folder builds open the bundled notices directly.
+
+- Save GUI preferences and layout in `gui-state.json` in both storage modes. Setup and the
+  launcher use hidden `.pyapp-locks/` subfolders for settings and GUI state locks. Existing saved
+  profiles remain readable.
+
+- Preferred storage modes check the settings file and enabled log folders before picking a
+  location. If the launcher falls back, a GUI profile in the chosen location can open even
+  when the other profile is inaccessible.
+
+- Ship Python defaults in `code/pyapp/default_settings.py` and create the separate editable
+  `settings.py` during Setup or launch. Existing project settings remain usable.
+- `prompt_installed` defaults to installed storage and `prompt_portable` defaults to portable
+  storage. Both ask for a location only when existing settings files or GUI profiles differ.
+  Existing developer settings with `user_state_mode = "prompt"` load as `"prompt_installed"`.
+- Spawned multiprocessing workers import the same editable settings file as the launched app.
+
+- Setup creates the installed user settings file from the project's defaults when the file is
+  missing. Interactive Setup can ask which storage location to use.
+
+- Show the installed data folder default as {documents}/{program_name} in developer settings.
+  Windows resolves Documents for the current user, including redirected folders and compiled apps.
+- Use one installed or portable location for settings, logs, crash logs and GUI state. Installed
+  apps default to `Documents/<program_name>` with a configurable `user_data_folder`, keep user
+  edits to the seeded `settings.py`, and save GUI state to `gui-state.json`. Launched apps
+  can still use `import settings`. Portable launcher runs keep the existing file locations.
+- The taskbar menu's default **Open app folder** label applies to new settings and compiled builds.
+  Existing apps with a custom `jump_list_labels` entry can change it and rerun Setup.
+
+- The agent guide suggests a fresh session when it would save substantial context and offers
+  a handoff prompt with the task and relevant progress.
+- New apps keep the four issue shortcuts in `code/pyapp/bugs_and_feature_requests/`.
+  Existing apps can keep `code/pyapp/report/` or rename the folder without editing the shortcuts.
+- App tests explain skips.
+- Setup, tests, checks, builds and longer developer tools show progress in the window title
+  and on supported Windows taskbars. Yellow means PyApp needs input or the output needs review.
+  Green means success, red means failure. Cancelling clears the bar.
+- The developer checklist covers optional Windows signing with SignPath and publishing Python packages on PyPI.
+- Generated Windows build workflows allow up to three hours for slow Nuitka builds
+  and multiple presets. Run Setup to refresh a generated workflow.
+- The developer checklist walks through a first test, Ruff and Pyrefly results, Git hooks and sharing an app.
+- The README examples now use `uvx pyapp-template` from PyPI. Creating an app no longer requires Git.
+- New apps get a shorter `AGENTS.md` with separate instructions for app and launcher development.
+  It recommends focused searches, short check summaries and reusing results when inputs are unchanged.
+- `pyapp-template new` uses `App built with PyApp-Template` for the folder and app name when omitted.
+- `pyapp-template new` and `add` create files by default. Pass `--setup` to run Setup immediately on Windows.
+
 ## 1.2.0 - 2026-12-20
 
 Replace `DONT_CHANGE` and run Setup. Your `developer_settings.py` keeps working as it is.

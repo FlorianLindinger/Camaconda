@@ -49,7 +49,6 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import print_warn
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import (
-    make_abs_path_relative_to_file,
     sanitize_filename,
 )
 from pyapp.DONT_CHANGE.scripts.standalone.shortcut_files import create_shortcut
@@ -136,7 +135,11 @@ JUMP_LIST_ON_TOP = "always_on_top"
 # help_url_or_path (a web address or a file) through Explorer, which opens it with the user's browser or program.
 JUMP_LIST_HELP = "help"
 # Asks GitHub now for a newer release of the app, through B\check_for_updates.bat (left out when check_for_app_updates is off).
-JUMP_LIST_UPDATES = "check_for_updates"
+# The second one lists all releases there, newer and older ones.
+JUMP_LIST_UPDATES = {
+    "check_for_updates": ("Check for updates", ""),
+    "change_version": ("Change version", " choose"),
+}
 
 
 def project_app_id(program_name: str, project_dir: str = SHORTCUT_OUTPUT_DIR) -> str:
@@ -266,7 +269,7 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
                 continue
             if entry == JUMP_LIST_PROJECT_FOLDER:
                 explorer = WINDOWS_DIR + "\\explorer.exe"
-                title, picture = label(entry, "Open project folder"), jump_list_icon(entry, explorer)
+                title, picture = label(entry, "Open app folder"), jump_list_icon(entry, explorer)
                 tasks.append(Task(title, explorer, f'"{SHORTCUT_OUTPUT_DIR}"', picture))
                 continue
             if entry == JUMP_LIST_HELP:
@@ -310,16 +313,18 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
                 )
                 tasks.append(Task(label(entry, "Restart"), CONHOST_EXE, restart, jump_list_icon(entry), minimized=True))
                 continue
-            if entry == JUMP_LIST_UPDATES:
+            if entry in JUMP_LIST_UPDATES:
+                from pyapp.DONT_CHANGE.scripts.config import title_with_version
                 from pyapp.DONT_CHANGE.scripts.github.issues import update_repository
 
                 if update_repository(s):
+                    title, argument = JUMP_LIST_UPDATES[entry]
                     # A visible window: it shows the answer, or why GitHub could not be asked.
                     tasks.append(
                         Task(
-                            label(entry, "Check for updates"),
+                            title_with_version(label(entry, title), s),
                             CONHOST_EXE,
-                            f'"{Path(ENTRY_BATCHES_DIR) / "check_for_updates.bat"}"',
+                            f'"{Path(ENTRY_BATCHES_DIR) / "check_for_updates.bat"}"{argument}',
                             jump_list_icon(entry),
                         )
                     )
@@ -451,13 +456,14 @@ def remove_shortcuts(paths: Iterable[str], keep: Iterable[str] = ()) -> List[str
     return removed
 
 
-def shortcut_targets(s: Union[ModuleType, SimpleNamespace]) -> Dict[str, str]:
+def shortcut_targets(s: Union[ModuleType, SimpleNamespace], *, installed: Optional[Path] = None) -> Dict[str, str]:
     """The file or folder each "open" shortcut opens with the current settings (for Setup and the browser page).
 
     The shortcuts themselves carry no path: their B\\*.bat resolves it from the settings on every
     click. "" means the folder can only be resolved at click time (a path relative to the start
     folder, or with date codes in its folder part) or there is no settings file.
     """
+    from pyapp.DONT_CHANGE.scripts.app_data import settings_file
     from pyapp.DONT_CHANGE.scripts.config import main_script_path
     from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
 
@@ -467,9 +473,12 @@ def shortcut_targets(s: Union[ModuleType, SimpleNamespace]) -> Dict[str, str]:
         ("crash_logs", s.crash_log_path, s.crash_log_path_is_relative_to_start_folder_if_relative),
     ):
         fixed_folder = path and not relative and "%" not in str(Path(path).parent)
-        targets[kind] = (get_log_folder_path(path, False) or "") if fixed_folder else ""
-    if s.user_settings_path:
-        targets["settings"] = make_abs_path_relative_to_file(s.user_settings_path, DEV_SETTINGS_PATH)
+        if installed is not None:
+            subfolder = "logs" if kind == "logs" else "crash logs"
+            targets[kind] = get_log_folder_path(path, False, folder=installed / subfolder) or ""
+        else:
+            targets[kind] = (get_log_folder_path(path, False) or "") if fixed_folder else ""
+    targets["settings"] = settings_file(s.user_settings_path, installed, developer_file=DEV_SETTINGS_PATH)
     return targets
 
 

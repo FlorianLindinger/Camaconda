@@ -21,6 +21,7 @@ from pyapp.DONT_CHANGE.scripts.config import (
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
+    finish_tool,
     print_choices,
     print_fields,
     print_heading,
@@ -28,7 +29,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_success,
     print_warn,
 )
-from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm, show_tool_result
 from pyapp.DONT_CHANGE.scripts.diagnostics import diagnostics_summary, note_ignored
 from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.env.pyproject import current_requires_python, declared_dependencies
@@ -92,12 +93,22 @@ def _owned_logs(folder: Optional[str], configured: Optional[str]) -> List[Path]:
 
 def cmd_clean(_arguments: List[str]) -> None:
     """Delete logs or run diagnostics."""
+    from pyapp.DONT_CHANGE.scripts.app_data import installed_data
     from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
     from pyapp.DONT_CHANGE.scripts.standalone.file_tools import remove_tree_inside
 
     s = settings()
-    log_folder = get_log_folder_path(s.log_path, s.log_path_is_relative_to_start_folder_if_relative)
-    crash_folder = get_log_folder_path(s.crash_log_path, s.crash_log_path_is_relative_to_start_folder_if_relative)
+    installed = installed_data(s)
+    log_folder = get_log_folder_path(
+        s.log_path,
+        s.log_path_is_relative_to_start_folder_if_relative,
+        folder=installed / "logs" if installed is not None else None,
+    )
+    crash_folder = get_log_folder_path(
+        s.crash_log_path,
+        s.crash_log_path_is_relative_to_start_folder_if_relative,
+        folder=installed / "crash logs" if installed is not None else None,
+    )
     owned = {"logs": _owned_logs(log_folder, s.log_path), "crash": _owned_logs(crash_folder, s.crash_log_path)}
     options = [
         (
@@ -119,6 +130,7 @@ def cmd_clean(_arguments: List[str]) -> None:
     chosen = ask("Numbers to clean (space separated), Enter = cancel:").replace(",", " ").split()
     keys = {options[int(c) - 1][0] for c in chosen if c.isdecimal() and 1 <= int(c) <= len(options)}
     if not keys or not confirm("Delete permanently?"):
+        finish_tool("CANCELLED")
         print_info("Nothing was deleted.")
         return
     in_use = 0
@@ -287,7 +299,7 @@ def cmd_status(_arguments: List[str]) -> None:
     self_contained = (
         "yes (uv, Python and packages are inside the folder)"
         if is_self_contained(s)
-        else "no (uses the shared uv and Python; make_self_contained changes that)"
+        else "no (uses the shared uv and Python; make-self-contained changes that)"
     )
     ignored = diagnostics_summary()
     # status is what the README says to run when something is wrong: a requirements_path file
@@ -375,6 +387,7 @@ def cmd_test(arguments: List[str]) -> None:
 
     script = paths.TEST_RUNNER_PATH
     if not Path(script).is_file():
+        show_tool_result("Launcher tests", "NO TESTS")
         print_info("The tests folder code/pyapp/DONT_CHANGE/pyapp_tools/tests was removed; nothing to run.")
         return
     print_heading("Launcher tests")
@@ -384,3 +397,4 @@ def cmd_test(arguments: List[str]) -> None:
     if code:
         raise SetupError("Some launcher tests failed (see above).")
     print_success("Launcher smoke tests passed." if "--smoke" in arguments else "All launcher tests passed.")
+    show_tool_result("Launcher tests", "PASSED")

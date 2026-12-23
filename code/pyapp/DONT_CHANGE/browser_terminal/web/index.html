@@ -10,7 +10,7 @@
   :root { --bg: #0c0c0c; --fg: #cccccc; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); }
   #terminal { position: absolute; inset: 0; padding: 4px 0 0 8px; overflow-x: auto; overflow-y: hidden; }
-  #terminal .xterm-viewport { scrollbar-color: #8888 transparent; }
+  #terminal { touch-action: pan-x pinch-zoom; }
   #terminal .xterm { cursor: default; }
   #terminal .xterm.xterm-cursor-pointer, #terminal .xterm .xterm-cursor-pointer { cursor: pointer; }
   /* Give the native selection layer a box for clipping away unused terminal cells. */
@@ -21,6 +21,11 @@
     background: #2b2b2b; color: #f2f2f2; box-shadow: 0 4px 16px #0008;
   }
   [hidden] { display: none !important; }
+  #progress { position: absolute; top: 0; left: 0; height: 3px; background: #2ea043; transition: width .2s; }
+  #progress.error { background: #d13438; }
+  #progress.paused { background: #d9a400; }
+  #progress.indeterminate { width: 30%; animation: progress 1.6s ease-in-out infinite alternate; }
+  @keyframes progress { from { left: 0; } to { left: 70%; } }
 
   /* Keep tools clear of the scrollbar, with larger symbols and click targets. */
   #tools { position: absolute; top: 6px; right: 22px; display: flex; gap: 3px; }
@@ -100,6 +105,7 @@
 </head>
 <body>
 <div id="terminal"></div>
+<div id="progress" aria-hidden="true" hidden></div>
 <div id="notice" role="status" hidden></div>
 
 <div id="tools">

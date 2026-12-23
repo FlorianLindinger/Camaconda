@@ -225,6 +225,17 @@ def test_apply_colormap_matches_opencv():
     assert np.abs(rgb.astype(int) - expected.astype(int)).max() <= 4
 
 
+@pytest.mark.parametrize("log_scale", [False, True])
+@pytest.mark.parametrize("name", ["Default", "Jet", "Gray 8"])
+def test_colors_of_large_16_bit_images_match_small_ones(name: str, log_scale: bool):
+    values = np.arange(65536, dtype=np.uint16).reshape(256, 256)  # colored directly
+    large = np.tile(values, (2, 3))  # colored with a table
+    for limits in ((-3.7, 65535.0), (1000.25, 1817.5), (20000.0, 61234.5)):
+        expected = apply_colormap(values, limits, name, log_scale)
+        colors = apply_colormap(large, limits, name, log_scale)
+        np.testing.assert_array_equal(colors, np.tile(expected, (2, 3, 1)))
+
+
 def test_log_colors_give_each_decade_an_equal_share_of_the_colors():
     levels = np.array([0.0, 0.255, 2.55, 25.5, 255.0], dtype=np.float32)
     log_color_levels(levels)
@@ -344,6 +355,15 @@ def test_find_peak_skips_nan_and_infinite_values():
     assert find_peak(np.full((3, 3), -np.inf)) == (0, 0)  # nothing finite
     image[1, 1] = 0
     assert find_peak(image, 1.0) == (4, 5)  # blurred: the NaN counts as 0
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.uint16])
+def test_find_peak_of_camera_values_is_the_first_brightest_pixel(dtype: type):
+    image = np.zeros((30, 40), dtype=dtype)
+    image[12, 7] = image[12, 9] = image[20, 3] = np.iinfo(dtype).max
+    assert find_peak(image) == (7, 12)
+    assert find_peak(image[5:, 8:]) == (1, 7)
+    assert find_peak(image.astype(np.float32)) == (7, 12)
 
 
 def test_find_peak_with_a_wide_blur_matches_blurring_the_whole_image():
@@ -552,25 +572,92 @@ def test_second_moments_of_a_gaussian_equal_its_1_over_e2_diameter():
     )
 
 
+@pytest.mark.parametrize("diameter", [4, 12, 60])
+def test_binned_second_moments_match_those_of_all_pixels(diameter: float):
+    from src.analysis.second_moments import (
+        binned_second_moment_widths,
+        second_moment_widths,
+    )
+
+    rows, columns = np.mgrid[0:201, 0:243].astype(np.float64)
+    x, y = columns - 118.3, rows - 97.6
+    along, across = 0.8 * x + 0.6 * y, 0.8 * y - 0.6 * x
+    image = 1000 * np.exp(
+        -8 * (along**2 / (1.5 * diameter) ** 2 + across**2 / diameter**2)
+    )
+    full = second_moment_widths(image)
+    binned = binned_second_moment_widths(image)
+    assert full is not None and binned is not None
+    for name in ("center_x", "center_y"):
+        assert getattr(binned, name) == pytest.approx(getattr(full, name), abs=0.01)
+    for name in ("d_major", "d_minor", "d_x", "d_y"):
+        assert getattr(binned, name) == pytest.approx(getattr(full, name), rel=0.005)
+    assert binned.angle_rad == pytest.approx(full.angle_rad, abs=0.01)
+    small = image[95:100, 110:126]  # too small for 2 x 2 averages
+    assert binned_second_moment_widths(small) == second_moment_widths(small)
+
+
+@pytest.mark.parametrize(
+    ("diameter", "peak", "noise", "dtype"),
+    [
+        (40, 300, 1, np.float32),
+        (100, 100, 1, np.float32),
+        (200, 30, 1, np.float32),
+        (100, 200, 0.4, np.uint8),  # less than one count of noise
+        (100, 200, 1, np.uint16),
+    ],
+)
+def test_noise_does_not_widen_d4s_and_d80(
+    diameter: float, peak: float, noise: float, dtype: type
+):
+    from src.analysis.second_moments import (
+        D80_TO_GAUSSIAN_DIAMETER,
+        encircled_power_d80,
+        second_moment_widths,
+    )
+
+    rng = np.random.default_rng(0)
+    rows, columns = np.ogrid[:400, :400]
+    radius_sq = (columns - 210) ** 2 + (rows - 190) ** 2
+    beam = peak * np.exp(-8 * radius_sq / diameter**2) + 8.3
+    image = beam + rng.normal(0, noise, beam.shape)
+    if np.issubdtype(dtype, np.integer):
+        image = np.round(image)
+    image = image.astype(dtype)
+    moments = second_moment_widths(image)
+    assert moments is not None
+    assert moments.d_major == pytest.approx(diameter, rel=0.05)
+    assert moments.d_minor == pytest.approx(diameter, rel=0.05)
+    d80 = encircled_power_d80(image)
+    assert d80 is not None
+    assert d80 * D80_TO_GAUSSIAN_DIAMETER == pytest.approx(diameter, rel=0.02)
+
+
+@pytest.mark.parametrize("peak", [0, 10])
+def test_a_beam_hidden_by_noise_has_no_width(peak: float):
+    from src.analysis.second_moments import encircled_power_d80, second_moment_widths
+
+    rng = np.random.default_rng(0)
+    rows, columns = np.ogrid[:400, :400]
+    beam = peak * np.exp(-8 * ((columns - 210) ** 2 + (rows - 190) ** 2) / 10**2)
+    for _ in range(5):
+        image = beam + rng.normal(0, 1, beam.shape)
+        assert second_moment_widths(image) is None
+        assert encircled_power_d80(image) is None
+
+
 def test_d80_encloses_80_percent_of_the_signal():
     from src.analysis.second_moments import encircled_power_d80_circle
 
-    rng = np.random.default_rng(0)
     rows, columns = np.ogrid[:120, :160]
-    beam = 100 * np.exp(-((columns - 90) ** 2 + (rows - 50) ** 2) / 300)
-    image = beam + rng.normal(0, 1, beam.shape)
+    image = 100 * np.exp(-((columns - 90) ** 2 + (rows - 50) ** 2) / 300)
     image[0, 0] = np.nan  # ignored
-    border = np.concatenate(
-        [image[:6], image[-6:], image[:, :6].T, image[:, -6:].T], axis=None
-    )
-    weights = np.nan_to_num(np.maximum(image - np.nanmedian(border), 0))
     x, y, diameter = encircled_power_d80_circle(image) or (0, 0, 0)
-    assert x == pytest.approx((weights * columns).sum() / weights.sum())
-    assert y == pytest.approx((weights * rows).sum() / weights.sum())
+    assert (x, y) == (pytest.approx(90, abs=0.01), pytest.approx(50, abs=0.01))
     distance = np.hypot(columns - x, rows - y)
-    limit = 0.8 * weights.sum()
-    assert weights[distance <= diameter / 2 + 1e-9].sum() >= limit * (1 - 1e-12)
-    assert weights[distance < diameter / 2 - 1e-9].sum() < limit
+    limit = 0.8 * np.nansum(image)
+    assert np.nansum(image[distance <= diameter / 2 + 0.05]) >= limit
+    assert np.nansum(image[distance < diameter / 2 - 0.05]) < limit
     assert encircled_power_d80_circle(np.ones((20, 20))) is None  # no signal
 
 

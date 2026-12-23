@@ -45,6 +45,9 @@ class PointGreyCamera(Camera):
         "For FlyCapture2 USB, choose the PGRUSBCam camera driver. Leave the USB "
         "controller driver unchanged on shared ports. Test streaming in FlyCap2, "
         "then close it. Check Advanced → Debug → Camera diagnostics for driver details.\n"
+        "Without a Teledyne account: Camaconda's built-in Aravis support works with the "
+        "WinUSB driver of Windows instead. If the camera has no driver, the camera "
+        "dropdown offers 'Install USB driver'. See 'Aravis' in the README.\n"
         "The README section 'Vendor SDKs and drivers' has the details."
     )
     max_power_allowed_percent = settings.MAX_POWER_ALLOWED_PERCENT
@@ -53,6 +56,8 @@ class PointGreyCamera(Camera):
     exposure_unit = "µs"
     gain_unit = "dB"
     prefer_device_path = True
+    # waiting, in transfer and being exposed: these still have the old exposure
+    control_settling_frames = 3
     device_name_hints = settings.DEVICE_NAME_HINTS
     pixel_size_um = settings.PIXEL_SIZE_UM
 
@@ -65,16 +70,16 @@ class PointGreyCamera(Camera):
         timeout_ms: int = settings.FRAME_TIMEOUT_MS,
     ) -> None:
         self.expected_serial = ""
-        self.device_idx = int(device_idx)
+        self.device_idx = device_idx
         self.exposure_us = exposure_us
         self.gain_db = gain_db
         self.disable_auto = disable_auto
-        self.timeout_ms = int(timeout_ms)
+        self.timeout_ms = timeout_ms
         self._backend: SpinnakerBackend | None = None
 
     @classmethod
     def list_sources(cls) -> list[Source]:
-        names = list_spinnaker_cameras()
+        names = _connected_names()
         return [
             Source(
                 f"{POINTGREY_PREFIX}sn:{serial}"
@@ -165,7 +170,7 @@ class PointGreyCamera(Camera):
         self.serial_number = backend.serial_number
         if settings.PIXEL_SIZE_UM is None:
             # the SDKs don't report the pitch; a size remembered in the GUI still wins
-            self.pixel_size_um = _known_pixel_size_um(backend.model)
+            self.pixel_size_um = known_pixel_size_um(backend.model)
         if self.exposure_us is not None:
             try_call(lambda: backend.set_exposure_us(float(self.exposure_us)))
         if self.gain_db is not None:
@@ -224,11 +229,7 @@ class PointGreyCamera(Camera):
 
 def list_spinnaker_cameras() -> list[str]:
     """Model names of the connected cameras; empty without PySpin/FlyCapture2."""
-    try:
-        cls = backend_class()
-    except (ImportError, ValueError):
-        return []
-    return try_call(cls.camera_names, [])
+    return try_call(_connected_names, [])
 
 
 def flycapture_diagnostics() -> str:
@@ -264,11 +265,20 @@ def flycapture_diagnostics() -> str:
     return "\n".join(lines)
 
 
-# --- Private helpers ---
-
-
-def _known_pixel_size_um(model: str) -> float | None:
+def known_pixel_size_um(model: str) -> float | None:
     """Pitch from settings.KNOWN_PIXEL_SIZES_UM for the sensor code in ``model``."""
     # whole code only: "123S6" must not match "23S6"
     match = re.search(r"-(\d+[A-Z]\d+)[A-Z]*\b", model)
     return settings.KNOWN_PIXEL_SIZES_UM.get(match.group(1)) if match else None
+
+
+# --- Private helpers ---
+
+
+def _connected_names() -> list[str]:
+    """Like ``list_spinnaker_cameras``, but SDK errors are raised."""
+    try:
+        cls = backend_class()
+    except (ImportError, ValueError):
+        return []
+    return cls.camera_names()

@@ -42,6 +42,7 @@ def _fail_while_loading(error: BaseException) -> NoReturn:
 sys.path.append(os.path.normpath(str((Path(__file__).parent / ".." / ".." / ".." / "..").absolute())))
 try:
     from pyapp.DONT_CHANGE import pyapp_settings as paths
+    from pyapp.DONT_CHANGE.scripts.app_data import installed_data
     from pyapp.DONT_CHANGE.scripts.config import main_script_path, settings
     from pyapp.DONT_CHANGE.scripts.console_tools import (
         ANSI_BOLD,
@@ -211,7 +212,12 @@ def write_crash_log(
     s = settings()
     if not s.enable_crash_log:
         return None
-    path = get_log_path(s.crash_log_path, s.crash_log_path_is_relative_to_start_folder_if_relative)
+    installed = installed_data(s)
+    path = get_log_path(
+        s.crash_log_path,
+        s.crash_log_path_is_relative_to_start_folder_if_relative,
+        folder=installed / "crash logs" if installed is not None else None,
+    )
     if not path or (report is None and message is None):
         return None
     path = unique_log_path(path, Path(os.environ.get("PYAPP_RUN_DIR", "")).name or None)
@@ -346,7 +352,7 @@ def issue_form_url(s: Any, report: Dict[str, Any], template: bool = False) -> st
         issues.VERSION_FIELD: issues.version_line(_crash_system_lines(s, report)),
         "log": shareable_report(report),  # last: shortened first when the address gets too long
     }
-    title = error_summary(report, limit=120)
+    title = error_summary(report, limit=1000)  # new_issue_url cleans it before it is shortened
     return (
         issues.template_issue_url("bug", title, fields) if template else issues.new_issue_url(s, "bug", title, fields)
     )

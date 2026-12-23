@@ -2,7 +2,7 @@
 
 Everything that makes your Python code a Windows app: its settings, the launcher, the
 environment it runs in, its icons and tools. Your own code lives one folder up, in `code/`
-(`main.py`, `settings.py` and your modules); here you mostly edit `developer_settings.py`.
+(`main.py` and your modules); here you mostly edit `developer_settings.py` and `default_settings.py`.
 
 **New here? Follow the [developer checklist](DEVELOPER_CHECKLIST.md).**
 
@@ -15,6 +15,7 @@ environment it runs in, its icons and tools. Your own code lives one folder up, 
 - [generated/](#generated)
 - [fallback_start/ and Linux](#fallback_start-and-linux)
 - [Git](#git)
+  - [Screenshots for your README](#screenshots-for-your-readme)
 - [What you can delete](#what-you-can-delete)
 - [DONT_CHANGE/](#dont_change)
 
@@ -23,19 +24,22 @@ environment it runs in, its icons and tools. Your own code lives one folder up, 
 | Item | What it is | You | Git |
 | --- | --- | --- | --- |
 | [developer_settings.py](developer_settings.py) | All settings of the app: name, version, Python, packages, shortcuts, logs, windows | edit | commit |
+| [DEVELOPER_SETTINGS_EXPLANATION.md](DEVELOPER_SETTINGS_EXPLANATION.md) | Every setting with its default, to search; Setup keeps it up to date | read | commit |
 | [DEVELOPER_CHECKLIST.md](DEVELOPER_CHECKLIST.md) | What to do, from the first start to a release | read | commit |
 | `package_files_seen.json` | Your answers when Setup offered the packages of a `requirements.txt`, `pyproject.toml`, ...: not asked again (on any PC) until such a file changes | leave alone | commit |
 | [Open Developer Tools Menu.cmd](Open%20Developer%20Tools%20Menu.cmd) | Menu of all developer tools | use | commit |
-| [compilation/](compilation/README.md) | Settings for building an .exe (or a Linux version) of the app; `Compilation Tools.cmd` | edit if you build | commit |
+| [compilation/](compilation/README.md) | Build settings and `Compilation Tools Menu.bat` | edit if you build | commit |
 | `compilation/output/` | The builds, made by the compilation tools | leave alone | ignored |
 | [icons/](icons/README.md) | The app's icons, all made from `icon.png` | replace `icon.png` | commit |
 | [generated/](#generated) | What the launcher creates: the locked packages, the Python version, the environment | leave alone | partly |
 | [fallback_start/](fallback_start/README.md) | Starts the app when the launcher itself is broken, or on Linux | use if needed | commit |
-| `report/` | Opens a new problem report or feature request in the browser, for the app (`github_repository`) or for PyApp-Template; bug reports get the versions | use | commit |
+| `bugs_and_feature_requests/` | Opens a new problem report or feature request in the browser, for the app (`github_repository`) or for PyApp-Template; bug reports get the versions | use | commit |
 | [DONT_CHANGE/](DONT_CHANGE/README.md) | The launcher; replaced as a whole to update it | don't edit | commit |
 | `.gitignore` | Keeps the environment, caches and per-PC files out of Git | rarely | commit |
 
 ## developer_settings.py
+
+[All settings in one searchable table](DEVELOPER_SETTINGS_EXPLANATION.md)
 
 Start with the Quick start region for the app name, Python, packages and entry point.
 Fold regions in VS Code to browse the other topics. Choose **Project > settings-diff**
@@ -97,10 +101,109 @@ managed by a company:
 - **PowerShell restricted:** the app works. Making icons and Windows notifications need PowerShell: run
   `regenerate icons.cmd` on another PC and copy the `.ico` files.
 
+## Versioned user state
+
+Set `user_data_folder` in `developer_settings.py` to choose where installed app data lives.
+The default is `{documents}/{program_name}`. PyApp resolves `{documents}` to the current
+user's Documents folder, including locations redirected to OneDrive or a network drive.
+`{program_name}` uses a filename-safe version of the app name. Relative paths start in
+Documents, and an empty string also selects the default. Compiled apps resolve the setting
+on the end user's machine. Installed runs share this folder across releases.
+
+| `user_state_mode` | How the app selects where to store its data |
+| --- | --- |
+| `prompt_installed` (default) | Use installed storage. Ask which location to use for this run when the two copies of a settings file or profile differ. Use portable storage for this run if the installed folder cannot be written, for example because of Windows ransomware protection or an offline network drive. |
+| `prompt_portable` | Use portable storage, with the same question and the same fallback the other way round. |
+| `installed` | Use `user_data_folder` for settings, logs, crash logs and the GUI profile. The app does not start if that folder cannot be written. |
+| `portable` | Use `user_settings_path` and the folders `logs` and `crash logs` in the project. GUI state stays in `code/pyapp/generated/app-data/<id>/gui-state.json`. |
+| `prefer_installed` | Try installed storage first. Fall back to portable if the settings, GUI profile or enabled log folders cannot be written. |
+| `prefer_portable` | Try portable storage first. Fall back to installed if the settings, GUI profile or enabled log folders cannot be written. |
+
+Define defaults as Python assignments in the tracked `code/pyapp/default_settings.py`.
+Setup creates the editable `settings.py` if missing, using the existing copy from the other
+location when a prompt mode finds only one. Otherwise, the default settings path is seeded
+from the shipped defaults. Portable mode defaults to `code/settings.py`. Installed mode puts a
+file with the same name in `user_data_folder`. The Settings shortcut opens the selected copy,
+and `import settings` loads it in the launched main script and its spawned multiprocessing
+workers. Setup and app startup preserve edits
+to existing files. When an update of your app adds a setting to `default_settings.py`, `import settings` also has it
+for users whose file does not name it, with the default value; their file stays as it is. Lines for settings that the app
+no longer uses do no harm. A changed default reaches only new files and files without that setting. Running
+`main.py` without the launcher loads only `code/settings.py`. Existing apps without `default_settings.py` can continue using their project
+settings file as the source for a new installed copy.
+
+Prompt modes compare settings file contents and GUI profile data. A copy that still equals the shipped
+defaults is no conflict. Choosing a location leaves
+both copies in place. Setup with redirected input defers a conflict until an interactive start
+or until the Settings shortcut is opened. Installed logs use the configured filenames under
+`logs/` and `crash logs/`.
+
+On Linux, the default `user_data_folder` is `$XDG_DATA_HOME/<program_name>` or
+`~/.local/share/<program_name>`. An existing `~/Documents/<program_name>` stays in use. There is no dialog there: if two
+profiles differ, the app uses the one of the preferred location, prints a message and leaves the other unchanged.
+
+The saved GUI state is named `gui-state.json` in both modes. When the new file is missing,
+PyApp can copy an earlier installed `gui-profile.json`, portable `state.json`, or installed
+`%LOCALAPPDATA%/PyApp/app-data/<id>/state.json` into its place. Set a fixed `user_state_id` before
+renaming a released app to keep its portable and legacy profile paths stable. Set the ID to `""`
+to disable the GUI profile API. When renaming an installed app, keep using the old folder
+by setting `user_data_folder` explicitly. For portable upgrades, carry forward
+the settings file and `generated/app-data/`.
+
+Compiled apps use the same installed folder. Portable builds keep settings and logs beside the
+outer EXE and the GUI state in `generated/app-data/<id>/gui-state.json`. Compiled apps bundle
+license notices. An EXE with a Licenses taskbar entry copies them to the data folder.
+`python main.py` uses Python's normal import paths.
+
+`pyapp_api.open_user_state(1, defaults={"units": "mm"})` returns a profile with a `values`
+dictionary. Edit it and call `save()`. Increase the schema version only when the data format
+changes. Pass `migrations={1: upgrade_from_schema_1}`, where each function accepts a dictionary
+and returns the dictionary for the next schema. A migration or replacement preserves the previous
+active profile in its `backups/` directory.
+
+PyApp offers to import an existing profile when the selected location has none. When both differ,
+choose which settings to save in the active location. Closing a dialog raises
+`pyapp_api.UserStateCancelled`. `pyapp_api.user_state_paths()` returns both candidate directories
+without creating them. `pyapp_api.open_user_state(mode="prefer_installed")` overrides the run's
+storage choice for the profile alone. Pass `choose=` to supply a callback that receives prompt text
+and button labels and returns the selected index. `profile.path` gives the actual file location.
+
+Use `profile.values` for JSON-compatible preferences such as units, selected tabs, window
+geometry and the last-used capture folder. The profile includes its schema, writer version,
+save time and revision. Migrations and replacements save snapshots in `backups/`. Store
+camera snapshots and other user files in `pyapp_api.data_folder("snapshots")`, which creates the
+folder, follows `user_state_mode` and never asks, or in a folder the user chooses. PyApp keeps the
+locks for settings and GUI state in a hidden `.pyapp-locks/` subfolder of each data folder.
+
+If a profile file is unreadable, keep a copy and recover a snapshot from `backups/` before retrying.
+
+### PySide6 window state
+
+Give each dock and toolbar a stable, unique `objectName`. Set up the default layout before
+restoring it and use `remember_app_window_placement = False` when the app manages geometry.
+Then call the following on startup and during a successful close, respectively.
+
+```python
+profile = pyapp_api.open_user_state(1)
+if profile is not None:
+    restored = profile.restore_qt_window(window, layout_version=1)
+    # False leaves defaults for any incompatible parts and keeps a backup.
+
+# When the window closes:
+if profile is not None:
+    profile.save_qt_window(window, layout_version=1)
+    profile.save()
+```
+
+Qt geometry and dock state are stored separately. Increase `layout_version` when changing
+layout compatibility. A failed geometry or dock restore keeps the respective defaults.
+The Tk example saves its basic geometry when user state is enabled.
+
 ## Developer tools
 
-Double-click [`Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Menu.cmd) for a numbered
-menu of every tool, or give it a command in a terminal opened in `code/pyapp`:
+Double-click [`Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Menu.cmd) for the common tools. Choose
+**All tools** for the rest, or type a name or a part of it, such as `sync` or `ruff`. Orange tools remove packages or
+shortcuts. Or give it a command in a terminal opened in `code/pyapp`:
 
 ```bat
 "Open Developer Tools Menu.cmd" add requests "numpy>=2"
@@ -215,7 +318,7 @@ install that expires at the next exact sync, choose `scope="temporary"`.
 | --- | --- |
 | `change-python [version]` | Sets a new `python_version` and migrates: keep package versions, upgrade them, start with no packages, or undo. Before a switch to PyPy it lists the packages without a PyPy wheel and asks. |
 | `update-python` | Installs the newest patch release of the project's Python (with a loose `python_version` also a newer minor version) and rebuilds the environment if needed. |
-| `compilation` | Opens the compilation menu: `.exe` builds, and Linux builds and `test-linux` in WSL; see [compilation/](compilation/README.md). |
+| `compilation` | Opens the compilation menu: `.exe` builds, and Linux builds in WSL; see [compilation/](compilation/README.md). |
 | `check-ruff [--ruff-level LEVEL]` | Checks the app's lint and formatting. |
 | `check-pyrefly [--pyrefly-preset PRESET] [--fail-on-warnings]` | Type-checks the app with its Python environment. Warnings are shown and the check passes if there are no errors. Use `--fail-on-warnings` to block on warnings too. |
 | `check-ruff-pyrefly [...]` | Runs both checks with the same Pyrefly warning policy. Ruff findings still fail the check. |
@@ -231,9 +334,38 @@ install that expires at the next exact sync, choose `scope="temporary"`.
 | `undo-self-contained` | The way back: sets `python_source`, `uv_prefer` and `uv_install_if_missing` to what they were before `make-self-contained`, so the app uses the uv and Python of this PC again. Shows the changes and asks first. Then run Setup; it rebuilds the environment with the same package versions (with internet if uv, Python or a package is missing). The copies in `generated/uv` and `generated/pythons` can then be deleted. |
 | `update-launcher [--check] [--zip PATH] [--allow-major]` | Updates `DONT_CHANGE` to the newest PyApp-Template release (or a downloaded `.zip`). Shows the versions, the changelog, new and removed settings and the changed files, and asks first. Refuses a new major version without `--allow-major`. The swap happens in a new window after this one closes; the previous version stays in `generated/backups`. Changes to installed or prepared release files after preview cancel the swap. |
 
+### Update the app
+
+`update-app` installs another release of your app in a downloaded copy of it. Users reach it through *Check for
+updates* and *Change version* in the taskbar menu. Both titles show the installed version. Run Setup after changing
+`app_version` yourself. In a Git checkout, use `git pull`. A compiled `.exe` [updates itself](compilation/README.md#version-details-and-update-check).
+
+| Command | What it does |
+| --- | --- |
+| `update-app` | Installs the newest release. Shows the release notes and the files that change, and asks first. |
+| `update-app 1.2.0` | Installs that release, newer or older. |
+| `update-app --choose` | Lists the releases to choose from. `--list` only shows them. |
+| `update-app --check` | Shows what would change. |
+| `update-app --undo` | Goes back to the version before the last update. |
+| `update-app --zip PATH` | Uses a downloaded **Source code (zip)**, for example without internet. |
+
+It compares the files of the installed release with those of the new one, so no folder has to be declared:
+
+- Files your app shipped are added, replaced or removed. Everything else in the folder stays: settings, window
+  layout, logs, saved files and packages for one PC.
+- A shipped file that was changed on this PC is listed, saved in the backup and replaced. List files that users are
+  meant to edit in `keep_on_update`, for example `["code/presets"]`. If a new version no longer has a changed file, it stays.
+- If the files of the installed release cannot be found on GitHub, nothing is removed.
+
+If the app is running, it is closed once you confirm. A new window changes the files after this one closes, then runs
+Setup. From the taskbar menu, this window closes by itself. If a file cannot be written, all files are put
+back. Each update keeps `generated/backups/app-<time>/` with the previous files, a copy of the settings and window
+layout, and `Restore this version.cmd`, which also works after a power cut or when the new version does not start. The
+folder can be deleted. An older version may not read settings saved by a newer one.
+
 ### Startup timing
 
-Choose **Project > startup-profile** or run `code\pyapp\DONT_CHANGE\B\run.bat dev startup-profile`.
+Type `startup-profile` in the menu or run `code\pyapp\DONT_CHANGE\B\run.bat dev startup-profile`.
 This starts the real app. Close it before repeating for a warm launch. The report includes
 bootstrap (including approximate uv/Python lookup), environment cache status, watchdog,
 wrapper readiness and window detection. The last interval includes app imports, initialization
@@ -292,6 +424,15 @@ A pytest configuration in the project folder works too and takes precedence.
 If the app lacks pytest, uv supplies it temporarily for `run-tests` and for Pyrefly in the developer
 tools, Git hooks and GitHub Actions. The app's environment stays unchanged. Without a project
 pytest configuration, Pyrefly uses the app's Python directly.
+
+The test output includes skip reasons. With pytest, pass your own `-r` flags to choose the
+summary instead. A skipped test was selected but did not run. Tests outside the chosen suite
+are not selected and do not produce skip messages.
+
+Interactive app and launcher tests, app checks and local builds show the outcome first in the
+window title. On supported terminals the taskbar also highlights success or failure until you
+return to the menu or close the window. Windows Terminal can show progress in the tab too.
+The exit code still decides whether automated checks pass.
 
 ### Test selection
 
@@ -381,6 +522,7 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | Item | What it is | Git |
 | --- | --- | --- |
 | `uv.lock` | Exact package versions, with hashes | Commit |
+| `app-data/` | [Portable settings profiles](#versioned-user-state) and their backups. Keep this folder when cleaning or updating the app. | Ignored |
 | `.python-version` | The Python version the project uses | Commit |
 | `auto_generated_icons.json` | Records which icons in `icons/` the launcher generated from your own `icon.png`, so it can update them and ask before replacing other icons; absent while the default picture is used | Commit |
 | `pyproject.toml` | Generated from `developer_settings.py`. With editable settings, `uv add` changes are copied into `packages`. With a read-only project source, generated edits are discarded. | Ignored |
@@ -390,10 +532,11 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `pythons/` | Python installed for this project when `python_source = "local"` | Ignored |
 | `self_contained_undo.json` | The settings from before `make-self-contained`, for `undo-self-contained` | Ignored |
 | `uv-cache/` | Local download cache when `uv_cache = "local"` | Ignored |
-| `backups/` | The previous launcher after `update-launcher` | Ignored |
-| `update/` | Temporary: the new launcher unpacked by `update-launcher` before the swap; safe to delete when no update is running | Ignored |
+| `backups/` | The previous launcher after `update-launcher` and the previous app files after `update-app` | Ignored |
+| `app_files.json` | The files of the installed release after `update-app` | Ignored |
+| `update/` | Temporary: what `update-launcher` or `update-app` downloaded; safe to delete when no update is running | Ignored |
 | `shortcuts_created_by_setup.json` | Shortcuts Setup created on this PC, so it can remove old ones | Ignored |
-| `browser_terminal_key.txt` | The secret part of the browser terminal address on this PC. Keeping it preserves bookmarks. | Ignored |
+| `browser_terminal_key.txt` | The secret part of the browser terminal address on this PC. Keeping it preserves bookmarks. Whoever can read the project folder can read it. | Ignored |
 | `registered_app_ids.json` | The taskbar identities Setup registered with Windows for notifications on this PC, so it can remove old ones | Ignored |
 | `jump_list_icons/` | Jump list icons made from your own `icons/<name>_symbol.png` pictures; Setup makes them again when missing | Ignored |
 | `always_on_top.json` | The last choice of the jump list's "Always on top (on/off)", used at the next start, on this PC | Ignored |
@@ -415,7 +558,7 @@ to repair the launcher.
 
 On Linux, where the launcher does not run, `sh "Start without launcher --LINUX.sh"` starts the
 app with a Python you choose at the top of the file; it installs nothing. To see the app run on
-Linux from Windows, use `test-linux` in the compilation menu (WSL).
+Linux from Windows, build it and use **Test a Linux build** in the compilation menu (WSL).
 [fallback_start/README.md](fallback_start/README.md) has the details of both.
 
 ## Git
@@ -439,6 +582,42 @@ These rules make untracked files eligible for `git add`; they do not stage, comm
 anything, and they do not remove files that are already tracked. To explain why a path is
 ignored, run `pyapp_tools/checks/single/check_repository.bat --why PATH` inside `DONT_CHANGE`.
 
+### Screenshots for your README
+
+For a public GitHub app, keep large screenshots and animated WebPs on a separate
+`media` branch. They appear in the README without adding files to your release ZIP.
+Readers need internet access to see them. Keep icons and any files the app opens
+in the app itself.
+
+1. In PowerShell, open your app repository. With a recent version of Git, use
+   [a worktree](https://git-scm.com/docs/git-worktree) to create a folder **beside**
+   your app. It starts on an empty branch. Your app folder stays on its usual branch.
+
+   ```powershell
+   git worktree add --orphan -b media ..\app-media
+   ```
+
+2. Copy a screenshot named `demo.png` into `app-media`. Check it for private information.
+   From your app folder, publish just that file to your own GitHub repository.
+
+   ```powershell
+   git -C ..\app-media add -- demo.png
+   git -C ..\app-media commit -m "Add demo screenshot"
+   git -C ..\app-media push -u origin media
+   ```
+
+3. In your app's `README.md`, replace `OWNER` and `REPO` with your GitHub account and
+   repository name. Describe what the screenshot shows.
+
+   ```markdown
+   ![The main window after opening a sample file](https://raw.githubusercontent.com/OWNER/REPO/media/demo.png)
+   ```
+
+Open the README on GitHub to check the image. To update it, replace `demo.png` in
+`app-media` and repeat step 2. If `media` already exists, use
+`git worktree add ..\app-media media` to open it in a new folder. A full Git clone
+can still download the [history of other branches](https://git-scm.com/docs/git-clone).
+
 ## What you can delete
 
 None of these is needed to run your app (paths from the project folder):
@@ -447,18 +626,19 @@ None of these is needed to run your app (paths from the project folder):
 | --- | --- |
 | `.github/workflows/pyapp-template-*.yml` | The template's own test workflows; they do nothing in your app. Setup removes them if unchanged. |
 | `.github/CONTRIBUTING.md` | How to work on the template itself. Setup removes it if unchanged. |
+| `.github/SECURITY.md` | Where to report a security problem in the template. Setup removes it if unchanged. |
 | `AGENTS.md` | Instructions for AI coding agents. Keep it if you use one. |
 | `code/pyproject.toml` | Ruff, Pyrefly and pytest settings. Without it, the checks use the tools' defaults. |
 | `code/pyapp_api.py` | Only needed if your code uses `import pyapp_api` and also runs without the launcher. |
-| `code/main.py`, `code/settings.py` | The example app and its settings. Point `main_script_path` at your main file; set `user_settings_path = ""` without a settings file. |
+| `code/main.py`, `code/pyapp/default_settings.py` | The example app and shipped settings defaults. Point `main_script_path` at your main file. Set `user_settings_path = ""` to disable the Settings shortcut. |
 | `code/pyapp/compilation` | Only needed to build an `.exe`. The compilation tools then use the shipped presets. |
 | `code/pyapp/icons/*.cmd` | Icon helpers. To regenerate without them: `code\pyapp\DONT_CHANGE\B\run.bat icons`. |
-| `code/pyapp/report` | Shortcuts to the issue forms; the jump list and `pyapp_api.report_issue()` do not need them. |
+| `code/pyapp/bugs_and_feature_requests` | Shortcuts to the issue forms; the jump list and `pyapp_api.report_issue()` do not need them. |
 | `code/pyapp/DONT_CHANGE/browser_terminal/tests` | The browser terminal's own tests. |
 | `code/pyapp/DONT_CHANGE/pyapp_tools` | Tools for maintaining the template (release, tests on all Pythons, leak check, Git hooks). It also holds the launcher's tests. Keep it for the Developer Tools app checks, `git_hooks`, or if a leak or app-check workflow is enabled in `github_actions`. |
 
 Anything deleted inside `DONT_CHANGE` returns when you update the launcher; delete it again then.
-Keep `LICENSE.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
+Keep `LICENSE`, `THIRD_PARTY_NOTICES.md` and `code/pyapp/DONT_CHANGE/LICENSE.md`.
 
 ## DONT_CHANGE/
 

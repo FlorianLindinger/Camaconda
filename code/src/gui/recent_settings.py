@@ -6,18 +6,13 @@ from typing import TypeVar
 
 from PySide6.QtCore import QEvent, QObject, QSignalBlocker, Qt, QTimer
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FloatSelector,
-    GuiStateStore,
-    IntSelector,
-    RadioButtons,
-    SourceDropdown,
-    ValueWidget,
-)
+from src.gui.per_camera import copy_hover_text
+from src.gui.widgets.base import ValueWidget
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox, Dropdown, RadioButtons, SourceDropdown
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
+from src.gui.widgets.state_store import GuiStateStore
 
 
 class RecentSettings(QObject):
@@ -146,7 +141,7 @@ class RecentSettings(QObject):
             if original is None:
                 continue  # e.g. a setting of an older version
             copy, sync = _copy_setting(original)
-            copy.setToolTip(original.toolTip())
+            copy_hover_text(original, copy)
             row = _with_group_caption(copy, _group_path(original))
             self.section.add(row)
             self._rows.append(row)
@@ -253,7 +248,7 @@ class ImportantSettings(QObject):
             if original is None or name in self._hidden:
                 continue  # e.g. a setting of an older version, or one on a bar
             copy, sync = _copy_important(original)
-            copy.setToolTip(original.toolTip())
+            copy_hover_text(original, copy)
             self.section.add(copy)
             self._rows.append(copy)
             self._copies.append((copy, sync))
@@ -380,8 +375,12 @@ def _copy_important(original: _Important) -> tuple[QWidget, Callable[[], None]]:
         return button, sync_button
     if isinstance(original, SourceDropdown):
         source = SourceDropdown(
-            original.list_function, original.set_and_trigger, original.empty_text
+            original.list_function,
+            original.set_and_trigger,
+            original.empty_text,
+            describe=original.describe,
         )
+        source.on_open = original.on_open
         return source, partial(_follow, source, original)
     return _copy_setting(original)
 

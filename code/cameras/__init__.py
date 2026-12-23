@@ -28,8 +28,11 @@ from cameras.base import (
     Source,
     camera_types,
     create_camera,
+    discovery_errors,
+    list_network_sources,
     list_sources,
     register_camera,
+    usb_camera_name,
 )
 
 __all__ = [
@@ -38,6 +41,9 @@ __all__ = [
     "Source",
     "camera_types",
     "create_camera",
+    "discovery_errors",
+    "list_network_sources",
     "list_sources",
     "register_camera",
+    "usb_camera_name",
 ]

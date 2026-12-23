@@ -186,6 +186,7 @@ class SettingTests(unittest.TestCase):
                 text.index("git merge-base --is-ancestor HEAD refs/remotes/origin/main"), text.index("dev sync")
             )
             self.assertIn('tags: ["v*"]', text)
+            self.assertIn("timeout-minutes: 180", text)
             sync_app_workflows(["compile-all"], str(source), str(target))
             self.assertEqual(path.read_bytes(), (source / "compile.yml").read_bytes())
 
@@ -196,10 +197,10 @@ class SettingTests(unittest.TestCase):
         text = (DONT_CHANGE / "data/gitleaks.toml").read_text(encoding="utf-8")
         self.assertIn("useDefault = true", text)
         patterns = re.findall(r"^    '''(.+)''',$", text, flags=re.MULTILINE)
-        self.assertEqual(len(patterns), 3)
+        self.assertEqual(len(patterns), 4)
         for pattern in patterns:
             with self.subTest(pattern=pattern):
-                self.assertRegex(pattern, r"^\^code/pyapp/DONT_CHANGE/[\w/\\.]+\$$")
+                self.assertRegex(pattern, r"^\^code/pyapp/DONT_CHANGE/[\w/\\.-]+\$$")
                 path = pattern[1:-1].replace("\\.", ".")
                 self.assertTrue((DONT_CHANGE.parents[2] / path).is_file(), path)
 
@@ -231,12 +232,54 @@ class SettingTests(unittest.TestCase):
         from pyapp.DONT_CHANGE.scripts.dev_tools import compilation
 
         def command() -> List[str]:
-            return compilation.build_command("python", Path("main.py"), "standalone", True, [], Path("out"))
+            return compilation.build_command("python", Path("main.py"), True, [], Path("out"))
 
         with mock.patch.dict(os.environ, {"CI": "true"}):
             self.assertIn("--assume-yes-for-downloads", command())
         with mock.patch.dict(os.environ, {"CI": ""}):
             self.assertNotIn("--assume-yes-for-downloads", command())
+
+    @unittest.skipUnless(shutil.which("powershell"), "needs Windows PowerShell")
+    def test_a_release_is_published_only_after_its_files_are_uploaded(self):
+        # Immutable releases accept no files once published.
+        workflow = (DONT_CHANGE / "data/workflows/compile.yml").read_text(encoding="utf-8")
+        script = textwrap.dedent(workflow.split("- name: Publish on the tag's release", 1)[1].split("run: |\n", 1)[1])
+        fake = textwrap.dedent("""
+            function gh {
+              Add-Content calls.txt "gh $($args[1]) $($args -like '--draft*')".Trim()
+              $global:LASTEXITCODE = [int]($args[1] -eq $env:FAKE_FAILS)
+              if ($args[1] -eq 'view') { $env:FAKE_DRAFT }
+            }
+        """)
+        for case, fails, draft, expected in (
+            ("missing", "view", "", ["gh view", "gh create --draft", "gh upload", "gh edit --draft=false"]),
+            ("saved draft", "", "true", ["gh view", "gh upload"]),
+            ("published", "", "false", ["gh view", "gh upload"]),
+            ("failed upload", "upload", "false", ["gh view", "gh upload"]),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder:
+                (Path(folder) / "dist").mkdir()
+                (Path(folder) / "dist/app.exe").write_bytes(b"")
+                (Path(folder) / "step.ps1").write_text(fake + script + "\nexit $LASTEXITCODE\n", encoding="utf-8")
+                completed = subprocess.run(
+                    ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "step.ps1"],  # noqa: S607
+                    cwd=folder,
+                    env={
+                        **os.environ,
+                        "GITHUB_REF_NAME": "v1.0.0",
+                        "GITHUB_REPOSITORY": "me/app",
+                        "FAKE_FAILS": fails,
+                        "FAKE_DRAFT": draft,
+                    },
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                calls = (Path(folder) / "calls.txt").read_text(encoding="utf-8").splitlines()
+                self.assertEqual(calls, expected, completed.stderr)
+                self.assertEqual(completed.returncode, int(case == "failed upload"), completed.stderr)
+                self.assertEqual("::notice::" in completed.stdout, case == "saved draft")
 
     def test_the_default_generates_main_checks_and_leaks(self):
         source = DONT_CHANGE / "data/workflows"

@@ -2,6 +2,7 @@ import json
 import time
 from pathlib import Path
 
+import cv2
 import numpy as np
 import pytest
 import tifffile
@@ -411,13 +412,68 @@ def test_background_keeps_capture_conditions(
     assert loaded[1] == conditions
 
 
+@pytest.mark.parametrize("fmt", list(SnapshotFormat))
+def test_snapshots_save_to_paths_with_special_characters(
+    tmp_path: Path, fmt: SnapshotFormat
+):
+    path = save_snapshot(
+        tmp_path / "Müller" / "beam_50µm", fmt, RGB + 7, RAW, MINUS, {}
+    )
+    assert path.is_file()
+    if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
+        png = np.frombuffer(path.with_suffix(".png").read_bytes(), np.uint8)
+        np.testing.assert_array_equal(cv2.imdecode(png, cv2.IMREAD_COLOR), RGB + 7)
+
+
 def test_failed_png_has_no_sidecar(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from unittest.mock import Mock
 
-    monkeypatch.setattr("src.core.saving.cv2.imwrite", Mock(return_value=False))
+    monkeypatch.setattr(
+        "src.core.saving.cv2.imencode", Mock(return_value=(False, None))
+    )
     with pytest.raises(OSError, match="PNG"):
         save_snapshot(tmp_path / "failed", SnapshotFormat.PNG, RGB, RAW, MINUS, {})
     assert not (tmp_path / "failed.png.json").exists()
+
+
+@pytest.mark.parametrize("fmt", list(SnapshotFormat))
+def test_failed_snapshot_keeps_the_replaced_files_and_leaves_no_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: SnapshotFormat
+):
+    from unittest.mock import Mock
+
+    for ending in fmt.endings:
+        (tmp_path / ("snap" + ending)).write_text("earlier")
+    before = {path: path.read_bytes() for path in tmp_path.iterdir()}
+    full = Mock(side_effect=OSError("disk full"))
+    if SnapshotFormat(fmt) in (SnapshotFormat.TIFF, SnapshotFormat.RAW_TIFF):
+        monkeypatch.setattr(tifffile.TiffWriter, "write", full)
+    elif fmt is SnapshotFormat.TIFF_PNG:  # after the TIFF was written
+        monkeypatch.setattr(Path, "write_bytes", full)
+    else:  # after the main file was written
+        monkeypatch.setattr(Path, "write_text", full)
+    for overwrite in (True, False):
+        with pytest.raises(OSError, match="disk full"):
+            save_snapshot(tmp_path / "snap", fmt, RGB, RAW, MINUS, {}, overwrite)
+        assert {path: path.read_bytes() for path in tmp_path.iterdir()} == before
+
+
+def test_damaged_tiff_is_a_value_error_with_old_tifffile_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from unittest.mock import Mock
+
+    from src.core.diff_reference import read_diff_tiff
+
+    class OldTiffFileError(Exception):
+        """As in the tifffile versions for Python 3.10."""
+
+    monkeypatch.setattr(tifffile, "TiffFileError", OldTiffFileError)
+    monkeypatch.setattr(
+        tifffile, "TiffFile", Mock(side_effect=OldTiffFileError("not a TIFF"))
+    )
+    with pytest.raises(ValueError, match="not a TIFF"):
+        read_diff_tiff(tmp_path / "damaged.tif")
 
 
 @pytest.mark.parametrize("frame", [RAW.T, RAW.astype(np.float32)])
@@ -691,6 +747,68 @@ def test_failed_paired_replacement_preserves_files(
     recorder.stop()
     assert recorder.error and "encoder" in recorder.error
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+@pytest.mark.parametrize(
+    ("fmt", "other"),
+    [
+        (RecordingFormat.COLOR_MP4, RecordingFormat.COLOR_AVI),
+        (RecordingFormat.COLOR_AVI, RecordingFormat.COLOR_MP4),
+        (RecordingFormat.RAW_TIFF_MP4, RecordingFormat.COLOR_AVI),
+        (RecordingFormat.RAW_TIFF_MP4, RecordingFormat.RAW_TIFF),
+    ],
+)
+@pytest.mark.parametrize("silent", [False, True])
+def test_after_an_encoder_failure_the_suggested_format_records(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fmt: RecordingFormat,
+    other: RecordingFormat,
+    silent: bool,
+):
+    """``silent``: the encoder opens, but writes nothing."""
+    import cv2
+
+    broken = "MJPG" if fmt is RecordingFormat.COLOR_AVI else "mp4v"
+    make_writer = cv2.VideoWriter
+
+    class Writer:
+        fourcc = make_writer.fourcc
+
+        def __new__(cls, path: str, code: int, fps: float, size: tuple[int, int]):
+            if code != make_writer.fourcc(*broken):
+                return make_writer(path, code, fps, size)
+            return super().__new__(cls)
+
+        def isOpened(self) -> bool:
+            return silent
+
+        def write(self, _frame: np.ndarray) -> None:
+            pass
+
+        def release(self) -> None:
+            pass
+
+    monkeypatch.setattr("src.core.saving.cv2.VideoWriter", Writer)
+    recorder = VideoRecorder()
+    existing = tmp_path / f"rec{fmt.ending}"
+    existing.write_bytes(b"an earlier recording")
+
+    def record(chosen: RecordingFormat) -> None:
+        recorder.start(
+            tmp_path / "rec", chosen, PowerScale(0, 65535), 30, overwrite=True
+        )
+        for _ in range(3):
+            recorder.add(np.ones((32, 32), np.uint16), np.ones((32, 32, 3), np.uint8))
+        recorder.stop()
+
+    record(fmt)
+    assert recorder.error is not None and other.label in recorder.error
+    assert existing.read_bytes() == b"an earlier recording"
+    assert list(tmp_path.iterdir()) == [existing]
+    record(other)
+    assert recorder.error is None and recorder.frames_written == 3
+    assert (tmp_path / f"rec{other.ending}").stat().st_size > 100
 
 
 def test_failure_installing_a_companion_rolls_back_both_files(

@@ -6,21 +6,32 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
 - **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
-  moments, processing), `code/src/gui` (main window, panels, `sidebar/` sections, reusable widgets
-  in `qt_widgets.py`).
+  moments, processing), `code/src/gui` (main window and its parts in `window/`, the tabs in `panels/`, `sidebar/`
+  sections, reusable widgets by topic in `widgets/`).
+- **Widgets and example:** `code/src/gui/widgets` must not import Camaconda's config, cameras or
+  launcher (a test checks this), so other apps can copy it. `code/examples/small_gui` is a
+  small app built on it.
 - **Cameras:** one folder per type in `code/cameras`; read
   [code/cameras/README.md](code/cameras/README.md) first. A new type starts as a copy of
   `code/cameras/template_company_series/`. A type's extra packages are declared in its
   `camera.py` (`pip_requirements`) and installed on demand, not in `developer_settings.py`.
 - **Settings:** the app's own constants (paths, colors, update rates) are in `code/src/config.py`.
-  There is no `code/settings.py` (`user_settings_path = ""`). Per-PC GUI state and camera
-  calibration are in `code/src/local_data/` (not in Git).
+  There is no `code/settings.py` (`user_settings_path = ""`). GUI state and camera
+  calibration are in `Documents\Camaconda` (`gui-state.json` and `cameras`), through
+  `code/src/gui/saved_state.py`.
+- **Saved files:** captures, logs and crash logs go to `Documents\Camaconda` (`CAPTURES_DIR` in
+  `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests
+  redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
+- **Release:** before the developer tool `release-app`, set `version` and `date-released` in
+  `CITATION.cff`. A test compares them with `app_version` and the changelog.
+- **Python 3.10:** `.github/workflows/python-3.10.yml` runs all tests with the newest packages from
+  the README's `pip install` line, because users may run the app in their own environment.
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
-  display needed. The full suite takes several minutes (mostly `test_gui.py`). For interface
+  display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
-  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui.py -k status_bar`.
+  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui_bars.py -k status_bar`.
   (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
 - **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly"]` checks each commit. Push tests run once
   through PyApp's `test_runs` setting in `code/pyapp/developer_settings.py`. Development
@@ -30,110 +41,100 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 
 ## PyApp-Template
 
-Guidance for AI coding agents working in a project made from PyApp-Template. The template turns a
-Python script or GUI into a Windows app: Setup creates shortcuts, and a launcher installs uv, the
-pinned Python and the locked packages, runs the app and writes logs and crash reports.
-[README.md](README.md) explains it for people.
+**In PyApp-Template itself**, follow [the maintainer guide](code/pyapp/DONT_CHANGE/AGENTS.md)
+even for files outside the launcher. The app instructions below also apply to the example app.
 
-### Where to edit
+**In an app**, never edit `code/pyapp/DONT_CHANGE/`. Updates replace the launcher.
+Report problems via `code/pyapp/bugs_and_feature_requests/Report PyApp-Template problem.cmd`.
+Never hand-edit `code/pyapp/generated/`, including `pyproject.toml` and `uv.lock`.
 
-| Path | What it is |
-| --- | --- |
-| `code/main.py` and other modules in `code/` | The app. `main_script_path` in `developer_settings.py` names the main file. |
-| `code/settings.py` | Optional settings for the people using the app, read with `import settings`. Not for the app's own configuration. |
-| `code/pyapp/developer_settings.py` | The app's name, Python version, packages and behavior. Each setting is documented in the file. |
-| `code/pyproject.toml` | Ruff, Pyrefly and pytest settings only; name, version and packages are in `developer_settings.py`. |
-| `code/tests/` | The app's tests (`test_*.py`, pytest or unittest). |
-| `code/pyapp/icons/icon.png` | The source image for every icon. |
-| `code/pyapp/compilation/` | Optional builds: `modifiable_presets.json` (build settings and your presets) and `presets.json` (standard presets). |
+### Token efficiency
 
-Do not edit these:
+- Start with targeted searches and diffs. Read relevant sections and check summaries first.
+  Expand only when needed, especially to diagnose failures.
+- Reuse context and results while inputs and conditions still match. Keep updates brief.
+  Never skip required checks or compromise correctness or safety to save tokens.
+- If a fresh agent session would save substantial context, for example for a large unrelated
+  task in a long conversation, flag it before starting substantial work. Ask whether to
+  continue here and offer a copy-ready prompt for a fresh session. Include the goal,
+  repository, constraints and any verified progress the next agent needs.
+- If this only becomes clear after finishing, suggest a fresh session for the follow-up
+  and offer the same handoff. Keep working here when the existing context is useful.
 
-- `code/pyapp/DONT_CHANGE/` is the launcher. Updates replace the whole folder, so any change is
-  lost. If the launcher seems to be the problem, report it instead of patching it
-  (`code/pyapp/report/Report PyApp-Template problem.cmd`). Only in the PyApp-Template repository
-  itself is the launcher edited: then follow `code/pyapp/DONT_CHANGE/AGENTS.md`.
-- `code/pyapp/generated/` is written by the launcher. Its `pyproject.toml` is regenerated from
-  `developer_settings.py`, and `uv.lock` changes only through the package tools below.
+### App files and commands
 
-### Commands
+- App code lives in `code/`. `main_script_path` in `code/pyapp/developer_settings.py`
+  selects the entry point (normally `code/main.py`). Set app metadata, Python, packages
+  and launcher behavior there. `code/pyproject.toml` configures checks and tests.
+- Define shipped defaults in `code/pyapp/default_settings.py`. The editable file is `code/settings.py` in
+  portable mode. App code reads the active file with `import settings`.
+- Keep Windows `.bat` and `.cmd` files CRLF.
 
-Run these from the repository root in `cmd` or PowerShell. Set `PYAPP_ENTRYPOINT_NO_PAUSE=1` first,
-otherwise each command waits for Enter at the end. A tool that asks a question treats closed
-input as "cancel", so pass the arguments it needs.
+From the repo root in PowerShell, set the following once per session. Pass required arguments
+because closed input cancels prompts. In cmd use the batch path directly and
+`set PYAPP_ENTRYPOINT_NO_PAUSE=1`.
 
-| Task | Command |
-| --- | --- |
-| Add packages | `code\pyapp\DONT_CHANGE\B\run.bat dev add requests "numpy>=2"` |
-| Remove packages | `code\pyapp\DONT_CHANGE\B\run.bat dev remove requests` |
-| Show packages and anything that differs from `uv.lock` | `code\pyapp\DONT_CHANGE\B\run.bat dev list-packages` |
-| Make the environment match `uv.lock` | `code\pyapp\DONT_CHANGE\B\run.bat dev sync` |
-| Run the app's tests (arguments go to pytest/unittest) | `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests -v` |
-| Lint, format check and type-check the app (Ruff, Pyrefly) | `code\pyapp\DONT_CHANGE\B\run.bat dev check-ruff-pyrefly` |
-| Run the app once, without the launcher | `code\pyapp\generated\.venv\Scripts\python.exe code\main.py` |
-| Show uv, Python, environment, shortcuts and errors the launcher ignored | `code\pyapp\DONT_CHANGE\B\run.bat dev status` |
-| Regenerate the icons from `icon.png` | `code\pyapp\DONT_CHANGE\B\run.bat icons` |
-| Recreate the shortcuts (after moving the folder or changing shortcut settings or icons) | `code\pyapp\DONT_CHANGE\B\run.bat setup` |
+```powershell
+$env:PYAPP_ENTRYPOINT_NO_PAUSE = '1'
+$run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
+```
 
-`code\pyapp\Open Developer Tools Menu.cmd` lists every tool and runs one when given its name;
-[code/pyapp/README.md](code/pyapp/README.md#developer-tools) describes them. The app's Python is
-`code\pyapp\generated\.venv\Scripts\python.exe`. If it is missing, run `setup` first.
+- `& $run dev status` shows the environment, shortcuts and launcher diagnostics.
+  Run `& $run setup` if `code\pyapp\generated\.venv\Scripts\python.exe` is missing,
+  after moving the folder or after shortcut changes. After changing `code/pyapp/icons/icon.png`,
+  run `& $run icons` then Setup.
+- Edit `packages` or use `& $run dev add requests "numpy>=2"` or `& $run dev remove requests`.
+  `& $run dev list-packages` shows drift from `uv.lock`.
+  `& $run dev sync` restores locked versions and removes temporary installs.
+  Never use `pip install` or `uv pip install` in the app environment.
+- **Only on request** change `python_version` or run `dev change-python`, `dev make-self-contained`,
+  `dev update-launcher`, `dev update-app`, `dev remove-shortcuts`, `dev release-app` or `compile-app`.
+  These can replace files or environments, remove shortcuts, commit or tag.
+  See [developer tools](code/pyapp/README.md#developer-tools) or `code/pyapp/Open Developer Tools Menu.cmd`.
 
-### Checking your work
+### Verify app changes
 
-- Match the checks to the change. While working, run only the tests for the changed part, and
-  `check-ruff-pyrefly` once at the end. Small changes (text, layout, defaults) need no more.
-- Run all tests once, when the whole task is done, and only if it changed shared code,
-  calculations or saved data. Skip them if a Git hook runs them anyway. After a failure, rerun
-  only the failed tests.
-- For a quick check, run `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests --suite smoke`.
-  Use `test_smoke_...` or `@pytest.mark.smoke` for fast, unattended checks.
-  `standard` includes smoke and unmarked tests. `all` adds slow tests. Use `--suite manual`
-  explicitly for interactive tests. Plain discovery with empty `test_runs` can run manual
-  tests too. Preview rules and working-file counts with `dev test-preview`.
-  App test hooks use staged files on commit and each submitted commit on push.
-  See [test selection](code/pyapp/README.md#test-selection) for triggers and naming.
-- Add or extend a test in `code/tests/` for a fixed bug.
-- A GUI app started directly keeps running until its window is closed, so do not start it from a
-  command that must return. Test the logic in `code/tests/` instead.
-- When the app failed: read the newest file in `crash logs/` (the full traceback, with the
-  app's last output) and in `logs/` (everything it printed, also without a console) before
-  guessing. Beside a crash log, `<its name>_variables.txt` has the variable values of the failing
-  functions when captured (auto-saved up to 1 MB, larger files on request). Both folders are next to this file unless `log_path` /
-  `crash_log_path` say otherwise.
-  Launcher-side problems that were ignored on purpose are in `code\pyapp\DONT_CHANGE\tmp\diagnostics.log`.
+- Do not revert, stage or commit changes you did not make.
+- Fix type and lint findings properly. Do not add `Any`, casts, ignores or `noqa` only to silence them.
+- Tests write files to `tmp_path` or `tempfile`, never into the repository.
+- Report only checks that ran. Separate existing failures from new ones.
+- Append pytest or unittest selectors to `& $run dev run-tests -v` for focused checks.
+  For bug fixes add or extend `test_*.py` in `code/tests/` or the configured pytest location.
+  Test GUI logic without opening a blocking window.
+- For quick checks use `& $run dev run-tests --suite smoke`. Mark fast unattended tests
+  `test_smoke_...` or `@pytest.mark.smoke`. `standard` adds unmarked tests, `all` adds slow ones.
+  Use `--suite manual` for interactive tests. With empty `test_runs`, plain discovery can
+  include manual tests. `& $run dev test-preview` shows working tree counts and
+  [selection rules](code/pyapp/README.md#test-selection).
+- Finish with `& $run dev check-ruff-pyrefly` once for lint, format and types.
+  Run `& $run dev run-tests --suite all` once at the end only for changes to shared code,
+  calculations or saved data. Skip the full run if a hook covers it. Rerun only failures.
+- For app failures read the newest traceback in `crash logs/` and output in `logs/`
+  (installed mode: in `user_data_folder`). Check adjacent `*_variables.txt` for locals
+  (auto-saved up to 1 MB, larger on request).
+  Check `code/pyapp/DONT_CHANGE/tmp/diagnostics.log` for suppressed launcher errors.
 
-### Rules
+### Integration and delivery
 
-- **Packages:** they go in the `packages` block of `developer_settings.py`, either through
-  `dev add` / `dev remove` or by editing the block. Never `pip install` or `uv pip install`
-  into the environment: such a package is not recorded, and the next exact sync removes it.
-- **Only when asked:** `dev change-python` (and `python_version`), `dev make-self-contained`,
-  `dev update-launcher`, `dev remove-shortcuts`, `dev release-app` and `compile-app`. They replace
-  folders, the environment or the shortcuts or commit and tag, and some ask questions.
-- **Launcher helpers:** prefer `import pyapp_api` over writing your own Windows code: `notify`,
-  `on_stop` (save on Stop, close, sign-out or shutdown), `set_progress`, dialogs (`message_box`,
-  `ask_yes_no`), `keep_awake`, `minimize_to_tray` / `close_to_tray`, `confirm_close` / `on_close`,
-  `reset_window_placement`, `instance_count` / `on_new_start`, `report_error`, `report_issue`,
-  `open_log`, `restart`, `check_for_update`, `add_packages` / `remove_packages` and more. Every
-  function is safe without the launcher. See [the README's list](code/pyapp/DONT_CHANGE/data/project_files/README.md#the-pyapp_api-helpers).
-  `notify` and the package functions take a while; call them from a background thread in a GUI.
-- **Values from the launcher:** read them with a fallback, e.g.
-  `os.environ.get("PROGRAM_NAME", "My App")` or `os.environ.get("ICON_PATH")`, so the app also
-  runs with plain `python main.py`. The README section "Talking to the launcher" lists every variable.
-- **Imports and paths:** the `code` folder is always on the import path. Don't assume a
-  particular working folder; build paths from `__file__` instead.
-- **Output:** use `print` (or logging to stdout/stderr); the launcher writes it to the log. Do not
-  write your own log files next to the launcher's, and do not catch and hide exceptions just to
-  avoid the crash report.
-- **Compiled builds:** missing data files or dynamically imported packages go into
-  `all-windows-builds` in `code/pyapp/compilation/modifiable_presets.json` (`include_data_files`, `include_packages`, ...), not
-  into code workarounds.
-- **Platform:** the launcher is Windows only. Keep `.cmd` and `.bat` files with CRLF line endings.
-- **Git hooks:** `git_hooks` in `developer_settings.py` runs checks before commits and pushes (the
-  leak check by default). Fix what they report; do not use `--no-verify` unless asked.
-- **Release notes:** follow `code/pyapp/DONT_CHANGE/docs/RELEASE_NOTES.md` ("Release of an app"). Collect
-  changes users will notice under `## unreleased` at the top of `CHANGELOG.md`.
-- **Git:** commit `code/pyapp/generated/uv.lock`, `.python-version` and
-  `auto_generated_icons.json` together with the change that produced them. Never commit
-  `generated/.venv`, `generated/browser_terminal_key.txt`, `logs/`, `crash logs/` or `code/pyapp/compilation/output/`.
+- `code/` is on the import path. Resolve paths from `__file__`. For direct runs like
+  `code\pyapp\generated\.venv\Scripts\python.exe code\main.py`, read
+  [launcher variables](code/pyapp/DONT_CHANGE/README.md#what-the-app-gets) with fallbacks
+  like `os.environ.get("PROGRAM_NAME", "My App")`.
+- Prefer `import pyapp_api` for Windows integration, shutdown (`on_stop`), dialogs, tray,
+  progress, feedback, updates and the folder for saved files (`data_folder()`). [Helpers](code/pyapp/DONT_CHANGE/app_api.py) are safe
+  without the launcher. In GUIs run `notify` and package operations on a background thread.
+- Print or log to stdout/stderr. Avoid duplicate log files. Never hide exceptions to avoid crash reports.
+- For missing build data or dynamic imports set `include_data_files` or `include_packages`
+  under `all-windows-builds` in `code/pyapp/compilation/modifiable_presets.json`.
+- Fix `git_hooks` findings. Never use `--no-verify` unless asked. Test hooks check staged
+  files on commit and submitted commits on push.
+- Commit changes to `code/pyapp/generated/` files `uv.lock`, `.python-version` and
+  `auto_generated_icons.json` with the change that generated them.
+  Never commit `.venv/`, `browser_terminal_key.txt`,
+  `logs/`, `crash logs/` or `compilation/output/`.
+- Record user-visible changes under `## unreleased` in the changelog for the release that ships them.
+  In PyApp-Template itself, use [the launcher changelog](code/pyapp/DONT_CHANGE/CHANGELOG.md)
+  for all template maintenance, including the bundled example app (`code/main.py`), generated
+  project files and launcher settings. The root `CHANGELOG.md` is the app release log supplied
+  to downstream projects. Use it for user-visible changes when developing a downstream app.
+  Follow [app release notes](code/pyapp/DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app).

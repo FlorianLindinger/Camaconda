@@ -8,23 +8,19 @@ from PySide6.QtWidgets import QHBoxLayout, QWidget
 from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
-from src.gui.panels import LONG_TERM_FOLDER
-from src.gui.plots import (
-    DEFAULT_METRIC_COLUMNS,
+from src.gui.panels.metrics import (
+    DEFAULT_METRICS,
     METRIC_HELP,
     METRIC_LABELS,
     MaxOnExposure,
 )
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    FloatSelector,
-    IntSelector,
-    LiveLabel,
-    RadioButtons,
-)
+from src.gui.panels.stability import LONG_TERM_FOLDER
 from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox, RadioButtons
+from src.gui.widgets.live_label import LiveLabel
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -34,21 +30,23 @@ class MetricsControls:
     """Metrics plot and long-term run choices; changes go to ``window``."""
 
     def __init__(self, window: MainWindow) -> None:
-        self.normalize_d80 = Checkbox(window._on_normalize_d80, "D80 as 1/e² diameter")
+        self.normalize_d80 = Checkbox(
+            window.drawing.on_normalize_d80, "D80 as 1/e² diameter"
+        )
         self.normalize_d80.setObjectName("normalize_d80")
         self.normalize_d80.setToolTip(
             "Show a Gaussian-equivalent 1/e² diameter in Metrics and the bars. Recorded D80 stays the measured diameter."
         )
         # shown in the Metrics panel's settings menu, not in the sidebar
         self.metrics_seconds_selector = IntSelector(
-            window._on_metrics_history_change, label="History [s]",
+            window.drawing.on_metrics_history_change, label="History [s]",
             start_value=config.METRICS_DEFAULT_HISTORY_S,
             min_int=1, max_int=config.METRICS_MAX_HISTORY_S,
         )  # fmt: skip
         self.metrics_seconds_selector.setObjectName("metrics_history_s")
         self.metrics_seconds_selector.setToolTip("Time span of the Metrics panel")
         self.metrics_avg_selector = IntSelector(
-            lambda v: window._set_average("metrics_average_frames", v),
+            lambda v: window.camera_manager.set_average("metrics_average_frames", v),
             label="Metrics average frames",
             start_value=1,
             min_int=1,
@@ -76,7 +74,7 @@ class MetricsControls:
             "The current redraw rate of the Metrics plots (while the tab is shown)"
         )
         self.max_on_exposure = RadioButtons(
-            window._on_metrics_max_choice,
+            window.drawing.on_metrics_max_choice,
             ["Reset", "Scale", "Keep"],  # in the order of MaxOnExposure
             columns=3,
             start_value=MaxOnExposure.SCALE,
@@ -88,11 +86,11 @@ class MetricsControls:
             "Reset starts a new maximum. Scale estimates it for the new exposure when possible, otherwise resets it. Keep preserves the previous maximum."
         )
         self.average_line_checkbox = Checkbox(
-            window._on_metrics_average_line, "Average line", start_value=True
+            window.drawing.on_metrics_average_line, "Average line", start_value=True
         )
         self.average_line_checkbox.setObjectName("metrics_average_line")
         self.average_line_selector = FloatSelector(
-            window._on_metrics_average_line,
+            window.drawing.on_metrics_average_line,
             start_value=config.METRICS_AVERAGE_LINE_S,
             min_float=0.1,
             max_float=3600,
@@ -106,13 +104,14 @@ class MetricsControls:
         self.average_line_selector.setToolTip(
             "Total duration in seconds, split equally before and after each sample."
         )
-        default_plots = {key for column in DEFAULT_METRIC_COLUMNS for key in column}
         self.metric_checkboxes: dict[str, Checkbox] = {}
         for key, label in METRIC_LABELS.items():
             checkbox = Checkbox(
-                lambda visible, key=key: window._set_metric_visible(key, visible),
+                lambda visible, key=key: window.drawing.set_metric_visible(
+                    key, visible
+                ),
                 label,
-                start_value=key in default_plots,
+                start_value=key in DEFAULT_METRICS,
             )
             checkbox.setObjectName(f"metric_visible_{key}")
             checkbox.setToolTip(METRIC_HELP[key])
@@ -139,7 +138,7 @@ class MetricsControls:
         ):
             for key, label in stability.LABELS.items():
                 checkbox = Checkbox(
-                    lambda _v: window._on_stability_quantities(),
+                    lambda _v: window.captures.on_stability_quantities(),
                     label,
                     start_value=key in default,
                 )
@@ -166,9 +165,9 @@ class MetricsControls:
             self.average_line_checkbox,
             self.average_line_selector,
             self.d4s_rate_selector,
+            self.d4s_binning_checkbox,
             self.d80_rate_selector,
             self.size_rate_label,
-            self.low_rate_button,
             self.max_on_exposure,
             CollapsibleSection(
                 "Plots", *self.metric_checkboxes.values(), self.normalize_d80
@@ -210,6 +209,17 @@ class MetricsControls:
             decimals=1, label="Max D4σ rate [Hz]", empty_at_minimum=True,
         )  # fmt: skip
         self.d4s_rate_selector.setObjectName("d4s_max_rate_hz")
+        self.d4s_binning_checkbox = Checkbox(
+            lambda v: setattr(settings, "d4s_binning", v),
+            start_value=False,
+            label="Fast D4σ (2 × 2 binning)",
+        )
+        self.d4s_binning_checkbox.setObjectName("d4s_binning")
+        self.d4s_binning_checkbox.setToolTip(
+            "Measures D4σ on averages of 2 × 2 pixels: about 6 times faster, with widths "
+            "up to about 0.5 % different. For readouts, plots and long-term runs; "
+            "M² and saved images always use every pixel."
+        )
         self.d80_rate_selector = FloatSelector(
             lambda v: setattr(settings, "d80_rate_hz", float(v)),
             start_value=config.D80_MAX_RATE_HZ, min_float=0, max_float=200, step=1,
@@ -260,7 +270,7 @@ class MetricsControls:
         )
         self.run_path_selector.setObjectName("stability_path")
         self.run_path_selector.setToolTip(
-            "Relative paths are saved in captures/long-term. The statistics go into "
+            "Relative paths are saved in Documents/Camaconda/long-term. The statistics go into "
             "a second file ending in _stats.csv."
         )
         self.run_naming_dropdown = file_naming_dropdown("stability_file_naming")

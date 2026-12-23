@@ -285,7 +285,7 @@ class QuestionTests(unittest.TestCase):
         with mock.patch.object(tool, "SEARCH_FOLDERS", (str(code), str(self.base))), mock.patch.object(
             tool.paths, "SHORTCUT_OUTPUT_DIR", str(self.base)
         ), mock.patch.object(tool, "_ask_packages") as packages, mock.patch(
-            "pyapp.DONT_CHANGE.scripts.config.edit_settings", return_value=[]
+            "pyapp.DONT_CHANGE.scripts.settings_edit.edit_settings", return_value=[]
         ) as edit, mock.patch("sys.stdout", new_callable=io.StringIO) as output:
             answers = mock.Mock(side_effect=["3", "2"])
             tool.check_package_files(answer=answers)

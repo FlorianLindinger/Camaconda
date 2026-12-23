@@ -30,6 +30,6 @@ including the banner font in `data/fonts`, except:
   `browser_terminal/web/LICENSE-xterm.js.txt` and must stay with those files.
 
 uv, the Python distributions it installs and the app's third-party packages live outside this
-directory (see the project's root `LICENSE.md`) and keep their own licenses. `.gitignore` does not
+directory (see the project's `THIRD_PARTY_NOTICES.md`) and keep their own licenses. `.gitignore` does not
 alter licensing terms. If you distribute a prepared folder, retain the license and notice files of
 every included distribution and package.

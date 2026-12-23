@@ -17,6 +17,7 @@ from typing import Dict, Optional, Tuple
 from project_location import DONT_CHANGE
 
 SCRIPT = DONT_CHANGE / "scripts" / "actions" / "start_without_launcher.py"
+NO_CACHES = shutil.ignore_patterns("__pycache__")  # other tests write there at the same time
 LINUX_START = DONT_CHANGE.parent / "fallback_start" / "Start without launcher --LINUX.sh"
 
 APP = """\
@@ -137,6 +138,47 @@ class FallbackStartTests(unittest.TestCase):
         self.assertEqual(status, 0, output)
         self.assertIn("root local script first extra", output)
 
+    def test_linux_shell_import_settings_works_in_a_fresh_copy(self):
+        """Also part of the Linux checks. Each storage mode finds the file it uses with the launcher, too."""
+        for mode, damaged in (("portable", False), ("installed", False), ("installed", True)):
+            with self.subTest(mode=mode, damaged=damaged):
+                code = self.project(f'main_script_path = "..\\\\app\\\\run.py"\nuser_state_mode = "{mode}"\n')
+                data = code.parent / "user data"
+                with (code / "pyapp" / "developer_settings.py").open("a", encoding="utf-8") as file:
+                    file.write(f"user_data_folder = {str(data)!r}\n")
+                (code / "pyapp" / "default_settings.py").write_text("volume = 3\n", encoding="utf-8")
+                (code / "app" / "run.py").write_text("import settings\nprint('volume', settings.volume)\n", "utf-8")
+                if not damaged:
+                    helpers = code / "pyapp" / "DONT_CHANGE" / "scripts" / "standalone"
+                    shutil.copytree(DONT_CHANGE / "scripts" / "standalone", helpers, ignore=NO_CACHES)
+                status, output = self.start(code)
+                if damaged:
+                    self.assertIn("cannot find the user settings", output)
+                    self.assertNotEqual(status, 0)
+                    continue
+                self.assertEqual(status, 0, output)
+                self.assertIn("volume 3", output)
+                file = (code if mode == "portable" else data) / "settings.py"
+                file.write_text("volume = 70\n", encoding="utf-8")
+                self.assertIn("volume 70", self.start(code)[1])
+
+    def test_a_blocked_data_folder_uses_the_settings_in_the_project(self):
+        for mode, used in (("prompt_installed", True), ("installed", False)):
+            with self.subTest(mode=mode):
+                code = self.project(f'main_script_path = "../app/run.py"\nuser_state_mode = "{mode}"\n')
+                blocker = code.parent / "blocked"
+                blocker.write_text("", encoding="utf-8")
+                with (code / "pyapp" / "developer_settings.py").open("a", encoding="utf-8") as file:
+                    file.write(f"user_data_folder = {str(blocker / 'data')!r}\n")
+                (code / "pyapp" / "default_settings.py").write_text("volume = 3\n", encoding="utf-8")
+                (code / "app" / "run.py").write_text("import settings\nprint('volume', settings.volume)\n", "utf-8")
+                helpers = code / "pyapp" / "DONT_CHANGE" / "scripts" / "standalone"
+                shutil.copytree(DONT_CHANGE / "scripts" / "standalone", helpers, ignore=NO_CACHES)
+                output = self.start(code)[1]
+                self.assertIn("could not be created", output)
+                self.assertEqual("volume 3" in output, used, output)
+                self.assertEqual((code / "settings.py").is_file(), used)
+
     def test_requirement_names(self):
         requirement_names = runpy.run_path(str(SCRIPT))["requirement_names"]
         names = requirement_names(
@@ -154,6 +196,23 @@ class FallbackStartTests(unittest.TestCase):
         self.assertIn("['a b', 'more with spaces', '$(literal)'] x Probe", output)
         self.assertIn(str(code / "app"), output)
         self.assertIn("system Python", output)
+
+    def test_linux_shell_can_import_the_launcher_paths_and_settings(self):
+        # Part of the Linux checks (test_linux.py runs every test_linux_shell_*); the example app needs both.
+        code = (
+            "from pyapp.DONT_CHANGE import pyapp_settings as p; from pyapp.DONT_CHANGE.scripts.config import settings; "
+        )
+        code += "assert settings().program_name; print(p.GENERATED_DIR)"
+        result = subprocess.run(  # noqa: S603
+            [sys.executable, "-B", "-c", code],
+            cwd=str(DONT_CHANGE.parents[1]),
+            env={key: value for key, value in os.environ.items() if key != "LOCALAPPDATA"},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(Path(result.stdout.strip()), DONT_CHANGE.parent / "generated")
 
     @unittest.skipUnless(os.name == "posix", "Linux/POSIX shell")
     def test_linux_shell_uses_an_explicit_python_path_with_spaces(self):

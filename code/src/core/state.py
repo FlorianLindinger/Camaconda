@@ -41,12 +41,15 @@ def _box() -> LockedValue[_T | None]:
 @dataclass
 class Settings:
     source: str = ""  # camera source key, see cameras.list_sources()
+    #: measure a new connection only after ``AcquisitionLoop.controls_restored``
+    wait_for_controls: bool = False
     annotate_color_image: bool = True  # color bar and details beside saved color images
     #: keys of annotation.ANNOTATIONS left out of saved color images
     hidden_annotations: frozenset[str] = frozenset()
     bit_depth: int = 8  # the deepest offered one up to this, see Camera.bit_depths
     subtract_background: bool = False
     camera_max_fps: int = 0  # live acquisition limit; 0: unlimited
+    display_max_fps: int = 0  # of the shown image only; 0: unlimited
     camera_average_frames: int = 1  # moving average before display, analysis and saving
     analysis_average_frames: int = 1  # additional moving average of the fit region
     rotation_deg: int = 0
@@ -86,6 +89,7 @@ class Settings:
     )
     contour_rate_hz: float = config.CONTOUR_MAX_RATE_HZ  # at most; 0: every frame
     d4s_rate_hz: float = config.D4S_MAX_RATE_HZ  # at most; 0: every metrics sample
+    d4s_binning: bool = False  # live D4σ from 2 × 2 pixel averages
     d80_rate_hz: float = config.D80_MAX_RATE_HZ
     #: shorter image sides where overlay lines change their width; 0: never
     half_pixel_lines_below_px: int = config.HALF_PIXEL_LINES_BELOW_PX
@@ -98,6 +102,9 @@ class Settings:
     crosshair_fit: bool = False  # the Gaussian fit's center
     use_roi: bool = True
     roi_rect: tuple[int, int, int, int] | None = None  # x, y, w, h in image pixels
+    #: (rows, columns) of the camera image that roi_rect belongs to; (0, 0): a message is
+    #: shown instead of an image; None: unknown, roi_rect applies to every image
+    roi_image_shape: tuple[int, ...] | None = None
     #: height, width of the image part on screen [image pixels]; None: all of it
     visible_shape: tuple[int, int] | None = None
     metrics_enabled: bool = False
@@ -181,6 +188,7 @@ class Status:
     max_percent: float | None = None
     fps: float | None = None
     fps_limit: str = ""  # what limits the frame rate: camera or processing
+    missing_frames: int | None = None  # see FrameTiming.missing_frames
     fit_fps: float | None = None
     fit_summary: FitSummary | None = None
     fit_limits: tuple[str, ...] = ()
@@ -193,6 +201,7 @@ class Status:
     )
     d4s_px: tuple[float, float, float] | None = None  # minor, major, angle in degrees
     d80_px: float | None = None
+    d4s_peak_noise: float | None = None  # brightest pixel over the noise (1σ)
     roi_sum_percent: float | None = None  # sum of individual pixel percentages
     peak_xy_px: tuple[int, int] | None = None  # rows from the top, as in the array
     frame_height_px: int | None = None  # of the analyzed frame, to show y from below
@@ -203,6 +212,8 @@ class Status:
 
     #: sampled pixels per level from 0 to 100 % signal; None: not shown
     histogram: tuple[int, ...] | None = None
+    #: (fraction in config.BEAM_CONTOURS, signal [%]) of each beam contour shown
+    contour_percents: tuple[tuple[float, float], ...] = ()
     roi_power_range_percent: tuple[float, float] | None = None
     colormap_limits_percent: tuple[float, float] | None = None
     colormap_name: str = ""

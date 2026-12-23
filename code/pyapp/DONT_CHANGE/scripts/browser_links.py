@@ -3,7 +3,9 @@
 Address: http://<name>.localhost:<port>/<key>/ stays the same for this copy of the project, so
 it can be bookmarked; it works while the program runs. The port is derived from the project's
 taskbar identity (program name and folder), the key is a random secret kept per PC in
-generated/ (not committed), so other users of the PC cannot open the terminal.
+generated/ (not committed), so websites and programs that cannot read this folder cannot open the
+terminal. Whoever can read the project folder can read the key: keep the folder in your user profile
+on a PC shared with people who must not open it.
 
 Start link: Setup registers the URL scheme for the current Windows user (HKCU, no admin rights),
 so a link or bookmark "<scheme>://start" starts the program in the browser terminal, also when

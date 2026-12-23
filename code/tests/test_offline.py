@@ -10,7 +10,8 @@ import tifffile
 from cameras import create_camera
 from cameras.file_source import FILE_PREFIX, FileCamera
 from PySide6.QtWidgets import QApplication
-from src.core.acquisition import AcquisitionLoop, MetricsLoop
+from src.core.acquisition import AcquisitionLoop
+from src.core.metrics_loop import MetricsLoop
 from src.core.saving import SnapshotFormat, save_snapshot, video_description
 from src.core.state import AppSignals, Settings, SharedData
 

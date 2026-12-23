@@ -348,7 +348,7 @@ class XMarkerItem(QGraphicsRectItem):
 
     def set_locked(self, locked: bool):
         """Locked: mouse and arrow keys can't move it (snapping to the peak still can)."""
-        self.locked = bool(locked)
+        self.locked = locked
         self._dragging = False
         self.setAcceptedMouseButtons(
             Qt.MouseButton.NoButton if self.locked else Qt.MouseButton.AllButtons
@@ -465,8 +465,8 @@ class XMarkerItem(QGraphicsRectItem):
     def restore_state(
         self, x: float, y: float, *, user_positioned: bool = False
     ) -> None:
-        self._user_positioned = bool(user_positioned)
-        self.set_center(x, y, user_positioned=bool(user_positioned))
+        self._user_positioned = user_positioned
+        self.set_center(x, y, user_positioned=user_positioned)
         self._wanted_center = QPointF(float(x), float(y))
 
     def mousePressEvent(self, ev: QGraphicsSceneMouseEvent) -> None:
@@ -665,6 +665,8 @@ class ImageView(QGraphicsView):
     measure_mode_changed = Signal(bool)
     #: right click on the image (not while measuring): global position for a menu
     context_menu_requested = Signal(QPoint)
+    #: zoomed or panned
+    view_moved = Signal()
 
     def __init__(self, pixmap: QPixmap):
         super().__init__()
@@ -811,6 +813,13 @@ class ImageView(QGraphicsView):
         after = self.mapToScene(anchor.toPoint())
         self._scroll_by_scene(before - after)
 
+    def center_on(self, point: QPointF) -> None:
+        """Move the zoomed view to an image position, as far as the image reaches."""
+        if self._zoom_enabled:
+            self._scroll_by_scene(
+                point - self.mapToScene(self.viewport().rect()).boundingRect().center()
+            )
+
     def visible_image_rect(self) -> QRectF:
         """Part of the image inside the viewport, in image pixels."""
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
@@ -898,6 +907,7 @@ class ImageView(QGraphicsView):
             (self.verticalScrollBar(), shift.y()),
         ):
             bar.setValue(bar.value() + round(value * scale))
+        self.view_moved.emit()
 
     def setPixmap(self, pixmap: QPixmap):
         self.img_item.setPixmap(pixmap)
@@ -974,7 +984,7 @@ class ImageView(QGraphicsView):
             marker.set_locked(locked)
 
     def set_grid_line_count(self, count: int):
-        self._grid_line_count = max(0, int(count))
+        self._grid_line_count = max(0, count)
         self.viewport().update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -1021,7 +1031,6 @@ class ImageView(QGraphicsView):
 
     def set_measure_mode(self, enabled: bool):
         """Click two points to measure their distance; off clears the measurement."""
-        enabled = bool(enabled)
         if enabled == self._measure_mode:
             return
         self._measure_mode = enabled
@@ -1057,7 +1066,7 @@ class ImageView(QGraphicsView):
 
     def set_edge_numbers(self, enabled: bool):
         """Coordinates (µm/mm with a pixel size, else pixels) along the image edges."""
-        self._edge_numbers = bool(enabled)
+        self._edge_numbers = enabled
         self.viewport().update()
 
     def _clamped(self, point: QPointF) -> QPointF:
@@ -1079,7 +1088,7 @@ class ImageView(QGraphicsView):
 
     def set_ruler(self, shown: bool, pixel_size_um: float | None = None):
         """Show a scale bar in µm, or in image pixels while the pixel size is unset."""
-        self._ruler_shown = bool(shown)
+        self._ruler_shown = shown
         self._ruler_pixel_size_um = pixel_size_um
         self.viewport().update()
 

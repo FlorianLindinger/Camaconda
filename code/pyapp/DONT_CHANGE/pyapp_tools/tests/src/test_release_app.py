@@ -174,6 +174,19 @@ class ReleaseTest(unittest.TestCase):
         self.app.github_actions = ["compile-all"]
         self.assertIn("GitHub builds the app", self.release(True))
 
+    def test_a_tag_outside_main_is_uploaded_after_the_merge_when_only_main_is_built(self):
+        self.add_entry()
+        self.app.github_actions = ["compile-main"]
+        self.git("branch", "-M", "main")
+        self.assertNotIn("Merge it into main", self.release(True))
+        self.git("switch", "-q", "-c", "dev")
+        self.changelog.write_bytes(EXAMPLE.encode() + b"\r\n## unreleased\r\n\r\n- More\r\n")
+        self.app.app_version = "1.0.0"
+        output = self.release(True, version="1.1.0")
+        self.assertIn('not on the branch "main"', output)
+        self.assertNotIn("git push origin HEAD v1.1.0", output)
+        self.assertLess(output.index("Merge it into main"), output.index("git push origin v1.1.0"))
+
 
 if __name__ == "__main__":
     unittest.main()

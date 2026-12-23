@@ -11,6 +11,7 @@ __pycache__ files of every module, this PC's log and crash log, the files of a r
 update-launcher's download and backup of DONT_CHANGE, and every compilation preset's build
 (installed packages' data files in the Nuitka and PyInstaller layouts, an estimate).
 Limits: files 259 characters, folders 247 (MAX_PATH, with room for an 8.3 file name).
+Local release archives are checked against the limit, but do not set the headroom for the shipped launcher.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from pathlib import Path
 from typing import Iterator, List, NamedTuple, Optional, Set, Tuple
 
 import _ui
-from _paths import CODE_DIR, DONT_CHANGE_DIR, PROJECT_ROOT, VENV_PYTHON
+from _paths import CODE_DIR, DONT_CHANGE_DIR, PROJECT_ROOT, RELEASES_FOLDER, VENV_PYTHON
 
 sys.path.insert(0, str(CODE_DIR))
 from pyapp.DONT_CHANGE import pyapp_settings as paths
@@ -89,12 +90,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     _ui.blank_line()
     if not entries:
         return 0
-    tightest = min(entries, key=lambda entry: entry.room)
+    required = entries
+    if root == PROJECT_ROOT:
+        archive = Path(RELEASES_FOLDER).parts
+        required = [entry for entry in entries if not _release_archive(entry, archive)] or entries
+    tightest = min(required, key=lambda entry: entry.room)
     over = [entry for entry in entries if entry.room < 0]
     if over:
         _ui.error(f"{len(over)} path(s) exceed the Windows path limit, e.g. {_shown(over[0], root)}")
     elif arguments.report or tightest.room >= arguments.headroom:
-        _ui.success(f"No path is too long. The project folder path can grow by {tightest.room} more characters.")
+        actual_room = min(entry.room for entry in entries)
+        if actual_room < tightest.room:
+            _ui.success(f"Paths outside local release archives have {tightest.room} characters of headroom.")
+            _ui.info(f"The tightest local release archive path has {actual_room} characters left.")
+        else:
+            _ui.success(f"No path is too long. The project folder path can grow by {tightest.room} more characters.")
         return 0
     else:
         _ui.error(
@@ -148,6 +158,12 @@ def later_paths(existing: List[Entry]) -> List[Entry]:
 def _shown(entry: Entry, root: Path) -> str:
     relative = os.path.relpath(entry.path, root) if entry.path.lower().startswith(str(root).lower()) else entry.path
     return relative + (f"  (later: {entry.source})" if entry.source else "")
+
+
+def _release_archive(entry: Entry, archive: Tuple[str, ...]) -> bool:
+    parts = Path(entry.path).parts
+    size = len(archive)
+    return any(parts[index : index + size] == archive for index in range(len(parts) - size + 1))
 
 
 def _cache_tags() -> Set[str]:
@@ -205,18 +221,21 @@ def _launcher_update(existing: List[Entry]) -> Iterator[Entry]:
     from pyapp.DONT_CHANGE.scripts.dev_tools.update_launcher import UPDATE_DIR, backup_folder
 
     copies = ((UPDATE_DIR / "12345678" / "new", "update"), (backup_folder(), "update backup"))
+    archive = Path(RELEASES_FOLDER).parts
     for relative in _below(existing, DONT_CHANGE_DIR):
         for target, source in copies:
+            if source == "update" and Path(relative).parts[: len(archive)] == archive:
+                continue  # Local release archives can be moved into a backup, but are never downloaded.
             yield Entry(str(target / relative), False, source)
 
 
 def _builds(existing: List[Entry]) -> Iterator[Entry]:
     try:
         from pyapp.DONT_CHANGE.scripts.config import main_script_path
-        from pyapp.DONT_CHANGE.scripts.dev_tools import compilation
+        from pyapp.DONT_CHANGE.scripts.dev_tools import compilation, compile_presets
 
         stem = Path(main_script_path()).stem
-        presets = compilation._presets()
+        presets = compile_presets.all_presets()
     except Exception:
         return
     packages = VENV_PYTHON.parent.parent / "Lib" / "site-packages"

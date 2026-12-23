@@ -188,8 +188,8 @@ class FrameRenderer:
     """Renders scenario frames as uint16 in Boson units."""
 
     def __init__(self, width: int = WIDTH, height: int = HEIGHT, seed: int = SEED):
-        self.width = int(width)
-        self.height = int(height)
+        self.width = width
+        self.height = height
         rng = np.random.default_rng(seed)
         self.beam_gain = 1.0
         self._span = flir_boson.FULL_SCALE - flir_boson.ZERO_LEVEL

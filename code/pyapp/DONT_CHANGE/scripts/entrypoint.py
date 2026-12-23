@@ -29,6 +29,9 @@ if __name__ == "__main__" and os.environ.get("PYAPP_STARTUP_PROFILE"):
     mark("python")
 
 
+INTERRUPTED = 130  # the conventional exit code after Ctrl+C; run.bat knows it too
+
+
 def normalize_exit_code(value: object) -> int:
     """Convert a return or SystemExit value to a process code, printing nonnumeric errors."""
     if value is None:
@@ -44,9 +47,7 @@ def acknowledge(message: str) -> None:
     # An outer launcher can own the final prompt and preserve native-crash output.
     if os.environ.get("PYAPP_ENTRYPOINT_NO_PAUSE") == "1":
         return
-    if sys.stdin is not None and sys.stdin.isatty():
-        with contextlib.suppress(EOFError, KeyboardInterrupt):
-            input(message)
+    _wait_for_enter(message)
 
 
 def acknowledge_failure() -> None:
@@ -58,6 +59,20 @@ def acknowledge_failure() -> None:
     if os.environ.get("PYAPP_BATCH_PAUSES_ON_FAILURE") == "1":
         return
     acknowledge("Press Enter to close this window.")
+
+
+def acknowledge_interrupt() -> None:
+    """Wait after Ctrl+C, so that the output stays readable.
+
+    Always here, never in the calling batch file: after Ctrl+C, cmd first asks "Terminate batch job (Y/N)?",
+    and "Y" closes the window at once. Batch files that set PYAPP_ENTRYPOINT_NO_PAUSE=1 because they wait
+    themselves need this too; they set PYAPP_PAUSE_AFTER_CTRL_C=1.
+    """
+    if os.environ.get("PYAPP_HIDDEN_START") == "1":
+        return
+    if os.environ.get("PYAPP_ENTRYPOINT_NO_PAUSE") == "1" and os.environ.get("PYAPP_PAUSE_AFTER_CTRL_C") != "1":
+        return
+    _wait_for_enter("Press Enter to close this window.")
 
 
 def run_file(path: Union[str, Path], arguments: Sequence[str] = ()) -> int:
@@ -75,7 +90,7 @@ def run_file(path: Union[str, Path], arguments: Sequence[str] = ()) -> int:
         pause_on_success = namespace.get("pause_on_success", False)
         if code != 0:
             _show_console()  # a minimized start window must not wait unseen
-            acknowledge_failure()
+            _acknowledge_code(code)
         elif pause_on_success:
             acknowledge("Press Enter to close this window.")
         return code
@@ -83,11 +98,13 @@ def run_file(path: Union[str, Path], arguments: Sequence[str] = ()) -> int:
         code = normalize_exit_code(error.code)
         if code != 0:
             _show_console()
-            acknowledge_failure()
+            _acknowledge_code(code)
         return code
     except KeyboardInterrupt:
         print("\nStopped with Ctrl+C.", file=sys.stderr)
-        return 130  # Conventional exit status for SIGINT.
+        _show_console()
+        acknowledge_interrupt()
+        return INTERRUPTED
     except Exception as error:
         if isinstance(error, LaunchCancelled):
             print("Launch cancelled.")
@@ -158,6 +175,19 @@ def settings_file_problem(error: BaseException) -> Optional[str]:
 # --- Private helpers ---
 
 
+def _wait_for_enter(message: str) -> None:
+    if sys.stdin is not None and sys.stdin.isatty():
+        with contextlib.suppress(EOFError, KeyboardInterrupt):
+            input(message)
+
+
+def _acknowledge_code(code: int) -> None:
+    if code == INTERRUPTED:
+        acknowledge_interrupt()
+    else:
+        acknowledge_failure()
+
+
 def _print_error(message: str) -> None:
     try:
         from pyapp.DONT_CHANGE.scripts.console_tools import print_error
@@ -181,7 +211,7 @@ def _print_template_report_link(error: BaseException) -> None:
         with contextlib.suppress(Exception):  # broken settings must not cost the link
             system = issues.system_lines(settings(), python_version=issues.app_python_version())
             fields[issues.VERSION_FIELD] = issues.version_line(system)
-        url = issues.template_issue_url("bug", f"{type(error).__name__}: {error}"[:120], fields)
+        url = issues.template_issue_url("bug", f"{type(error).__name__}: {error}", fields)
         print(
             "\nThis is an error of the launcher (PyApp-Template), not of the app. To report it, open\n"
             f"{url}\nand paste the error text above into the form (check it for private data first).",

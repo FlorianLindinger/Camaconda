@@ -19,9 +19,10 @@ from typing import Dict, List, NamedTuple, Optional, Union
 from urllib.parse import quote
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import app_version_text, edit_settings, settings
+from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
+    finish_tool,
     print_fields,
     print_heading,
     print_info,
@@ -34,14 +35,17 @@ from pyapp.DONT_CHANGE.scripts.errors import SetupError, git_missing
 from pyapp.DONT_CHANGE.scripts.github.issues import URL_LIMIT, detected_repository, issue_target
 from pyapp.DONT_CHANGE.scripts.github.template_workflows import is_template_repository
 from pyapp.DONT_CHANGE.scripts.github.update_check import version_key
+from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
 
 CHANGELOG = "CHANGELOG.md"
 SETTINGS_FILE = "code/pyapp/developer_settings.py"
 VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 COMMITS_SHOWN = 20
 UPDATE_STEPS = (
-    "**Update:** Close the app, download **Source code (zip)** below and extract it to a new folder. "
-    "Copy `code/settings.py` from the old folder if you changed it, then run the Setup file in the new folder."
+    "**Update:** Right-click the app's taskbar button, choose **Check for updates** and answer `i` to install. "
+    "Your settings and files stay.\n\n"
+    "By hand: close the app, download **Source code (zip)** below, extract it over the old folder and run its Setup file. "
+    "Do not delete the old folder first: in portable mode it holds your settings, window layout and logs."
 )
 
 
@@ -84,13 +88,20 @@ def cmd_release_app(arguments: List[str]) -> None:
     print_info(
         f"This sets {' and '.join(changes)}, dates the entry in {CHANGELOG}, commits both files and adds the tag."
     )
+    merge_first = _must_merge_first(root, s)
+    if merge_first:
+        print_warn(
+            'You are not on the branch "main". GitHub builds the app only from a tag whose commit is in main '
+            '("compile-main" in github_actions), so merge the release into main before you upload the tag.'
+        )
     if not confirm("Nothing is uploaded. Continue?"):
+        finish_tool("CANCELLED")
         print_info("Nothing was changed.")
         return
     heading = f"## {version} - {datetime.date.today().isoformat()}"
     _commit_and_tag(root, changes, text[: entry.start] + heading + text[entry.end :])
     print_success(f"{tag} is ready.")
-    _show_next_steps(s, tag, entry.notes)
+    _show_next_steps(s, tag, entry.notes, merge_first)
 
 
 def next_version(current: str, request: str) -> str:
@@ -234,7 +245,14 @@ def _commit_and_tag(root: Path, changes: Dict[str, str], changelog_text: str) ->
     _git(root, "tag", "v" + version)
 
 
-def _show_next_steps(s: Union[ModuleType, SimpleNamespace], tag: str, notes: str) -> None:
+def _must_merge_first(root: Path, s: Union[ModuleType, SimpleNamespace]) -> bool:
+    """Whether the build workflow would refuse a tag on the current branch: it only accepts commits in main."""
+    if "compile-main" not in (getattr(s, "github_actions", None) or ()):
+        return False
+    return _git(root, "rev-parse", "--abbrev-ref", "HEAD") != "main"
+
+
+def _show_next_steps(s: Union[ModuleType, SimpleNamespace], tag: str, notes: str, merge_first: bool = False) -> None:
     target, where = issue_target(s)
     repository = where if target == "github" else ""
     if not target:
@@ -242,7 +260,12 @@ def _show_next_steps(s: Union[ModuleType, SimpleNamespace], tag: str, notes: str
             "No GitHub repository found: set github_repository, or downloaded copies cannot find newer releases."
         )
     print_heading("Next: publish it")
-    print(f"  1. Upload the commit and the tag:  git push origin HEAD {tag}")
+    if merge_first:
+        print("  1. Upload the commit:  git push origin HEAD")
+        print("     Merge it into main with a merge commit. Squash and rebase make new commits without the tag.")
+        print(f"     Then upload the tag:  git push origin {tag}")
+    else:
+        print(f"  1. Upload the commit and the tag:  git push origin HEAD {tag}")
     if any(str(name).startswith("compile") for name in getattr(s, "github_actions", None) or ()):
         print("  2. GitHub builds the app and creates the release. Replace its text with the changes above:")
         print(f"     https://github.com/{repository or 'OWNER/NAME'}/releases")

@@ -229,33 +229,37 @@ def print_banner(*, show_version: bool = True, animate: bool = False, blank_afte
         s = settings()
         if not s.show_program_name_banner:
             return
-        rows = render(s.program_name)
-        import shutil
-
-        columns, height = shutil.get_terminal_size((120, 30))
-        plain = [s.program_name, "=" * len(s.program_name)]
-        if not rows or max(len(row) for row in rows) >= columns:
-            rows = plain  # too wide for the window
-        elif not _can_show("".join({character for row in rows for character in row if ord(character) > 127})):
-            rows = plain  # the window's font would show the block characters as boxes
         version = app_version_text(s) if show_version else ""
         below = (version_label(version) + "\n" if version else "") + ("\n" if blank_after else "")
-        if use_color() and BANNER_COLORS:
-            enable_ansi()
-            if animate and sys.stdout.isatty() and len(rows) < height:
-                reveal(rows, BANNER_COLORS)
-            else:
-                width = max(len(row) for row in rows)
-                print("\n".join(colored(row, BANNER_COLORS, width) for row in rows), flush=True)
-            print(below, end="", flush=True)
-        else:
-            print("\n".join(rows) + "\n" + below, end="", flush=True)
+        print_rows(render(s.program_name), s.program_name, below, animate=animate)
         if console:
             os.environ[SHOWN_IN_CONSOLE_ENV] = console
     except Exception:
         from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 
         note_ignored("print_banner")
+
+
+def print_rows(rows: List[str], name: str, below: str, *, animate: bool = False) -> None:
+    """Print the rows of render(), or the plain name where this window cannot show them, then ``below``."""
+    import shutil
+
+    columns, height = shutil.get_terminal_size((120, 30))
+    plain = [name, "=" * len(name)]
+    if not rows or max(len(row) for row in rows) >= columns:
+        rows = plain  # too wide for the window
+    elif not _can_show("".join({character for row in rows for character in row if ord(character) > 127})):
+        rows = plain  # the window's font would show the block characters as boxes
+    if use_color() and BANNER_COLORS:
+        enable_ansi()
+        if animate and sys.stdout.isatty() and len(rows) < height:
+            reveal(rows, BANNER_COLORS)
+        else:
+            width = max(len(row) for row in rows)
+            print("\n".join(colored(row, BANNER_COLORS, width) for row in rows), flush=True)
+        print(below, end="", flush=True)
+    else:
+        print("\n".join(rows) + "\n" + below, end="", flush=True)
 
 
 def _console_window() -> str:

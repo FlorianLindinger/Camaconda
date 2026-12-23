@@ -6,6 +6,8 @@ echo Regenerates this project's ICO files from icon.png. Asks before replacing a
 echo.
 :: Keep this window alive even if the generator's child shell exits.
 set "PYAPP_ENTRYPOINT_NO_PAUSE=1"
+rem After Ctrl+C the tool waits itself, before cmd asks whether to terminate this batch file.
+set "PYAPP_PAUSE_AFTER_CTRL_C=1"
 "%ComSpec%" /d /s /c ^""%~dp0..\DONT_CHANGE\B\run.bat" icons^"
 set "icon_exit_code=%ERRORLEVEL%"
 echo.

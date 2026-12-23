@@ -5,12 +5,14 @@ import time
 from statistics import mean, pstdev
 
 import cv2
+from cameras import discovery_errors
 from cameras.file_source import FileCamera
 from cameras.flir_pointgrey.camera import POINTGREY_PREFIX, flycapture_diagnostics
 from PySide6.QtCore import QThreadPool, QTimer, Signal, Slot
 from PySide6.QtWidgets import QPlainTextEdit
 from src.core.acquisition import AcquisitionLoop
-from src.gui.qt_widgets import Button, CollapsibleSection
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.sidebar import CollapsibleSection
 
 #: refresh period of the report (at most 5 Hz)
 REFRESH_MS = 200
@@ -95,6 +97,7 @@ class Diagnostics(CollapsibleSection):
             backend, "pixel_format", ""
         )
         serial = camera.serial_number
+        missing = loop.timing.missing_frames
         lines = [
             f"Device: {camera.type_name} {model}".rstrip(),
             f"Serial: {serial if serial is not None else 'unavailable'}",
@@ -113,6 +116,7 @@ class Diagnostics(CollapsibleSection):
             f"Limited by: {loop.fps_limit}",
             f"Last frame: {now - frame.captured:.2f} s ago",
             f"Read failures (session): {loop.camera.read_failures}",
+            f"Missed frames (estimate): {'not counted' if missing is None else missing}",
             f"Recording drops: {loop.recorder.frames_dropped}",
         ]
         for key in ("exposure", "gain"):
@@ -120,8 +124,8 @@ class Diagnostics(CollapsibleSection):
             if unit is not None:
                 applied = (
                     "FAILED"
-                    if key in frame.failed
-                    else dict(frame.controls).get(key, "unconfirmed")
+                    if key in frame.conditions.failed
+                    else frame.conditions.controls.get(key, "unconfirmed")
                 )
                 requested = getattr(loop.settings, key)
                 lines.append(
@@ -152,6 +156,10 @@ class Diagnostics(CollapsibleSection):
         self.refresh()
 
     def _show(self, text: str) -> None:
+        problems = discovery_errors()
+        if problems:
+            text += "\n\nCould not look for these cameras (check driver and SDK)\n"
+            text += "\n".join(f"{name}: {error}" for name, error in problems.items())
         if self._snapshot:
             text += "\n\n" + self._snapshot
         if self.report.toPlainText() == text:

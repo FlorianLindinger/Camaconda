@@ -7,6 +7,8 @@ Change values here and restart. Everything you set in the GUI (widgets, pixel si
 import sys
 from pathlib import Path
 
+from PySide6.QtCore import QStandardPaths
+
 APP_NAME = "Camaconda"
 
 
@@ -17,9 +19,18 @@ APP_NAME = "Camaconda"
 CAMERA_RUN_REMINDER_S = 24 * 60 * 60
 # wait before sending a camera-rejected exposure or gain again
 CAMERA_CONTROL_RETRY_S = 1.0
+# while a camera still sends frames from before an exposure or gain change, the next change
+# waits for one valid frame, at most this long
+CAMERA_CONTROL_HOLD_S = 0.5
+# a new connection is measured once the GUI restored its exposure and gain, at the latest
+# after this
+CAMERA_RESTORE_TIMEOUT_S = 5.0
 # connection retries start this often and slow down (doubling) to at most every MAX
 CAMERA_RETRY_START_S = 0.1
 CAMERA_RETRY_MAX_S = 2.0
+# at the start, the camera connects once the search for cameras is over, at the latest
+# after this
+CAMERA_SEARCH_WAIT_MS = 5000
 # read the next frame on a helper thread while one is processed (cameras may opt out)
 CAMERA_READ_AHEAD = True
 # reconnect when every read raised an error for this long (capped by the camera's
@@ -35,25 +46,13 @@ SRC_DIR = Path(__file__).resolve().parent
 CODE_DIR = SRC_DIR.parent
 
 COMPILED: bool = getattr(sys, "frozen", False) or "__compiled__" in globals()
-CAPTURES_DIR = CODE_DIR.parent / "captures"  # for relative capture paths
 
-# This computer's GUI state and camera calibration (ignored by Git).
-LOCAL_DATA_DIR = SRC_DIR / "local_data"
-
-if COMPILED:
-    # The single .exe unpacks its code into a temporary folder that is deleted at the end. These
-    # folders also stay the same when the .exe is moved or replaced by a newer one.
-    from PySide6.QtCore import QStandardPaths
-
-    _location = QStandardPaths.StandardLocation
-    _documents = QStandardPaths.writableLocation(_location.DocumentsLocation)
-    _user_data = QStandardPaths.writableLocation(_location.GenericDataLocation)
-    # also finds a Documents folder in OneDrive
-    CAPTURES_DIR = Path(_documents) / APP_NAME
-    LOCAL_DATA_DIR = Path(_user_data) / APP_NAME  # %LOCALAPPDATA%
-
-GUI_STATE_PATH = LOCAL_DATA_DIR / "gui_state.ini"
-CAMERA_DATA_DIR = LOCAL_DATA_DIR / "cameras"
+# The user's data; Qt also finds a Documents folder in OneDrive. DATA_DIR and CAMERA_DATA_DIR
+# are replaced at the start if PyApp uses another folder, see src/gui/saved_state.py.
+_location = QStandardPaths.StandardLocation
+DATA_DIR = Path(QStandardPaths.writableLocation(_location.DocumentsLocation)) / APP_NAME
+CAPTURES_DIR = DATA_DIR  # for relative capture paths
+CAMERA_DATA_DIR = DATA_DIR / "cameras"  # calibration of each camera
 
 
 # ════════════════════════════════════════════════════════════════════════════════════════
@@ -92,6 +91,8 @@ D80_OVERLAY_COLOR = (255, 80, 255)  # D80 circle
 SATURATED_COLOR = (255, 255, 255)
 # measured beam contours: (fraction of the peak above the baseline, RGB)
 BEAM_CONTOURS = ((0.5, (255, 255, 255)), (0.135, (255, 160, 0)))  # FWHM, 1/e²
+FIT_CENTER_COLOR_3D = (255, 60, 255)  # the lines of the 3D fit through its center
+CONTOUR_LABELS = {0.5: "1/2", 0.135: "1/e²"}  # their marks on the power bar
 # Widths of the lines drawn into the image, by the shorter side of its part on screen
 # (start values): below this, every pixel is shown doubled, so lines can be half a camera pixel wide
 HALF_PIXEL_LINES_BELOW_PX = 100
@@ -105,11 +106,12 @@ MAX_CONTOURS = 50
 # per level of BEAM_CONTOURS: smaller islands are left out [camera px]. After the blur
 # even a beam of one pixel has at least this size; a Gaussian's 13.5 % area is 2.9 x as large
 MIN_CONTOUR_PIXELS = {0.5: 4, 0.135: 12}
+HIGH_SIGNAL_PERCENT = 95.0  # signal near clipping: hints and shading in Metrics
 # marks of the signal statistics on the power bar and on saved color images
 STATISTIC_COLORS = {
     "min": "#4f8fff",
     "low": "#7cf2c8",  # 5th percentile
-    "median": "#ffffff",
+    "median": "#ff8ad8",  # white and orange are the beam contours
     "mean": "#9454ed",
     "high": "#ffda44",  # 95th percentile
     "peak": "#ff3b30",
@@ -162,13 +164,17 @@ D80_MAX_RATE_HZ = 5.0
 # metrics over time
 METRICS_COLLECT_PERIOD_S = 1 / 30
 METRICS_DEFAULT_HISTORY_S = 60
-METRICS_AVERAGE_LINE_S = 0.5  # default window of the average line in the plots
+METRICS_AVERAGE_LINE_S = 1.0  # default window of the average line in the plots
 METRICS_MAX_HISTORY_S = 24 * 3600  # longest selectable "History [s]"
 # points kept per metric (~0.3 MB each); longer histories are sampled less often
 # (20 min: every 1/30 s, 24 h: every 2.4 s)
 METRICS_HISTORY_POINTS = 36_000
 METRICS_PLOT_REFRESH_S = 1 / 30  # default refresh interval of the Metrics tab
 METRICS_FIT_FRESHNESS_S = 0.75  # older fits don't count
+
+# Threads of OpenCV: with one per core they cost several times the CPU time and are
+# hardly faster, because most images are small for them.
+OPENCV_THREADS = 4
 
 # screen updates
 PROFILE_PLOT_REFRESH_S = 1 / 30  # default redraw limit of the profile tabs
@@ -177,10 +183,15 @@ STATUS_UPDATE_PERIOD_S = 0.05  # title bar and power bar
 QUALITY_UPDATE_PERIOD_S = 2.0  # measurement quality problems in the bars
 INTERACTIVE_DISPLAY_REFRESH_S = 1 / 30  # main image while dragging something
 INTERACTIVE_SIDE_PANEL_REFRESH_S = 0.25  # side panels while dragging something
+ZOOM_SIDE_PANEL_REFRESH_S = 1.0  # side panels while the image is zoomed or moved
 # main image while the 3D view is dragged (other panels wait until it is let go)
 DRAG_3D_IMAGE_REFRESH_S = 0.1
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
 BANNER_HOLD_S = 0.5  # a warning banner goes away only after its cause is gone this long
+# a window that does not respond for this long counts as frozen (longer while starting):
+# what the program was doing then goes to the log
+FREEZE_LIMIT_S = 2.0
+FREEZE_START_LIMIT_S = 10.0
 MINIMIZED_SLEEP_S = 0.25
 MINIMIZED_CONNECTION_CHECK_S = 5.0  # minimized without reading: check the camera
 

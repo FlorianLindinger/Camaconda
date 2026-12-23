@@ -15,12 +15,14 @@ from typing import Dict, Iterable, List, Tuple, Union
 from urllib.parse import quote
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
+from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
 
 # "owner/name" from https://github.com/owner/name(.git), git@github.com:owner/name.git or ssh://...
 GITHUB_REMOTE = re.compile(r"github\.com[/:]([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$", re.IGNORECASE)
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 # GitHub (and most issue forms) reject addresses longer than about 8000 characters.
 URL_LIMIT = 7500
+TITLE_LIMIT = 120
 # The issue form for each kind of report (files in .github/ISSUE_TEMPLATE).
 TEMPLATES = {"bug": "bug.yml", "feature": "feature.yml", "either": "feedback.yml"}
 # The field of each form that gets the user's own description.
@@ -115,7 +117,7 @@ def new_issue_url(
     kind
         "bug" or "feature": which GitHub form opens.
     title
-        The issue's title.
+        The issue's title. Secrets and personal data are removed, then it is shortened.
     fields
         {form field id: text}, e.g. {"log": ...}. The last field is shortened if the address gets too
         long. Any other issue form gets them, one after the other, as its body.
@@ -123,6 +125,9 @@ def new_issue_url(
     target, where = issue_target(s)
     if not target or not reports_allowed(s, kind):
         return ""
+    if title:
+        title = clean_text(title)
+        title = title if len(title) <= TITLE_LIMIT else title[: TITLE_LIMIT - 3] + "..."
     values = dict(fields or {})
     if target == "github":
         base = f"https://github.com/{where}/issues/new?template={TEMPLATES[kind]}"

@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
+import _background
 import _durations
 import _parallel
 import _ui
@@ -100,6 +101,8 @@ SLOW_STEPS = (
         [sys.executable, "-B", "-X", "utf8", str(SOURCE / "test_all_pythons.py")],
         standalone=True,
         beside=(1.8, 8),
+        # As on GitHub, where every output is colored; the step "Tests" runs without.
+        env=(("FORCE_COLOR", "1"),),
     ),
     Step(
         "Fresh clone test",
@@ -121,6 +124,11 @@ LINUX_STEP = Step(
     "Linux in WSL (shell tests, fallback start, build)",
     [sys.executable, "-B", "-X", "utf8", str(SOURCE / "test_linux.py")],
     beside=(3.0, 4),
+)
+LINUX_APP_STEP = Step(
+    "First push of a new app on Linux (leak check in WSL)",
+    [sys.executable, "-B", "-X", "utf8", str(SOURCE / "test_new_app.py"), "--linux"],
+    beside=(1.0, 2),
 )
 # A build per preset: several minutes each with Nuitka, seconds with PyInstaller. Not standalone: the temporary Nuitka
 # installation uses the uv this launcher chose.
@@ -184,6 +192,7 @@ GROUPS = {
         *TEMPLATE_STEPS,
         WINDOWS_STEP,
         LINUX_STEP,
+        LINUX_APP_STEP,
         *COMPILE_STEPS,
     ),
     "quick": STEPS,
@@ -519,7 +528,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         results += [[step.label, "not run", ""] for step in steps[len(results) :]]
         _ui.heading("Checks before the push" if arguments.pushing else "All checks")
         # The table aligns all but the last column right: the names read best as that last one.
-        _ui.table(("result", "time", "check"), [[status, seconds, label] for label, status, seconds in results])
+        _ui.table(
+            ("result", "time", "check"),
+            [(_ui.check_result(status), seconds, label) for label, status, seconds in results],
+        )
     _ui.blank_line()
     if report:
         _ui.info(f"Report: {report / 'index.html'}")
@@ -555,7 +567,7 @@ def _run_long_steps(
         memory, processors = step.beside or (0.0, 1)
         if step.label == WINDOWS_STEP.label and "PYAPP_STARTUP_BASELINE" in os.environ:
             # A release compares the guest's startup time with the previous one: nothing may disturb it.
-            processors = os.cpu_count() or 1
+            processors = _background.processors()
         return memory, processors
 
     def running(step: Step) -> Callable[[], int]:
@@ -599,4 +611,5 @@ if __name__ == "__main__":
         from git_snapshot import push_checks
 
         raise SystemExit(_ui.run(lambda: push_checks(sys.stdin.read()), context))
+    _background.stay_in_background()
     raise SystemExit(_ui.run(main, context))

@@ -70,7 +70,9 @@ def set_settings_colors() -> None:
     _set_terminal_colors(terminal_color_code(s.terminal_bg_color, s.terminal_text_color))
 
 
-def get_log_path(log_path: Optional[str], is_relative_to_start_folder_if_relative: bool) -> str:
+def get_log_path(
+    log_path: Optional[str], is_relative_to_start_folder_if_relative: bool, *, folder: Optional[Path] = None
+) -> str:
     """Resolve a configured log path ("" when disabled).
 
     Date placeholders are filled in the configured text only, so a "%" in the
@@ -81,6 +83,8 @@ def get_log_path(log_path: Optional[str], is_relative_to_start_folder_if_relativ
     from datetime import datetime
 
     configured = datetime.now().astimezone().strftime(log_path) if "%" in log_path else log_path
+    if folder is not None:
+        return str(folder / Path(configured).name)
     # Keep os.path.isabs: rooted Windows paths have different pathlib semantics on Python 3.8-3.12.
     if os.path.isabs(configured):  # noqa: PTH117
         return os.path.normpath(configured)
@@ -92,9 +96,11 @@ def get_log_path(log_path: Optional[str], is_relative_to_start_folder_if_relativ
     return os.path.normpath(str(Path(base) / configured))
 
 
-def get_log_folder_path(log_path: Optional[str], is_relative_to_start_folder_if_relative: bool) -> Optional[str]:
+def get_log_folder_path(
+    log_path: Optional[str], is_relative_to_start_folder_if_relative: bool, *, folder: Optional[Path] = None
+) -> Optional[str]:
     """Folder of the resolved log path, or None when logging is disabled."""
-    resolved = get_log_path(log_path, is_relative_to_start_folder_if_relative)
+    resolved = get_log_path(log_path, is_relative_to_start_folder_if_relative, folder=folder)
     return str(Path(resolved).parent) if resolved else None
 
 

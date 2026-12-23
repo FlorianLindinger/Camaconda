@@ -141,7 +141,9 @@ class ProcessRegistry:
                 kernel.ReleaseMutex(handle)
             kernel.CloseHandle(handle)
 
-    def register(self, child_pid: Optional[int] = None) -> None:
+    def register(
+        self, child_pid: Optional[int] = None, *, run_dir: Optional[str] = None, compiled: bool = False
+    ) -> None:
         """Atomically record this launcher's verified identity, its console window and optional app child."""
         with self.lock(), process_identity(os.getpid()) as identity:
             if identity is None:
@@ -150,7 +152,9 @@ class ProcessRegistry:
                 with process_identity(child_pid) as child:
                     identity["child"] = child
             # The run folder lets Stop leave a "stop requested" note for this watchdog.
-            identity["run_dir"] = os.environ.get("PYAPP_RUN_DIR", "")
+            identity["run_dir"] = os.environ.get("PYAPP_RUN_DIR", "") if run_dir is None else run_dir
+            if compiled:
+                identity["compiled"] = True
             # The job object holding this watchdog and everything it starts (see create_own_job).
             identity["job"] = own_job_name()
             try:
@@ -331,6 +335,8 @@ def request_close(record: Dict[str, Any]) -> None:
     from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 
     _write_stop_request(record)
+    if record.get("compiled"):
+        return  # the frozen app watches its request file and closes its own windows or interrupts its main thread
     child = record.get("child") if isinstance(record.get("child"), dict) else None
     child_pid = None
     if child:

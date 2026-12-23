@@ -169,8 +169,10 @@ def _terminal_links(project: Path, output: Path, script: Path) -> None:
     expected = f"vscode://file/{script.resolve().as_posix()}:2"
     if address != expected:
         raise RuntimeError(f"Windows Terminal opened {address!a}, expected {expected!a}.")
+    print("PASS Windows Terminal opened the linked source line")
     log = _crash_logs(project)[-1]
-    _capture(project, output, "terminal-link", PROBE_TEXT=log.stem[:20])
+    # The variables link shares the same prefix; click the actual log's filename suffix.
+    _capture(project, output, "terminal-link", image_name="terminal-crash-log-link", PROBE_TEXT=log.name[-12:])
     _close(_wait_for_title("the crash log", lambda title: log.stem in title))
     _close_reports()
     print("PASS Links in Windows Terminal open the code line and the crash log")

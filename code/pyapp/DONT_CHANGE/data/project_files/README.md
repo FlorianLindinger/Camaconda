@@ -5,7 +5,7 @@
 <h1 align="center">PyApp-Template</h1>
 
 <p align="center">
-  <strong>Share Python apps on Windows without a build step.</strong>
+  <strong>Turn a Python script into a Windows app without compiling it.</strong>
 </p>
 
 <p align="center">
@@ -23,259 +23,785 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/FlorianLindinger/PyApp-Template/releases/latest">Download</a> &nbsp;·&nbsp;
   <a href="#try-the-demo">Try the demo</a> &nbsp;·&nbsp;
   <a href="#bring-your-own-code">Bring your own code</a> &nbsp;·&nbsp;
+  <a href="#keep-settings-across-releases">User data</a> &nbsp;·&nbsp;
   <a href="#share-your-app">Share your app</a> &nbsp;·&nbsp;
-  <a href="#release-your-app">Release your app</a> &nbsp;·&nbsp;
-  <a href="#apps-built-with-it">Apps built with it</a> &nbsp;·&nbsp;
-  <a href="code/pyapp/README.md">Developer guide</a>
+  <a href="#update-an-app-people-already-use">Updates</a> &nbsp;·&nbsp;
+  <a href="#settings-reference">Settings</a> &nbsp;·&nbsp;
+  <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-You wrote a script that checks a weekly export for missing measurements. A colleague wants to
-run it every Friday. They need a button to click, and you still want to adjust the checks
-on Thursday afternoon.
+Your script works on your PC. How do you give it to a colleague who has never installed Python?
 
-With **PyApp-Template**, you share the project folder. Your colleague runs Setup once, then
-starts the tool from the Start menu. You can send a fix by replacing a single Python file.
-The next launch runs the new code.
+With **PyApp-Template**, you send a project folder. Your colleague runs Setup once,
+then starts the app from the Start menu. Setup uses [uv](https://docs.astral.sh/uv/) to get
+Python and the packages you chose. No command line is needed.
+
+You can keep a console script or use a GUI such as Tkinter or PySide6. The source stays
+readable and editable. If you fix a bug in `main.py`, you can send just that file.
+The next launch runs the fix.
 
 <p align="center">
-  <img src="code/pyapp/DONT_CHANGE/data/readme_resources/before-and-after.svg" width="880" alt="Before and with PyApp-Template. Start: a batch file needs Python on every PC; the template gives your icon in the Start menu and a splash. Run: a shortcut, a terminal and a tk window on the taskbar; the template shows one App Name button with a menu for Logs, Restart and Report a problem. Crash: the window vanishes with its error; the template keeps the traceback on screen, marks the button [Failure] and saves a crash log. Share: manual install steps; the template needs only the copied folder and one Setup run.">
+  <img src="https://raw.githubusercontent.com/FlorianLindinger/PyApp-Template/media/pyapp-comparison.webp" width="880" alt="The same Tkinter demo starts without a console on both sides. Clicking Crash closes the pythonw.exe window silently. PyApp-Template shows the failing line and saves a crash report.">
 </p>
-
-## Why use it?
-
-| What you need | What the template handles |
-| --- | --- |
-| A tool anyone on the team can start | Setup installs uv if needed, then uses it to prepare Python and the app’s packages. Users don’t need Python installed or any command-line experience. |
-| Consistent dependencies across PCs | Each app has its own environment. Share `uv.lock` to use the same package versions and choose the Python version your code supports. |
-| A tidy desktop | Pin the shortcut to keep the running app under one taskbar icon with your app’s name. A GUI can run with its console hidden. |
-| A way to diagnose a failed run | Even with the console hidden, the launcher saves printed output. If the script crashes, it shows the traceback and writes a crash report. |
-
-This works well for internal tools, lab software and desktop utilities that change often.
-The launcher requires Windows, and anyone with the folder can read the source. If you need
-an executable, the project also includes [optional build tools](code/pyapp/compilation/README.md).
-The template is tested every month against the newest uv and Python.
 
 ## Try the demo
 
-Start on **Windows 10 or 11 (x64)** with internet access for the first setup.
+Start here if this is your first Windows app. You need **Windows 10 or 11 (x64)** and
+internet access for the first setup. You can try the demo without installing Git or Python yourself.
 
-1. Download `PyApp-Template-<version>.zip` from the [latest release](https://github.com/FlorianLindinger/PyApp-Template/releases/latest) and extract it
-   into the folder where you want the app to live.
-2. Double-click **`Setup - run first and after folder move.cmd`**. Setup prepares the
-   environment and creates shortcuts in the project folder and the Start menu.
-   Windows may ask once whether to run the downloaded file: choose **Run**. To avoid the question,
-   right-click the ZIP before extracting it, choose **Properties** and tick **Unblock**.
-3. Open **PyApp-Template (No-Terminal)**. In the example window, click **Show a message**
-   to try a Windows dialog.
-4. To see what a user gets when something breaks, click **Crash** in the demo. This deliberately
-   raises an exception. Open **PyApp-Template (Crash-Logs)** to find the saved report.
+1. Open the [latest release](https://github.com/FlorianLindinger/PyApp-Template/releases/latest).
+   Under **Assets**, download **New app: whole template** (`PyApp-Template-<version>.zip`).
+   The smaller launcher ZIP is for updating an existing project.
+2. Extract the ZIP where you want the app to live. In the extracted folder, double-click
+   **`Setup - run first and after folder move.cmd`**. Wait for Setup to finish.
+3. Open **PyApp-Template (No-Terminal)** from the project folder or Start menu.
+   You should see a small window with six buttons.
 
-Run Setup again if you move or rename the project folder. In a Git checkout, Setup also
-configures the hooks and GitHub workflows selected in `developer_settings.py`.
+| Try this in the demo | What to look for |
+| --- | --- |
+| **Show a message** | A Windows dialog displays “Example message”. Close it with **OK**. |
+| **Ask a question** | A dialog offers **Yes** and **No**. Either answer returns to the demo. |
+| **Send a notification** | A Windows notification appears under the app’s name if notifications are enabled. |
+| **Minimize to tray** | The window disappears. Click the app icon near the clock to bring it back. Check the hidden icons if needed. |
+| **Open Settings** | An editor opens your copy of `settings.py`. Find `example_bool = True`. The demo lets you inspect the file, but the value has no effect on the buttons. |
+| **Crash** | The demo deliberately raises an exception. Try this last to see a crash report. |
 
-**With one command instead:** if [uv](https://docs.astral.sh/uv/) and Git are installed, this creates the folder
-`My App` with an example app named "My App" and runs Setup:
+Before trying **Crash**, resize the window, close it normally and reopen it. The demo
+saves its size and position. After **Crash**, open **PyApp-Template (Crash-Logs)** and
+look for `RuntimeError: Deliberate crash from the example app`. The report shows the line
+in [`code/main.py`](code/main.py) that raised it.
 
-```
-uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=code/pyapp/DONT_CHANGE/pyapp_tools/cli" pyapp-template new "My App"
-```
+**Run Setup again after moving or renaming the project folder.** The shortcuts point to its
+location on this PC.
 
-Add for example `--python 3.13 --packages pandas PySide6` to install the Python version and packages you need right away.
-You can also [add the launcher to an existing project](#adapt-an-existing-project).
+<details>
+<summary>What does Setup change on my PC?</summary>
 
-**For a new app on GitHub,** open the [repository](https://github.com/FlorianLindinger/PyApp-Template), choose **Use this template → Create a new
-repository** and clone your new repository. It starts without the template's history. Clone
-PyApp-Template itself only to work on the template.
+- Setup installs uv and Python for your Windows account if needed. With the default settings,
+  it can add uv and a versioned Python command to your user `PATH` and register Python with
+  Windows. Apps can share the Python installation and uv’s download cache.
+- Each project has its own **virtual environment**, a folder of packages that only this app
+  uses. It lives in `code/pyapp/generated/.venv/`. The **lock file**, `uv.lock`, records
+  the package versions so another PC can install the same ones.
+- Setup creates shortcuts in the project folder and Start menu. Desktop shortcuts are optional.
+  In a Git checkout it also configures the selected [Git hooks and workflows](#tests-and-git).
+
+See [settings for different PCs](code/pyapp/README.md#settings-for-different-pcs) if your
+organization manages Python, restricts downloads or requires a proxy.
+
+</details>
 
 ## Bring your own code
 
-The [developer checklist](code/pyapp/DEVELOPER_CHECKLIST.md) lists every step, from the first start to
-Git, tests with pytest and releases. The short version:
+Start with the demo, create a new project or [add the launcher to an existing one](#adapt-an-existing-project).
+A console script keeps its prompts and output. If you want buttons and menus like those
+in the demo, your Python code supplies the GUI.
 
-Replace [`code/main.py`](code/main.py) with your script. You can keep your existing GUI
-framework or run a console program. The launcher handles setup and logging either way.
+### Choose a starting point
 
-In [`code/pyapp/developer_settings.py`](code/pyapp/developer_settings.py), edit the existing
-settings in place. The example below names the app **Weekly Report** and adds pandas for
-reading CSV files.
+- **From GitHub**, choose **Use this template → Create a new repository** on
+  [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template), then clone your
+  new repository. This gives your app its own history.
+- **From the demo**, keep the extracted folder. Save a copy of
+  [`code/main.py`](code/main.py) elsewhere if you want to refer to it later.
+- **With [uv](https://docs.astral.sh/uv/) installed**, open a terminal in the parent folder
+  and run the command below. It creates a new folder called `My App` with the demo inside.
 
-```python
-program_name = "Weekly Report"
-python_version = "3.14"
-packages = """
-pandas
-"""
+```powershell
+uvx pyapp-template new "My App"
 ```
 
-Save the file and run Setup again to install pandas and create the **Weekly Report** shortcuts.
+Replace `code/main.py` with your script. Put your modules and resources under `code/`.
+You can keep using `print()` and `input()`. Your GUI can keep its own window and event loop.
+The launcher handles the environment and captures printed output.
 
-| Shortcut | Use it for |
+### Adapt an existing project
+
+If you already have a project with your Python files under `code/`, open a terminal
+in the project root and run this command with uv installed.
+
+```powershell
+uvx pyapp-template add
+```
+
+It keeps your files and adds the launcher. If you start from `code/src/app.py`,
+use `uvx pyapp-template add --main code/src/app.py` instead. The command looks for
+`[project].dependencies` in `pyproject.toml`, then for `requirements.txt`, in the project
+root or `code/`. Keep editing the list it finds. Setup may offer to import packages
+from files it cannot use directly.
+
+Both [commands](code/pyapp/DONT_CHANGE/pyapp_tools/cli/README.md) create the Setup file.
+Append `--python 3.13` to choose a Python version or `--setup` to run Setup immediately on Windows.
+
+### Name your app and choose its packages
+
+Open [`code/pyapp/developer_settings.py`](code/pyapp/developer_settings.py). Change the
+existing settings in place. Other settings further down use the name you choose.
+This example assumes your script is `code/main.py`. If you used `add --main`, keep the
+entry point it selected.
+
+```python
+program_name = "My App"
+python_version = "3.14"
+main_script_path = "../main.py"
+```
+
+The entry point is the file Python runs first. Its path starts in `code/pyapp/`, so
+`"../main.py"` points to `code/main.py`. Choose a Python version supported by your packages.
+
+- **For the demo**, leave `packages` empty. Tkinter comes with the default Python.
+- **For your own script**, list the packages it imports, one per line inside the triple
+  quotes in `packages`. For `import PIL` the package name is `Pillow`. Python’s built-in
+  modules and your own files need no entry.
+- **Already have a dependency list?** Use `requirements_path = "../requirements.txt"` for
+  `code/requirements.txt` or `"../../pyproject.toml"` for a project at the root. Avoid listing
+  the same dependency twice. [Package guide](code/pyapp/README.md#packages)
+
+Save the file and run Setup. You should now see shortcuts named **My App**. Start with
+the terminal shortcut to check for missing packages or unexpected output.
+
+Keep your code outside `code/pyapp/DONT_CHANGE/`. Launcher updates replace this folder.
+Setup manages `code/pyapp/generated/`. Change the Python version and packages in
+`developer_settings.py` or [Developer Tools](#developer-tools).
+
+<details>
+<summary>When do I need to run Setup again?</summary>
+
+| What you changed | What to do next |
 | --- | --- |
-| **Weekly Report** | A script that prints progress or asks for input in a console |
-| **Weekly Report (No-Terminal)** | A desktop app with its own window |
-| **Weekly Report (Browser)** | An interactive console with searchable output in a browser tab |
+| Python code or a resource | Restart the app. |
+| Packages | Start the app to install additions. Use `sync` to remove packages outside the lock. Share the updated dependency list and lock file together. |
+| App name, shortcut names, taskbar menu or project location | Run Setup to refresh Windows shortcuts. |
+| Icon | Run `regenerate icons.cmd`, then Setup. |
+| Git hooks, test triggers or workflows | Run Setup and commit any changed workflow files. |
+
+</details>
+
+### Choose how it opens
+
+| Default shortcut after renaming | When to use it |
+| --- | --- |
+| **My App** | A console script that prints progress or asks for input. |
+| **My App (No-Terminal)** | A GUI with its own window. A splash appears while the launcher prepares the environment. |
+| **My App (Browser)** | An interactive terminal in a browser tab with searchable output. The script still uses `print()` and `input()`. |
+| **My App (Settings)** | Edit the active user settings. |
+| **My App (Logs)** and **My App (Crash-Logs)** | Read printed output or find a crash report. |
+| **My App (STOP)** | Ask running instances to close. The launcher can force them to exit after the timeout. |
+| **My App (Edit-Code)** | Open the main script in an editor. |
+
+Right-click the taskbar button for actions such as **Restart** and **Logs**. Pin the
+shortcut you normally use so the running window groups with it.
 
 <details>
 <summary>Preview the browser terminal</summary>
 
-<p>
-  <img src="code/pyapp/DONT_CHANGE/data/readme_resources/browser-terminal.png" width="820" alt="A measurement script in the browser terminal with five search matches highlighted and a prompt to process another file.">
-</p>
+<img src="https://raw.githubusercontent.com/FlorianLindinger/PyApp-Template/media/browser-terminal.png" width="820" alt="The browser terminal highlights five matches for fit in a measurement log and waits for an answer to Process another file?">
 
-The script still reads from `input()` and writes with `print()`.
 [Explore the browser terminal](code/pyapp/DONT_CHANGE/browser_terminal/README.md).
 
 </details>
 
-### Check a CSV file
+### Add your icon and choose the main shortcut
 
-Paste this into `code/main.py`. It counts rows with at least one missing value and shows
-the result in a Windows dialog.
+Replace [`code/pyapp/icons/icon.png`](code/pyapp/icons/icon.png) with a square PNG, ideally
+at least 256 × 256 pixels. Double-click `regenerate icons.cmd` in that folder, then run Setup.
+The [generator](code/pyapp/icons/README.md) makes the shortcut icons and the terminal’s success
+and failure icons from that one image.
+
+For a GUI like the demo, you can give the no-terminal shortcut the short name and keep a
+console for debugging. Change these entries in `developer_settings.py`, then run Setup.
 
 ```python
-from pathlib import Path
-from tkinter.filedialog import askopenfilename
-
-import pandas as pd
-import pyapp_api
-
-filename = askopenfilename(title="Choose a report", filetypes=[("CSV files", "*.csv")])
-if filename:
-    path = Path(filename)
-    data = pd.read_csv(path)
-    incomplete = data.isna().any(axis=1).sum()
-    summary = f"{path.name}\nRows with missing values — {incomplete:,} of {len(data):,}"
-    print(summary)
-    pyapp_api.message_box(summary)
+terminal_shortcut_name = f"{program_name} (Debug)"
+no_terminal_shortcut_name = program_name
+desktop_shortcuts = ["no_terminal"]
 ```
 
-Launch **Weekly Report (No-Terminal)** and choose a UTF-8 CSV file with a header row.
-Save the sample below as `weekly.csv` to try it. The dialog should report **1 of 3**.
+Now **My App** starts the GUI from the desktop and **My App (Debug)** opens a terminal too.
+Set an unwanted shortcut’s name to `""` to leave it out.
 
-```csv
-sample,temperature
-A,20.1
-B,
-C,21.4
-```
+## Keep settings across releases
 
-Open **Weekly Report (Logs)** to find the same summary. The launcher captures `print()`
-even when the console is hidden.
+Decide where user data belongs before sending the first copy. Two people can run the
+same release with different preferences, window layouts and saved files.
 
-### Adapt an existing project
+| What belongs to whom | Where it goes |
+| --- | --- |
+| You choose the app name, packages, shortcuts and update behavior | [`code/pyapp/developer_settings.py`](code/pyapp/developer_settings.py) ships with each release. |
+| You supply initial user preferences | [`code/pyapp/default_settings.py`](code/pyapp/default_settings.py) ships with each release. |
+| Each user edits their own preferences | Setup creates `settings.py`. The **(Settings)** shortcut opens the active copy. |
+| The app remembers window layout and other preferences | `pyapp_api.open_user_state()` stores a profile in `gui-state.json`. |
+| The app writes results | `pyapp_api.data_folder()` returns the active data folder. Pass a subfolder name to create it. |
 
-With [uv](https://docs.astral.sh/uv/) and Git installed, one command adds the launcher to the project in the
-current folder and runs Setup. It never changes your files. Your Python files must be in a folder named `code`.
+### What happens when you change a default?
 
-```
-uvx --from "git+https://github.com/FlorianLindinger/PyApp-Template#subdirectory=code/pyapp/DONT_CHANGE/pyapp_tools/cli" pyapp-template add
-```
+The demo ships `example_bool = True`. Suppose a user sets it to `False` through **Open Settings**.
+When the app runs through the launcher, `import settings` loads the defaults first, then the
+user’s file. The result is `settings.example_bool == False` even after an update.
 
-[All options](code/pyapp/DONT_CHANGE/pyapp_tools/cli/README.md).
+If you add a new setting to `default_settings.py`, older user files pick it up automatically.
+If you change an existing default, users who already have a value keep it. You can ship new
+defaults without asking anyone to replace their settings file.
 
-- **Keep your entry point.** If the script lives at `code/src/app.py`, set
-  `main_script_path = "../src/app.py"`. Paths in the developer settings are relative to
-  `code/pyapp/`.
-- **Reuse your dependencies.** The command above finds `requirements.txt` and `pyproject.toml` by itself. Without it,
-  for `code/requirements.txt`, set
-  `requirements_path = "../requirements.txt"` and leave `packages` empty. For a root
-  `pyproject.toml`, use `"../../pyproject.toml"` to read `[project].dependencies`.
-- Use `code/pyproject.toml` for tool settings only (Ruff, Pyrefly, pytest). Name, version and
-  packages belong in `developer_settings.py`.
-- **Give users their own settings.** Put options such as the report directory in
-  [`code/settings.py`](code/settings.py). Read them with `import settings`. The **(Settings)**
-  shortcut opens that file.
-- **Add your icon.** Replace `code/pyapp/icons/icon.png`, run `regenerate icons.cmd` in the
-  same folder, then run Setup. See the [icon guide](code/pyapp/icons/README.md).
+If you used `uvx pyapp-template add`, the launcher leaves editable settings disabled.
+To use the same arrangement, create `code/pyapp/default_settings.py`, set
+`user_settings_path = "../settings.py"` and run Setup. Starting `main.py` directly uses
+Python’s normal imports and bypasses the launcher's selection of the active file.
 
-Keep your code outside `code/pyapp/DONT_CHANGE/`. Launcher updates replace that folder.
+### Where files live
 
-### Choose when to test
+The table shows the default paths for an app named **My App** in a project folder.
+`Documents` means the current Windows user’s Documents folder, even when redirected.
 
-In `code/pyapp/developer_settings.py`, use `test_runs` to run a few tests before a push and
-the full suite on main and in GitHub Actions. Run Setup to apply hook and workflow changes.
-Open Developer Tools → **run-tests** to run a suite yourself.
-See [test selection](code/pyapp/README.md#test-selection) for pytest and unittest examples.
+| File | Installed storage | Portable storage |
+| --- | --- | --- |
+| Editable settings | `Documents/My App/settings.py` | `code/settings.py` |
+| GUI profile | `Documents/My App/gui-state.json` | `code/pyapp/generated/app-data/my app/gui-state.json` |
+| Saved files | `Documents/My App/` | `code/pyapp/generated/app-data/my app/` |
+| Output and crash reports | `logs/` and `crash logs/` in `Documents/My App/` | `logs/` and `crash logs/` in the project folder |
+
+The default `user_state_mode = "prompt_installed"` prefers Documents. If the copies conflict,
+the user chooses which to use for this run. Both remain on disk. A copy that still matches
+the shipped defaults in the other location causes no settings prompt.
+
+| `user_state_mode` | How the app chooses |
+| --- | --- |
+| `"prompt_installed"` or `"prompt_portable"` | Prefer the named location, ask about conflicts and fall back if it is unwritable. |
+| `"prefer_installed"` or `"prefer_portable"` | Prefer the named location and fall back without asking. |
+| `"installed"` or `"portable"` | Require the named location. If it cannot be written, startup fails. |
+
+**Moving or renaming an app.** In portable mode, keep the entire project folder, including
+`code/settings.py` and `code/pyapp/generated/app-data/`. When changing `program_name` after
+release, keep `user_data_folder` and `user_state_id` at their old values so the new name
+still finds the old data. Two project copies using the same installed folder share user data.
+
+### How the demo remembers its window
+
+In [`code/main.py`](code/main.py), `open_user_state()` opens the profile. The demo reads
+`state.values["geometry"]` when present, then saves the new geometry with `state.save()` on
+normal close. Use the same profile for small preferences such as the active tab. Store
+large files in a folder such as `pyapp_api.data_folder("exports")` or let the user choose a path.
+
+If a new version changes the structure of the profile, use a schema version and a migration.
+The [user-state guide](code/pyapp/README.md#versioned-user-state) covers migration functions,
+backups and restoring PySide6 windows.
 
 ## Share your app
 
-**For a PC with internet access**, share a Git checkout or a ZIP of the tracked project
-files. Include `uv.lock` and `.python-version` from `code/pyapp/generated/`, plus
-`auto_generated_icons.json` if you generated custom icons. Leave out your local `.venv`,
-logs and shortcuts. The recipient extracts or clones the project and runs Setup once.
+A **release** is a named version of your app that people can download and return to later.
+For a first release on GitHub, you can publish the project files. GitHub makes the ZIP for
+you. Your users get the same Setup file and shortcuts you tried in the demo.
 
-**For an offline PC**, start with a clean copy on a connected machine. Open
-`code/pyapp/Open Developer Tools Menu.cmd`, choose `make-self-contained` and follow the prompts.
-Copy the entire prepared folder, including its local Python and packages, then run Setup on
-the target PC. Git normally skips those local files. `undo-self-contained` switches back.
+### Start your own GitHub repository
 
-**For the next update**, send the changed files or have your colleague pull the latest commit.
-For package changes, include the updated dependency declarations and lock file. The launcher installs
-new dependencies at the next start. Use `sync` in the developer tools to remove obsolete packages.
+1. On [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template), choose
+   **Use this template → Create a new repository**. Pick a name and choose who can see the
+   code. Leave **Include all branches** unchecked to copy just the main branch.
+   Skip this step if your app already has a repository.
+2. **Clone** your repository, meaning download a working copy connected to GitHub. You can
+   use GitHub Desktop or `git clone`. If you have been working in the demo ZIP, bring your
+   source, resources, developer settings, shipped defaults and icons into the clone.
+3. Give `program_name` your app’s name. Run Setup in the clone and test the shortcuts.
+   Bookmark [this manual](https://github.com/FlorianLindinger/PyApp-Template#readme), then
+   replace your copy with instructions for your users. Tell them what the app does, what
+   they need, which shortcut to start and how to recognize a successful run. Choose a
+   [license](#license) for your code before publishing.
+4. Review the files you intend to publish. A **commit** records a snapshot on your PC.
+   A **push** uploads those commits to GitHub. Commit your changes and push them to your
+   repository. Check the **Actions** tab for failed checks.
 
-## Release your app
+| Include in the release | Keep on your PC |
+| --- | --- |
+| Your source, resources, the Setup file and launcher | Personal settings, profiles, captured data and private credentials |
+| `code/pyapp/generated/uv.lock` and `.python-version` in the same folder | `.venv/`, local Python installations, caches and `browser_terminal_key.txt` |
+| Custom icons, their `auto_generated_icons.json` if present, and generated app workflows | Shortcuts, logs, crash reports, build output and local backups |
 
-**Your repository is the release.** No build step is needed: for every release, GitHub offers the
-committed files as **Source code (zip)**. Your local `.venv`, logs and uncommitted changes are not in it.
+The included Git rules exclude common local files. Always check the actual list before
+committing. A ZIP of your working folder can contain things Git ignores.
 
-1. Describe the changes under `## unreleased` in `CHANGELOG.md` and commit your work.
-2. Open the developer tools and choose `release-app`. It sets `app_version`, dates the changelog entry,
-   commits both and adds a tag such as `v1.2.0`. It uploads nothing. It also fills in an empty
-   `github_repository`, which a downloaded copy needs to find newer releases.
-3. Push with the command it shows, then publish the release in the GitHub form it opens.
+To show a demo without adding it to every download, follow the optional guide to
+[hosting README images on a separate branch](code/pyapp/README.md#screenshots-for-your-readme).
 
-People download the ZIP, extract it and run Setup. The app tells them about newer releases
-(`check_for_app_updates`). In a private repository, only people with access can download the ZIP, and
-update checks do not work.
+### Release your app
 
-- By hand: do step 2 yourself, including `github_repository`, then choose **Releases → Draft a new release** on GitHub.
-- For the text, use the [release notes template](code/pyapp/DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app).
-- For an `.exe`, let GitHub [build it for each tag](code/pyapp/compilation/README.md#building-on-github-with-proof-of-origin).
-  Set `github_compilation_preset` in `developer_settings.py` to list the standard or custom presets for those builds.
-- If others contribute code, add a `.github/CONTRIBUTING.md` with how to run the tests and what a pull
-  request needs.
+1. In the root [`CHANGELOG.md`](CHANGELOG.md), write what changed under `## unreleased`.
+   For your first release, describe what the app can do and how to start it.
+   Commit your work. [Release notes guide](code/pyapp/DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app)
+2. Double-click [`code/pyapp/Open Developer Tools Menu.cmd`](code/pyapp/Open%20Developer%20Tools%20Menu.cmd).
+   Type `release-app` and choose a version such as `1.0.0`.
+3. Review the proposed changes. On confirmation, the tool sets `app_version`, fills in a blank
+   `github_repository` when it can detect your GitHub project, dates the changelog entry and
+   commits both files. It creates a **tag**, such as `v1.0.0`, that identifies that exact commit.
+   Everything is still local.
+4. Run the push command the tool shows. Then let it open the GitHub release form, check the
+   tag and release text, and publish. If you enabled [GitHub builds](code/pyapp/compilation/README.md#building-on-github-with-proof-of-origin),
+   follow the tool’s build instructions instead. The workflow creates the release.
+5. On the release page, download **Source code (zip)**. Extract it into a fresh folder
+   and try Setup and a real task from that copy. Testing on another PC can catch missing
+   files and dependencies that your development environment hides.
 
-## Apps built with it
+For a public release, send people your app’s release page. For a private repository,
+recipients need access to download from GitHub. The built-in update checks require public
+releases.
 
-**[Camaconda](https://github.com/FlorianLindinger/Camaconda)** is a live laser beam profiler for the lab: it shows camera
-images, fits the beam and plots its size and position over time. It uses PySide6, its own icon and settings, tests on
-GitHub and releases as a ZIP.
+**Instructions to include with your download**
 
-<p align="center">
-  <a href="https://github.com/FlorianLindinger/Camaconda"><img src="https://raw.githubusercontent.com/FlorianLindinger/Camaconda/main/code/src/docs/camaconda.png" width="720" alt="Camaconda with a camera image of a laser beam, its fit, and six live plots."></a>
-</p>
+> Download **Source code (zip)** and extract it where you want to keep the app.
+> Double-click **Setup - run first and after folder move.cmd**. The first run needs internet.
+> Start **My App** from the Start menu. If you move the folder, run Setup again.
 
-Did you build one too? [Tell us about it](https://github.com/FlorianLindinger/PyApp-Template/issues/new), and it can be added here.
+Replace **My App** with the actual shortcut name, including **(No-Terminal)** if that is
+how users should start your GUI.
 
-## Help and reference
+### Send a ZIP without Git
 
-For startup issues, choose `status` in the developer tools to check Python, packages and shortcuts.
+Start with a clean copy of the same template version. Copy in the files from the **Include**
+column above, including the lock file and the Python version. Compress the project folder
+before running it. Extract a second copy to test the ZIP, then send the original archive
+with the same Setup instructions. This works without a GitHub account.
 
-- [Developer checklist](code/pyapp/DEVELOPER_CHECKLIST.md) · Everything to do, from the first start to a release.
-- [Developer tools](code/pyapp/README.md#developer-tools) · Manage packages, change Python and run tests.
-- [Launcher guide](code/pyapp/DONT_CHANGE/README.md) · Follow a launch from the shortcut to the crash report.
+### Prepare a folder for an offline PC
 
-### The pyapp_api helpers
+1. On a connected Windows PC, start with a clean copy of the project. Open Developer Tools
+   and choose `make-self-contained`. Review the proposed changes.
+2. The tool puts uv, Python and the installed packages in the project. Copy **the entire
+   prepared folder**, including the local environment, to the offline PC. Git normally
+   leaves these files out.
+3. Run Setup at the destination and test the app offline. If you add dependencies later,
+   prepare the updated environment while connected.
 
-Add `import pyapp_api` to your script. The [API reference](code/pyapp/DONT_CHANGE/app_api.py)
-documents each function.
+`undo-self-contained` restores the previous Python and uv settings. Run Setup afterwards.
+**Self-contained** determines where Python and packages come from. **Portable** determines
+where the app saves user data. You can use either independently.
+
+### Offer a Windows executable
+
+Use the [compilation tools](code/pyapp/compilation/README.md) to build with Nuitka or
+PyInstaller. A single-file build lets users run the `.exe` directly. Test it outside your
+project, including resources, optional imports and saving. Rebuild when you change the app
+or want to include a newer launcher.
+
+## Update an app people already use
+
+Suppose version `1.0.0` is in use and you fix a bug. Describe the fix under `## unreleased`,
+commit it and [release](#release-your-app) `1.0.1`. Keeping the same app name and storage
+settings lets the new version find the existing user data.
+
+### What users see
+
+With `check_for_app_updates = True`, `app_version` set and `github_repository` pointing to
+a public GitHub project, a folder launch checks in the background at most once a day.
+A Windows notification announces each newer version once. Clicking it opens the release
+page. Dismissing it leaves the current version installed. The launcher also prints the release
+link. For a hidden console, look in **(Logs)**.
+
+For an app downloaded as a ZIP, users can update from the running app.
+
+1. Save work. Right-click the taskbar button and choose **Check for updates**.
+   A terminal opens with the result, even for a GUI.
+2. When a newer version is available, review the notes. Press `i` to install, `v` to choose
+   another release, **Enter** to open the release page or `n` to close.
+3. Review the file changes and confirm. The updater closes the app, changes the files
+   and runs Setup. Start the app again and check your settings and saved work.
+
+**Change version** also lists older releases. A Git checkout uses `git pull` for updates.
+A [compiled app](code/pyapp/compilation/README.md#version-details-and-update-check) can install
+a matching executable after checking GitHub’s checksum and asking before the restart.
+
+### Which files survive an update?
+
+The folder updater compares the files shipped in each release with the files on this PC.
+
+| File on the user’s PC | What the updater does |
+| --- | --- |
+| Editable settings and portable profile data | Protects the configured settings file and `code/pyapp/generated/app-data/`. Installed data normally lives outside the project. |
+| A saved result or log whose path the release never ships | Leaves it in place. |
+| A shipped file with a new version | Replaces it. A local edit is listed and backed up before replacement. |
+| A file removed from the release | Removes an unchanged copy and keeps a locally modified copy. If the previous file list is unknown, it removes nothing. |
+| An existing file covered by `keep_on_update` | Keeps it even if a release ships a replacement. |
+
+If users edit presets you supply, set `keep_on_update = ["code/presets"]` **before** shipping
+the version they will update from. These paths start at the project root. Reserve a separate
+folder for personal files so a later release never ships a file with the same path.
+
+**Test an update before sharing it widely.** Use a separate Windows account or a dedicated
+test data folder so the test leaves your usual preferences alone. With two releases of
+the demo, you can check the whole process.
+
+1. In the older version, click **Open Settings**, set `example_bool` to `False` and save.
+2. Resize the window and close it normally. Put a sample file in the app’s data folder.
+3. Preview and install the newer ZIP as described below. Reopen the app and check the
+   setting, window size and sample file.
+
+### Preview, install from a ZIP or go back
+
+From the project folder, open PowerShell. The first command shows proposed changes.
+The second example previews a local ZIP. Remove `--check` to request installation.
+
+```powershell
+& ".\code\pyapp\Open Developer Tools Menu.cmd" update-app --check
+& ".\code\pyapp\Open Developer Tools Menu.cmd" update-app --zip "C:\Downloads\My App.zip" --check
+```
+
+A local ZIP works without GitHub. Setup may still need internet for new packages.
+If you replace files manually, back up the old folder first and keep portable settings,
+profiles and saved files. A fresh extraction elsewhere starts with its own portable data.
+
+To undo the last update, replace `--check` in the first command with `--undo`. If the
+app cannot start, open the relevant `code/pyapp/generated/backups/app-…/` folder and run
+**Restore this version.cmd**. Undo restores the app files. Current user settings stay in
+place. An older version may be unable to read newer data. The backup also contains copies of
+the settings and GUI profile available before the update. [Updater details](code/pyapp/README.md#update-the-app)
+
+### Update PyApp-Template itself
+
+As the developer, use `update-launcher` to bring a new PyApp-Template version into your
+own project. Commit or back up your work, review the changes, run Setup and test before
+releasing your app again. Launcher checks are separate and off by default
+(`check_for_launcher_updates = False`). Your users normally update only your app.
+
+## Developer tools
+
+Open [`code/pyapp/Open Developer Tools Menu.cmd`](code/pyapp/Open%20Developer%20Tools%20Menu.cmd)
+and type a tool name or select it by number. Choose **All tools** to see the full menu.
+Close the app before changing Python or packages.
+
+| Task | What to use |
+| --- | --- |
+| Inspect the installation | `status` shows the environment and shortcuts. `settings-diff` compares settings with the template defaults. |
+| Find dependencies | `find-imports` scans your source and suggests packages. Review optional imports before accepting. |
+| Add or remove a package | With the default package list, use `add` or `remove`. For a linked `pyproject.toml`, edit that file and run `sync`. |
+| Check package versions | `list-packages` shows differences from the lock. `sync` restores locked versions and removes temporary packages. |
+| Switch Python | `change-python` offers to keep or upgrade package versions. Test the app after switching. |
+| Check the code | `check-ruff-pyrefly` checks lint, formatting and types. By default, type warnings are shown and errors block the check. |
+| Run your tests | `test-preview` shows which tests would run. `run-tests` runs them. |
+
+You can also run tools from PowerShell in the project folder. For example,
+check the installation with this command.
+
+```powershell
+& ".\code\pyapp\Open Developer Tools Menu.cmd" status
+```
+
+### Tests and Git
+
+Put your tests in `code/tests/`. The [developer checklist](code/pyapp/DEVELOPER_CHECKLIST.md)
+walks through writing one test and running it. For projects that use Git, Setup connects
+**hooks** that run on your PC and creates **GitHub Actions** workflows that run on GitHub.
+
+- By default a commit checks staged files for possible secrets and personal data.
+- The default GitHub workflows check for leaks, code issues and failing tests on pushes
+  to `main` and pull requests targeting it.
+- To run a quick subset before development pushes and all automatic tests on `main`, see
+  [test selection](code/pyapp/README.md#test-selection). Configure the selection before
+  adding tests that require someone to operate the app.
+
+Run Setup after changing `git_hooks`, `github_actions` or `test_runs`. Commit the generated
+workflows. If a check fails, read its first error and make sure the fix is in the files
+being committed or pushed.
+
+### Use the launcher from Python
+
+The demo imports `pyapp_api`. You can use the same helpers in a console script or another
+GUI framework. They are optional.
 
 | Call | What it does |
 | --- | --- |
-| `pyapp_api.set_progress(0.5)` | Show 50% progress on the Windows taskbar. |
-| `pyapp_api.notify("Report ready")` | Send a Windows notification under your app's name. |
-| `pyapp_api.on_stop(save_work)` | Call your `save_work` function when someone clicks **Stop**. |
+| `pyapp_api.message_box("Done")` | Display a Windows message. |
+| `pyapp_api.notify("Done")` | Send a notification under the app’s name. The demo calls this on a worker thread to keep the window responsive. |
+| `pyapp_api.minimize_to_tray()` | Hide the window until the user clicks its tray icon. |
+| `pyapp_api.set_progress(0.5)` | Show 50% progress on the taskbar. Pass `None` to clear it. |
+| `pyapp_api.on_stop(save_work)` | Register a short cleanup function for **STOP**. The default timeout is three seconds. |
 
-### Talking to the launcher
+See the [API reference](code/pyapp/DONT_CHANGE/app_api.py) and the
+[environment variables passed to your script](code/pyapp/DONT_CHANGE/README.md#what-the-app-gets)
+for version, file paths and other details.
 
-The launcher passes the app name, version and file paths through
-[environment variables](code/pyapp/DONT_CHANGE/README.md#what-the-app-gets).
-Use a fallback such as `os.environ.get("PROGRAM_NAME", "Weekly Report")` if you also run
-the script directly.
+## Settings reference
+
+Edit [`code/pyapp/developer_settings.py`](code/pyapp/developer_settings.py). These are the
+defaults for a new template. Expand a topic to see what each setting controls. To search
+all settings at once, use the [full table](code/pyapp/DEVELOPER_SETTINGS_EXPLANATION.md).
+Run `settings-diff` to see your changes and which ones need Setup.
+
+<details>
+<summary><strong>App name, version and user data</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `program_name`<br>`"PyApp-Template"` | Names the shortcuts and windows. Choose a stable name before sharing. |
+| `app_version`<br>`None` | Set a version such as `"1.0.0"` for the splash, banner and update checks. `release-app` sets this for you. |
+| `user_state_id`<br>`f"{program_name}"` | Identifies the portable profile. The launcher converts the name to a lowercase folder name. Set `""` to disable GUI profiles. |
+| `user_state_mode`<br>`"prompt_installed"` | Select where settings, profiles and logs live. See [all six modes](#where-files-live). |
+| `user_data_folder`<br>`"{documents}/{program_name}"` | Set the installed data folder. Relative paths start in Documents. |
+| `user_settings_path`<br>`"..\\settings.py"` | Select the editable file in portable mode. Installed mode uses its filename in the data folder. Set `""` to disable it. |
+
+</details>
+
+<details>
+<summary><strong>Python, packages and launch arguments</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `python_version`<br>`"3.14"` | Choose a Python version supported by your packages. `"3.14"` allows later 3.14 patches. |
+| `packages`<br>No packages | List requirements one per line in the triple-quoted string. |
+| `requirements_path`<br>`""` | Point to a requirements file or `pyproject.toml` relative to `code/pyapp/`. |
+| `dependency_groups`<br>`[]` | Select dependency groups or optional extras from the linked `pyproject.toml`. |
+| `package_indexes`<br>`[]` | List additional indexes to search before PyPI. Keep credentials out of this shared file. |
+| `main_script_path`<br>`"..\\main.py"` | Choose the Python file to start, relative to `code/pyapp/`. |
+| `main_args`<br>`[]` | Supply arguments as a list of strings, such as `["--verbose"]`. |
+| `main_environment`<br>`{}` | Set environment variables for your script, such as `{"MODE": "demo"}`. |
+| `use_shortcut_start_folder`<br>`False` | Use the starting folder Windows supplies instead of the main script’s folder. |
+| `working_directory`<br>`""` | Override the working folder with an existing absolute path or one relative to `code/pyapp/`. |
+
+</details>
+
+<details>
+<summary><strong>Startup, multiple instances and sleep</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `instance_policy`<br>`"allow"` | Choose `"allow"`, `"focus"`, `"prevent"`, `"replace"` or `"ask"` when the app is already running. |
+| `show_splash_screen_for_no_terminal_start`<br>`True` | Show the app name and icon while preparing a launch without a terminal. |
+| `splash_screen_messages`<br>`["Built with PyApp-Template launcher"]` | Rotate through these messages, one per splash screen. |
+| `start_with_windows`<br>`False` | Start the app when the user signs in. Run Setup to apply. |
+| `windows_startup_launch_mode`<br>`"terminal"` | Choose `"terminal"`, `"no_terminal"` or `"browser"` for sign-in. |
+| `start_minimized`<br>`False` | Start minimized and skip the splash. |
+| `start_maximized`<br>`False` | Start with a maximized window. |
+| `prevent_sleep`<br>`False` | Ask Windows to prevent idle sleep while the app runs. |
+| `keep_display_awake`<br>`False` | Ask Windows to keep the display on while the app runs. |
+
+</details>
+
+<details>
+<summary><strong>GitHub, feedback and updates</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `github_repository`<br>`""` | Set `"owner/repository"` so ZIP copies can find releases. An empty value can use a Git checkout’s `origin`. |
+| `problem_reports`<br>`True` | Offer a prefilled problem report when a destination is available. |
+| `feature_requests`<br>`True` | Offer a feature request form for the configured project. |
+| `crash_report_copy_button`<br>`True` | Let users copy a crash report from the failure window. |
+| `issue_log_lines`<br>`300` | Limit recent output available to `report_issue()`. Use `0` to omit it. |
+| `check_for_app_updates`<br>`True` | Enable background notices and taskbar update actions for a versioned app. |
+| `keep_on_update`<br>`[]` | List paths or patterns from the project root to protect during app updates. |
+| `check_for_launcher_updates`<br>`False` | Check for new PyApp-Template releases during Setup and when opening Developer Tools. |
+
+</details>
+
+<details>
+<summary><strong>Tests, Git hooks and builds</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `git_hooks`<br>`["leaks"]` | Select local checks. Add `"ruff"` or `"pyrefly"` for commits and `"tests"` for pushes. |
+| `github_actions`<br>`["leaks-main", "checks-main"]` | Generate workflows for leaks and code checks. Use `-main` for the main branch or `-all` for all branches. Compilation is optional. |
+| `github_compilation_preset`<br>`[]` | List build presets in order when using `"compile-main"` or `"compile-all"`. |
+| `test_runs`<br>`{}` | Map triggers to test suites. See [examples for pytest and unittest](code/pyapp/README.md#test-selection). |
+| `app_test_workers`<br>`1` | Set how many pytest workers can run concurrently. Try parallel runs before making them automatic. |
+| `app_check_exclude_folders`<br>`[]` | List project-relative folders to skip for Ruff and Pyrefly. |
+
+</details>
+
+<details>
+<summary><strong>Shortcut names and destinations</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `terminal_shortcut_name`<br>`f"{program_name}"` | Name the console shortcut. Use `""` to omit a shortcut. |
+| `no_terminal_shortcut_name`<br>`f"{program_name} (No-Terminal)"` | Name the shortcut that hides the console. |
+| `browser_terminal_shortcut_name`<br>`f"{program_name} (Browser)"` | Name the shortcut that opens a terminal in a browser tab. |
+| `open_settings_shortcut_name`<br>`f"{program_name} (Settings)"` | Name the settings shortcut. Requires `user_settings_path`. |
+| `stop_shortcut_name`<br>`f"{program_name} (STOP)"` | Name the shortcut that stops running instances of this copy. |
+| `open_log_folder_shortcut_name`<br>`f"{program_name} (Logs)"` | Name the shortcut to printed output. |
+| `open_crash_log_folder_shortcut_name`<br>`f"{program_name} (Crash-Logs)"` | Name the shortcut to crash reports. |
+| `open_code_shortcut_name`<br>`f"{program_name} (Edit-Code)"` | Name the shortcut that opens the main script in an editor. |
+| `open_folder_shortcut_name`<br>`f"{program_name} (<folder>)"` | Name the folder shortcut. `<folder>` expands to the target folder’s name. |
+| `open_help_shortcut_name`<br>`f"{program_name} (Help)"` | Name the shortcut to the app’s help page or file. |
+| `open_folder_path`<br>`""` | Choose the folder to open. The first click creates it if missing. |
+| `help_url_or_path`<br>`""` | Set a web address or a local help file. Run Setup to add the shortcut. |
+| `start_menu_shortcuts`<br>`True` | Create a Start menu folder with enabled shortcuts. |
+| `desktop_shortcuts`<br>`[]` | Choose which shortcuts to add to the desktop, for example `["no_terminal"]`. |
+| `generate_batch_shortcuts_for_args_launch`<br>`False` | Create matching `.cmd` files in `batch_shortcuts/` for calls with arguments. |
+| `hide_root_items`<br>[Default mapping](code/pyapp/developer_settings.py) | Set which top-level project files and folders Windows hides. `False` unhides an item. |
+
+</details>
+
+<details>
+<summary><strong>Icons and the taskbar menu</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `icon_symbol_size`<br>`0.6` | Set the fraction of icon width and height occupied by the corner symbol and tile. |
+| `icon_symbol_tile`<br>`True` | Put a tile behind each corner symbol. |
+| `icon_symbol_tile_fill`<br>`0.9` | Set how much of the tile the symbol fills. Regenerate icons and run Setup after icon changes. |
+| `taskbar_jump_list`<br>[Default mapping](code/pyapp/developer_settings.py) | Choose the order and visibility of right-click actions. Use `{}` to clear the menu. |
+| `jump_list_labels`<br>[Default mapping](code/pyapp/developer_settings.py) | Change the text of individual taskbar actions. |
+
+</details>
+
+<details>
+<summary><strong>Windows, titles and the system tray</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `set_app_window_icon`<br>`True` | Use the app icon on its windows. |
+| `set_app_window_title`<br>`True` | Replace a generic window title such as `tk` with the app name. Custom titles stay. |
+| `remember_app_window_placement`<br>`True` | Restore the first window’s size and position. Turn off if the app manages its own layout. |
+| `app_window_title_bar`<br>`"dark"` | Choose `"dark"`, `"light"`, `"windows"` or `""` to leave the title bar alone. |
+| `app_window_always_on_top`<br>`False` | Keep GUI windows above other windows. |
+| `close_app_window_to_tray`<br>`False` | Hide the window in the tray when the user clicks X. The tray’s Stop command still exits. |
+| `notify_when_hidden_in_tray`<br>`True` | Explain where to find the hidden window with a notification. |
+
+</details>
+
+<details>
+<summary><strong>Terminal appearance and browser behavior</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `use_classic_terminal`<br>`True` | Use the classic Windows console. Choose `False` for Windows Terminal. |
+| `show_program_name_banner`<br>`True` | Show the name banner in the terminal. |
+| `terminal_title`<br>`f"{program_name}"` | Set the title during a run. |
+| `terminal_bg_color`<br>`"0"` | Set the console background color. `"0"` is black. |
+| `terminal_text_color`<br>`"F"` | Set the console text color. `"F"` is bright white. |
+| `windows_terminal_tab_color`<br>`"#3B78FF"` | Set the Windows Terminal tab color. |
+| `terminal_opacity`<br>`None` | Set native terminal opacity, for example `0.8` for 80%. |
+| `always_on_top`<br>`False` | Keep the native terminal above other windows. |
+| `bring_to_front_on_first_print`<br>`False` | Restore the classic console or browser on the first output. |
+| `have_running_animation_in_taskbar`<br>`False` | Show a moving progress indicator while the app runs. |
+| `wrap_terminal_output`<br>`True` | Wrap long lines. The browser terminal also has a live wrap switch. |
+| `hide_minimize_button`<br>`False` | Hide or disable the classic console’s minimize button. |
+| `hide_maximize_button`<br>`False` | Hide or disable the classic console’s maximize button. |
+| `allow_minimize`<br>`True` | Allow minimizing through the classic console’s window controls. |
+| `allow_maximize`<br>`True` | Allow maximizing through the classic console’s window controls. |
+| `confirm_on_close`<br>`"close"` | Use `"block"` for the classic console or `"prompt"` or `"hide"` for a browser tab. `"hide"` keeps the app running. |
+| `browser_terminal_address`<br>`""` | Choose a local address and port or leave automatic. Keep the generated link and its key private. |
+
+</details>
+
+<details>
+<summary><strong>Logs, printed output and tracebacks</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `enable_log_for_terminal_start`<br>`True` | Capture terminal output. Turn off if the script requires a real console stream. |
+| `enable_log_for_no_terminal_start`<br>`True` | Save printed output even with the console hidden. |
+| `enable_crash_log`<br>`True` | Save reports for failures and Ctrl+C. |
+| `keep_log_without_prints`<br>`False` | Keep an empty successful run’s log with timing information. |
+| `log_file_name`<br>`"log_%Y-%m-%d_%H-%M-%S.txt"` | Choose the output filename pattern. The launcher appends a run identifier. |
+| `crash_log_file_name`<br>`"crash_log_%Y-%m-%d_%H-%M-%S.txt"` | Choose the crash report filename pattern. |
+| `print_prefix`<br>`""` | Add text or time codes before printed output in the window. |
+| `input_prefix`<br>`""` | Add text before input prompts in the window. |
+| `print_postfix`<br>`""` | Append text to printed lines in the window. |
+| `input_postfix`<br>`""` | Append text to input prompts in the window. |
+| `log_print_prefix`<br>`"%y-%m-%d %H:%M \| "` | Prefix printed output in saved logs with a timestamp or other text. |
+| `log_input_prefix`<br>`""` | Prefix input entries in saved logs. |
+| `log_print_postfix`<br>`""` | Append text to printed output in saved logs. |
+| `log_input_postfix`<br>`""` | Append text to input entries in saved logs. |
+| `traceback_link_editor`<br>`"vscode"` | Choose the editor for source links in Windows Terminal, such as `"vscode"`, `"cursor"` or `"pycharm"`. |
+
+</details>
+
+<details>
+<summary><strong>Stopping, timeouts and crash recovery</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `keyboard_interrupt_action`<br>`"interrupt"` | Choose how Ctrl+C behaves with `"interrupt"`, `"ignore"` or `"confirm"`. |
+| `stop_timeout_seconds`<br>`3` | Allow this many seconds to close before STOP or a replacement launch forces the app to exit. |
+| `execution_timeout_seconds`<br>`None` | Set a maximum run time in seconds. A timeout counts as a failure. |
+| `restart_after_crash`<br>`0` | Limit automatic retries after a failure. Zero disables restarts. |
+| `after_interpreter_crash_script`<br>`""` | Supply a cleanup script to run in a fresh Python process after a hard interpreter crash. |
+
+</details>
+
+<details>
+<summary><strong>Completion, sounds and notifications</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `on_success`<br>`["close"]` | Choose actions after success. Remove `"close"` to keep a terminal open until Enter. |
+| `on_failure`<br>`["sound", "to_front"]` | Choose actions after failure, for example `"sound"`, `"notify"` or `"open_crash_log"`. |
+| `on_ctrl_c`<br>`[]` | Choose `"close"` or `"open_log"` after Ctrl+C, or leave empty. |
+| `title_after_success`<br>`f"[Finished] {program_name}"` | Set the title after a normal exit. |
+| `title_after_failure`<br>`f"[Failure] {program_name}"` | Set the title after an error. |
+| `title_after_keyboard_interrupt`<br>`f"[KeyboardInterrupt] {program_name}"` | Set the title after an interruption. |
+| `sound_after_success`<br>`r"%WINDIR%\Media\notify.wav"` | Choose the WAV file for a success sound. Enable `"sound"` in `on_success`. |
+| `sound_after_failure`<br>`r"%WINDIR%\Media\Windows Critical Stop.wav"` | Choose the WAV file for a failure sound. |
+| `windows_notification_title`<br>`f"{program_name}"` | Set the notification heading when using the `"notify"` action. |
+| `windows_notification_message_on_success`<br>`f"{program_name} finished successfully."` | Set the notification text for successful runs. |
+| `windows_notification_message_on_failure`<br>`"{message}"` | Set the failure text. `{message}` inserts the error message. |
+
+</details>
+
+<details>
+<summary><strong>Python installation, uv and company networks</strong></summary>
+
+| Setting and default | What it controls |
+| --- | --- |
+| `python_source`<br>`"uv_user"` | Use `"uv_user"` for a shared per-user Python, `"local"` for a project copy or `"system"` for an existing installation. |
+| `uv_prefer`<br>`"global"` | Choose `"global"` or `"local"` when both copies of uv exist. |
+| `uv_install_if_missing`<br>`"global"` | Choose a user installation (`"global"`), a project copy (`"local"`) or `"never"`. |
+| `uv_version`<br>`""` | Request an exact uv version or a range. Leave empty for the latest when installing. |
+| `register_python_globally`<br>`True` | Register the uv-managed user Python with Windows and add its versioned command to the user PATH. |
+| `uv_cache`<br>`"global"` | Use the shared download cache or choose `"local"` for a cache under `generated/`. |
+| `use_system_certificates`<br>`False` | Use the Windows certificate store, for example with a company proxy. |
+
+</details>
+
+## Troubleshooting
+
+| What happened | What to try |
+| --- | --- |
+| Setup cannot download Python or packages | Check the connection and run `status`. For a company proxy, certificate error or blocked downloads, see [managed PCs](code/pyapp/README.md#settings-for-different-pcs). |
+| The shortcut stopped working after a move | Run the Setup file in the new folder. Pin the new shortcut if needed. |
+| The console disappears before I can read it | Set `on_success = []` to wait for Enter. Open **(Logs)** for earlier output. By default, a successful run with no output leaves no log. |
+| `ModuleNotFoundError` | Check the package name with `find-imports`. A package installed for another Python may be missing in this app’s environment. |
+| The app cannot find a file | The working directory normally starts at the main script. Resolve bundled files relative to `__file__` and save results in `pyapp_api.data_folder()`. |
+| A setting seems to have disappeared | Open **(Settings)** and check the actual path. Look for an older app name or a portable copy before changing defaults. |
+| No update appears | Check `app_version`, `github_repository` and `check_for_app_updates`. Confirm a newer public release exists and run **Check for updates** to bypass the daily wait. |
+| The app no longer starts after an update | [Restore the previous version](#preview-install-from-a-zip-or-go-back). If the launcher itself fails, use the [fallback start](code/pyapp/fallback_start/README.md) to diagnose it. |
+| Windows hides a file mentioned here | Turn on **Hidden items** in File Explorer. Setup hides some repository files by default. |
+
+### Read a crash report
+
+Open **(Crash-Logs)** and find the newest report. Read the exception message at the end,
+then look above it for the last line in your own code. Open **(Logs)** to see what the
+app printed before it failed. With Windows Terminal, a source link can open that line
+in your editor.
+
+A separate [`_variables.txt` file](code/pyapp/DONT_CHANGE/README.md#exporting-traceback-variables)
+can contain private values. The launcher saves snapshots up to 1 MB automatically and offers
+to save larger ones. Keep that file private. If **Report a problem** is available, review
+the proposed text before submitting it.
+
+### More help
+
+[Developer checklist](code/pyapp/DEVELOPER_CHECKLIST.md) ·
+[Developer guide](code/pyapp/README.md) ·
+[Launcher internals](code/pyapp/DONT_CHANGE/README.md) ·
+[Linux fallback](code/pyapp/fallback_start/README.md) ·
+[Launcher changelog](code/pyapp/DONT_CHANGE/CHANGELOG.md)
+
+## Apps built with it
+
+[**Camaconda**](https://github.com/FlorianLindinger/Camaconda) is a PySide6 beam profiler.
+It displays live camera images, fits the beam and tracks its size and position over time.
+It uses PyApp-Template for Windows shortcuts, settings and ZIP releases.
+
+<p align="center">
+  <a href="https://github.com/FlorianLindinger/Camaconda"><img src="https://raw.githubusercontent.com/FlorianLindinger/Camaconda/main/code/src/docs/camaconda.png" width="720" alt="Camaconda showing a laser beam, a fitted profile and six live plots."></a>
+</p>
+
+Built something with PyApp-Template? [Share your app](https://github.com/FlorianLindinger/PyApp-Template/issues/new).
 
 ## License
 
-The [launcher](code/pyapp/DONT_CHANGE/LICENSE.md) and the other files of the
-template use the MIT license. Before publishing your app, replace the placeholder in [`LICENSE.md`](LICENSE.md) with your project’s license.
+PyApp-Template uses the [MIT license](code/pyapp/DONT_CHANGE/LICENSE.md). Before publishing
+your own app, replace the placeholder in [`LICENSE`](LICENSE) with your project's license. List code
+and files from others in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+Redistributed Python and third-party packages keep their own licenses.

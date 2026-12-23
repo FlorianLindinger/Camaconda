@@ -379,7 +379,7 @@ class MinimizeToTray:
                 raise ctypes.WinError(ctypes.get_last_error())
             # LR_LOADFROMFILE | LR_DEFAULTSIZE loads the system large-icon size for the
             # notification title; Shell scales that same app icon down for the tray.
-            self.icon = self.user.LoadImageW(None, self.icon_path, 1, 0, 0, 0x10 | 0x40)
+            self.icon = _load_icon(self.user, ctypes.WinDLL("shell32"), self.icon_path)
             self.owns_icon = bool(self.icon)
             if not self.icon:
                 self.icon = self.user.LoadIconW(None, ctypes.c_void_p(32512))  # shared application icon
@@ -538,7 +538,7 @@ def show_balloon(
             if not user.RegisterClassW(ctypes.byref(window_class)):
                 return
             hwnd = user.CreateWindowExW(0, class_name, "", 0, 0, 0, 0, 0, None, None, instance, None)
-            icon = user.LoadImageW(None, icon_path, 1, 0, 0, 0x10 | 0x40) or 0  # LR_LOADFROMFILE | LR_DEFAULTSIZE
+            icon = _load_icon(user, shell, icon_path)
             data.hWnd = hwnd
             data.hIcon = icon or user.LoadIconW(None, ctypes.c_void_p(32512))
             data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP
@@ -569,3 +569,20 @@ def show_balloon(
     threading.Thread(target=run, name="PyApp tray notification", daemon=True).start()
     ready.wait(1)
     return bool(accepted and accepted[0])
+
+
+def _load_icon(user: ctypes.WinDLL, shell: ctypes.WinDLL, path: str) -> int:
+    if path.lower().endswith(".exe"):
+        extract = shell.ExtractIconExW
+        extract.argtypes = [
+            wintypes.LPCWSTR,
+            ctypes.c_int,
+            ctypes.POINTER(wintypes.HICON),
+            ctypes.c_void_p,
+            wintypes.UINT,
+        ]
+        extract.restype = wintypes.UINT
+        large = wintypes.HICON()
+        extract(path, 0, ctypes.byref(large), None, 1)
+        return large.value or 0
+    return user.LoadImageW(None, path, 1, 0, 0, 0x10 | 0x40) or 0  # LR_LOADFROMFILE | LR_DEFAULTSIZE

@@ -102,7 +102,7 @@ def check_zip(archive: Path, *, timeout: int = 1800, evidence: Optional[Path] = 
         output.mkdir()
         hosts = _boot(binary, password, archive, output, timeout)
     results = evaluate(output, hosts)
-    _ui.table(("check", "result"), results)
+    _ui.table(("check", "result"), [(title, _ui.check_result(result)) for title, result in results])
     _ui.blank_line()
     if any(result != "passed" for _, result in results):
         raise RuntimeError(f"The launcher does not work as documented with company policies. See {output}.")
@@ -195,6 +195,7 @@ def _boot(binary: Path, password: Path, archive: Path, output: Path, timeout: in
                 run("modifyvm", clone, "--nat-localhostreachable1", "on")  # the proxy listens only on this PC
                 windows.share_folder(run, clone, "PyAppInput", source, "Y:", readonly=True)
                 windows.share_folder(run, clone, "PyAppOutput", output, "Z:")
+                run("modifyvm", clone, "--vm-process-priority", "low")  # whoever uses this PC goes first
                 run("startvm", clone, "--type", "headless")
                 try:
                     _use_guest(run, clone, password, proxy.port, output, digest, timeout)
@@ -204,7 +205,7 @@ def _boot(binary: Path, password: Path, archive: Path, output: Path, timeout: in
                     finally:
                         run("controlvm", clone, "poweroff")
             finally:
-                run("unregistervm", clone, "--delete")
+                windows.delete_vm(run, clone, base)
                 proxy.shutdown()
             if proxy.refused:
                 (output / "refused_by_guest.txt").write_text("\n".join(proxy.refused), encoding="utf-8")

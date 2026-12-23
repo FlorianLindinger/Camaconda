@@ -33,7 +33,7 @@ from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status
 from src.core.utils import flip_y
-from src.gui.qt_widgets import HOLD_SELECTION_S
+from src.gui.widgets.live_label import HOLD_SELECTION_S
 
 
 class BarPlacement(IntEnum):
@@ -58,6 +58,7 @@ BOTTOM_READOUTS = {
     "d4s_major": "D4σ major width",
     "d4s_average": "D4σ average width",
     "d4s_angle": "D4σ angle",
+    "d4s_peak_noise": "Peak/noise in the ROI",
     "d80": "D80",
     # first of the right-aligned ones: it comes and goes without moving the others
     "quality": "Measurement quality problems",
@@ -70,6 +71,7 @@ BOTTOM_READOUTS = {
     "peak_y": "Peak pixel vertical",
     "fit_fps": "Fit FPS",
     "fps": "Camera FPS",
+    "missing_frames": "Missed camera frames since connecting (estimate)",
     "x_marker": "X marker position (horizontal, vertical)",
     "circle_marker": "Circle marker position (horizontal, vertical)",
 }
@@ -102,7 +104,14 @@ DEFAULT_BUTTON_PLACES = {
     "exposure": _TOP,
     "visual_gain": _TOP,
 }
-MODEL_FREE_SIZES = ("d4s_minor", "d4s_major", "d4s_average", "d4s_angle", "d80")
+MODEL_FREE_SIZES = (
+    "d4s_minor",
+    "d4s_major",
+    "d4s_average",
+    "d4s_angle",
+    "d4s_peak_noise",
+    "d80",
+)
 FIT_BOTTOM_VALUES = {
     "fit_minor",
     "fit_major",
@@ -129,6 +138,8 @@ BOTTOM_BUTTONS = {
     "conditions": "Check conditions",
     "measure": "Measure distance",
     "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
+    "center_peak": "Center ROI or view on the peak (hidden in Full mode)",
+    "performance": "Performance preset (click for the next one)",
 }
 #: object names of the sidebar settings the bar buttons stand for: the Important
 #: section leaves out those shown on a bar
@@ -144,6 +155,10 @@ BOTTOM_RATE_READOUTS = {"fps", "fit_fps"}
 #: combined into one readout ("ROI: max: ... · mean: ...") when more than one is shown
 ROI_SIGNAL_READOUTS = ("roi_max", "roi_mean", "roi_sum")
 LIMITED_FPS_COLOR = "#e5484d"  # a frame rate held back by the processing
+MISSING_FRAMES_HELP = (
+    "Counted from gaps between the frames. A busy computer, the cable or USB port, or "
+    "the camera can cause them."
+)
 QUALITY_ISSUE_COLOR = "#e5484d"
 QUALITY_TITLE = "Measurement quality"  # starts the hover text of that readout
 QUALITY_NAME = "Quality problems"
@@ -240,6 +255,8 @@ def readout_values(
         size_values["d4s_major"] = ("D4σ maj", major * scale, unit)
         size_values["d4s_average"] = ("D4σ avg", (minor + major) / 2 * scale, unit)
         size_values["d4s_angle"] = ("D4σ angle", angle, "°")
+    if status.d4s_peak_noise is not None:
+        size_values["d4s_peak_noise"] = ("Peak/noise", status.d4s_peak_noise, "")
     if status.d80_px is not None:
         diameter = status.d80_px * (D80_TO_GAUSSIAN_DIAMETER if normalize_d80 else 1.0)
         size_values["d80"] = (
@@ -270,6 +287,8 @@ def readout_values(
             power_values[key] = (text, f"{x * scale:.0f}/{y * scale:.0f}", unit)
     if quality is not None:
         power_values["quality"] = (QUALITY_NAME, quality[0], "")
+    if status.missing_frames is not None:
+        power_values["missing_frames"] = ("Missed", str(status.missing_frames), "")
     rates: dict[str, Readout] = {"fps": ("FPS", status.fps, "")}
     if fit_enabled:
         rates["fit_fps"] = ("Fit FPS", status.fit_fps, "")
@@ -351,6 +370,20 @@ def readout_segments(
         tooltip = f"{BOTTOM_READOUTS[key]}: {reading}{note}"
         if key == "roi_sum":
             tooltip += f"\n{config.ROI_SUM_UNIT_TOOLTIP}"
+        if key == "missing_frames":
+            tooltip += f"\n{MISSING_FRAMES_HELP}"
+            if fps_limit.startswith("processing"):
+                tooltip += (
+                    "\nCamaconda is slower than the camera now: more are left out."
+                )
+        if key == "d4s_peak_noise":
+            tooltip += (
+                "\nBrightest pixel above the background, divided by the noise (1σ). "
+                "If low, D4σ needs a smaller ROI or averaged frames."
+            )
+        elif key.startswith("d4s_") and "d4s_peak_noise" in values:
+            contrast = _displayed(key, values["d4s_peak_noise"][1])
+            tooltip += f"\nPeak/noise: {contrast}"
         color = None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)

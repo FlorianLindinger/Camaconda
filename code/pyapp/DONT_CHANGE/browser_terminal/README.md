@@ -28,12 +28,16 @@ and no imports from outside it. To use it in another project, copy the folder.
 - clearing the output (🗑), which a reloaded page does not bring back.
 
 **Copy, paste and selection** work like Windows Terminal: Ctrl+C copies a selection and otherwise
-interrupts, Ctrl+V pastes, right-click copies or pastes. The selection stops at each line's text
+interrupts, Ctrl+V pastes, right-click copies or pastes. Programs can copy text, too (OSC 52, e.g.
+`copy_to_clipboard` of Textual), but not read the clipboard. The selection stops at each line's text
 and skips empty rows; copying keeps the text and line breaks. The pointer is an arrow, a hand over
 links.
 
 **Status and notifications**
 
+- progress the program reports with `ESC ] 9 ; 4 ; state ; percent BEL` (as in Windows Terminal; state
+  1 normal, 2 error, 3 without a value, 4 paused, 0 none): a thin bar at the top and the percentage in
+  the tab title, e.g. `print("\x1b]9;4;1;42\a", end="", flush=True)`;
 - notifications (⚙, Notifications) when the program ends, once on its next output, or on every
   output (at most once a second), while the tab is not in front; clicking one brings the browser
   window and the tab to the front. Optionally the browser also comes to the front when the
@@ -164,12 +168,13 @@ These files are from the PyApp-Template launcher, MIT License (`LICENSE.txt`). B
 
 | File | Origin |
 | --- | --- |
-| `web/xterm.js`, `web/xterm.css` | [xterm.js](https://github.com/xtermjs/xterm.js) 5.5.0 (`@xterm/xterm`), unchanged |
-| `web/addon-fit.js` | `@xterm/addon-fit` 0.10.0, unchanged |
-| `web/addon-web-links.js` | `@xterm/addon-web-links` 0.11.0, unchanged |
-| `web/addon-search.js` | `@xterm/addon-search` 0.15.0, unchanged |
+| `web/xterm.js`, `web/xterm.css` | [xterm.js](https://github.com/xtermjs/xterm.js) 6.0.0 (`@xterm/xterm`), unchanged |
+| `web/addon-fit.js` | `@xterm/addon-fit` 0.11.0, unchanged |
+| `web/addon-web-links.js` | `@xterm/addon-web-links` 0.12.0, unchanged |
+| `web/addon-search.js` | `@xterm/addon-search` 0.16.0, unchanged |
 
 The xterm.js files are bundled so the terminal works offline and on locked-down PCs. They are
 under the MIT License of the xterm.js authors (`web/LICENSE-xterm.js.txt`); keep that file when
 you distribute them. To update them, replace them with the same files from newer npm packages
-and try the page with a test program (colors, input, Ctrl+C, resizing, zoom).
+and try the page with a test program (colors, input, Ctrl+C, resizing, zoom,
+scrolling, search, links).

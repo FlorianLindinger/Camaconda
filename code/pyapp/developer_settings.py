@@ -1,12 +1,30 @@
 """Developer settings: the program's identity, Python and packages, logging, and what happens when it ends.
 
 Most apps only need the Quick start section.
-Relative paths in this file are interpreted as relative to this file.
+Relative paths start at this file unless a setting documents another base.
 
 Settings marked [bootstrap] are also read by the Windows bootstrap before any Python
 exists. Keep each of them on ONE line as a plain literal ("text", True, False):
 no expressions, f-strings or line continuations.
 """
+
+import os
+from pathlib import Path
+
+
+def _documents_folder() -> Path:
+    """The Windows user's Documents folder, also when it was moved, e.g. to OneDrive."""
+    if os.name == "nt":
+        import winreg
+
+        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as folders:
+                return Path(os.path.expandvars(winreg.QueryValueEx(folders, "Personal")[0]))
+        except OSError:
+            pass
+    return Path.home() / "Documents"
+
 
 # IMPORTANT:
 # Start with program_name, python_version and packages. Keep main_script_path for code/main.py.
@@ -24,7 +42,19 @@ terminal_title = f"{program_name}"
 # The app's version, e.g. "1.2.0": shown below the name banner and on the splash screen, given to
 # the app as APP_VERSION, and needed for check_for_app_updates. Raise it with each release.
 # None: no version is shown.
-app_version = "1.1.1"
+app_version = "1.2.0"
+
+# --- Saved data ---
+# Where logs, crash logs, the GUI state and camera calibrations go. Camaconda has no user settings file.
+#   "prompt_installed"  user_data_folder; the project folder for a run in which that cannot be written
+#   "portable"          the project folder (GUI state and calibrations: generated/app-data/camaconda)
+# Captures do not follow this setting: see CAPTURES_DIR in code/src/config.py.
+# All modes: README.md, "Versioned user state".
+user_state_mode = "prompt_installed"
+# Fixed name of the app's launcher data, also if program_name changes:
+user_state_id = "Camaconda"
+# {documents} is the Windows user's Documents folder, also when it was moved, e.g. to OneDrive:
+user_data_folder = "{documents}/{program_name}"
 
 # --- Python and packages ---
 # [bootstrap] Python version requested from uv:
@@ -47,7 +77,7 @@ python_version = "3.12"  # vendor camera SDK wheels (PySpin, ...) lag behind new
 packages = """
 PySide6-Essentials  # Camaconda uses no Qt add-on module (WebEngine, Charts, ...)
 pyqtgraph
-PyOpenGL  # 3D height map
+PyOpenGL<4  # 3D height map. The release build (Nuitka 4.4.4) stops with an error at PyOpenGL 4
 numpy
 scipy
 numba
@@ -184,7 +214,7 @@ crash_report_copy_button = True
 #   "https://..."   any other issue form; the report goes into its title and body (no update checks)
 github_repository = "FlorianLindinger/Camaconda"
 # Let the people using the app open a prefilled problem report / feature request on github_repository:
-# the crash window, the jump list entries, pyapp_api.report_issue and code/pyapp/report.
+# the crash window, the jump list entries, pyapp_api.report_issue and code/pyapp/bugs_and_feature_requests.
 # False: they are left out.
 problem_reports = True
 feature_requests = True
@@ -200,9 +230,12 @@ issue_log_lines = 300
 check_for_launcher_updates = False
 # Tell the people using the app when a newer release of it is on github_repository: its latest release
 # tag (e.g. "v1.3.0") is compared with app_version; a Windows notification (a click opens the release
-# page) once per new version. Asks GitHub at most once a day, in the background; never downloads or
-# updates anything. Also the jump list's "check_for_updates". Only with a GitHub repository and app_version.
+# page) once per new version. Asks GitHub at most once a day, in the background; installs nothing by
+# itself. Also for the jump list's "check_for_updates" and "change_version". Only with a GitHub repository and app_version.
 check_for_app_updates = True
+# Shipped files that an update of the app must not replace (dev tool "update-app", also in "Check for
+# updates"), relative to the project folder. Files the app does not ship are always kept.
+keep_on_update = []
 
 # --- GitHub Actions, Git hooks and tests ---
 # GitHub Actions for this app; Setup creates or removes their files in .github/workflows (not in
@@ -295,7 +328,9 @@ user_settings_path = ""
 # Folder that the Folder shortcut opens, e.g. where the app saves captures or exports, relative to
 # this file, such as "..\\..\\captures"; created on the first click. "" to disable.
 # The shortcut follows a changed path; run Setup only after switching it on or off (""):
-open_folder_path = "..\\..\\captures"
+# Camaconda saves captures there (CAPTURES_DIR in code/src/config.py). This setting has no {documents}, so
+# _documents_folder at the top of this file looks the folder up:
+open_folder_path = str(_documents_folder() / program_name)
 # Help that the Help shortcut and the taskbar menu's "help" entry open:
 #   a web address, such as "https://github.com/you/your-app#readme"
 #   a file relative to this file, such as "..\\..\\HELP.md", or with its full path, such as "C:\\Docs\\HELP.pdf"
@@ -312,8 +347,8 @@ desktop_shortcuts = ["no_terminal","folder"]
 # Taskbar right-click menu, in dictionary order. Use "on" or "off" for menu actions.
 # Shortcut entries also accept "auto" to follow the shortcut setting. "on" shows an available
 # action even without a named shortcut. Report and feature-request entries require their switches and
-# github_repository; the update entry requires check_for_app_updates and a GitHub repository; help
-# requires help_url_or_path.
+# github_repository. The entries check_for_updates and change_version (another release, newer or older)
+# require check_for_app_updates, app_version (shown in the title) and a GitHub repository. Help requires help_url_or_path.
 # Minimize to tray and Always on top apply to desktop windows. Restart uses this button's mode.
 # Each button's own launch mode is supplied by Windows below the menu. Keep the other launch modes
 # last to group them with it. For each separator, use a unique key like "SEPARATOR_1".
@@ -334,6 +369,7 @@ taskbar_jump_list = {
     "report_problem": "on",
     "request_feature": "on",
     "check_for_updates": "on",
+    "change_version": "on",
     "SEPARATOR_3": "auto",
     "restart": "off",
     "stop": "off",
@@ -365,6 +401,7 @@ jump_list_labels = {
     "report_problem": "Report a problem",
     "request_feature": "Request a feature",
     "check_for_updates": "Check for updates",
+    "change_version": "Change version",
 }
 
 # --- Hidden files in the project folder ---
@@ -384,7 +421,7 @@ hide_root_items = {
 # region Logging, crash files and tracebacks
 
 # --- Logging and prints ---
-# Write a log file (location: log_path below). Logging turns stdout/stderr into pipes,
+# Write a log file into the folder "logs" (see user_state_mode). Logging turns stdout/stderr into pipes,
 # so turn the terminal one off if the app needs a real console (TTY):
 enable_log_for_terminal_start = True
 # Without a terminal, the log is the only place where prints end up:
@@ -400,29 +437,21 @@ input_prefix = ""
 
 # --- Log files ---
 # Accepts strftime codes, e.g. "log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
-# After changing the folder, run Setup again (the Logs shortcut opens it) and update the root .gitignore's /logs/* rule.
-log_path = "..\\..\\logs\\log_%y-%m-%d_%H-%M.txt"
+log_file_name = "log_%y-%m-%d_%H-%M.txt"
 
 # --- Crash logs ---
 # A text file with the error report, written after every failure and after Ctrl+C. It also has everything the app printed, if logging is on.
 enable_crash_log = True
 # Accepts strftime codes, e.g. "crash_log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
-# After changing the folder, run Setup again (the Crash Logs shortcut opens it) and update the root .gitignore's /crash logs/* rule.
-crash_log_path = "..\\..\\crash logs\\crash_log_%y-%m-%d_%H-%M.txt"
+crash_log_file_name = "crash_log_%y-%m-%d_%H-%M.txt"
 
-# --- Log formatting and relative paths ---
-# A relative log_path starts at: False = this file, True = the folder of the starting shortcut.
-log_path_is_relative_to_start_folder_if_relative = False
-
+# --- Log formatting ---
 # Text added before each print and input in the log file (same format as print_prefix):
 log_print_prefix = "%y-%m-%d %H:%M | "
 log_input_prefix = ""
 # Text added at the end of each printed line and after each input prompt in the log file:
 log_print_postfix = ""
 log_input_postfix = ""
-
-# A relative crash_log_path starts at: False = this file, True = the folder of the starting shortcut.
-crash_log_path_is_relative_to_start_folder_if_relative = False
 
 # --- Error reports ---
 # In Windows Terminal, a click on a frame's "path:line" in a crash report opens that line in:

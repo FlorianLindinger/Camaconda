@@ -1,0 +1,39 @@
+# Camaconda also runs in the user's own Python 3.10 or newer (README "Existing Python environment").
+# This tests the oldest supported Python with the packages that the README installs. Other checks
+# use the locked packages of the launcher's newer Python, see pyapp-app-checks.yml.
+name: Python 3.10
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests with Python 3.10
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Install the packages from the README
+        shell: bash
+        run: |
+          packages=$(sed -n 's/\r$//; s/^pip install \(PySide6 .*\)/\1/p' README.md)
+          test -n "$packages"
+          uv venv --python 3.10 "$RUNNER_TEMP/venv"
+          uv pip install --python "$RUNNER_TEMP/venv/Scripts/python.exe" pytest $packages
+      - name: Tests
+        shell: bash
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          "$RUNNER_TEMP/venv/Scripts/python.exe" -m pytest -q -p no:cacheprovider code/tests

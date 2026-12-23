@@ -6,6 +6,8 @@ Command handlers live alongside this module.
 
 from __future__ import annotations
 
+import os
+import re
 import sys
 from functools import partial
 from pathlib import Path
@@ -13,20 +15,27 @@ from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple
 
 from pyapp.DONT_CHANGE.scripts.banner import print_banner
 from pyapp.DONT_CHANGE.scripts.console_tools import (
+    ANSI_BOLD,
+    ANSI_CAUTION,
     ANSI_DIM,
+    ANSI_GOOD,
     ANSI_HEADING,
     ask,
     enable_ansi,
+    menu_operation,
     print_choices,
     print_error,
     print_heading,
     print_info,
+    result_folder,
     styled,
+    tool_cancelled,
+    tool_progress,
     wait_for_enter,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_checks import cmd_check_pyrefly, cmd_check_ruff, cmd_check_ruff_pyrefly
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_tests import cmd_run_tests, cmd_test_preview
-from pyapp.DONT_CHANGE.scripts.dev_tools.common import run_menu_action
+from pyapp.DONT_CHANGE.scripts.dev_tools.common import clear_tool_result, run_menu_action, show_tool_result
 from pyapp.DONT_CHANGE.scripts.dev_tools.compilation import (
     cmd_clean_compilation,
     cmd_compilation_edit,
@@ -35,9 +44,8 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.compilation import (
     cmd_compilation_rebuild,
     cmd_compile_app,
     cmd_validate_syntax,
-    configured_preset,
-    preset_menu_groups,
 )
+from pyapp.DONT_CHANGE.scripts.dev_tools.compile_presets import LINUX_CONFIG, configured_preset, preset_menu_groups
 from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
     cmd_clean,
     cmd_remove_shortcuts,
@@ -47,8 +55,10 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.linux_build import (
     cmd_compile_linux,
+    cmd_run_linux_build,
     cmd_setup_linux,
     cmd_test_linux,
+    linux_menu_groups,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.migration import cmd_check_migration
 from pyapp.DONT_CHANGE.scripts.dev_tools.package_files import cmd_package_files
@@ -68,14 +78,16 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.packages import (
 from pyapp.DONT_CHANGE.scripts.dev_tools.python_versions import cmd_change_python, cmd_update_python
 from pyapp.DONT_CHANGE.scripts.dev_tools.release_app import cmd_release_app
 from pyapp.DONT_CHANGE.scripts.dev_tools.self_contained import cmd_make_self_contained, cmd_undo_self_contained
+from pyapp.DONT_CHANGE.scripts.dev_tools.update_app import cmd_update_app
 from pyapp.DONT_CHANGE.scripts.dev_tools.update_launcher import cmd_update_launcher
+from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled
 
 # The shared entrypoint reads these from the executed module.
 fail_message = "Dev tool failed: {e}"
 pause_on_success = True
 
 # Menus and terminals handle their own interaction before returning.
-NO_PAUSE = {"menu", "terminal", "compilation"}
+NO_PAUSE = {"menu", "terminal", "compilation", "compilation-linux"}
 
 
 class _SettingsMenuEntry(NamedTuple):
@@ -93,6 +105,7 @@ class _MenuEntry(NamedTuple):
     line: str
     arguments: Sequence[str] = ()
     default_name: str = ""  # set for the entry that Enter runs: its name in the question
+    submenu: Optional[Callable[[], None]] = None  # opened instead of running a command
 
 
 _MenuGroup = Tuple[str, List[_MenuEntry]]  # title, entries
@@ -106,29 +119,90 @@ def cmd_startup_profile(arguments: List[str]) -> None:
 
 
 def cmd_compilation_menu(_arguments: List[str]) -> None:
-    """Build an .exe or a Linux version of the app, and change the build settings."""
+    """Build for Windows or Linux, make a portable copy, and edit build settings."""
+
+    def builds() -> List[_MenuGroup]:
+        default = configured_preset()
+        return [
+            (
+                title,
+                [
+                    _MenuEntry(
+                        "compile-app",
+                        _preset_line(label, description, is_default=preset == default),
+                        ["--on-existing", "prompt", "--preset", preset],
+                        f"{title} / {label}" if preset == default else "",
+                    )
+                    for preset, label, description in presets
+                ],
+            )
+            for title, presets in preset_menu_groups()
+        ]
 
     def groups() -> List[_MenuGroup]:
-        options = ["--on-existing", "prompt", "--preset"]
-        default = configured_preset()
-        about = f"Build local preset {default} with release options (start_test, also_folder)."
-        release = "release-build".ljust(22) + styled(about, ANSI_DIM)
+        offered = builds()
+        default = [
+            entry._replace(line=_preset_line("Default build", entry.default_name, is_default=True))
+            for _, group in offered
+            for entry in group
+            if entry.default_name
+        ]
+        variants = dict.fromkeys(title.partition(" · ")[0] for title, _ in offered)
+        release = _MenuEntry(
+            "compile-app",
+            _line("Build release locally", "Use the Windows presets GitHub Actions builds for a tagged release."),
+            ("--on-existing", "prompt", "--github"),
+        )
         return [
-            ("Local release build", [_MenuEntry("compile-app", release, ("--on-existing", "prompt", "--release"))]),
+            ("Build", [*default, release]),
             *(
-                (
-                    title,
-                    [
-                        _MenuEntry("compile-app", line, [*options, preset], preset if preset == default else "")
-                        for preset, line in presets
-                    ],
-                )
-                for title, presets in preset_menu_groups()
+                [
+                    (
+                        "Windows builds",
+                        [
+                            _MenuEntry("", _line(name, BUILD_VARIANTS[name]), submenu=partial(show, name))
+                            for name in variants
+                        ],
+                    )
+                ]
+                if variants
+                else []
             ),
             *_command_groups(COMPILATION_GROUPS),
         ]
 
-    _run_menu(groups)
+    def show(variant: str) -> None:
+        _run_menu(lambda: [group for group in builds() if group[0].startswith(variant + " · ")], back=True)
+
+    portable = _MenuEntry(
+        "make-self-contained", _line("Make portable", "Bundle Python and packages so the app can run offline.")
+    )
+    _run_menu(groups, zero_entry=portable)
+
+
+def cmd_linux_compilation_menu(_arguments: List[str]) -> None:
+    """Build a folder or executable in WSL, test a finished build, or set up WSL."""
+
+    def groups() -> List[_MenuGroup]:
+        default = configured_preset(LINUX_CONFIG)
+        builds = [
+            (
+                title,
+                [
+                    _MenuEntry(
+                        "compile-linux",
+                        _preset_line(label, description, is_default=preset == default),
+                        ("--on-existing", "prompt", "--preset", preset),
+                        f"{title.partition(' · ')[0]} / {label}" if preset == default else "",
+                    )
+                    for preset, label, description in presets
+                ],
+            )
+            for title, presets in linux_menu_groups()
+        ]
+        return [*builds, *_command_groups(LINUX_COMPILATION_GROUPS)]
+
+    _run_menu(groups, back=True)
 
 
 def cmd_report_problem(_arguments: List[str]) -> None:
@@ -159,6 +233,7 @@ def cmd_check_for_updates(_arguments: List[str]) -> None:
 
 COMMANDS = {
     "compilation": cmd_compilation_menu,
+    "compilation-linux": cmd_linux_compilation_menu,
     "compilation-presets": cmd_compilation_presets,
     "compilation-rebuild": cmd_compilation_rebuild,
     "compilation-edit": cmd_compilation_edit,
@@ -167,6 +242,7 @@ COMMANDS = {
     "compile-linux": cmd_compile_linux,
     "setup-linux": cmd_setup_linux,
     "test-linux": cmd_test_linux,
+    "run-linux-build": cmd_run_linux_build,
     "validate-syntax": cmd_validate_syntax,
     "clean-compilation": cmd_clean_compilation,
     "list-packages": cmd_list_packages,
@@ -198,6 +274,7 @@ COMMANDS = {
     "check-migration": cmd_check_migration,
     "test": cmd_test,
     "update-launcher": cmd_update_launcher,
+    "update-app": cmd_update_app,
     "report-problem": cmd_report_problem,
     "request-feature": cmd_request_feature,
     "check-for-updates": cmd_check_for_updates,
@@ -207,9 +284,10 @@ COMMANDS = {
 
 # The compilation menu, below the presets.
 COMPILATION_GROUPS = (
-    ("Build for Linux (in WSL)", ("setup-linux", "compile-linux", "test-linux")),
+    ("Linux", ("compilation-linux",)),
     ("Build settings and help", ("compilation-edit", "compilation-rebuild", "compilation-help", "clean-compilation")),
 )
+LINUX_COMPILATION_GROUPS = (("Test and setup", ("run-linux-build", "setup-linux")),)
 # Every command except COMMAND_LINE_ONLY and those of the compilation menu, in the order and groups of the menu.
 MENU_GROUPS = (
     (
@@ -248,23 +326,86 @@ MENU_GROUPS = (
         ),
     ),
     ("Build", ("compilation",)),
-    ("GitHub", ("report-problem", "request-feature", "check-for-updates", "release-app")),
+    ("GitHub", ("report-problem", "request-feature", "check-for-updates", "update-app", "release-app")),
 )
+# Shown first; all other tools are one step further, or run by typing their name.
+COMMON_COMMANDS = (
+    "add",
+    "list-packages",
+    "run-tests",
+    "check-ruff-pyrefly",
+    "compilation",
+    "status",
+    "update-launcher",
+    "release-app",
+)
+# Orange in the menu: they remove packages or shortcuts.
+RISKY_COMMANDS = ("clear-packages", "reset-imports", "remove-shortcuts")
+BUILD_VARIANTS = {
+    "Windows Console": "Programs that print or ask in a terminal window.",
+    "Windows No console": "Programs with their own windows.",
+    "Windows Browser": "The terminal output is shown in a browser tab.",
+}
 COMMAND_LINE_ONLY = (
     "test",  # template development: run by DONT_CHANGE/pyapp_tools/tests/run_all.bat
     "compile-app",  # the compilation menu has an entry for each preset instead
+    "compile-linux",  # the Linux menu has an entry for each output format
     "compilation-presets",  # the compilation menu lists them
+    "test-linux",  # existing projects may call it; the Linux menu tests finished builds instead
     "validate-syntax",  # every build does it first
 )
 # Menus, and commands that wait for Enter themselves: no pause after them.
-NO_RETURN_PAUSE = ("compilation", "compilation-edit", "compilation-rebuild")
+NO_RETURN_PAUSE = ("compilation", "compilation-linux", "compilation-edit", "compilation-rebuild")
 # Arguments a command gets when it is chosen in the menu (on the command line it gets none).
 MENU_ARGUMENTS = {
     "run-tests": ["--choose"],
-    "compile-linux": ["--choose", "--on-existing", "prompt"],
     "check-ruff": ["--choose"],
     "check-pyrefly": ["--choose"],
     "check-ruff-pyrefly": ["--choose"],
+    "update-app": ["--choose"],
+}
+MENU_LABELS = {
+    "list-packages": "Show packages",
+    "add": "Add packages",
+    "remove": "Remove packages",
+    "clear-packages": "Remove all packages",
+    "upgrade": "Upgrade packages",
+    "sync": "Sync packages",
+    "find-imports": "Find missing packages",
+    "reset-imports": "Reset to used packages",
+    "install-requirements": "Add from a file",
+    "package-files": "Find package files",
+    "terminal": "Open a terminal",
+    "export": "Export requirements",
+    "change-python": "Change Python version",
+    "update-python": "Update Python",
+    "check-ruff": "Check with Ruff",
+    "check-pyrefly": "Check types",
+    "check-ruff-pyrefly": "Check code and types",
+    "run-tests": "Run tests",
+    "test-preview": "Preview test rules",
+    "check-migration": "Check migration",
+    "status": "Show status",
+    "startup-profile": "Measure startup",
+    "settings-diff": "Show changed settings",
+    "clean": "Clean up",
+    "remove-shortcuts": "Remove shortcuts",
+    "make-self-contained": "Make portable",
+    "undo-self-contained": "Undo portable",
+    "update-launcher": "Update the launcher",
+    "compilation": "Build the app",
+    "report-problem": "Report a problem",
+    "request-feature": "Request a feature",
+    "check-for-updates": "Check for app updates",
+    "update-app": "Change app version",
+    "release-app": "Release the app",
+    "compilation-linux": "Linux build tools",
+    "setup-linux": "Set up Linux builds",
+    "run-linux-build": "Test a Linux build",
+    "compilation-edit": "Edit build settings",
+    "compilation-rebuild": "When a build exists",
+    "compilation-help": "Compare build options",
+    "clean-compilation": "Delete build output",
 }
 # For the commands that do not start with a heading of their own.
 HEADINGS = {
@@ -278,23 +419,70 @@ HEADINGS = {
 }
 
 
+# Only operations that can leave the user waiting. Menus and quick queries stay quiet.
+PROGRESS_LABELS = {
+    **{name: HEADINGS[name] for name in ("add", "remove", "upgrade", "sync", "update-python")},
+    "clear-packages": "Clear packages",
+    "find-imports": "Find imports",
+    "reset-imports": "Reset packages",
+    "install-requirements": "Install requirements",
+    "package-files": "Package files",
+    "change-python": "Change Python",
+    "make-self-contained": "Make self-contained",
+    "undo-self-contained": "Undo self-contained",
+    "update-launcher": "Update launcher",
+    "update-app": "Update app",
+    "release-app": "Prepare release",
+    "startup-profile": "Startup profile",
+    "check-ruff": "Ruff",
+    "check-pyrefly": "Pyrefly",
+    "check-ruff-pyrefly": "App checks",
+    "run-tests": "App tests",
+    "test-preview": "Test preview",
+    "test": "Launcher tests",
+    "compile-app": "Windows build",
+    "compile-linux": "Linux build",
+    "clean-compilation": "Delete build output",
+    "setup-linux": "Linux setup",
+    "test-linux": "Linux tests",
+    "run-linux-build": "Linux build test",
+}
+
+
 def run_command(name: str, arguments: List[str]) -> None:
     if name in HEADINGS:
         print_heading(HEADINGS[name])
-    return COMMANDS[name](arguments)
+    label = PROGRESS_LABELS.get(name, "")
+    if "--dry-run" in arguments or "--help" in arguments or "-h" in arguments:
+        label = ""
+    with tool_progress(label):
+        COMMANDS[name](arguments)
 
 
 def cmd_menu(_arguments: List[str]) -> None:
-    """Interactive menu of all commands."""
+    """Interactive menu: the common commands first, all others in a second menu or by name."""
     from pyapp.DONT_CHANGE import pyapp_settings as paths
 
-    _command_menu(
-        MENU_GROUPS,
+    def every_tool() -> List[_MenuGroup]:
+        return _command_groups(MENU_GROUPS)
+
+    def groups() -> List[_MenuGroup]:
+        count = sum(len(names) for _, names in MENU_GROUPS)
+        more = _MenuEntry(
+            "",
+            _line(f"All {count} tools", "Or type a name or a part of it, such as sync or ruff."),
+            submenu=lambda: _run_menu(every_tool, back=True),
+        )
+        return [*_command_groups((("Common tools", COMMON_COMMANDS),)), ("More", [more])]
+
+    _run_menu(
+        groups,
         settings_entry=_SettingsMenuEntry(
             "developer_settings.py",
             "Open the app's settings: name, Python, packages, logs, windows, shortcuts",
             Path(paths.DEV_SETTINGS_PATH),
         ),
+        searched=every_tool,
     )
 
 
@@ -318,17 +506,38 @@ def main() -> None:
         return cmd_menu(sys.argv[2:])
     if command not in COMMANDS:
         raise SystemExit("Unknown command. Use one of: menu, " + ", ".join(COMMANDS))
-    return run_command(command, sys.argv[2:])
+    try:
+        run_command(command, sys.argv[2:])
+        if tool_cancelled():
+            pause_on_success = False
+        folder = result_folder()
+        if (
+            folder is not None
+            and sys.stdin is not None
+            and sys.stdin.isatty()
+            and os.environ.get("PYAPP_ENTRYPOINT_NO_PAUSE") != "1"
+        ):
+            _offer_output_folder(folder, "q = close")
+            pause_on_success = False
+    except (LaunchCancelled, EOFError):
+        raise
+    except (Exception, SystemExit) as error:
+        if command not in PROGRESS_LABELS and (not isinstance(error, SystemExit) or error.code):
+            show_tool_result(command, "FAILED")
+        raise
 
 
 # --- Private helpers ---
 
 
-def _command_menu(
-    definitions: Sequence[Tuple[str, Sequence[str]]], settings_entry: Optional[_SettingsMenuEntry] = None
-) -> None:
-    """A menu of commands with their descriptions."""
-    _run_menu(lambda: _command_groups(definitions), settings_entry)
+LABEL_WIDTH = 24
+DESCRIPTION_WIDTH = 72  # with label and command name, one line of a 120 column window
+
+
+def _line(label: str, description: str, *, style: str = "") -> str:
+    """A menu line: the label in its column, then the description in grey."""
+    column = label.ljust(LABEL_WIDTH)
+    return (styled(column, style) if style else column) + styled(description, ANSI_DIM)
 
 
 def _command_groups(definitions: Sequence[Tuple[str, Sequence[str]]]) -> List[_MenuGroup]:
@@ -338,7 +547,11 @@ def _command_groups(definitions: Sequence[Tuple[str, Sequence[str]]]) -> List[_M
             [
                 _MenuEntry(
                     name,
-                    name.ljust(22) + styled((COMMANDS[name].__doc__ or "").strip().splitlines()[0], ANSI_DIM),
+                    _line(
+                        MENU_LABELS.get(name, name),
+                        f"{name:<20}  {_short_description(name)}",
+                        style=ANSI_CAUTION if name in RISKY_COMMANDS else "",
+                    ),
                     MENU_ARGUMENTS.get(name, ()),
                 )
                 for name in group
@@ -346,6 +559,14 @@ def _command_groups(definitions: Sequence[Tuple[str, Sequence[str]]]) -> List[_M
         )
         for title, group in definitions
     ]
+
+
+def _preset_line(label: str, description: str, *, is_default: bool) -> str:
+    """A build in the menu; the one that Enter runs is green and marked."""
+    if not is_default:
+        return _line(label, description)
+    highlight = ANSI_GOOD + ANSI_BOLD
+    return _line(label, description, style=highlight) + styled("  <- Enter", highlight)
 
 
 def _open_settings_entry(entry: _SettingsMenuEntry) -> None:
@@ -356,11 +577,36 @@ def _open_settings_entry(entry: _SettingsMenuEntry) -> None:
     print_info(f"Opened {entry.path}")
 
 
-def _run_menu(load_groups: Callable[[], List[_MenuGroup]], settings_entry: Optional[_SettingsMenuEntry] = None) -> None:
+def _short_description(name: str) -> str:
+    """The first line of a command's docstring; a long one ends before its details."""
+    text = (COMMANDS[name].__doc__ or "").strip().splitlines()[0]
+    if len(text) <= DESCRIPTION_WIDTH:
+        return text
+    return re.split(r" \(|; |: ", text)[0].rstrip(".") + "."
+
+
+def _find_entries(text: str, groups: List[_MenuGroup]) -> List[_MenuEntry]:
+    """The entry with this command name, else those with the text in their name or label."""
+    wanted = text.casefold()
+    entries = [entry for _, group in groups for entry in group if entry.command]
+    exact = [entry for entry in entries if entry.command == wanted]
+    if exact or len(wanted) < 2:
+        return exact[:1]
+    return [e for e in entries if wanted in e.command or wanted in MENU_LABELS.get(e.command, "").casefold()]
+
+
+def _run_menu(
+    load_groups: Callable[[], List[_MenuGroup]],
+    settings_entry: Optional[_SettingsMenuEntry] = None,
+    *,
+    zero_entry: Optional[_MenuEntry] = None,
+    back: bool = False,
+    searched: Optional[Callable[[], List[_MenuGroup]]] = None,
+) -> None:
     """Numbered menu of the groups, loaded anew each time; runs the chosen command until Enter.
 
     With a default entry, Enter runs that one.
-    The optional settings entry opens its file when the user chooses 0.
+    Entry 0 can open a settings file or run a command. Tools from ``searched`` can be typed by name.
     """
     while True:
         groups = load_groups()
@@ -368,22 +614,28 @@ def _run_menu(load_groups: Callable[[], List[_MenuGroup]], settings_entry: Optio
         default = next((entry for entry in entries if entry.default_name), None)
         if settings_entry is not None:
             print_heading("Settings")
-            label = settings_entry.label.ljust(22)
-            description = styled(settings_entry.description, ANSI_DIM)
-            print(f"  {styled(' 0', ANSI_HEADING)}  {label}{description}")
+            print(f"  {styled(' 0', ANSI_HEADING)}  {_line(settings_entry.label, settings_entry.description)}")
+        if zero_entry is not None:
+            title, first = groups[0]
+            groups[0] = (title, [zero_entry, *first])
         number = 1
         for title, group in groups:
-            print_heading(title)
+            if zero_entry is not None and group[0] == zero_entry:
+                number = 0
+            prefix, separator, kind = title.partition(" · ")
+            print_heading(prefix + separator, suffix=kind.upper())
             print_choices((entry.line for entry in group), start=number)
             number += len(group)
         print()
         try:
-            enter = default.default_name if default else "quit"
-            answer = ask(f"Choose a number (Enter = {enter}):").strip()
-        except EOFError:  # no more input: quit
+            enter = default.default_name if default else "back" if back else "quit"
+            leave = ", b = back" if default and back else ""
+            kind = "number or type a name" if searched else "number"
+            answer = ask(f"Choose a {kind} (Enter = {enter}{leave}):").strip()
+        except (EOFError, KeyboardInterrupt):
             return
         selected = None if answer else default
-        if answer.lower() == "q" or not (answer or selected):
+        if answer.lower() in ("b", "q") or not (answer or selected):
             return
         if settings_entry is not None and answer == "0":
             try:
@@ -391,24 +643,58 @@ def _run_menu(load_groups: Callable[[], List[_MenuGroup]], settings_entry: Optio
             except OSError as error:
                 print_error(f"Could not open {settings_entry.path}: {error}")
             continue
-        lowest = 0 if settings_entry is not None else 1
-        if answer.isdecimal() and 1 <= int(answer) <= len(entries):
+        lowest = 0 if settings_entry is not None or zero_entry is not None else 1
+        if answer == "0":
+            selected = zero_entry
+        elif answer.isdecimal() and 1 <= int(answer) <= len(entries):
             selected = entries[int(answer) - 1]
+        elif answer and searched is not None:
+            found = _find_entries(answer, searched())
+            if len(found) > 1:
+                _run_menu(partial(_matching, found), back=True)
+                continue
+            selected = found[0] if found else None
         if selected is None:
-            print_error(f"Please enter a number from {lowest} to {len(entries)}.")
+            unknown = ", or the name of a tool" if searched else ""
+            print_error(f"Please enter a number from {lowest} to {len(entries)}{unknown}.")
             continue
-        succeeded = run_menu_action(partial(run_command, selected.command, list(selected.arguments)))
-        if not succeeded or selected.command in NO_RETURN_PAUSE:
+        if selected.submenu is not None:
+            selected.submenu()
+            continue
+        with menu_operation():
+            succeeded = run_menu_action(partial(run_command, selected.command, list(selected.arguments)))
+        if not succeeded or tool_cancelled() or selected.command in NO_RETURN_PAUSE:
+            clear_tool_result()
             continue
         # The menu would otherwise push the result out of sight.
         print()
-        wait_for_enter("Press Enter to return to the menu.")
+        folder = result_folder()
+        if folder is None:
+            wait_for_enter("Press Enter to return to the menu.")
+        else:
+            _offer_output_folder(folder, "b = back")
+        clear_tool_result()
+
+
+def _matching(entries: List[_MenuEntry]) -> List[_MenuGroup]:
+    return [("Matching tools", entries)]
+
+
+def _offer_output_folder(folder: Path, leave: str) -> None:
+    """Open the folder of a result on Enter; any other key leaves, as ``leave`` says."""
+    try:
+        if ask(f"Open the output folder? (Enter = open, {leave}):").strip().lower() in ("", "y", "yes"):
+            from pyapp.DONT_CHANGE.scripts.app_api_support import show_in_explorer
+
+            parent, selected = (folder.parent, str(folder)) if folder.is_file() else (folder, "")
+            if not show_in_explorer(str(parent), selected, new_window=True):
+                print_error(f"Could not open {folder}.")
+    except (EOFError, KeyboardInterrupt):
+        pass
 
 
 def _set_window_title_and_icon(command: str) -> None:
     """Give the window the app's icon and its launching filename as the title when available."""
-    import os
-
     from pyapp.DONT_CHANGE import pyapp_settings as paths
     from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_icon, set_terminal_title
 

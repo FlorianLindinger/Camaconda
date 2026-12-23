@@ -16,6 +16,8 @@ if not defined PYAPP_PROJECT_FILES_PAUSE (
     if "%PYAPP_ENTRYPOINT_NO_PAUSE%"=="1" (set "PYAPP_PROJECT_FILES_PAUSE=0") else (set "PYAPP_PROJECT_FILES_PAUSE=1")
 )
 set "PYAPP_ENTRYPOINT_NO_PAUSE=1"
+rem After Ctrl+C the tool waits itself, before cmd asks whether to terminate this batch file.
+if "%PYAPP_PROJECT_FILES_PAUSE%"=="1" set "PYAPP_PAUSE_AFTER_CTRL_C=1"
 set "exit_code=1"
 
 rem ---- Step 1: where this folder is and where it belongs. %%~fF is the full path, %%~nxF its last part.

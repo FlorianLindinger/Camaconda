@@ -6,9 +6,10 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional
 
-from pyapp.DONT_CHANGE.scripts.config import describe_python_request, edit_settings, python_version_problem, settings
+from pyapp.DONT_CHANGE.scripts.config import describe_python_request, python_version_problem, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
+    finish_tool,
     print_fields,
     print_heading,
     print_info,
@@ -38,6 +39,7 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
     switch_python,
 )
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
+from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import loose_clauses, uv_request
 
 CANCEL_WORDS = ("q", "quit", "n", "no", "cancel")
@@ -64,12 +66,14 @@ def cmd_change_python(arguments: List[str]) -> None:
     )
     # Enter already means "newest stable", so cancelling needs a word of its own.
     if not arguments and new.lower() in CANCEL_WORDS:
+        finish_tool("CANCELLED")
         print_info("Nothing was changed.")
         return
     problem = python_version_problem(new)
     if problem:
         raise SettingsError(problem)
     if is_pypy_request(new) and not is_pypy_request(current or "") and not pypy_ready(new):
+        finish_tool("CANCELLED")
         print_info("Nothing was changed.")
         return
     print_settings_diff(edit_settings({"python_version": new}))

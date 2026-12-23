@@ -4,6 +4,7 @@ setlocal EnableExtensions DisableDelayedExpansion
 set "input=\\VBOXSVR\PyAppInput"
 set "output=\\VBOXSVR\PyAppOutput"
 set "project=%USERPROFILE%\Documents\Company app"
+set "data=%USERPROFILE%\Documents\Company app data"
 set "portable=C:\Company Apps\Portable app"
 set "PYAPP_ENTRYPOINT_NO_PAUSE=1"
 rem Explorer, which started this, may not know the new variable yet.
@@ -48,6 +49,7 @@ rem Downloads uv, Python and a package through the proxy.
 cd /d "%project%" || exit /b 1
 >>code\pyapp\developer_settings.py echo packages = "iniconfig"
 >>code\pyapp\developer_settings.py echo on_failure = ["notify"]
+>>code\pyapp\developer_settings.py echo user_data_folder = "Company app data"
 copy /y "%input%\app.py" code\main.py || exit /b 1
 call "Setup - run first and after folder move.cmd"
 exit /b %errorlevel%
@@ -67,14 +69,19 @@ exit /b 1
 type "%output%\app.txt"
 exit /b 0
 
-rem An error in the app. Its own window shows it, so this waits for the crash log. (The app gets no PYAPP_ variables.)
+rem An error in the app. Wait for its report in the installed app data folder.
 :crash
 cd /d "%project%" || exit /b 1
 set "COMPANY_TEST_ERROR=1"
 start "" "PyApp-Template (No-Terminal).lnk"
 set "COMPANY_TEST_ERROR="
 for /l %%i in (1,1,60) do (
-    findstr.exe /s /c:"an error on purpose" "crash logs\*.txt" 2>nul && exit /b 0
+    for %%L in ("%data%\crash logs\crash_log_*.txt") do if exist "%%~fL" (
+        findstr.exe /c:"an error on purpose" "%%~fL" 2>nul && (
+            echo "%%~fL"
+            exit /b 0
+        )
+    )
     ping.exe -n 3 127.0.0.1 >nul
 )
 exit /b 1

@@ -17,7 +17,9 @@ from pyapp.DONT_CHANGE.scripts.github import template_workflows as tool
 
 GITHUB = PROJECT_ROOT / ".github"
 WORKFLOWS = GITHUB / "workflows"
-GUARD = re.compile(r"(?m)^    if: endsWith\(github\.repository, '/PyApp-Template'\)\s*$")
+GUARD = re.compile(
+    r"(?m)^    if: endsWith\(github\.repository, '/PyApp-Template'\)( && github\.ref == 'refs/heads/main')?\s*$"
+)
 
 
 def job_bodies(text: str):
@@ -44,10 +46,12 @@ class ShippedWorkflowTests(unittest.TestCase):
                     f"add {digest} to KNOWN_TEMPLATE_WORKFLOWS[{path.name!r}] in scripts/github/template_workflows.py",
                 )
 
-    @unittest.skipUnless((GITHUB / tool.CONTRIBUTING).is_file(), "this copy has no contributing guide")
-    def test_the_contributing_guide_is_a_known_version(self):
-        digest = tool.workflow_hash((GITHUB / tool.CONTRIBUTING).read_bytes())
-        self.assertIn(digest, tool.KNOWN_CONTRIBUTING, f"add {digest} to KNOWN_CONTRIBUTING")
+    @unittest.skipUnless((GITHUB / "CONTRIBUTING.md").is_file(), "this copy has no guides")
+    def test_every_guide_is_a_known_version(self):
+        for name, known in tool.KNOWN_GUIDES.items():
+            with self.subTest(guide=name):
+                digest = tool.workflow_hash((GITHUB / name).read_bytes())
+                self.assertIn(digest, known, f"add {digest} to KNOWN_GUIDES[{name!r}]")
 
 
 @unittest.skipUnless(sorted(WORKFLOWS.glob("pyapp-template-*.yml")), "this copy has no template workflows")
@@ -79,19 +83,22 @@ class RemovalTests(unittest.TestCase):
 
     def test_an_app_keeps_the_issue_forms_and_loses_the_rest(self):
         shutil.copytree(GITHUB / "ISSUE_TEMPLATE", self.root / ".github" / "ISSUE_TEMPLATE")
-        shutil.copyfile(GITHUB / tool.CONTRIBUTING, self.root / ".github" / tool.CONTRIBUTING)
+        for name in tool.KNOWN_GUIDES:
+            shutil.copyfile(GITHUB / name, self.root / ".github" / name)
         self.assertTrue(self.remove())
-        self.assertTrue(tool.remove_template_contributing(str(self.root)))
+        self.assertEqual(tool.remove_template_guides(str(self.root)), ["CONTRIBUTING.md", "SECURITY.md"])
         self.assertEqual([path.name for path in (self.root / ".github").iterdir()], ["ISSUE_TEMPLATE"])
 
-    def test_the_contributing_guide_stays_in_the_template_or_when_edited(self):
-        guide = self.root / ".github" / tool.CONTRIBUTING
-        guide.write_text("How to work on My-App", encoding="utf-8")
-        self.assertFalse(tool.remove_template_contributing(str(self.root)))
-        shutil.copyfile(GITHUB / tool.CONTRIBUTING, guide)
+    def test_the_guides_stay_in_the_template_or_when_edited(self):
+        folder = self.root / ".github"
+        (folder / "CONTRIBUTING.md").write_text("How to work on My-App", encoding="utf-8")
+        shutil.copyfile(GITHUB / "SECURITY.md", folder / "SECURITY.md")
+        self.assertEqual(tool.remove_template_guides(str(self.root)), ["SECURITY.md"])
+        for name in tool.KNOWN_GUIDES:
+            shutil.copyfile(GITHUB / name, folder / name)
         self.origin("https://github.com/someone/PyApp-Template.git")
-        self.assertFalse(tool.remove_template_contributing(str(self.root)))
-        self.assertTrue(guide.is_file())
+        self.assertEqual(tool.remove_template_guides(str(self.root)), [])
+        self.assertTrue((folder / "CONTRIBUTING.md").is_file())
 
     def test_a_downloaded_copy_without_git_is_an_app(self):
         self.assertTrue(self.remove())

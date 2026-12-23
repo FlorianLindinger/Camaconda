@@ -10,6 +10,7 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from datetime import datetime
 from enum import Enum
@@ -24,6 +25,7 @@ import numpy as np
 import tifffile
 from src import config
 from src.analysis.processing import PowerScale, RollingAverage
+from src.core.diff_reference import open_tiff
 from src.core.session import captures_folder
 from src.outputs import Overwrite, publish_numbered, staged_outputs, unique_path
 
@@ -133,47 +135,75 @@ def save_snapshot(
         Values the analysis used, for CSV; by default those without corrections
         beyond the background.
     """
-    path = unique_path(path_without_ending, fmt.ending, overwrite, fmt.endings[1:])
-    path.parent.mkdir(parents=True, exist_ok=True)
+    base = path_without_ending
+    base.parent.mkdir(parents=True, exist_ok=True)
     description = json.dumps({"camaconda_snapshot": info}, default=str)
-    if fmt in (SnapshotFormat.TIFF, SnapshotFormat.TIFF_PNG, SnapshotFormat.RAW_TIFF):
-        pages = [] if fmt is SnapshotFormat.RAW_TIFF else [(rgb, "rgb", "Color")]
-        pages.append((raw, "minisblack", "Raw"))
-        if raw_minus_background is not None:
-            pages.append((raw_minus_background, "minisblack", "Raw minus background"))
-        description = json.dumps(
-            {"camaconda_snapshot": info, "planes": [title for _, _, title in pages]},
-            default=str,
-        )
-        with tifffile.TiffWriter(path) as tif:
-            for i, (data, photometric, title) in enumerate(pages):
-                tif.write(
-                    data,
-                    photometric=photometric,
-                    description=description if i == 0 else title,
-                    metadata=None,
-                    extratags=(
-                        _windows_info("Camaconda snapshot", _SNAPSHOT_COMMENT)
-                        if i == 0 and fmt is not SnapshotFormat.RAW_TIFF
-                        else ()
-                    ),
+    path = base
+
+    def publish(drafts: list[Path]) -> None:
+        nonlocal path
+        path = publish_numbered(drafts, base, fmt.endings, overwrite)
+
+    # complete files only: a failed save leaves nothing behind and keeps the files it
+    # would have replaced
+    names = [base.with_name(base.name + ending) for ending in fmt.endings]
+    with staged_outputs(*names, publish=publish) as drafts:
+        main, beside = drafts[0], drafts[-1]
+        if fmt in (
+            SnapshotFormat.TIFF,
+            SnapshotFormat.TIFF_PNG,
+            SnapshotFormat.RAW_TIFF,
+        ):
+            pages = [] if fmt is SnapshotFormat.RAW_TIFF else [(rgb, "rgb", "Color")]
+            pages.append((raw, "minisblack", "Raw"))
+            if raw_minus_background is not None:
+                pages.append(
+                    (raw_minus_background, "minisblack", "Raw minus background")
                 )
-    if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
-        png = path.with_suffix(".png")
-        if not cv2.imwrite(str(png), cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)):
-            raise OSError(f"Could not write PNG image to {png}")
-    if fmt is SnapshotFormat.NUMPY:
-        arrays = {"raw": raw}
-        if raw_minus_background is not None:
-            arrays["raw_minus_background"] = raw_minus_background
-        with path.open("wb") as file:
-            np.savez_compressed(file, **arrays)
-    elif fmt is SnapshotFormat.CSV:
-        if analyzed is None:
-            analyzed = raw if raw_minus_background is None else raw_minus_background
-        np.savetxt(path, analyzed, delimiter=",", fmt="%.6g")
-    if fmt in (SnapshotFormat.PNG, SnapshotFormat.NUMPY, SnapshotFormat.CSV):
-        path.with_name(path.name + ".json").write_text(description, encoding="utf-8")
+            description = json.dumps(
+                {
+                    "camaconda_snapshot": info,
+                    "planes": [title for _, _, title in pages],
+                },
+                default=str,
+            )
+            with tifffile.TiffWriter(main) as tif:
+                for i, (data, photometric, title) in enumerate(pages):
+                    tif.write(
+                        data,
+                        photometric=photometric,
+                        compression="zlib",
+                        compressionargs={"level": 1},
+                        predictor=data.dtype.kind in "iu",
+                        description=description if i == 0 else title,
+                        metadata=None,
+                        extratags=(
+                            _windows_info("Camaconda snapshot", _SNAPSHOT_COMMENT)
+                            if i == 0 and fmt is not SnapshotFormat.RAW_TIFF
+                            else ()
+                        ),
+                    )
+        if fmt in (SnapshotFormat.PNG, SnapshotFormat.TIFF_PNG):
+            png = beside if fmt is SnapshotFormat.TIFF_PNG else main
+            # not imwrite: on Windows it cannot open paths with characters such as "ü"
+            encoded, content = cv2.imencode(
+                ".png", cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
+            )
+            if not encoded:
+                raise OSError(f"Could not write PNG image to {base}")
+            png.write_bytes(content.tobytes())
+        if fmt is SnapshotFormat.NUMPY:
+            arrays = {"raw": raw}
+            if raw_minus_background is not None:
+                arrays["raw_minus_background"] = raw_minus_background
+            with main.open("wb") as file:
+                np.savez_compressed(file, **arrays)
+        elif fmt is SnapshotFormat.CSV:
+            if analyzed is None:
+                analyzed = raw if raw_minus_background is None else raw_minus_background
+            np.savetxt(main, analyzed, delimiter=",", fmt="%.6g")
+        if fmt in (SnapshotFormat.PNG, SnapshotFormat.NUMPY, SnapshotFormat.CSV):
+            beside.write_text(description, encoding="utf-8")
     return path
 
 
@@ -363,12 +393,12 @@ def read_background(
     Raises
     ------
     OSError, ValueError
-        If the file can't be read (``tifffile.TiffFileError`` is a ValueError).
+        If the file can't be read.
     """
     path = background_path(camera)
     if not path.exists():
         return None
-    with tifffile.TiffFile(path) as tif:
+    with open_tiff(path) as tif:
         image = tif.asarray().astype(np.float32)
         page = tif.pages[0] if tif.pages else None
         description = page.description if isinstance(page, tifffile.TiffPage) else ""
@@ -556,7 +586,7 @@ class VideoRecorder:
         self._layout: tuple[object, ...] | None = None
         self._color_shape: tuple[int, ...] | None = None
         self._every_nth = max(1, int(every_nth))
-        self._average_frames = max(1, int(average_frames))
+        self._average_frames = max(1, average_frames)
         self._raw_average.reset()
         self._rgb_average.reset()
         self._max_seconds = float(max_seconds)
@@ -691,7 +721,8 @@ class VideoRecorder:
                 self._high_since = now
             elif not self._warned_buffer and now - self._high_since >= 2:
                 log.warning(
-                    "Recording buffer at least 90% full for 2 s. Reduce the recording rate or use a faster disk."
+                    "Recording buffer at least 90% full for 2 s: compressing or the disk "
+                    "is too slow. Record fewer frames or only one file, or use a faster disk."
                 )
                 self._warned_buffer = True
         else:
@@ -749,9 +780,12 @@ class VideoRecorder:
                 if self.error or not self.frames_written:
                     raise OSError(self.error or "No frames recorded")
                 if paired or not fmt.raw:
-                    _verify_video(
-                        drafts[-1] if paired else drafts[0], self.frames_written
-                    )
+                    try:
+                        _verify_video(
+                            drafts[-1] if paired else drafts[0], self.frames_written
+                        )
+                    except OSError as error:
+                        raise OSError(f"{error} {_other_format(fmt)}") from error
         except Exception as e:  # noqa: BLE001
             self.error = str(e) or type(e).__name__
         finally:
@@ -792,7 +826,14 @@ class VideoRecorder:
             )
             tif = None
             video = None
+            # encodes the color frame while this thread writes the raw one
+            video_worker = None
+            encoding = None
             dropped = 0
+
+            def write_color(target: cv2.VideoWriter, rgb: np.ndarray) -> None:
+                target.write(cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR))
+
             for frame, extra, number, captured, dropped in self._queued_frames():
                 if fmt.raw and tif is None:
                     tif = tifffile.TiffWriter(drafts[0], bigtiff=True)
@@ -819,9 +860,17 @@ class VideoRecorder:
                         resources.callback(video.release)
                         if not video.isOpened():
                             raise OSError(
-                                f"could not open the {codec} video encoder at {encoded_fps:g} fps"
+                                f"Could not open the {codec} video encoder at "
+                                f"{encoded_fps:g} fps. {_other_format(fmt)}"
                             )
-                    video.write(cv2.cvtColor(color, cv2.COLOR_RGB2BGR))
+                        if fmt.raw:  # ends before the encoder is released
+                            video_worker = resources.enter_context(
+                                ThreadPoolExecutor(1, "video-encoder")
+                            )
+                    if video_worker is None:
+                        write_color(video, color)
+                    else:
+                        encoding = video_worker.submit(write_color, video, color)
                 if tif is not None:
                     first = self.frames_written == 0
                     tif.write(
@@ -842,6 +891,8 @@ class VideoRecorder:
                         if first
                         else (),
                     )
+                if encoding is not None:
+                    encoding.result()  # both files have this frame; raises its errors
                 self.frames_written += 1
                 timing.writerow(
                     [self.frames_written, number, captured - self._start_time, dropped]
@@ -923,6 +974,16 @@ _RECORDING_COMMENT = (
 )
 # Windows "XP" tags: UTF-16 text stored as BYTE values
 _XP_TITLE_TAG, _XP_COMMENT_TAG, _XP_SUBJECT_TAG = 0x9C9B, 0x9C9C, 0x9C9F
+
+
+def _other_format(fmt: RecordingFormat) -> str:
+    """Advice after an encoder failed: a format that does not need it."""
+    video = (
+        RecordingFormat.COLOR_MP4
+        if fmt is RecordingFormat.COLOR_AVI
+        else RecordingFormat.COLOR_AVI
+    )
+    return f"Record {RecordingFormat.RAW_TIFF.label} or {video.label} instead."
 
 
 def _verify_video(path: Path, expected: int) -> None:

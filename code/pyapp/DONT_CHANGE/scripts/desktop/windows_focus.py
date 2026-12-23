@@ -23,6 +23,8 @@ ASFW_ANY = -1
 # windows that never show; a hidden window with this mark was hidden later, e.g. into the tray by
 # the launcher, the app or another program (RBTray), and may be shown again.
 SHOWN_PROPERTY = "PyAppWindowWasShown"
+# Consoles, and what Windows adds to every program on a desktop other than the usual one.
+NOT_THE_APPS = ("ConsoleWindowClass", "PseudoConsoleWindow", "UAC_InputIndicatorOverlayWnd", "UAC Input Indicator")
 
 
 def app_windows(pids: Set[int], hidden: bool = False) -> List[int]:
@@ -48,7 +50,7 @@ def app_windows(pids: Set[int], hidden: bool = False) -> List[int]:
         if pid.value in pids:
             name = ctypes.create_unicode_buffer(256)
             user32.GetClassNameW(hwnd, name, 256)
-            if name.value not in ("ConsoleWindowClass", "PseudoConsoleWindow"):
+            if name.value not in NOT_THE_APPS:
                 found.append(hwnd)
         return True
 

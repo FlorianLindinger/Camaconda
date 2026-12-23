@@ -103,7 +103,7 @@ def test_ask_preserves_late_files(
 ):
     from src.analysis.processing import PowerScale
     from src.core.saving import RecordingFormat, VideoRecorder
-    from src.gui.panels import _save_run
+    from src.gui.panels.stability import _save_run
 
     base = tmp_path / "beam.test"
     companion = ".tif.frames.csv" if ending == ".tif" else "_stats.csv"
@@ -156,7 +156,7 @@ def test_ask_replaces_only_confirmed_files(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ):
-    from src.gui.panels import _save_run
+    from src.gui.panels.stability import _save_run
 
     base = tmp_path / "beam"
     path = base.with_suffix(".csv")

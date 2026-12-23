@@ -22,7 +22,7 @@ import contextlib
 import os
 import sys
 import threading
-from typing import Any, Callable, List, Literal, Sequence, Tuple
+from typing import Any, Callable, List, Literal, Optional, Sequence, Tuple
 
 _Color = Tuple[float, float, float]
 
@@ -402,7 +402,6 @@ def show(
     left = (root.winfo_screenwidth() - width) // 2
     top = (root.winfo_screenheight() - height) // 2
     root.geometry(f"{width}x{height}+{left}+{top}")
-    card_color = _rgb(_CARD_COLOR)
     colors = [_gradient(_GLOW_COLORS, k / _LUT) for k in range(_LUT)]
     rotation_offset = int(time.time() * 1000) % _LUT  # a different start color each time
 
@@ -430,103 +429,31 @@ def show(
             if not picture:
                 glow.present(left, top)
 
-    def xy(x: float, y: float) -> Tuple[float, float]:
-        return x * scale, y * scale
-
-    def text(
-        x: float,
-        y: float,
-        value: str,
-        size: float,
-        color: str,
-        weight: str = "normal",
-        anchor: Literal["w", "e", "center"] = "w",
-    ) -> int:
-        left_px, top_px = xy(x, y)
-        return canvas.create_text(
-            left_px, top_px, text=value, anchor=anchor, fill=color, font=("Segoe UI", -round(size * scale), weight)
-        )
-
-    icon_xy = (140, _CARD_H / 2)
-    image = None  # Tk drops an image without a Python reference
-    try:
-        try:
-            image = tk.PhotoImage(data=smooth_icon(icon, round(ICON_SIZE * scale), _CARD_COLOR))
-        except (OSError, AttributeError, tk.TclError):  # AttributeError: not Windows
-            image = tk.PhotoImage(file=icon)
-            image = image.subsample(max(1, math.ceil(max(image.width(), image.height()) / (ICON_SIZE * scale))))
-        canvas.create_image(*xy(*icon_xy), image=image)
-    except (tk.TclError, OSError):  # no icon, or a format Tk cannot read (PNG and GIF work)
-        text(*icon_xy, "\u25c8", 64, "#e8ecf8", anchor="center")
+    drawing = _Drawing(canvas, scale)
+    drawing.icon(icon)
 
     message_font = font.Font(family=MESSAGE_FONT, size=-round(MESSAGE_SIZE * scale))
     message_lines, _ = wrap_message(message, message_font.measure, MESSAGE_ROOM * scale)
     # Extra message lines push the title up and the bar down, so the block stays centered.
     shift = max(0, len(message_lines) - 1) * _MESSAGE_LINE_HEIGHT / 2
 
-    # Title: one color per letter, blended across the name (a gradient without images). Long names
-    # get a smaller font (down to 30 px), then two lines split at a space, then an ellipsis.
-    room = 266 * scale
-    name = " ".join(title.split()) or "\u2026"
-    title_font = font.Font(family="Segoe UI", size=-round(42 * scale), weight="bold")
-    for size in range(40, 29, -2):
-        if title_font.measure(name) <= room:
-            break
-        title_font = font.Font(family="Segoe UI", size=-round(size * scale), weight="bold")
-    lines = [name]
-    if title_font.measure(name) > room and " " in name:
-        words = name.split(" ")
-        first = next(  # the longest first line that fits; the rest goes to the second line
-            (
-                " ".join(words[:n])
-                for n in range(len(words) - 1, 0, -1)
-                if title_font.measure(" ".join(words[:n])) <= room
-            ),
-            words[0],
-        )
-        lines = [first, name[len(first) :].strip()]
-    lines = [_shortened(line, title_font.measure, room) or "\u2026" for line in lines]
-    total = max(1, sum(title_font.measure(line) for line in lines))
-    line_height = title_font.metrics("linespace")
-    done = 0.0
-    for row, line in enumerate(lines):
-        x = 266 * scale
-        y = (116 - shift) * scale + (row - (len(lines) - 1) / 2) * line_height - (10 * scale if len(lines) > 1 else 0)
-        for letter in line:
-            width = title_font.measure(letter)
-            color = _gradient(_TITLE_COLORS, min(1.0, (done + width / 2) / total))
-            canvas.create_text(x, y, text=letter, anchor="w", font=title_font, fill=_hex(color))
-            x += width
-            done += width
+    drawing.title(title, shift)
 
-    bar = (268, 520, 202 + shift)
-    message_color = _mix(_gradient(_TITLE_COLORS, 0.5), (255, 255, 255), 0.45)
-    for row, line in enumerate(message_lines):
-        text(268, 166 - shift + row * _MESSAGE_LINE_HEIGHT, line, MESSAGE_SIZE, _hex(message_color))
-    if version:  # small and dim, right-aligned below the loading bar
-        label = "v" + version if version[:1].isdigit() else version
-        dim = _hex(_mix(card_color, (255, 255, 255), 0.45))
-        label = _shortened(label, message_font.measure, MESSAGE_ROOM * scale)
-        text(520, 230 + shift, label, 11, dim, anchor="e")
+    bar_left, bar_right, bar_y = 268, 520, 202 + shift
+    comet_length = 96
+    drawing.message(message_lines, shift)
+    if version:
+        drawing.version(version, message_font, shift)
 
-    # Loading bar: a short gradient comet gliding along a dim track.
-    bar_left, bar_right, bar_y = bar
-    track = _mix(card_color, (255, 255, 255), 0.09)
-    canvas.create_line(*xy(bar_left, bar_y), *xy(bar_right, bar_y), fill=_hex(track), width=2 * scale, capstyle="round")
-    comet_length, pieces = 96, 24
-    comet = []
-    for i in range(pieces):
-        f = i / (pieces - 1)
-        color = _mix(track, _gradient(_TITLE_COLORS, f), math.sin(math.pi * f) ** 0.8)
-        comet.append(canvas.create_line(0, 0, 1, 1, fill=_hex(color), width=3 * scale, capstyle="round"))
+    comet = drawing.loading_bar(bar_left, bar_right, bar_y)
 
     if picture:
         if glow is None:
             raise OSError("The glow needs Windows.")
         first = (bar_left + bar_right - comet_length) / 2
         for i, item in enumerate(comet):
-            x0 = first + i * comet_length / pieces
-            canvas.coords(item, x0, bar_y, x0 + comet_length / pieces, bar_y)
+            x0 = first + i * comet_length / len(comet)
+            canvas.coords(item, x0, bar_y, x0 + comet_length / len(comet), bar_y)
             if flat:
                 canvas.itemconfigure(item, state="hidden")
         window.deiconify()
@@ -569,10 +496,10 @@ def show(
             glow.render(colors, rotation)
             glow.present(left, top)
         travel = (bar_right - bar_left - comet_length) * (0.5 - 0.5 * math.cos(age * 1.6))
-        segment = comet_length / pieces
+        segment = comet_length / len(comet)
         for i, item in enumerate(comet):
             x0 = bar_left + travel + i * segment
-            canvas.coords(item, *xy(x0, bar_y), *xy(x0 + segment, bar_y))
+            canvas.coords(item, *drawing.pixels(x0, bar_y), *drawing.pixels(x0 + segment, bar_y))
         root.after(16, animate)
 
     if closed.is_set() and not minimum_seconds:
@@ -581,25 +508,7 @@ def show(
     window.deiconify()
     window.update_idletasks()
     if os.name == "nt":
-        # Rounded card, inset 1 px so its jagged clipping edge stays under the glow window's
-        # opaque edge line; the owner link keeps the glow window above the card.
-        from ctypes import wintypes
-
-        with contextlib.suppress(Exception):
-            user, gdi = ctypes.windll.user32, ctypes.windll.gdi32
-            user.GetParent.argtypes = [wintypes.HWND]
-            user.GetParent.restype = wintypes.HWND
-            user.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
-            gdi.CreateRoundRectRgn.restype = wintypes.HRGN
-            gdi.DeleteObject.argtypes = [wintypes.HANDLE]
-            hwnd = user.GetParent(window.winfo_id()) or window.winfo_id()
-            if glow is not None:
-                user.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
-                user.SetWindowLongPtrW(glow.hwnd, -8, hwnd)
-            diameter = round(2 * _RADIUS * scale) - 2
-            region = gdi.CreateRoundRectRgn(1, 1, card_w, card_h, diameter, diameter)
-            if region and not user.SetWindowRgn(hwnd, region, True):
-                gdi.DeleteObject(region)  # success transfers ownership to Windows
+        _round_corners(window.winfo_id(), glow, card_w, card_h, scale)
     if glow is not None:
         root.deiconify()
     if preview:
@@ -609,6 +518,146 @@ def show(
         root.after(max(1, int(minimum_seconds * 1000)), root.destroy)
     animate()
     root.mainloop()
+
+
+class _Drawing:
+    """The parts of the card. Positions and sizes are for 100 % scaling."""
+
+    def __init__(self, canvas: Any, scale: float) -> None:
+        self.canvas = canvas
+        self.scale = scale
+        self.image: Any = None
+
+    def pixels(self, x: float, y: float) -> Tuple[float, float]:
+        return x * self.scale, y * self.scale
+
+    def text(
+        self,
+        x: float,
+        y: float,
+        value: str,
+        size: float,
+        color: str,
+        weight: str = "normal",
+        anchor: Literal["w", "e", "center"] = "w",
+    ) -> int:
+        left_px, top_px = self.pixels(x, y)
+        return self.canvas.create_text(
+            left_px, top_px, text=value, anchor=anchor, fill=color, font=("Segoe UI", -round(size * self.scale), weight)
+        )
+
+    def icon(self, path: str) -> None:
+        import math
+        import tkinter as tk
+
+        icon_xy = (140, _CARD_H / 2)
+        try:
+            try:
+                image = tk.PhotoImage(data=smooth_icon(path, round(ICON_SIZE * self.scale), _CARD_COLOR))
+            except (OSError, AttributeError, tk.TclError):  # AttributeError: not Windows
+                image = tk.PhotoImage(file=path)
+                image = image.subsample(
+                    max(1, math.ceil(max(image.width(), image.height()) / (ICON_SIZE * self.scale)))
+                )
+            self.image = image  # Tk drops an image without a Python reference
+            self.canvas.create_image(*self.pixels(*icon_xy), image=image)
+        except (tk.TclError, OSError):  # no icon, or a format Tk cannot read (PNG and GIF work)
+            self.text(*icon_xy, "\u25c8", 64, "#e8ecf8", anchor="center")
+
+    def title(self, title: str, shift: float) -> None:
+        from tkinter import font
+
+        # Title: one color per letter, blended across the name (a gradient without images). Long names
+        # get a smaller font (down to 30 px), then two lines split at a space, then an ellipsis.
+        room = 266 * self.scale
+        name = " ".join(title.split()) or "\u2026"
+        title_font = font.Font(family="Segoe UI", size=-round(42 * self.scale), weight="bold")
+        for size in range(40, 29, -2):
+            if title_font.measure(name) <= room:
+                break
+            title_font = font.Font(family="Segoe UI", size=-round(size * self.scale), weight="bold")
+        lines = [name]
+        if title_font.measure(name) > room and " " in name:
+            words = name.split(" ")
+            first = next(  # the longest first line that fits; the rest goes to the second line
+                (
+                    " ".join(words[:n])
+                    for n in range(len(words) - 1, 0, -1)
+                    if title_font.measure(" ".join(words[:n])) <= room
+                ),
+                words[0],
+            )
+            lines = [first, name[len(first) :].strip()]
+        lines = [_shortened(line, title_font.measure, room) or "\u2026" for line in lines]
+        total = max(1, sum(title_font.measure(line) for line in lines))
+        line_height = title_font.metrics("linespace")
+        done = 0.0
+        for row, line in enumerate(lines):
+            x = 266 * self.scale
+            y = (
+                (116 - shift) * self.scale
+                + (row - (len(lines) - 1) / 2) * line_height
+                - (10 * self.scale if len(lines) > 1 else 0)
+            )
+            for letter in line:
+                width = title_font.measure(letter)
+                color = _gradient(_TITLE_COLORS, min(1.0, (done + width / 2) / total))
+                self.canvas.create_text(x, y, text=letter, anchor="w", font=title_font, fill=_hex(color))
+                x += width
+                done += width
+
+    def message(self, lines: Sequence[str], shift: float) -> None:
+        message_color = _mix(_gradient(_TITLE_COLORS, 0.5), (255, 255, 255), 0.45)
+        for row, line in enumerate(lines):
+            self.text(268, 166 - shift + row * _MESSAGE_LINE_HEIGHT, line, MESSAGE_SIZE, _hex(message_color))
+
+    def version(self, version: str, message_font: Any, shift: float) -> None:
+        """Small and dim, right-aligned below the loading bar."""
+        label = "v" + version if version[:1].isdigit() else version
+        dim = _hex(_mix(_rgb(_CARD_COLOR), (255, 255, 255), 0.45))
+        label = _shortened(label, message_font.measure, MESSAGE_ROOM * self.scale)
+        self.text(520, 230 + shift, label, 11, dim, anchor="e")
+
+    def loading_bar(self, left: float, right: float, y: float) -> List[int]:
+        """A dim track; returns the pieces of the short gradient comet that glides along it."""
+        import math
+
+        track = _mix(_rgb(_CARD_COLOR), (255, 255, 255), 0.09)
+        self.canvas.create_line(
+            *self.pixels(left, y), *self.pixels(right, y), fill=_hex(track), width=2 * self.scale, capstyle="round"
+        )
+        pieces = 24
+        comet = []
+        for i in range(pieces):
+            f = i / (pieces - 1)
+            color = _mix(track, _gradient(_TITLE_COLORS, f), math.sin(math.pi * f) ** 0.8)
+            comet.append(self.canvas.create_line(0, 0, 1, 1, fill=_hex(color), width=3 * self.scale, capstyle="round"))
+        return comet
+
+
+def _round_corners(window: int, glow: Optional[_Glow], card_w: int, card_h: int, scale: float) -> None:
+    """Clip the card to rounded corners and keep the glow window above it."""
+    import ctypes
+
+    # Rounded card, inset 1 px so its jagged clipping edge stays under the glow window's
+    # opaque edge line; the owner link keeps the glow window above the card.
+    from ctypes import wintypes
+
+    with contextlib.suppress(Exception):
+        user, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+        user.GetParent.argtypes = [wintypes.HWND]
+        user.GetParent.restype = wintypes.HWND
+        user.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
+        gdi.CreateRoundRectRgn.restype = wintypes.HRGN
+        gdi.DeleteObject.argtypes = [wintypes.HANDLE]
+        hwnd = user.GetParent(window) or window
+        if glow is not None:
+            user.SetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_void_p]
+            user.SetWindowLongPtrW(glow.hwnd, -8, hwnd)
+        diameter = round(2 * _RADIUS * scale) - 2
+        region = gdi.CreateRoundRectRgn(1, 1, card_w, card_h, diameter, diameter)
+        if region and not user.SetWindowRgn(hwnd, region, True):
+            gdi.DeleteObject(region)  # success transfers ownership to Windows
 
 
 def _save_picture(

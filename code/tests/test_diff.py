@@ -8,11 +8,12 @@ import numpy as np
 import pytest
 import tifffile
 from PySide6.QtTest import QTest
+from src import config
 from src.analysis.processing import orient
 from src.core.diff_reference import DiffFrame, compare_frames, read_diff_tiff
 from src.core.saving import SnapshotFormat, save_snapshot
 
-from tests.helpers import present
+from tests.helpers import present, saved_in
 
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QApplication
@@ -51,12 +52,12 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
 ):
     from src.gui.main_window import MainWindow
 
-    state = tmp_path / "state.ini"
+    state = tmp_path / "state"
     source = tmp_path / "reference.tiff"
-    cache = state.with_suffix(".diff.tiff")
+    cache = config.CAMERA_DATA_DIR / "diff-reference.tiff"
     frame = np.array([[-2.25, 1.5], [0.0, 3.25]], dtype=np.float32)
     tifffile.imwrite(source, frame, photometric="minisblack")
-    first = MainWindow(state_file_path=state)
+    first = MainWindow(open_profile=saved_in(state))
     try:
         assert first.diff_panel.load_reference(source)
         first.diff_panel.plain_corrected.setChecked(True)
@@ -64,7 +65,7 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
     finally:
         first.close()
     source.unlink()
-    second = MainWindow(state_file_path=state)
+    second = MainWindow(open_profile=saved_in(state))
     try:
         second.show()
         second.docks["diff"].raise_()
@@ -101,9 +102,9 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
 def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Path):
     from src.gui.main_window import MainWindow
 
-    state = tmp_path / "state.ini"
-    cache = state.with_suffix(".diff.tiff")
-    window = MainWindow(state_file_path=state)
+    state = tmp_path / "state"
+    cache = config.CAMERA_DATA_DIR / "diff-reference.tiff"
+    window = MainWindow(open_profile=saved_in(state))
     try:
         window.show()
         window.docks["diff"].raise_()
@@ -116,6 +117,14 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
         ):
             QTest.qWait(100)
         assert window.diff_panel.use_live_button.isEnabled()
+        # The first frame makes the app import SciPy, which delays the second one by more
+        # than the averaging time. Start averaging once frames arrive steadily.
+        for _ in range(5):
+            shown = window.shared.diff_frame.get()
+            deadline = time.monotonic() + 10
+            while window.shared.diff_frame.get() is shown:
+                assert time.monotonic() < deadline, "no further frame"
+                QTest.qWait(10)
         window.diff_panel.use_live_button.click()
         deadline = time.monotonic() + 10
         while not cache.exists() and time.monotonic() < deadline:
@@ -211,7 +220,7 @@ def test_compare_saved_dialog_exports_original_analysis(
     )
     b = tmp_path / "second.tif"
     tifffile.imwrite(b, beam * 2)
-    window = MainWindow(state_file_path=tmp_path / "test.ini")
+    window = MainWindow(open_profile=saved_in(tmp_path / "test"))
     try:
         window.show()
         window.docks["diff"].raise_()

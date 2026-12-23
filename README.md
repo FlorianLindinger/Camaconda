@@ -3,7 +3,7 @@
 [![App checks](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml/badge.svg?branch=main)](https://github.com/FlorianLindinger/Camaconda/actions/workflows/pyapp-app-checks.yml?query=branch%3Amain)
 [![Release](https://img.shields.io/github/v/release/FlorianLindinger/Camaconda)](https://github.com/FlorianLindinger/Camaconda/releases)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#vendor-sdks-and-drivers)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Pyrefly](https://img.shields.io/endpoint?url=https://pyrefly.org/badge.json)](https://github.com/facebook/pyrefly)
@@ -36,6 +36,7 @@ fit.*
 - [Saved data](#saved-data)
 - [Development](#development)
 - [Citing Camaconda](#citing-camaconda)
+- [Code signing policy](#code-signing-policy)
 - [License](#license)
 
 ## Features
@@ -97,20 +98,20 @@ When available as a release asset, `Camaconda-<version>-windows.exe` is an optio
 that runs without Setup. We attach it after testing that build with a real camera. The ZIP above
 is the recommended download. The executable takes about 10 seconds to start because it unpacks
 itself each time. Windows may warn about it
-because it is not signed. Captures go to `Documents\Camaconda`, settings and camera calibration to
-`%LOCALAPPDATA%\Camaconda`, so you can move the `.exe` or replace it with a newer one.
+because it is not signed yet; see the [code signing policy](#code-signing-policy). Captures, settings and camera calibration go to
+`Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
-Grey cameras. Cameras that need an extra Python package work only with the launcher version above,
-which also writes logs and crash reports.
+Grey cameras. Cameras that need an extra Python package work only with the launcher version above.
 
 #### Uninstall the single .exe
 
 Close Camaconda and delete:
 
 1. the `.exe`
-2. `%LOCALAPPDATA%\Camaconda`: settings and camera calibrations (**Advanced → Open Data Folder**)
-3. `Documents\Camaconda`: your captures, only if you no longer need them
+2. `Documents\Camaconda` (**Advanced → Open Data Folder**): settings (`gui-state.json`), camera
+   calibrations (`cameras`), captures and logs. Keep what you still need
+3. `%LOCALAPPDATA%\Camaconda`: icons and the unpacked Aravis camera driver
 
 ### Existing Python environment
 
@@ -147,6 +148,7 @@ Start with `python code/main.py`.
 | IDS (uEye+, IDS peak) | IDS peak, `ids_peak`, `ids_peak_ipl` | Untested. Gain is the linear IDS factor. |
 | Thorlabs scientific (Zelux, Kiralux, Quantalux) | ThorCam and `thorlabs_tsi_sdk` | Untested. Set `DLL_DIR` in the camera's `settings.py` if the DLLs are not found. |
 | GenICam (USB3 Vision, GigE Vision) | `harvesters` and the vendor's GenTL producer | Untested. Producers on `GENICAM_GENTL64_PATH` are found automatically. |
+| GigE Vision and USB3 Vision through Aravis | none; USB needs the WinUSB driver | Tested with a Point Grey Blackfly (USB3) and the WinUSB driver. Monochrome, 8 or 16 bit. |
 | Thorlabs DCx, Hamamatsu (DCAM), PCO, Andor (SDK3) | `pylablib` and the vendor driver | Untested. Exposure in ms, no gain control. |
 
 Camera types marked *untested* were implemented from vendor documentation or community
@@ -155,9 +157,11 @@ and print a warning on connection. Reports are welcome.
 
 ### Camera settings
 
-- Pixel size, exposure, gain, background, rotation, mirroring and color range are stored per
-  camera unit. Units are identified by serial number when available, otherwise by device
-  path; in that case, verify the calibration after changing USB ports.
+- A small camera symbol marks the settings that are saved for each camera, such as exposure, gain,
+  pixel size, averaging, two-photon correction and some fit limits. The background, ROI, zoom and
+  markers are saved for each camera too. Units are identified by serial
+  number when available, otherwise by device path; in that case, verify the calibration after
+  changing USB ports.
 - Cameras start in 8 bit. **Camera → Bit depth** offers higher depths where available
   and is remembered per camera.
 - Without a saved exposure, a camera starts at its shortest exposure to avoid saturating the
@@ -180,7 +184,28 @@ source dropdown. Entries appear only for software Camaconda reports as missing.
 ### Vendor SDKs and drivers
 
 Vendor software is not included in this repository because its licenses do not permit
-redistribution.
+redistribution. What you install yourself on Windows:
+
+| Camera | Driver or software to install |
+| --- | --- |
+| FLIR Boson, webcams and other video devices, HIKMICRO Mini2 | none |
+| GigE Vision through Aravis | none |
+| USB3 Vision through Aravis, including Point Grey | **Install USB driver** in the camera list (no download) |
+| Seek Thermal CompactPRO | **Install USB driver and Python packages** in the camera list |
+| FLIR / Point Grey through their SDK | FlyCapture2 or Spinnaker |
+| Basler | pylon Software Suite (driver for USB cameras) |
+| Allied Vision | Vimba X |
+| IDS uEye+ | IDS peak |
+| IDS uEye (older) | IDS Software Suite |
+| Thorlabs scientific and DCx | ThorCam |
+| Hamamatsu | DCAM-API |
+| PCO | pco.sdk and the interface driver |
+| Andor sCMOS | Andor SDK3 or Solis (free account) |
+| DataRay WinCam | DataRay software |
+| Other GenICam | the manufacturer's software |
+
+Some types also need a Python package. Camaconda offers it as **Install support: ...** in the
+camera list where it can. The details:
 
 **FLIR Boson.** No additional software is required. With several Bosons, select a
 **Pair Boson** entry and confirm which COM port and video stream belong together.
@@ -205,9 +230,27 @@ redistribution.
 
 Each SDK installs its own driver; use only one per camera.
 
-**Seek Thermal CompactPRO.** Run `pip install pyusb libusb`, then use
+**Basler.** Install the [pylon Software Suite](https://www.baslerweb.com/en/software/pylon/) and
+include USB support if your camera uses USB: it brings the driver.
+
+**Allied Vision.** Install
+[Vimba X](https://www.alliedvision.com/en/products/software/vimba-x-sdk/). It brings the driver.
+
+**IDS uEye+.** Install [IDS peak](https://en.ids-imaging.com/download-peak.html). It brings the
+driver.
+
+**Thorlabs scientific (Zelux, Kiralux, Quantalux).** Install
+[ThorCam](https://www.thorlabs.com/software-pages/ThorCam), which brings the driver and the SDK. In
+its install folder, unzip *Scientific Camera Interfaces* and install the package from
+*SDK/Python Toolkit* into Camaconda's Python. The **Set up** dialog shows the command.
+
+**Hamamatsu.** Install the [DCAM-API](https://dcam-api.com/). It brings the driver.
+
+**Seek Thermal CompactPRO.** Choose **Install USB driver and Python packages: Seek Thermal
+CompactPRO** in the camera list. If the entry is missing, choose **Install support: Seek Thermal
+CompactPRO** (`pyusb`, `libusb`) and use
 [Zadig](https://zadig.akeo.ie/) (**Options → List All Devices**, USB ID 289D:0011) to install
-the WinUSB driver.
+WinUSB. Both ways are untested with this camera.
 
 **Thorlabs DCx / IDS uEye.** For Thorlabs DCx cameras install
 [ThorCam](https://www.thorlabs.com/software-pages/ThorCam). For IDS uEye cameras install
@@ -221,12 +264,37 @@ the [driver for the camera's interface](https://www.excelitas.com/product/pco-in
 [Andor](https://andor.oxinst.com/downloads/) (needs a free account).
 
 **Aravis (GigE Vision and USB3 Vision).** The Windows release includes the runtime.
-Enable **Show Aravis cameras** under **Advanced → Camera list**, then select the camera
-entry marked **Aravis**. For USB3 Vision, the camera needs a compatible
-Windows USB driver binding, such as WinUSB. A camera already bound to the FlyCapture2 or
-Spinnaker driver may require a separate driver change. The Windows runtime, its license
-notices and matching package sources are documented in
-[Aravis runtime notices](code/src/licenses/Aravis-runtime.txt).
+Select the camera entry marked **Aravis**. It needs no vendor software or account.
+GigE cameras need no driver: opening the camera list searches the wired network and adds them
+after about a second. Windows may ask once whether Python may use the network.
+USB3 cameras need the WinUSB driver, which is part of Windows:
+
+- **No driver installed yet:** plug in the camera and choose **Install USB driver: ...** in the
+  camera list. Camaconda assigns the driver to this camera only. The administrator prompt of
+  Windows shows `python.exe` or `Camaconda.exe` from an unknown publisher and no reason.
+  **Advanced → Camera list → Undo USB Driver Install…** removes the driver again. Windows then
+  uses the manufacturer's driver if it is installed. Tested with a Point Grey Blackfly.
+- **No administrator rights:** nothing changes if the prompt is refused. Ask whoever manages the
+  computer to do this step once with the camera plugged in. Camaconda then uses the camera
+  without administrator rights. Zadig and the manufacturers' drivers need an administrator too.
+- **Manufacturer's driver installed:** Camaconda leaves it alone unless you ask. If the
+  manufacturer's software is missing, the camera list offers **Use without the manufacturer's
+  software: ...**. Otherwise use **Advanced → Camera list → Switch Camera to WinUSB…**. Both
+  replace the driver after a warning. The manufacturer's programs then no longer find the
+  camera, and Camaconda treats it as a new camera with default settings. **Undo USB Driver
+  Install…** brings the manufacturer's driver back.
+- **Other cases:** use Zadig instead:
+
+1. Close all programs that use the camera and start [Zadig](https://zadig.akeo.ie/) (free,
+   needs administrator rights).
+2. Tick **Options → List All Devices** and select the camera. Check its name and USB ID (Point Grey: 1E10),
+   because a wrong choice can disable another device.
+3. Choose **WinUSB**, click **Replace Driver** and reconnect the camera.
+
+FlyCapture2 and Spinnaker don't find the camera while it uses WinUSB. To switch back, choose
+the manufacturer's driver in Device Manager under **Update driver → Browse my computer → Let me
+pick from a list**. The Windows runtime, its license notices and matching package sources are
+documented in [Aravis runtime notices](code/src/licenses/Aravis-runtime.txt).
 
 **Other GenICam cameras.** Install the manufacturer's software; it brings the driver and a GenTL
 producer (`.cti` file). If the camera isn't found, add that file to `CTI_FILES` in
@@ -291,7 +359,9 @@ Hover over a setting for help. The sidebar search matches setting names and tool
 
 Tabs can be rearranged, split and hidden. The readouts and buttons of the top and bottom bars
 are chosen under **Top & bottom bars**. To copy readouts, drag over them or double-click a
-number and press Ctrl+C; they stand still for up to 10 s while selected. Settings and layout are remembered; **Advanced**
+number and press Ctrl+C; they stand still for up to 10 s while selected. The optional readout
+**Missed camera frames** counts gaps between the camera's frames. It is an estimate and hidden while
+**Camera → Max framerate** leaves out frames on purpose. Settings and layout are remembered; **Advanced**
 exports and imports them as profiles. Right-click the image for overlays, measurement
 and snapshots. Right-click a plot for its axes and local controls. The sidebar holds
 shared settings such as the background, fit limits and image colors.
@@ -311,6 +381,18 @@ Coordinates are counted from the bottom-left corner of the image, with y increas
 camera. The limit is saved per camera. Enter 0 for unlimited (the default). Exposure and the
 camera's hardware rate stay unchanged. At lower rates, measurements, recordings and power
 warnings can miss short peaks. Saved TIFFs have their own playback speed.
+
+On a slow computer, choose a preset under **Advanced → Performance**. **Maximum FPS** leaves more
+time for camera frames and recording, **Low power** does the least work. **Low power on battery**
+switches to that preset on battery and back when plugged in, except for rates you changed
+meanwhile. To switch with one click, put **Performance preset** on a bar under **Top & bottom
+bars → Buttons**. The presets limit the image on screen, the plots and the measurement rates, not the
+camera or recordings.
+
+**Advanced → Performance → Performance Test…** sends artificial frames through Camaconda with your
+present settings and tabs, then with each preset. It takes about 20 seconds, names what limits the frame
+rate on your computer and suggests a preset. If the window reacts slowly, first close Metrics plots
+you don't need or lower the redraw rate under **Metrics**.
 
 ### Background and corrections
 
@@ -335,10 +417,18 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | Width | Definition | Suited for |
 | --- | --- | --- |
 | Gaussian fit | 1/e² diameters of a fitted Gaussian | Near-Gaussian beams; robust against noise and background offsets |
-| D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small |
+| D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam: use a smaller region or average frames |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
-The 50 % and 13.5 % contours outline the measured beam without a model. **Quality problems**
+**Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ on averages of 2 × 2 pixels. It is about
+6 times faster, and widths change by up to about 0.5 %. It is off by default. M² and the widths in
+saved images always use every pixel.
+
+**Peak/noise**, an optional readout and part of the hover text of D4σ, is the brightest pixel above the
+background divided by the noise. If it is low, D4σ depends on the noise.
+
+The 50 % and 13.5 % contours outline the measured beam without a model. The marks 1/2 and 1/e² on the
+power bar show their signal levels in the same colors. **Quality problems**
 appears beside the fit values at the bottom by default when clipping, a missing background or a large fit
 error could make a measurement unreliable. The fit error is the difference between the shape of
 the beam and the Gaussian: 0 % is a perfect Gaussian, and two separate beams give 40 % or more. Hover over the warning for details. Click it, or
@@ -351,7 +441,7 @@ If a value is missing, set that control and take a new background to check the m
 ### Tabs
 
 - **Metrics** plots widths, power and positions over time, with up to 24 h of history.
-  A second line shows the average over 0.5 s around each time, without delay (**Metrics →
+  A second line shows the average over 1 s around each time, without delay (**Metrics →
   Average line** in the sidebar).
   Vertical dashed lines mark changes of the exposure (orange) and, for mean power and ROI sum,
   of the ROI size (gray).
@@ -361,7 +451,7 @@ If a value is missing, set that control and take a new background to check the m
   default all of them every 0.1 s, and reports mean, standard deviation, peak-to-peak, drift
   and pointing stability. The sidebar chooses what is recorded and what the tab plots. D4σ and
   D80 have separate rate limits and achieved rates under **Metrics**. **Reduce analysis load**
-  caps them at 2 Hz and 1 Hz and limits Metrics redraw to 5 FPS.
+  under **Advanced → Performance** caps them at 2 Hz and 1 Hz and limits Metrics redraw to 5 FPS.
   A saved row uses the newest size measurement since the previous row, or `nan` if none arrived.
   Frame numbers and ages in seconds identify the source of each measurement. Online Gaussian
   fits older than 0.75 s are excluded. Angle means use the 180° axis period. An ambiguous
@@ -376,7 +466,8 @@ If a value is missing, set that control and take a new background to check the m
   The counters include events between saved rows and can start above zero. Interruptions
   count reconnects to the same camera and gaps beyond its warning interval when frames
   resume. Offline playback leaves these three counters unavailable (`nan`).
-- **3D** shows the analyzed region as a rotatable surface.
+- **3D** shows the analyzed region as a rotatable surface with the beam contours of the image. The
+  lines of the Gaussian fit through its center are magenta. Turn both on or off under **Options**.
 - **M²** fits a caustic to widths captured at several positions and gives M², waist, Rayleigh
   length, divergence and astigmatism. It reports how many more positions ISO 11146 requires.
   Opening a session restores the saved axis mode. Edits update the selected CSV, its
@@ -396,7 +487,9 @@ exposure** shortens the exposure when the peak exceeds a target level.
 
 ### Capture
 
-Files are saved under `captures/` unless another folder is selected.
+Files are saved in `Documents\Camaconda` unless another folder is selected. **Open Captures Folder**
+in the sidebar opens it. Logs and crash logs are in its `logs` and `crash logs` folders. Settings and
+camera calibrations are there too, in `gui-state.json` and `cameras`.
 
 - **Snapshot** (Ctrl+S) averages the image over a set time. The default TIFF contains a color
   preview, the raw camera values, an optional background-subtracted image and the settings as
@@ -410,7 +503,8 @@ Files are saved under `captures/` unless another folder is selected.
   elapsed capture time in seconds and cumulative queue drops. The video plays at a fixed
   rate. Use the timestamps for measurements. The recording status estimates free space
   and remaining minutes from observed writes. The recording average has a separate 256 MiB
-  budget for buffered frames and running sums. If the requested interval is too long,
+  budget for buffered frames and running sums. A message warns if the recording lost frames, from
+  slow saving or on the way from the camera. If the requested interval is too long,
   reduce **Average over [s]** using the frame limit in the message and the camera FPS.
   **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
 
@@ -423,7 +517,8 @@ File names may contain placeholders, which the **{ }** button inserts: `{date}`,
 example, `{date}_{label}_{num}` gives `2026-12-17_GaSe_001`. The line below the field shows the
 next name.
 
-**Session → New Session** saves everything with a relative path in one new folder in `captures/`
+**Session → New Session** saves everything with a relative path in one new folder in
+`Documents\Camaconda`
 until the session ends or Camaconda closes: snapshots, screenshots, recordings, long-term runs
 and M² measurements. The folder also gets `session.json` with the cameras and their calibration,
 `settings.json`, which **Advanced** can import, and `notes.txt` once **Notes** is opened.
@@ -432,7 +527,14 @@ and M² measurements. The folder also gets `session.json` with the cameras and t
 
 - **Advanced → Debug → Camera diagnostics** reports the received format, value range, timing and
   whether the camera or the processing limits the frame rate. On Windows it also checks
-  [Point Grey USB drivers and FlyCapture2](#flycapture2-usb-on-windows) without a live image.
+  [Point Grey USB drivers and FlyCapture2](#flycapture2-usb-on-windows) without a live image. If an
+  SDK could not look for its cameras, for example because of a missing DLL, it shows the error.
+- **Advanced → Debug → Test Camera…** tests the selected camera: how it connects and opens again,
+  the frame format and rate, missing frames, and whether exposure and gain take effect. With the
+  option for guided steps it also checks darkness, saturation and unplugging. **Copy Report** copies
+  the result without the serial number, for a bug report.
+- If the window does not respond for 2 seconds, the log lists what each part of the program was
+  doing. Attach that log to a report about a freeze.
 - **Advanced → Report a Problem or Request a Feature** opens a prefilled GitHub issue. Review
   it for private information before submitting.
 
@@ -457,7 +559,7 @@ pages. The RGB preview is for viewing.
 import json
 import tifffile
 
-with tifffile.TiffFile("captures/snapshots/snapshot.tif") as tif:
+with tifffile.TiffFile("snapshots/snapshot.tif") as tif:
     info = json.loads(tif.pages[0].description)["camaconda_snapshot"]
     preview = tif.pages.first.photometric == tifffile.PHOTOMETRIC.RGB
     color = tif.pages.first.asarray() if preview else None
@@ -499,7 +601,7 @@ the settings at the start. All recording formats write a timing CSV with
 `saved_frame`, `camera_frame`, `elapsed_s` and `dropped_total`.
 
 ```python
-with tifffile.TiffFile("captures/recordings/recording.tif") as tif:
+with tifffile.TiffFile("recordings/recording.tif") as tif:
     video = json.loads(tif.pages[0].description)["camaconda_video"]
     frames = tif.asarray()  # (frames, height, width), raw values
 fps = video["fps"]  # as saved, after frame decimation
@@ -518,7 +620,7 @@ import cv2
 import numpy as np
 import tifffile
 
-source = "captures/recordings/recording.tif"
+source = "recordings/recording.tif"
 with tifffile.TiffFile(source) as tif:
     video = json.loads(tif.pages[0].description)["camaconda_video"]
     frames = tif.asarray()
@@ -544,7 +646,7 @@ cv2.COLOR_GRAY2BGR)` instead of `applyColorMap` for grayscale video.
 ### CSV files
 
 Long-term runs and M² sessions are CSV files with a header row, for example
-`pandas.read_csv("captures/long-term/long_term.csv", parse_dates=["date and time"])`. The powers
+`pandas.read_csv("long-term/long_term.csv", parse_dates=["date and time"])`. The powers
 `max`, `mean` and `frame_max_percent` are camera power in percent. The ROI `sum` is the sum of the
 percentages of all pixels in the analyzed region, given in k% (1000 percentage points;
 *%·px/1000* in CSV headings).
@@ -560,11 +662,44 @@ packages and tests. To add a camera, follow [Adding a camera type](#adding-a-cam
 Cite the release used to produce your measurements and include its version number.
 See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by
+[SignPath Foundation](https://signpath.org).
+
+This applies to releases once SignPath Foundation has accepted Camaconda. Until then, the `.exe` is
+not signed.
+
+- Committers and reviewers: [Florian Lindinger](https://github.com/FlorianLindinger)
+- Approvers: [Florian Lindinger](https://github.com/FlorianLindinger)
+
+Only an approver can release a signed version, and each release is approved by hand.
+
+### Privacy
+
+Camaconda does not collect or send usage data, images or measurements. It connects to other
+systems only for:
+
+- **Update check:** at most once a day, it asks GitHub for the newest Camaconda release. The request
+  contains no data about you or your measurements, but GitHub sees your IP address, as with any
+  visit. An update is downloaded only when you agree to it.
+- **Installation:** Setup and **Install support** download Python and packages from GitHub and the
+  Python Package Index (PyPI).
+- **Problem reports:** a report opens in your browser as a GitHub form. Nothing is sent until you
+  submit it.
+- **Network cameras:** Camaconda searches your local network for cameras and connects to the one you
+  select.
+
+[GitHub's](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement)
+and [PyPI's](https://policies.python.org/pypi.org/Privacy-Notice/) privacy policies apply to their
+services.
+
 ## License
 
-Camaconda is released under the MIT License; see [LICENSE.md](LICENSE.md), which also
-contains the libseek-thermal notice. **Advanced → Licenses…** shows it with the license texts of
-Qt, Python and all packages. The launcher in `code/pyapp/DONT_CHANGE` is
+Camaconda is released under the MIT License; see [LICENSE](LICENSE).
+[Third-party notices](THIRD_PARTY_NOTICES.md) names the parts by others, such as the code from
+libseek-thermal. **Advanced → Licenses…** shows both with the license texts of Qt, Python and all
+packages. The launcher in `code/pyapp/DONT_CHANGE` is
 PyApp-Template's, under the MIT License in `code/pyapp/DONT_CHANGE/LICENSE.md`. FLIR
 Spinnaker/PySpin and DataRay software are installed separately under their manufacturers'
 licenses.

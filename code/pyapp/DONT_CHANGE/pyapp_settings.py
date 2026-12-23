@@ -18,6 +18,7 @@ from pathlib import Path
 
 def make_abs(x: str) -> str:
     """Make a path absolute relative to this file when it is relative."""
+    x = x.replace("\\", os.sep)  # the app reads these paths on Linux too
     return os.path.normpath(x if Path(x).is_absolute() else Path(__file__).parent / x)
 
 # ------------------------
@@ -28,7 +29,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "1.2.0"
+LAUNCHER_VERSION = "2.2.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -66,7 +67,7 @@ APP_ACTIONS_DIR = SCRIPTS_DIR + "\\actions"
 ENTRY_BATCHES_DIR = DONT_CHANGE_DIR + "\\B"          # short shortcut targets
 DATA_DIR = DONT_CHANGE_DIR + "\\data"
 # Everything the launcher creates and maintains. UPDATE scripts/bootstrap/*.bat and code/pyapp/.gitignore too.
-GENERATED_DIR = BACKEND_DIR + "\\generated"
+GENERATED_DIR = make_abs("..\\generated")
 
 # ------------------------
 # protected: what existing projects rely on
@@ -97,7 +98,7 @@ PROTECTED_PATHS = [
     # The .cmd entry points Setup writes into batch_shortcuts\ (outside DONT_CHANGE) call it.
     "B\\batch_shortcut.bat",
     # The jump list's entries keep pointing at these until Setup runs again; the .cmd files in
-    # code\pyapp\report (outside DONT_CHANGE) call report.bat.
+    # code\pyapp\bugs_and_feature_requests (outside DONT_CHANGE) call report.bat.
     "B\\report.bat",
     "B\\minimize_to_tray.bat",
     "B\\check_for_updates.bat",
@@ -131,9 +132,10 @@ PROTECTED_PROJECT_FILES = [
 ]
 # The commands the .cmd files outside DONT_CHANGE pass to B\run.bat ...
 PROTECTED_RUN_COMMANDS = ["setup", "icons", "icons-help", "dev"]
-# ... and to "run.bat dev" (Open Developer Tools Menu.cmd, Compilation Tools.cmd); "menu" is the
+# ... and to "run.bat dev" (Open Developer Tools Menu.cmd, Compilation Tools Menu.bat); "menu" is the
 # dev menu itself.
 PROTECTED_DEV_TOOL_COMMANDS = [
+    "update-app",
     "compilation",
     "compilation-presets",
     "compilation-rebuild",
@@ -141,6 +143,7 @@ PROTECTED_DEV_TOOL_COMMANDS = [
     "compile-app",
     "setup-linux",
     "test-linux",
+    "run-linux-build",
     "compile-linux",
     "validate-syntax",
     "clean-compilation",
@@ -174,6 +177,12 @@ PROTECTED_DEV_TOOL_COMMANDS = [
 # What main.py can use from "import pyapp_api" (DONT_CHANGE/app_api.py): apps call these by name.
 PROTECTED_APP_API_NAMES = [
     "RuntimeInfo",
+    "StatePaths",
+    "UserState",
+    "UserStateCancelled",
+    "open_user_state",
+    "user_state_paths",
+    "data_folder",
     "runtime_info",
     "launched",
     "notify",
@@ -196,6 +205,7 @@ PROTECTED_APP_API_NAMES = [
     "on_close",
     "open_crash_logs",
     "open_log",
+    "open_settings",
     "report_issue",
     "set_title",
     "message_box",
@@ -219,6 +229,7 @@ PROTECTED_APP_API_NAMES = [
 # Settings of developer_settings.py: a renamed or removed one silently stops working in existing
 # files (a new setting may be added: older files get its default from data/developer_settings_default.py).
 PROTECTED_SETTING_NAMES = [
+    "keep_on_update",
     "start_maximized",
     "prevent_sleep",
     "keep_display_awake",
@@ -268,6 +279,9 @@ PROTECTED_SETTING_NAMES = [
     "enable_log_for_terminal_start",
     "keep_log_without_prints",
     "main_environment",
+    "user_state_id",
+    "user_state_mode",
+    "user_data_folder",
     "github_actions",
     "github_compilation_preset",
     "test_runs",
@@ -277,6 +291,8 @@ PROTECTED_SETTING_NAMES = [
     "log_input_postfix",
     "log_input_prefix",
     "log_path",
+    "log_file_name",
+    "crash_log_file_name",
     "log_path_is_relative_to_start_folder_if_relative",
     "log_print_postfix",
     "log_print_prefix",
@@ -356,11 +372,11 @@ PROTECTED_BASELINE_PATH = make_abs("data\\protected_baseline.json")
 # ------------------------
 # settings files
 
-DEV_SETTINGS_PATH = BACKEND_DIR + "\\developer_settings.py"
+DEV_SETTINGS_PATH = make_abs("..\\developer_settings.py")
 # Answers to Setup's offers of the packages in requirements.txt, pyproject.toml, ... (committed).
 PACKAGE_FILES_SEEN_PATH = BACKEND_DIR + "\\package_files_seen.json"
 DEV_SETTINGS_DIR = BACKEND_DIR
-DEFAULT_SETTINGS_PATH = DATA_DIR + "\\developer_settings_default.py"  # defaults for missing settings
+DEFAULT_SETTINGS_PATH = make_abs("data\\developer_settings_default.py")  # defaults for missing settings
 
 # ------------------------
 # Windows programs
@@ -379,7 +395,7 @@ POWERSHELL_EXE = WINDOWS_DIR + "\\System32\\WindowsPowerShell\\v1.0\\powershell.
 LOCAL_UV_DIR = GENERATED_DIR + "\\uv"                 # uv.exe when installed locally
 LOCAL_UV_EXE = LOCAL_UV_DIR + "\\uv.exe"
 # Per-user uv, not on PATH: fetched when the usual uv is too old for a Python. UPDATE scripts/bootstrap/resolve_runtime.* too.
-SHARED_UV_EXE = (os.environ.get("LOCALAPPDATA") or str(Path("~\\AppData\\Local").expanduser())) + "\\PyApp-Template\\uv\\uv.exe"
+SHARED_UV_EXE = (os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) + "\\PyApp-Template\\uv\\uv.exe"
 LOCAL_PYTHONS_DIR = GENERATED_DIR + "\\pythons"       # uv-managed Pythons when python_source = "local"
 SELF_CONTAINED_UNDO_PATH = GENERATED_DIR + "\\self_contained_undo.json"  # settings before make-self-contained
 LOCAL_UV_CACHE_DIR = GENERATED_DIR + "\\uv-cache"     # only used when uv_cache = "local"
@@ -518,6 +534,7 @@ DEFAULT_ICON_DIR = DATA_DIR + "\\icons"  # bundled placeholder PNGs, used when t
 # show the same pictures on a tile (symbol_tile.png, gen_icons.py).
 JUMP_LIST_ICON_SOURCES = {
     "check_for_updates": "check_for_updates.png",
+    "change_version": "change_version.png",
     "help": "help.png",
     "crash_logs": "crash_logs.png",
     "folder": "folder.png",

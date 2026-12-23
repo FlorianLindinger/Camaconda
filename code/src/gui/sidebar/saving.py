@@ -24,16 +24,11 @@ from src.gui.file_naming import (
     placeholder_values,
 )
 from src.gui.label_field import LabelField
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    Dropdown,
-    FilePathSelector,
-    FloatSelector,
-    IntSelector,
-)
 from src.gui.sidebar.session import SessionControls
+from src.gui.widgets.buttons import Button, FilePathSelector
+from src.gui.widgets.choices import Checkbox, Dropdown
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -56,18 +51,18 @@ class SaveControls:
         self._build_screenshot(window)
         self._build_recording(window)
         self.open_folder_button = Button(
-            window._open_captures_folder, "Open Captures Folder"
+            window.captures.open_captures_folder, "Open Captures Folder"
         )
         self.open_folder_button.setToolTip(
             "Where relative paths are saved, with a folder for each kind of file"
         )
         self.label_field = LabelField(
-            window._on_label_change, window._on_snapshot_click
+            window.captures.on_label_change, window.captures.on_snapshot_click
         )
         self.label_field.setObjectName("capture_label")
         self.session = SessionControls(window)
         self.conditions_button = Button(
-            window._check_conditions,
+            window.status_reports.check_conditions,
             "Check Conditions…",
             tooltip="List what could spoil a measurement now: exposure, background, "
             "saturation, pixel size, ROI and averages",
@@ -117,7 +112,7 @@ class SaveControls:
 
     def _build_snapshot(self, window: MainWindow) -> None:
         self.snapshot_button = Button(
-            window._on_snapshot_click, "Save Snapshot (Ctrl+S)"
+            window.captures.on_snapshot_click, "Save Snapshot (Ctrl+S)"
         )
         self.snapshot_button.setToolTip(
             "Save the averaged image in the chosen format (Ctrl+S)"
@@ -183,7 +178,7 @@ class SaveControls:
         )
         self.snapshot_path_selector.setObjectName("snapshot_path")
         self.snapshot_path_selector.setToolTip(
-            "Relative paths are saved in captures/snapshots"
+            "Relative paths are saved in Documents/Camaconda/snapshots"
         )
         self.file_naming_dropdown = file_naming_dropdown("file_naming")
         self.screenshot_checkbox = Checkbox(label="Also Save Annotated Screenshot")
@@ -194,7 +189,9 @@ class SaveControls:
         )
 
     def _build_screenshot(self, window: MainWindow) -> None:
-        self.screenshot_button = Button(window._on_screenshot_click, "Save Screenshot")
+        self.screenshot_button = Button(
+            window.captures.on_screenshot_click, "Save Screenshot"
+        )
         self.screenshot_button.setToolTip(
             "Save a PNG of the visible main panel and power bar with measurement "
             "details below"
@@ -204,12 +201,14 @@ class SaveControls:
         )
         self.screenshot_path_selector.setObjectName("screenshot_path")
         self.screenshot_path_selector.setToolTip(
-            "Relative paths are saved in captures/screenshots"
+            "Relative paths are saved in Documents/Camaconda/screenshots"
         )
         self.screenshot_naming_dropdown = file_naming_dropdown("screenshot_file_naming")
 
     def _build_recording(self, window: MainWindow) -> None:
-        self.record_button = Button(window._on_record_click, "Start Recording (Ctrl+R)")
+        self.record_button = Button(
+            window.captures.on_record_click, "Start Recording (Ctrl+R)"
+        )
         self.record_button.setToolTip("Record a video with the settings below (Ctrl+R)")
         # Earlier profiles stored the original dropdown text.
         key = "value/recording_format"
@@ -250,7 +249,7 @@ class SaveControls:
         )
         self.record_path_selector.setObjectName("recording_path")
         self.record_path_selector.setToolTip(
-            "Relative paths are saved in captures/recordings"
+            "Relative paths are saved in Documents/Camaconda/recordings"
         )
         self.record_naming_dropdown = file_naming_dropdown("recording_file_naming")
 
@@ -261,7 +260,7 @@ class SavePathSelector(FilePathSelector):
     Parameters
     ----------
     group
-        Folder in captures/ for names without a folder.
+        Folder in the captures folder for names without a folder.
     start_value
         The file name at first, without an ending. A label replaces it.
     placeholder

@@ -12,6 +12,7 @@ import math
 import subprocess
 import sys
 
+import _ui
 from _paths import CODE_DIR
 
 
@@ -36,4 +37,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(_ui.run(main))

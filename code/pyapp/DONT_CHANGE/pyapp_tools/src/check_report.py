@@ -39,8 +39,10 @@ def render(folder: Path, results: List[List[str]], revision: str) -> None:
             link = f'<a href="{log.name}">Log</a>'
             if status == "FAILED":
                 link += "<pre>" + escape("\n".join(lines[-8:])) + "</pre>"
+        result_class = {"FAILED": "failed", "passed": "passed"}.get(status, "pending")
         rows.append(
-            f"<tr><td>{escape(label)}</td><td>{escape(status)}</td><td>{escape(duration)}</td><td>{link}</td></tr>"
+            f'<tr><td>{escape(label)}</td><td><strong class="{result_class}">{escape(status)}</strong></td>'
+            f"<td>{escape(duration)}</td><td>{link}</td></tr>"
         )
     gallery = []
     guest = []
@@ -60,6 +62,8 @@ def render(folder: Path, results: List[List[str]], revision: str) -> None:
     report = f"""<!doctype html><meta charset="utf-8"><title>PyApp checks | {verdict}</title>
 <style>body{{font:16px/1.5 system-ui;color:#172e47;max-width:1100px;margin:3rem auto;padding:1rem}}
 table{{width:100%;border-collapse:collapse}}td,th{{text-align:left;padding:.6rem;border-bottom:1px solid #ccd7e4}}
+.passed,.failed{{display:inline-block;padding:.15rem .5rem;border-radius:.25rem}}
+.passed{{color:#125b31;background:#daf5e3}}.failed{{color:#941c23;background:#ffe0e2}}
 a{{color:#075aac}}pre{{max-width:40vw;white-space:pre-wrap;overflow-wrap:anywhere}}
 section{{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem}}img{{width:100%}}</style>
 <h1>PyApp checks &middot; {verdict}</h1><p>{escape(revision)}</p><p>{escape(" & ".join(sorted(versions)))}</p>

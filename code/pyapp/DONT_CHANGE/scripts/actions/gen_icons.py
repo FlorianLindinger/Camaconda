@@ -55,6 +55,7 @@ SYMBOL_PLACEHOLDER_HASHES = {
     "1c55a1342b35ecc11ecf2a13a6386f8612104eb15fb9f5a0c2189d328ccb2379",  # success_symbol.png
     "93a53209dc903fc7c6675f7dadb3d503ebf1f1979c3ef80c579d03e4be21d5b4",  # always_on_top_symbol.png
     "93c102633331ec737ce4fba3675144ad7236c051049ba3f84055e0ad8d782735",  # check_for_updates_symbol.png
+    "3e0ed5d44577496d0ea5d1b14930ebdcc0b75ce38a51779e90983ed9ce27b3be",  # change_version_symbol.png
     "2c42d78721516d6a3db6a6caa0c5a1abfeb57e0a729558473ca7079b3dec9c9a",  # help_symbol.png
     "89a71fdf2d8511549c090ecea46c0c8d31f9b93bd403e3ffd8e6f3d08f443990",  # help_symbol.png before 1.0.0
     "55e0d5d64353a0bb274df5b40e5251930d6fc12c0177d2b5e7bead1714cfed38",  # minimize_to_tray_symbol.png
@@ -75,6 +76,17 @@ EARLIER_TEMPLATE_ICO_HASHES = {
     "71d5c53712b0c9f316057b41256010d8ac9594764acb85c14c9f088d532c065d",  # open_code.ico
     "bd297eb65de0b0609b0ae93d37110a1ab9d3d88e80bda56caf5fe97bf39ad205",  # folder.ico
     "0b26e88de4001b718c363cde6efdfce104b2ee52df7fedf08cdeebf252cfae37",  # help.ico
+    # 1.1.0 to 2.1.0
+    "52b6bb74eb8f4a80f2f84aa201bb2f7546ca827a3a793263523d88c8decd6c13",  # icon.ico
+    "a6c58b576294bcc790774aacc85f85a00b677fe0d1a90a5a7b42f1dfe6e6a194",  # settings.ico
+    "ade0622abfa34eda062200b2e2f1c681105150619f4d864a48282fafb9a8db41",  # stop.ico
+    "8864d13142276e640fbf8055ccf495c9f6fab937b261f8ddf9af2c5e489c9682",  # log.ico
+    "43ece0501e46d62af12d27e8887b1fa26184b8c8f310e8fde9c09b5b00f7818c",  # success.ico
+    "6e057f430b29038e2f1c84a02f081bd9879e2cc5a486aff8536659600cd4ea05",  # failure.ico
+    "0b426f5faf8802eba1cbf9460d5bf9ed61e76ae2e993e27fe05ccc3c0b762bd4",  # crash_log.ico
+    "68e406f8ef28000f8094183222a494d7003f4e5d866750f2019e4c0d9d0f45db",  # open_code.ico
+    "0fe9209e6b1cdc4b41484aff3a6d134640741e7085259ba3ed5549322ade527d",  # folder.ico
+    "88c575d4ef14563a2722a130aed2f7d73d5adfc34bdd8955626c2ea7d8bdc0e4",  # help.ico
 }
 SYMBOL_TILE = "symbol_tile.png"  # behind every symbol; the app's own replaces the bundled one
 ICON_DELETE_TIMEOUT_SECONDS = 2.0

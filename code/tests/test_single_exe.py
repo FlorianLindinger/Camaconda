@@ -12,6 +12,8 @@ from PySide6.QtWidgets import QApplication
 from src import config
 from src.core import licenses, packages
 
+from tests.helpers import present
+
 PYAPP = config.CODE_DIR / "pyapp"
 
 
@@ -23,18 +25,27 @@ def test_license_text_covers_qt_python_and_the_packages():
         "GNU GENERAL PUBLIC LICENSE",
         "PYTHON SOFTWARE FOUNDATION LICENSE",
         "Chris Liechti",  # pyserial's wheel has no license file
-        "Copyright (c) 2005-2025, NumPy Developers",
+        "NumPy Developers",  # the years depend on the version
     ):
         assert expected in text, expected
     assert "Qt Commercial License" not in text
 
 
-def test_license_file_is_saved_with_the_local_data(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    monkeypatch.setattr(config, "LOCAL_DATA_DIR", tmp_path / "data")
+def test_citation_names_the_current_release():
+    root = PYAPP.parents[1]
+    citation = (root / "CITATION.cff").read_text(encoding="utf-8")
+    version = present(re.search(r'^version: "(.+)"$', citation, re.MULTILINE))[1]
+    date = present(re.search(r'^date-released: "(.+)"$', citation, re.MULTILINE))[1]
+    settings = (PYAPP / "developer_settings.py").read_text(encoding="utf-8")
+    assert f'\napp_version = "{version}"' in settings
+    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    assert f"\n## {version} - {date}\n" in changelog
+
+
+def test_license_file_is_temporary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(licenses, "gettempdir", lambda: str(tmp_path))
     path = licenses.write_license_file()
-    assert path.parent == tmp_path / "data"
+    assert path.parent == tmp_path
     assert path.read_text(encoding="utf-8") == licenses.license_text()
 
 
@@ -66,16 +77,22 @@ def test_the_build_includes_the_licenses_of_every_package(preset: str, option: s
 
 
 def test_the_build_includes_modules_that_are_imported_by_name():
-    from src.core.acquisition import _FIT_FUNCTION
+    from src.core.fit_loop import _FIT_FUNCTION
 
     build = _build_settings("custom-pyinstaller-exe")
     assert f"--hidden-import={_FIT_FUNCTION[0]}" in build["extra_args"]
 
 
+def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
+    settings = runpy.run_path(str(PYAPP / "developer_settings.py"))
+    captures = Path(runpy.run_path(config.__file__)["CAPTURES_DIR"])
+    assert Path(settings["open_folder_path"]) == captures
+
+
 def test_nuitka_build_uses_persistent_data_folders():
     settings = runpy.run_path(config.__file__, init_globals={"__compiled__": object()})
     assert settings["COMPILED"]
-    assert settings["LOCAL_DATA_DIR"].name == config.APP_NAME
+    assert settings["CAMERA_DATA_DIR"].parent.name == config.APP_NAME
     assert settings["CAPTURES_DIR"].name == config.APP_NAME
 
 

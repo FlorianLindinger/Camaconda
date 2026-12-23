@@ -92,12 +92,13 @@ def _template(title: str, text: str, buttons: Sequence[str], default: int) -> by
     area = (_MARGIN, _MARGIN, _WIDTH - 2 * _MARGIN, text_height)
     box = child | tab_stop | border | scroll | multiline | scrolls | read_only
     parts.append(_control(box, area, _TEXT, edit, ""))
-    width = max(60, *(8 + 4 * len(label) for label in buttons))
-    for number, label in enumerate(buttons):
-        left = _WIDTH - (len(buttons) - number) * (width + _MARGIN)
+    widths = [max(60, 8 + 4 * len(label)) for label in buttons]
+    left = _WIDTH - _MARGIN - sum(widths) - _MARGIN * (len(buttons) - 1)
+    for number, (label, width) in enumerate(zip(buttons, widths)):
         place = (left, height - _BUTTON_HEIGHT - _MARGIN, width, _BUTTON_HEIGHT)
         kind = child | tab_stop | (group if number == 0 else 0) | (default_button if number == default else 0)
         parts.append(_control(kind, place, _FIRST_BUTTON + number, button, label))
+        left += width + _MARGIN
     result = b""
     for part in parts:
         result += b"\0" * (-len(result) % 4) + part  # each control starts at a multiple of 4 bytes

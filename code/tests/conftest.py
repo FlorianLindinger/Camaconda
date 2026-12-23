@@ -21,9 +21,62 @@ from src.core.log import setup_logging
 setup_logging()  # messages reach stdout, where tests read them with capsys
 
 
+@pytest.fixture(autouse=True)
+def _data_in_a_temporary_folder(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep tests out of the user's Documents folder."""
+    from src import config
+
+    folder = tmp_path_factory.mktemp("data")
+    monkeypatch.setattr(config, "CAPTURES_DIR", folder)
+    monkeypatch.setattr(config, "DATA_DIR", folder)
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", folder / "cameras")
+
+
+@pytest.fixture(autouse=True)
+def _no_connected_cameras(monkeypatch: pytest.MonkeyPatch) -> None:
+    """This computer's USB drivers and network must not change the camera list."""
+    monkeypatch.setattr("cameras.usb_driver.windows_usb_drivers", list)
+    monkeypatch.setattr("src.gui.window.camera.list_network_sources", dict)
+
+
 @pytest.fixture(scope="session")
 def qapp() -> "QApplication":
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance()
     return app if isinstance(app, QApplication) else QApplication([])
+
+
+@pytest.fixture
+def window(qapp: "QApplication", tmp_path: Path):
+    """The real window with an empty profile; no camera is chosen yet."""
+    import pyqtgraph as pg
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from src.gui.main_window import MainWindow
+    from src.gui.sidebar.display import RoiMode
+
+    from tests.helpers import saved_in
+
+    win = MainWindow(open_profile=saved_in(tmp_path / "state"))
+    win.show()
+    assert win.display_controls.roi_mode_radio.get() == RoiMode.ZOOMED  # default
+    win.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ROI)  # most tests
+    try:
+        yield win
+    finally:
+        win.close()
+        # Flush queued callbacks while the window still exists. Each closed window
+        # otherwise keeps thousands of Qt widgets until the test process exits.
+        qapp.processEvents()
+        for plot in win.findChildren(pg.PlotWidget):
+            # pyqtgraph owns both menus outside the window's widget tree.
+            item = plot.getPlotItem()
+            if item is None:
+                continue
+            for menu in (plot.getViewBox().menu, item.ctrlMenu):
+                if menu is not None:
+                    menu.deleteLater()
+        win.deleteLater()
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

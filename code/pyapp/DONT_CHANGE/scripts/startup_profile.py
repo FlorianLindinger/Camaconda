@@ -70,7 +70,7 @@ def timings(folder: Path, start: int) -> List[Tuple[str, str]]:
 def cmd_startup_profile(_arguments: List[str]) -> None:
     """Launch the app once in terminal mode and measure startup."""
     from pyapp.DONT_CHANGE.scripts.config import settings
-    from pyapp.DONT_CHANGE.scripts.console_tools import print_fields, print_heading, print_info
+    from pyapp.DONT_CHANGE.scripts.console_tools import finish_tool, print_fields, print_heading, print_info
     from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import project_app_id
     from pyapp.DONT_CHANGE.scripts.errors import SetupError
     from pyapp.DONT_CHANGE.scripts.standalone.processes import batch_command
@@ -102,6 +102,7 @@ def cmd_startup_profile(_arguments: List[str]) -> None:
         if code:
             raise SetupError(f"Launch failed with exit code {code}. Timings are partial.")
         if not (folder / "ready").exists():
+            finish_tool("CHECK OUTPUT")
             print_info("No new wrapper reported ready. The launch may have been cancelled or forwarded.")
         elif not (folder / "window").exists():
             print_info("No app window observed before exit or the observation timeout.")

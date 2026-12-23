@@ -1,5 +1,5 @@
 {
-  "launcher_version": "1.2.0",
+  "launcher_version": "2.2.0",
   "note": "Written by pyapp_tools/release: what was protected at that release. Do not edit by hand.",
   "PROTECTED_PATHS": [
     "B\\run.bat",
@@ -51,6 +51,7 @@
     "dev"
   ],
   "PROTECTED_DEV_TOOL_COMMANDS": [
+    "update-app",
     "compilation",
     "compilation-presets",
     "compilation-rebuild",
@@ -58,6 +59,7 @@
     "compile-app",
     "setup-linux",
     "test-linux",
+    "run-linux-build",
     "compile-linux",
     "validate-syntax",
     "clean-compilation",
@@ -89,6 +91,7 @@
     "status"
   ],
   "PROTECTED_SETTING_NAMES": [
+    "keep_on_update",
     "start_maximized",
     "prevent_sleep",
     "keep_display_awake",
@@ -138,6 +141,9 @@
     "enable_log_for_terminal_start",
     "keep_log_without_prints",
     "main_environment",
+    "user_state_id",
+    "user_state_mode",
+    "user_data_folder",
     "github_actions",
     "github_compilation_preset",
     "test_runs",
@@ -147,6 +153,8 @@
     "log_input_postfix",
     "log_input_prefix",
     "log_path",
+    "log_file_name",
+    "crash_log_file_name",
     "log_path_is_relative_to_start_folder_if_relative",
     "log_print_postfix",
     "log_print_prefix",
@@ -213,6 +221,12 @@
   ],
   "PROTECTED_APP_API_NAMES": [
     "RuntimeInfo",
+    "StatePaths",
+    "UserState",
+    "UserStateCancelled",
+    "open_user_state",
+    "user_state_paths",
+    "data_folder",
     "runtime_info",
     "launched",
     "notify",
@@ -235,6 +249,7 @@
     "on_close",
     "open_crash_logs",
     "open_log",
+    "open_settings",
     "report_issue",
     "set_title",
     "message_box",

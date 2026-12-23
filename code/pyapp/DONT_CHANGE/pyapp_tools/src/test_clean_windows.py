@@ -163,6 +163,17 @@ def clone_vm(run: Callable[..., str], vm: str, clone: str, base: Path) -> None:
     run(*command, "--name", f"PyApp-{clone}", "--uuid", clone, "--register")
 
 
+def delete_vm(run: Callable[..., str], clone: str, base: Path) -> None:
+    """Delete the clone; VirtualBox leaves its Logs folder in `base`."""
+    run("unregistervm", clone, "--delete")
+    folder = base / f"PyApp-{clone}"
+    for _ in range(10):
+        shutil.rmtree(str(folder), ignore_errors=True)
+        if not folder.exists():
+            return
+        time.sleep(0.5)  # VirtualBox may still write the last lines of its log
+
+
 def share_folder(
     run: Callable[..., str], clone: str, name: str, folder: Path, drive: str, *, readonly: bool = False
 ) -> None:
@@ -318,6 +329,7 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
                 except (OSError, RuntimeError):
                     return b""  # a VM that cannot even take a screenshot counts as unchanged
 
+            run("modifyvm", clone, "--vm-process-priority", "low")  # whoever uses this PC goes first
             try:
                 run("startvm", clone, "--type", "headless")
             except RuntimeError:
@@ -337,7 +349,7 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
                 finally:
                     run("controlvm", clone, "poweroff")
         finally:
-            run("unregistervm", clone, "--delete")
+            delete_vm(run, clone, base)
         if hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
             raise RuntimeError("The ZIP changed during the Windows test.")
 

@@ -6,6 +6,7 @@ from math import log1p
 import numpy as np
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import (
+    QColor,
     QContextMenuEvent,
     QFont,
     QImage,
@@ -34,7 +35,8 @@ from src.analysis.processing import (
 )
 from src.core.state import Status
 from src.gui.bottom_bar import clipped_text
-from src.gui.qt_widgets import ColoredProgressBar, LiveLabel
+from src.gui.widgets.level_bar import ColoredProgressBar
+from src.gui.widgets.live_label import LiveLabel
 
 
 class PowerColumn(QWidget):
@@ -120,7 +122,7 @@ class PowerColumn(QWidget):
                 "Blue · minimum",
             ),
             (status.low_percent, _LOW_COLOR, "Cyan · 5th percentile"),
-            (status.median_percent, _MEDIAN_COLOR, "White · median"),
+            (status.median_percent, _MEDIAN_COLOR, "Pink · median"),
             (status.mean_percent, _MEAN_COLOR, "Violet · mean"),
             (status.high_percent, _HIGH_COLOR, "Yellow · 95th percentile"),
             (status.peak_hold_percent, _PEAK_COLOR, "Red “MAX” · highest since reset"),
@@ -132,6 +134,10 @@ class PowerColumn(QWidget):
             # labelled, thicker line: the only marker that holds its value over time
             label = f"MAX\n{status.peak_hold_percent:.0f}"
             bar_markers.append((status.peak_hold_percent, _PEAK_COLOR, label))
+        contour_colors = dict(config.BEAM_CONTOURS)
+        for fraction, value in status.contour_percents:
+            color = QColor(*contour_colors[fraction]).name()
+            bar_markers.append((value, color, config.CONTOUR_LABELS[fraction]))
         self.bar.set_markers(bar_markers)
         self.histogram.set_counts(status.histogram or ())
         text = [
@@ -155,6 +161,11 @@ class PowerColumn(QWidget):
                 f"{label}: {value:.1f} %"
                 for value, _, label in markers
                 if value is not None
+            )
+            text.extend(
+                f"Beam contour at {config.CONTOUR_LABELS[fraction]} of the peak, "
+                f"in its color in the image: {value:.1f} %"
+                for fraction, value in status.contour_percents
             )
             text.append("Double click, right click or Ctrl+P resets the peak.")
         self.setToolTip("\n".join(text))

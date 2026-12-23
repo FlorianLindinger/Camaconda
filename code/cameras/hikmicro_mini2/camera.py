@@ -24,7 +24,7 @@ class HikmicroCamera(Camera):
     full_scale = settings.FULL_SCALE
 
     def __init__(self, device_idx: int = 0):
-        self.device_idx = int(device_idx)
+        self.device_idx = device_idx
         self._capture: cv2.VideoCapture | None = None
         self._frame_bytes = settings.SENSOR_WIDTH * settings.FRAME_HEIGHT * 2
 
@@ -74,7 +74,7 @@ class HikmicroCamera(Camera):
         return raw.reshape(settings.SENSOR_HEIGHT, settings.SENSOR_WIDTH).copy()
 
     def is_connected(self) -> bool:
-        return self._capture is not None and bool(self._capture.isOpened())
+        return self._capture is not None and self._capture.isOpened()
 
     def close(self) -> None:
         if self._capture is not None:

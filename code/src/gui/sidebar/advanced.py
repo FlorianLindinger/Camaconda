@@ -3,6 +3,7 @@
 from __future__ import annotations  # MainWindow only in annotations: see TYPE_CHECKING
 
 import logging
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,14 +11,11 @@ import pyapp_api
 from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from src import config
-from src.gui.qt_widgets import (
-    Button,
-    Checkbox,
-    CollapsibleSection,
-    FloatSelector,
-    IntSelector,
-)
 from src.gui.sidebar.diagnostics import Diagnostics
+from src.gui.widgets.buttons import Button
+from src.gui.widgets.choices import Checkbox
+from src.gui.widgets.number_fields import FloatSelector, IntSelector
+from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -25,6 +23,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 SIMULATED_LABEL = "Debug: Simulated beam"
+UNDO_USB_DRIVER_TEXT = "Undo USB Driver Install…"
 REPORT_TEXT = "Report a Problem or Request a Feature…"
 
 
@@ -35,7 +34,9 @@ class AdvancedControls:
         self._window = window
         self.diagnostics = Diagnostics(window.acquisition)
         self.max_power_selector = FloatSelector(
-            lambda value: window._set_camera_limit("max_power_allowed_percent", value),
+            lambda value: window.camera_manager.set_camera_limit(
+                "max_power_allowed_percent", value
+            ),
             start_value=Camera.max_power_allowed_percent,
             min_float=0,
             max_float=1e6,
@@ -44,31 +45,31 @@ class AdvancedControls:
             restore_closed_state=False,
         )
         self.max_power_selector.setToolTip(
-            "Red banner and window above this peak power. Remembered for the connected "
-            "camera (its default: MAX_POWER_ALLOWED_PERCENT in its settings.py, "
+            "Red banner and window above this peak power (default: "
+            " MAX_POWER_ALLOWED_PERCENT in its settings.py, "
             "normally 99 %)."
         )
         self.max_power_selector.setEnabled(False)
         self.disable_power_warning_checkbox = Checkbox(
-            window._set_power_warning_disabled,
+            window.status_reports.set_power_warning_disabled,
             "Disable high power banner for this camera",
             restore_closed_state=False,
         )
         self.disable_power_warning_checkbox.setEnabled(False)
         self.disable_power_warning_checkbox.setToolTip(
             "No red banner, red window and system alert at high power for the "
-            "connected camera; remembered for it. The messages in the output follow "
+            "connected camera. The messages in the output follow "
             "their own setting."
         )
         self.disable_power_messages_checkbox = Checkbox(
-            window._set_power_messages_disabled,
+            window.status_reports.set_power_messages_disabled,
             "Disable high power messages for this camera",
             restore_closed_state=False,
         )
         self.disable_power_messages_checkbox.setEnabled(False)
         self.disable_power_messages_checkbox.setToolTip(
             "No 'Power above ... %' and 'Power was above ...' messages in the output "
-            "for the connected camera; remembered for it. The banner follows its own "
+            "for the connected camera. The banner follows its own "
             "setting."
         )
         self.power_notification_checkbox = Checkbox(
@@ -86,13 +87,6 @@ class AdvancedControls:
         self.hide_integrated_camera.setToolTip(
             "Hide built-in webcams from the camera list. Clear this to select one again."
         )
-        self.show_aravis_cameras = Checkbox(
-            label="Show Aravis cameras", start_value=False
-        )
-        self.show_aravis_cameras.setObjectName("show_aravis_cameras")
-        self.show_aravis_cameras.setToolTip(
-            "Discover GigE Vision and USB3 Vision devices when you open the camera list."
-        )
         self.offer_package_installs = Checkbox(
             label="List installs for all camera types", start_value=False
         )
@@ -100,18 +94,44 @@ class AdvancedControls:
         self.offer_package_installs.setToolTip(
             "List 'Install support: ...' entries in the camera dropdown for every "
             "camera type whose Python package is missing. Off: only for cameras found "
-            "on USB (network cameras need this on)."
+            "on USB (network cameras need this on). Also looks for GigE Vision cameras "
+            "without a wired network connection."
         )
+        self.switch_usb_driver_button = Button(
+            lambda: window.camera_manager.switch_usb_driver(),
+            "Switch Camera to WinUSB…",
+        )
+        self.switch_usb_driver_button.setToolTip(
+            "Use a connected USB3 Vision camera without the manufacturer's software: "
+            "replaces its driver by the WinUSB driver of Windows. The manufacturer's "
+            "programs then no longer find it. Needs an administrator. The camera "
+            "dropdown offers this by itself if the manufacturer's software is missing."
+        )
+        self.switch_usb_driver_button.setEnabled(sys.platform == "win32")
+        self.undo_usb_driver_button = Button(
+            window.camera_manager.undo_usb_driver, UNDO_USB_DRIVER_TEXT
+        )
+        self.undo_usb_driver_button.setToolTip(
+            "Remove the WinUSB driver that Camaconda gave a camera through 'Install USB "
+            "driver' or 'Switch Camera to WinUSB'. Windows then uses the manufacturer's "
+            "driver again if it is installed. Needs an administrator."
+        )
+        self.undo_usb_driver_button.setEnabled(sys.platform == "win32")
         self.open_camera_types_button = Button(
-            window._open_camera_types_folder, "Open Camera Types Folder"
+            window.camera_manager.open_camera_types_folder, "Open Camera Types Folder"
         )
         self.open_camera_types_button.setToolTip(
             "code/cameras: a folder with code and settings.py for each camera type, and "
             "the template for adding one. The connected camera's own files are under "
             "'Camera power scale'."
         )
+        self.test_camera_button = Button(window.open_camera_test, "Test Camera…")
+        self.test_camera_button.setToolTip(
+            "Check the connection, frames, exposure and gain of the selected camera. "
+            "The report helps with a bug report or when you add a camera type."
+        )
         self.always_awake_checkbox = Checkbox(
-            window._set_always_awake, "Prevent screen dimming and sleep"
+            window.status_reports.set_always_awake, "Prevent screen dimming and sleep"
         )
         self.always_awake_checkbox.setObjectName("always_awake")
         self.always_awake_checkbox.setToolTip(
@@ -119,13 +139,14 @@ class AdvancedControls:
             "Off: only during captures and long-term runs."
         )
         self.simulate_warning_checkbox = Checkbox(
-            lambda _v: window._update_warning_banner(), "Simulate High Power Warning"
+            lambda _v: window.status_reports.update_warning_banner(),
+            "Simulate High Power Warning",
         )
         self.simulate_warning_checkbox.setToolTip(
             "Show the high power warning banner for testing"
         )
         self.simulated_beam_checkbox = Checkbox(
-            window._toggle_simulated_beam, SIMULATED_LABEL
+            window.camera_manager.toggle_simulated_beam, SIMULATED_LABEL
         )
         self.simulated_beam_checkbox.restore_closed_state = False
         self.simulated_beam_checkbox.setToolTip(
@@ -175,11 +196,13 @@ class AdvancedControls:
                 self.disable_power_messages_checkbox,
                 self.power_notification_checkbox,
             ),
+            window.performance.section(),
             CollapsibleSection(
                 "Camera list",
                 self.hide_integrated_camera,
                 self.offer_package_installs,
-                self.show_aravis_cameras,
+                self.switch_usb_driver_button,
+                self.undo_usb_driver_button,
             ),
             CollapsibleSection(
                 "Interface",
@@ -196,6 +219,7 @@ class AdvancedControls:
                 self.simulated_beam_checkbox,
                 self.simulate_warning_checkbox,
                 self.diagnostics,
+                self.test_camera_button,
                 self.open_camera_types_button,
                 expanded=False,
             ),

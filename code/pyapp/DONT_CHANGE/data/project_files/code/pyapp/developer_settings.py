@@ -1,7 +1,7 @@
 """Developer settings: the program's identity, Python and packages, logging, and what happens when it ends.
 
 Most apps only need the Quick start section; the last one, Fine-tuning, can stay folded.
-Relative paths in this file are interpreted as relative to this file.
+Relative paths start at this file unless a setting documents another base.
 
 Settings marked [bootstrap] are also read by the Windows bootstrap before any Python
 exists. Keep each of them on ONE line as a plain literal ("text", True, False):
@@ -22,6 +22,22 @@ program_name = "PyApp-Template"
 # the app as APP_VERSION, and needed for check_for_app_updates. Raise it with each release.
 # None: no version is shown.
 app_version = None
+
+# --- Saved settings ---
+# App profile ID. PyApp converts it to a lowercase, Windows-safe folder name
+# (for example "PyApp-Template" becomes "pyapp-template").
+# Use a fixed ID before renaming a released app. Empty disables user state.
+user_state_id = f"{program_name}"
+# One storage choice for user settings, logs, crash logs and the GUI profile.
+# "prompt_installed" uses installed storage unless both copies differ and you choose portable.
+# "prompt_portable" uses portable storage unless both copies differ and you choose installed.
+# If the location cannot be written, both use the other one for that run.
+# "installed" and "portable" always use the selected location. "prefer_installed" and "prefer_portable"
+# fall back if the preferred settings, profile or enabled log folders cannot be written.
+user_state_mode = "prompt_installed"
+# Installed data folder. {documents} uses the current user's Windows Documents location.
+# {program_name} uses a filename-safe app name. Paths such as "My Apps/Data" start in Documents.
+user_data_folder = "{documents}/{program_name}"
 
 # --- Python and packages ---
 # [bootstrap] Python version requested from uv:
@@ -119,7 +135,7 @@ keep_display_awake = False
 #   "https://..."   any other issue form; the report goes into its title and body (no update checks)
 github_repository = ""
 # Let the people using the app open a prefilled problem report / feature request on github_repository:
-# the crash window, the jump list entries, pyapp_api.report_issue and code/pyapp/report.
+# the crash window, the jump list entries, pyapp_api.report_issue and code/pyapp/bugs_and_feature_requests.
 # False: they are left out.
 problem_reports = True
 feature_requests = True
@@ -127,9 +143,13 @@ feature_requests = True
 # --- Updates ---
 # Tell the people using the app when a newer release of it is on github_repository: its latest release
 # tag (e.g. "v1.3.0") is compared with app_version; a Windows notification (a click opens the release
-# page) once per new version. Asks GitHub at most once a day, in the background; never downloads or
-# updates anything. Also the jump list's "check_for_updates". Only with a GitHub repository and app_version.
+# page) once per new version. Asks GitHub at most once a day, in the background; installs nothing by
+# itself. Also for the jump list's "check_for_updates" and "change_version". Only with a GitHub repository and app_version.
 check_for_app_updates = True
+# Files and folders of the app that an update or downgrade (dev tool "update-app", also in "Check for
+# updates") must not replace even though the app ships them, relative to the project folder, e.g.
+# ["code/presets", "code/calibration*.json"]. Files the app does not ship are always kept.
+keep_on_update = []
 
 # --- GitHub Actions and Git hooks ---
 # GitHub Actions for this app; Setup creates or removes their files in .github/workflows (not in
@@ -180,8 +200,9 @@ open_folder_shortcut_name = f"{program_name} (<folder>)"
 open_help_shortcut_name = f"{program_name} (Help)"
 
 # --- What the Settings, Folder and Help shortcuts open ---
-# File that the Settings shortcut opens, for the people using the app (any file type; "" to disable).
-# This does not change Python imports or sys.path. Keep importable Python settings beside your app.
+# Editable portable settings file (any file type; "" disables the shortcut).
+# The installed copy is in user_data_folder. For the default path below, Setup seeds a missing
+# settings.py from default_settings.py next to this file. The app can use import settings.
 # The shortcut follows a changed path; run Setup only after switching it on or off (""):
 user_settings_path = "..\\settings.py"
 # Folder that the Folder shortcut opens, e.g. where the app saves captures or exports, relative to
@@ -207,8 +228,8 @@ desktop_shortcuts = []
 # region Logging and crash files
 
 # --- Logging and prints ---
-# Write a log file (location: log_path below). Logging turns stdout/stderr into pipes,
-# so turn the terminal one off if the app needs a real console (TTY):
+# Write a log file into the folder "logs" (in user_data_folder; in portable mode in the project folder).
+# Logging turns stdout/stderr into pipes, so turn the terminal one off if the app needs a real console (TTY):
 enable_log_for_terminal_start = True
 # Without a terminal, the log is the only place where prints end up:
 enable_log_for_no_terminal_start = True
@@ -217,17 +238,10 @@ enable_log_for_no_terminal_start = True
 print_prefix = ""
 input_prefix = ""
 
-# --- Log files ---
-# Accepts strftime codes, e.g. "log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
-# After changing the folder, run Setup again (the Logs shortcut opens it) and update the root .gitignore's /logs/* rule.
-log_path = "..\\..\\logs\\log_%Y-%m-%d_%H-%M-%S.txt"
-
 # --- Crash logs ---
-# A text file with the error report, written after every failure and after Ctrl+C. It also has everything the app printed, if logging is on.
+# A text file with the error report in the folder "crash logs" (next to "logs"), written after every failure and
+# after Ctrl+C. It also has everything the app printed, if logging is on.
 enable_crash_log = True
-# Accepts strftime codes, e.g. "crash_log_%Y-%m-%d_%H-%M-%S.txt". "" to disable.
-# After changing the folder, run Setup again (the Crash Logs shortcut opens it) and update the root .gitignore's /crash logs/* rule.
-crash_log_path = "..\\..\\crash logs\\crash_log_%Y-%m-%d_%H-%M-%S.txt"
 
 # endregion
 
@@ -416,8 +430,8 @@ icon_symbol_tile_fill = 0.9
 # Taskbar right-click menu, in dictionary order. Use "on" or "off" for menu actions.
 # Shortcut entries also accept "auto" to follow the shortcut setting. "on" shows an available
 # action even without a named shortcut. Report and feature-request entries require their switches and
-# github_repository; the update entry requires check_for_app_updates and a GitHub repository; help
-# requires help_url_or_path.
+# github_repository. The entries check_for_updates and change_version (another release, newer or older)
+# require check_for_app_updates, app_version (shown in the title) and a GitHub repository. Help requires help_url_or_path.
 # Minimize to tray and Always on top apply to desktop windows. Restart uses this button's mode.
 # Each button's own launch mode is supplied by Windows below the menu. Keep the other launch modes
 # last to group them with it. For each separator, use a unique key like "SEPARATOR_1".
@@ -438,6 +452,7 @@ taskbar_jump_list = {
     "report_problem": "on",
     "request_feature": "on",
     "check_for_updates": "on",
+    "change_version": "on",
     "SEPARATOR_3": "auto",
     "restart": "on",
     "stop": "auto",
@@ -452,7 +467,7 @@ jump_list_labels = {
     "terminal": "Start with terminal",
     "no_terminal": "Start without terminal",
     "browser_terminal": "Start in browser",
-    "project_folder": "Open project folder",
+    "project_folder": "Open app folder",
     "minimize_to_tray": "Minimize to tray",
     "always_on_top": "Always on top (on/off)",
     "restart": "Restart",
@@ -461,6 +476,7 @@ jump_list_labels = {
     "report_problem": "Report a problem",
     "request_feature": "Request a feature",
     "check_for_updates": "Check for updates",
+    "change_version": "Change version",
 }
 
 # --- Batch shortcuts and hidden files ---
@@ -483,10 +499,10 @@ hide_root_items = {
 # False: the log is removed when the app printed nothing and ended successfully. True: it stays and tells
 # when the app ran, and for how long.
 keep_log_without_prints = False
-# A relative log_path starts at: False = this file, True = the folder of the starting shortcut.
-log_path_is_relative_to_start_folder_if_relative = False
-# A relative crash_log_path starts at: False = this file, True = the folder of the starting shortcut.
-crash_log_path_is_relative_to_start_folder_if_relative = False
+# Names of the files in "logs" and "crash logs". Accepts strftime codes. An ID of the run is added at the end
+# (in compiled apps a number, if the name exists).
+log_file_name = "log_%Y-%m-%d_%H-%M-%S.txt"
+crash_log_file_name = "crash_log_%Y-%m-%d_%H-%M-%S.txt"
 # Text added before each print and input in the log file (same format as print_prefix):
 log_print_prefix = "%y-%m-%d %H:%M | "
 log_input_prefix = ""

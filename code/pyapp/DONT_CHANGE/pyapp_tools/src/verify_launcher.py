@@ -1,6 +1,7 @@
 """Lint, format-check and type-check the launcher (code/pyapp/DONT_CHANGE).
 
-Uses the launcher's own ruff.toml and pyrefly.toml (Python 3.8, 120 columns). Usage:
+Uses the launcher's own ruff.toml and pyrefly.toml (Python 3.8, 120 columns). Pyrefly's type data starts at
+Python 3.10, so an older mypy looks for functions that Python 3.8 does not have. Usage:
 
     verify_launcher.bat            check only
     verify_launcher.bat --fix      apply Ruff's safe fixes and formatting first
@@ -20,11 +21,27 @@ from typing import Dict, List, Optional, Tuple
 
 import _github_summary
 import _ui
-from _paths import DONT_CHANGE_DIR
+from _paths import CODE_DIR, DONT_CHANGE_DIR
 
 # The shared defaults also apply to opt-in app checks. The launcher exercises --extend-project-excludes.
 MINIMUM_VERSIONS: Dict[str, Tuple[int, ...]] = {"ruff": (0, 17, 0), "pyrefly": (1, 4, 0)}
 LAUNCHER_PYREFLY_MINIMUM = (1, 5, 0)
+# The last mypy with the type data of Python 3.8. It needs a Python of its time to run on.
+MYPY, MYPY_PYTHON = "mypy==1.14.1", "3.12"
+# The parts of the launcher that run in the app's Python.
+MYPY_FILES = ("app_api.py", "pyapp_settings.py", "scripts", "browser_terminal")
+# Pyrefly checks these better; here only names, attributes and arguments that Python 3.8 lacks matter.
+MYPY_LEFT_TO_PYREFLY = (
+    "arg-type",
+    "assignment",
+    "has-type",
+    "misc",
+    "no-redef",
+    "operator",
+    "type-var",
+    "union-attr",
+    "var-annotated",
+)
 
 
 def version_text(version: Tuple[int, ...]) -> str:
@@ -75,6 +92,19 @@ def latest_command(tool: str) -> List[str]:
     return [uv, "tool", "run", "--isolated", "--refresh", "--from", requirement, tool]
 
 
+def python38_command() -> Optional[List[str]]:
+    """The check for functions that Python 3.8 does not have; None without uv, which provides the old mypy."""
+    uv = os.environ.get("PYAPP_UV") or shutil.which("uv")
+    if not uv:
+        return None
+    options = ["--python-version=3.8", "--platform=win32", "--config-file=", "--no-error-summary"]
+    options += ["--namespace-packages", "--explicit-package-bases", "--ignore-missing-imports", "--check-untyped-defs"]
+    options += [r"--exclude=(^|[\\/])(tests|__main__\.py)", f"--cache-dir={Path(tempfile.gettempdir()) / 'pyapp-mypy'}"]
+    options += [f"--disable-error-code={code}" for code in MYPY_LEFT_TO_PYREFLY]
+    files = [str((DONT_CHANGE_DIR / name).relative_to(CODE_DIR)) for name in MYPY_FILES]
+    return [uv, "tool", "run", "--python", MYPY_PYTHON, "--from", MYPY, "mypy", *options, *files]
+
+
 def only_warnings(report: Path) -> bool:
     """True when Pyrefly reported at least one diagnostic and all are warnings."""
     try:
@@ -104,13 +134,20 @@ def _run_tool(
     )
 
 
-def run_check(label: str, command: List[str], *, pyrefly: bool = False, allow_warnings: bool = False) -> bool:
+def run_check(
+    label: str,
+    command: List[str],
+    *,
+    pyrefly: bool = False,
+    allow_warnings: bool = False,
+    cwd: Path = DONT_CHANGE_DIR,
+) -> bool:
     _ui.heading(label)
     capture = not _ui.interactive()
     if pyrefly:
         completed = run_pyrefly(command, DONT_CHANGE_DIR, capture, allow_warnings=allow_warnings)
     else:
-        completed = _run_tool(command, DONT_CHANGE_DIR, capture)
+        completed = _run_tool(command, cwd, capture)
     if capture and completed.stdout:
         _ui.info(completed.stdout.decode("utf-8", "replace").rstrip())
     code = completed.returncode
@@ -187,15 +224,20 @@ def main() -> int:
     results = [(label, run_check(label, command)) for label, command in checks]
     passed = run_check("Pyrefly", [*pyrefly, "check"], pyrefly=True, allow_warnings=arguments.allow_warnings)
     results.append(("Pyrefly", passed))
+    python38 = python38_command()
+    if python38:
+        results.append(("Python 3.8 names", run_check("Python 3.8 names (mypy)", python38, cwd=CODE_DIR)))
     _ui.heading("Result")
     _ui.fields((label, "passed" if passed else "FAILED") for label, passed in results)
+    if not python38:
+        _ui.warn("Not checked: functions that Python 3.8 does not have. That needs uv.")
     _ui.blank_line()
     if all(passed for _, passed in results):
         _ui.success("The launcher passed verification.")
         return 0
     _ui.error("The launcher failed verification.")
     rows = [(label, "passed" if passed else "**failed**") for label, passed in results]
-    _github_summary.write("**Ruff and Pyrefly: failed**\n\n" + _github_summary.table(("Check", "Result"), rows))
+    _github_summary.write("**Launcher verification: failed**\n\n" + _github_summary.table(("Check", "Result"), rows))
     return 1
 
 

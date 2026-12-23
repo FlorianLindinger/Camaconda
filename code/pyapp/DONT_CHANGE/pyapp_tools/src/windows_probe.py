@@ -24,6 +24,7 @@ def main() -> int:
     marker = work / "started.txt"
     if not output.is_dir() or Path(__file__).parent != Path(r"\\VBOXSVR\PyAppInput"):
         raise RuntimeError("Only run this probe in the disposable guest.")
+    sys.path.insert(0, str(Path(__file__).parent))
     print("Bootstrap Python", sys.version, sys.executable)
     check_account()
     log = output / "launcher.log"
@@ -40,11 +41,17 @@ def main() -> int:
         clear_bootstrap()
         launch(project, marker)
         print("PASS Offline Setup and launch with bundled Python, uv and idna")
+        sys.path.insert(0, str(project / "code"))
+        import windows_desktop
+
+        windows_desktop.exercise_browser(project, output, stop=True)
     else:
         fresh.prepare_clone(project, marker)
         settings = project / "code/pyapp/developer_settings.py"
         with settings.open("a", encoding="utf-8") as stream:
             stream.write('packages = "idna==3.10"\n')
+            # prepare_clone turns it off for the user's PC; this guest has no other copies.
+            stream.write('browser_terminal_shortcut_name = f"{program_name} (Browser)"\n')
         script = project / "code/main.py"
         script.write_text(
             'import idna\nif idna.__version__ != "3.10":\n    raise RuntimeError("Wrong package version")\n'
@@ -75,7 +82,6 @@ def main() -> int:
         source = hashlib.sha256(package.read_bytes()).hexdigest()
         portable = hashlib.sha256((output / "offline.zip").read_bytes()).hexdigest()
         (output / "portable.txt").write_text(f"{source} {portable}", encoding="ascii")
-        sys.path.insert(0, str(Path(__file__).parent))
         sys.path.insert(0, str(moved / "code"))
         import windows_desktop
         import windows_situations

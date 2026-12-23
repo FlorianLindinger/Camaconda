@@ -9,7 +9,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import QDialog, QGridLayout, QLabel, QVBoxLayout, QWidget
 from src.core.state import Settings
-from src.gui.qt_widgets import Button
+from src.gui.widgets.buttons import Button
 
 
 @dataclass(frozen=True)
@@ -89,7 +89,7 @@ def readiness_checks(
     for key, title in (("d4s", "D4σ"), ("d80", "D80")):
         if any(size.startswith(key) for size in measured_sizes):
             problems = tuple(flags.get(title, ()))
-            checks.append(Check(key, f"{title} inside the ROI", problems))
+            checks.append(Check(key, f"{title} reliable", problems))
     if general:
         checks.append(Check("other", "Other", tuple(general)))
     return checks

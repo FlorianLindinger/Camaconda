@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Dict, Set
+from typing import Dict, List, Set
 
 from project_location import CODE, DONT_CHANGE, PROJECT_ROOT
 
@@ -57,6 +57,7 @@ class LauncherFileTests(unittest.TestCase):
                 "scripts/bootstrap",
                 "scripts/desktop",
                 "scripts/github",
+                "scripts/compiled",
                 "scripts/standalone",
                 "scripts/dev_tools",
                 "scripts/env",
@@ -94,7 +95,7 @@ class LauncherFileTests(unittest.TestCase):
 
     def test_bootstrap_and_launcher_agree_on_the_environment_folder(self):
         settings = (DONT_CHANGE / "pyapp_settings.py").read_text(encoding="utf-8")
-        self.assertIn('GENERATED_DIR = BACKEND_DIR + "\\\\generated"', settings)
+        self.assertIn('GENERATED_DIR = make_abs("..\\\\generated")', settings)
         script = (DONT_CHANGE / "scripts" / "bootstrap" / "resolve_runtime.py").read_text(encoding="utf-8")
         self.assertIn('GENERATED_DIR = BACKEND_DIR / "generated"', script)
         batch = (DONT_CHANGE / "scripts" / "bootstrap" / "ensure_runtime.bat").read_text(encoding="utf-8")
@@ -198,6 +199,26 @@ class StandaloneTests(unittest.TestCase):
                         self.assertNotIn(top, siblings, f"{where}: import siblings relatively (from . import {top})")
                         if stdlib is not None:
                             self.assertIn(top, stdlib, f"{where}: {name} is not standard library")
+
+    def test_the_browser_terminal_imports_nothing_outside_its_folder(self):
+        # Its README promises that the copied folder works in other projects.
+        folder = DONT_CHANGE / "browser_terminal"
+        own = {path.stem for path in folder.glob("*.py")}
+        allowed = own | set(getattr(sys, "stdlib_module_names", ()))  # Python 3.10+
+        for path in sorted(folder.glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                names: List[str] = []
+                if isinstance(node, ast.ImportFrom):
+                    self.assertLessEqual(node.level, 1, f"{path.name}:{node.lineno} leaves the folder")
+                    names = [] if node.level else [node.module or ""]
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                for name in names:
+                    top = name.split(".")[0]
+                    with self.subTest(path.name, name=name):
+                        self.assertNotIn(top, ("pyapp", "scripts", "pyapp_settings"))
+                        if len(allowed) > len(own):
+                            self.assertIn(top, allowed)
 
 
 class ReadmeLinkTests(unittest.TestCase):

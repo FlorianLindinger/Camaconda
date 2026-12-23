@@ -1,5 +1,120 @@
 # App changelog
 
+## 1.2.0 - 2026-12-23
+
+- Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
+  Existing files stay in the Camaconda folder.
+- Settings, window layout and camera calibrations are saved in `Documents\Camaconda` too, so they
+  are kept when you update, move or replace Camaconda. Those of 1.1.1 and older are not taken over.
+  To keep them, copy the `cameras` folder from `code\src\local_data` to `Documents\Camaconda`.
+- D4σ, D80 and M² are no longer far too large with camera noise. A small beam in a large region could
+  measure several times too wide. Expect smaller values than in earlier versions. Beams that are
+  too weak to measure give no value.
+- **Peak/noise** is a new readout beside D4σ. When noise hides the size of a visible beam, **Quality
+  problems** suggests a smaller region or frame averaging. It no longer asks to enlarge the region
+  around a weak beam.
+- More settings are saved for each camera: average frames, two-photon correction, **Auto-lower
+  exposure** with its two levels, and the fit limits for width in px, amplitude, offset and peak. The
+  first camera you connect keeps your present values. Others start with the defaults.
+- A small camera symbol and the hover text mark every setting that is saved for each camera.
+- The first start says where Camaconda saves your data.
+- Exposure, gain, signal scale and orientation saved with an image are those of its own frame, also
+  if you change them while it arrives.
+- A snapshot that fails, for example because the disk is full, no longer leaves a broken file or
+  destroys the file it should replace.
+- Long-term runs keep only the quantities you record in memory. The start of a large run says how
+  much memory it can need.
+- **Camera diagnostics** and the terminal say why an SDK could not look for its cameras, for example
+  because of a missing DLL. The camera list only stayed empty before.
+- A FLIR Boson keeps its calibrations and reconnects when it does not answer on its COM port, if it
+  answered there before and its USB connection reports a serial number.
+- Aravis works with Point Grey USB cameras, so they can run without FlyCapture2, Spinnaker or an
+  account. Before, Camaconda refused to open them. It also turns gamma
+  off, knows the pixel size of common models and skips frames with the old exposure or gain.
+- **Install USB driver** in the camera list gives a USB3 Vision camera (such as Point Grey) or Seek
+  Thermal camera without a driver the WinUSB driver of Windows. It needs no download, only an
+  administrator's confirmation. **Advanced → Camera list → Undo USB Driver Install…** removes it.
+  Tested with a Point Grey Blackfly only.
+- **Use without the manufacturer's software** in the camera list replaces the manufacturer's driver of
+  such a camera, so it works without that software. The entry appears if the software is missing.
+  **Advanced → Camera list → Switch Camera to WinUSB…** does the same at any time. The same undo
+  button brings the driver back.
+- Seek Thermal cameras get one entry that installs the driver and the Python packages.
+- The camera list always shows USB cameras found through Aravis, and looks for GigE cameras in the
+  background if a wired network is connected. **Show Aravis cameras** is gone.
+- The settings glide when you scroll with the mouse wheel, and the plots update less often meanwhile.
+- The reference image of the **Diff** tab is `cameras\diff-reference.tiff` in `Documents\Camaconda`.
+  **Licenses** opens a temporary file.
+- A damaged copy of the Aravis camera driver is repaired at the next start.
+- In your own Python 3.10 environment, a damaged background file no longer stops the live image.
+- PNG snapshots work in folders and with labels that contain characters such as `ü` or `µ`.
+- Two running copies of Camaconda no longer overwrite each other's saved settings.
+- The start no longer prints "Failed to create a precise timer".
+- After closing a maximized window, the dividers between the image, Metrics and the other panels
+  come back exactly where they were.
+- Recording raw TIFF and color MP4 together is faster: about 65 instead of 43 frames per second with
+  1920 × 1200 pixels, so fewer frames are dropped.
+- Snapshot TIFFs are compressed without loss. They are often many times smaller.
+- After a camera reconnects, the first frames taken before your exposure and gain are restored no
+  longer count in Metrics, the peak line and recordings. FLIR/Point Grey cameras also skip the
+  3 frames after each exposure or gain change, also while you drag the slider.
+- The max and min lines in Metrics take every sample. They missed samples between two redraws, so a
+  sample could lie above the max line.
+- Moving and zooming the image is smoother. The other panels update once per second meanwhile.
+- The power bar and saved color images mark the levels of the beam contours (1/2 and 1/e²) in the
+  colors of the contours. The median mark is now pink instead of white.
+- The 3D view shows the beam contours. The lines of the Gaussian fit through its center are magenta.
+- The Peak power plot shades 95 to 100 %, where the signal is close to clipping.
+- Screenshots show the exposure below the image.
+- The label field in the bar grows when there is free space.
+- **Check for updates** in the taskbar menu can install a newer Camaconda release. **Change version**
+  lists all releases, also older ones. Settings, camera calibrations and captures stay.
+- The single `.exe` can download a newer release and replace itself after asking.
+- **Advanced → Performance** has presets for the update rates of the image, contours, fit, beam sizes
+  and plots: **Balanced**, **Maximum FPS** and **Low power**. **Low power on battery** switches to
+  that preset on battery and back when plugged in. Rates that you change meanwhile stay. **Reduce
+  analysis load** moved there from **Metrics**, and **Max screen FPS** is new. A **⚡** button for
+  the bars switches to the next preset. It is off by default (**Top & bottom bars → Buttons**).
+- Camaconda needs less CPU time, with 1920 × 1200 pixels at 40 FPS about a third less. Images are no
+  longer drawn twice and OpenCV uses at most 4 threads.
+- A **⌖** button centers the ROI or the zoomed view on the brightest pixel of the image. It is off
+  by default. Turn it on under **Top & bottom bars → Buttons**.
+- Webcams and all SDK cameras (Basler, Allied Vision, IDS, Thorlabs, GenTL and pylablib cameras) also
+  skip the 3 frames after an exposure or gain change. A frame with the old exposure could bring the
+  old peak line and maximum back.
+- **Advanced → Debug → Test Camera…** checks the connection, frames, exposure and gain of a camera and
+  gives a report to copy into a bug report. Guided steps also check darkness, saturation and
+  unplugging. The command is `python -m cameras.check`.
+- **Advanced → Performance → Performance Test…** shows what limits the frame rate on your computer and
+  suggests a preset. The command is `python -m src.performance_test`.
+- If the window does not respond for 2 seconds, the log lists what each part of the program was
+  doing.
+- The window opens without waiting for the search for cameras. A slow camera SDK no longer delays it.
+- **Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ about 6 times faster. Widths change by up
+  to about 0.5 %, so it is off by default.
+- Camaconda needs less time for each camera image. With 1920 × 1200 pixels, it can keep up with
+  cameras about a third faster at 8 bit and two thirds faster at 16 bit. The frame rate of your
+  camera stays the same, and so do colors and measured values.
+- After you connect a camera, Metrics and the fit wait until the analyzed region is that of its own
+  image. The first values came from a dark corner of the image before, for as long as the image tab
+  was hidden.
+- A message warns when a recording lost frames: from slow saving, on the way from the camera, or because
+  Camaconda was slower than the camera.
+- The new readout **Missed camera frames** estimates how many frames did not arrive since you connected
+  the camera. It is off by default. Turn it on under **Top & bottom bars**.
+- The average line in **Metrics** starts with a window of 1 s instead of 0.5 s: 0.5 s before and
+  after each time. A window that you saved stays.
+- The plots in **Metrics** are drawn about three times faster when they show a long, noisy history. The
+  window reacts faster while a camera runs.
+- **For developers**, `code/cameras` has files to double-click: `Test a camera.cmd`,
+  `Test performance.cmd` and `Test camera code without cameras.cmd`. The template folder has
+  `Test this camera.cmd`, which tests a new camera type before it is registered.
+- **Metrics** starts with three plots instead of six, so the window reacts faster: peak power in the
+  upper half, ROI sum and average fit width below. Your own choice of plots stays. Turn the others on
+  under **Metrics → Plots**.
+- When a video encoder fails, the message names recording formats that do not need it.
+- Update the bundled PyApp-Template launcher to 2.1.0. Run Setup once after updating.
+
 ## 1.1.1 - 2026-12-20
 
 - Camera controls explain when pixel size, exposure, gain and the frame-rate limit can be edited.

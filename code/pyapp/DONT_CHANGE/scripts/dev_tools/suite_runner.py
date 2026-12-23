@@ -5,6 +5,7 @@ On GitHub Actions the counts and the failed tests also go to the run's summary p
 
 from __future__ import annotations
 
+import contextlib
 import html
 import importlib
 import os
@@ -12,7 +13,7 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterable, List, Optional, Protocol, Set, Tuple, TypeVar
+from typing import TYPE_CHECKING, Any, Iterable, List, Optional, Protocol, Set, Tuple, TypeVar
 
 if TYPE_CHECKING:
     from typing_extensions import override
@@ -24,6 +25,8 @@ else:
 
 
 DISCOVERY = "discovery"  # no named suite: every test the project's own rules find, manual ones too
+PROGRESS_VARIABLE = "PYAPP_TEST_PROGRESS"  # a file that gets "done total" while the tests run
+PROGRESS_SECONDS = 0.5
 SUITE_VARIABLE = "PYAPP_TEST_SUITE"  # read by pytest_plugin/pyapp_test_suite.py
 PLUGIN_DIR = Path(__file__).with_name("pytest_plugin")
 SUMMARY_ROWS = 50
@@ -145,6 +148,31 @@ class _Report(Protocol):
     longrepr: object
 
 
+class Progress:
+    """Write "done total" to the file that run-tests reads for the taskbar; nothing without one."""
+
+    def __init__(self) -> None:
+        self._target = os.environ.pop(PROGRESS_VARIABLE, "")  # not for test runs started by the tests
+        self._written = 0.0
+        self._done = 0
+        self.total = 0
+
+    def advance(self) -> None:
+        self._done += 1
+        now = time.monotonic()
+        if self._target and self.total and now - self._written >= PROGRESS_SECONDS:
+            self._written = now
+            with contextlib.suppress(OSError):
+                Path(self._target).write_text(f"{min(self._done, self.total)} {self.total}", encoding="utf-8")
+
+    # With parallel tests (pytest-xdist) the main process has no items, so the total stays unknown.
+    def pytest_collection_finish(self, session: _Session) -> None:
+        self.total = len(session.items)
+
+    def pytest_runtest_logfinish(self) -> None:
+        self.advance()
+
+
 class ResultPlugin:
     """Collect what the summary page shows. With parallel tests, the main process gets every report."""
 
@@ -228,7 +256,7 @@ def main(suite: str, framework: str, arguments: List[str]) -> int:
         if suite == "preview":
             arguments = [*arguments, "--collect-only", "-qqq", "-p", "no:cacheprovider"]
         started = time.monotonic()
-        code = int(pytest.main(arguments, plugins=[plugin, results]))
+        code = int(pytest.main(arguments, plugins=[plugin, results, Progress()]))
         if code in (0, 1) or results.failures:
             _write_summary(results.failures, results.passed, time.monotonic() - started)
         if suite == "preview" and code in (0, 5):
@@ -246,16 +274,37 @@ def main(suite: str, framework: str, arguments: List[str]) -> int:
         preview.report()
         return 0 if preview.total else 5
 
+    progress = Progress()
+
+    class Result(unittest.TextTestResult):
+        @override
+        def stopTest(self, test: unittest.TestCase) -> None:
+            super().stopTest(test)
+            progress.advance()
+
+    def result_for(stream: Any, descriptions: bool, verbosity: int) -> unittest.TextTestResult:
+        return Result(stream, descriptions, verbosity)
+
+    class Runner(unittest.TextTestRunner):
+        resultclass = staticmethod(result_for)
+
     class Program(unittest.TestProgram):
         @override
         def runTests(self) -> None:
             if suite != DISCOVERY:
                 self.test = filter_discovery(self.test, suite)
+            progress.total = self.test.countTestCases()
             super().runTests()
 
     started = time.monotonic()
-    program = Program(module=None, argv=["unittest", *arguments], testLoader=SuiteLoader(suite), exit=False)
+    program = Program(
+        module=None, argv=["unittest", *arguments], testRunner=Runner, testLoader=SuiteLoader(suite), exit=False
+    )
     result = program.result
+    # Verbose unittest already prints the reason next to each skipped test.
+    if program.verbosity < 2:
+        for test, reason in result.skipped:
+            print(f"Skipped {test}: {reason or 'no reason given'}", file=sys.stderr)
     failures = [(test.id(), _last_line(trace)) for test, trace in [*result.errors, *result.failures]]
     failures += [(test.id(), "passed, but is marked as an expected failure") for test in result.unexpectedSuccesses]
     if failures or result.testsRun:

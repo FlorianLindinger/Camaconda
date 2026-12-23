@@ -31,10 +31,11 @@
   let windowFound = false;
   let title = config.title;
   let attention = false;
+  let progressText = ""; // "42% " while the program reports progress
   document.title = config.marker;
   let endMark = ""; // \u2713 or \u2717 once the program has ended
   const applyTitle = () => {
-    if (windowFound) document.title = (attention ? "\u25CF " : "") + endMark + title;
+    if (windowFound) document.title = (attention ? "\u25CF " : "") + endMark + progressText + title;
   };
   const showTitle = (text) => {
     title = text || config.title;
@@ -50,7 +51,6 @@
     // xterm.js scrolls 1x by default, which feels much slower than a console window; Alt+wheel scrolls faster still.
     scrollSensitivity: config.scroll,
     fastScrollSensitivity: options.fastScroll,
-    fastScrollModifier: "alt",
     // The search add-on highlights all matches with decorations, a "proposed" xterm.js API.
     allowProposedApi: true,
     theme: config.theme,
@@ -116,7 +116,12 @@
   term.onRender(() => term.hasSelection() && scheduleSelection());
 
   const setColors = (colors) => {
-    const theme = Object.assign({}, config.theme, colors || {});
+    const scrollbar = {
+      scrollbarSliderBackground: "#88888888",
+      scrollbarSliderHoverBackground: "#888888bb",
+      scrollbarSliderActiveBackground: "#888888dd",
+    };
+    const theme = Object.assign(scrollbar, config.theme, colors || {});
     term.options.theme = theme;
     document.documentElement.style.setProperty("--bg", theme.background);
     document.documentElement.style.setProperty("--fg", theme.foreground);
@@ -309,32 +314,56 @@
   let scrollPixels = 0;
   let scrollRows = 0;
   let partialRow = 0;
-  term.attachCustomWheelEventHandler((event) => {
+  const scrollBy = (pixels, wholeRows) => {
+    scrollRevision += 1;
+    scrollPixels += pixels;
+    scrollRows += wholeRows;
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      const screen = term.element.querySelector(".xterm-screen");
+      const rowHeight = screen.getBoundingClientRect().height / term.rows;
+      partialRow += scrollRows + (rowHeight > 0 ? scrollPixels / rowHeight : 0);
+      scrollPixels = 0;
+      scrollRows = 0;
+      const rows = Math.trunc(partialRow);
+      partialRow -= rows;
+      if (rows) term.scrollLines(rows);
+    });
+  };
+  const terminalArea = document.getElementById("terminal");
+  const wheelScroll = (event) => {
     // Ctrl+wheel belongs to zoom. Leave application mouse reporting and alternate screens
     // to xterm.js so interactive console programs still receive their own wheel input.
-    if (event.ctrlKey) return false;
-    if (event.shiftKey || term.modes.mouseTrackingMode !== "none" || term.buffer.active.type !== "normal") return true;
-    if (!event.deltaY) return true;
+    if (event.ctrlKey || event.shiftKey || !event.deltaY) return;
+    if (term.modes.mouseTrackingMode !== "none" || term.buffer.active.type !== "normal") return;
     event.preventDefault();
-    scrollRevision += 1;
-    const speed = config.scroll * (event.altKey ? options.fastScroll : 1);
-    if (event.deltaMode === 0) scrollPixels += event.deltaY * speed;
-    else scrollRows += event.deltaY * speed * (event.deltaMode === 2 ? term.rows : 1);
-    if (!scrollFrame) {
-      scrollFrame = requestAnimationFrame(() => {
-        scrollFrame = 0;
-        const screen = term.element.querySelector(".xterm-screen");
-        const rowHeight = screen.getBoundingClientRect().height / term.rows;
-        partialRow += scrollRows + (rowHeight > 0 ? scrollPixels / rowHeight : 0);
-        scrollPixels = 0;
-        scrollRows = 0;
-        const rows = Math.trunc(partialRow);
-        partialRow -= rows;
-        if (rows) term.scrollLines(rows);
-      });
-    }
-    return false;
-  });
+    event.stopPropagation();
+    const distance = event.deltaY * config.scroll * (event.altKey ? options.fastScroll : 1);
+    if (event.deltaMode === 0) scrollBy(distance, 0);
+    else scrollBy(0, distance * (event.deltaMode === 2 ? term.rows : 1));
+  };
+  // Capturing: the scroll area inside xterm.js 6 would otherwise take the event first, and its
+  // attachCustomWheelEventHandler is not asked before that.
+  terminalArea.addEventListener("wheel", wheelScroll, { capture: true, passive: false });
+
+  // xterm.js 6 does not scroll by touch. Moving sideways and pinching stay with the browser
+  // (touch-action in index.html).
+  let touchY = null;
+  const touchStart = (event) => {
+    touchY = event.touches.length === 1 ? event.touches[0].clientY : null;
+  };
+  terminalArea.addEventListener("touchstart", touchStart, { passive: true });
+  terminalArea.addEventListener("touchend", touchStart, { passive: true });
+  terminalArea.addEventListener(
+    "touchmove",
+    (event) => {
+      if (touchY === null || event.touches.length !== 1 || term.buffer.active.type !== "normal") return;
+      scrollBy(touchY - event.touches[0].clientY, 0);
+      touchY = event.touches[0].clientY;
+    },
+    { passive: true },
+  );
 
   // New output: light up the lines it touched for a moment (a decoration that fades out), and
   // either follow it to the bottom or keep the view where the user is reading.
@@ -474,6 +503,7 @@
       case "exit":
         ended = true;
         resources.hidden = true;
+        showProgress(0, 0);
         if (applicationStatus === "running") updateStatus(message.code === 0 ? "success" : "failure");
         showInfo({ ended: message.at, code: message.code });
         endMark = message.code === 0 ? "\u2713 " : "\u2717 ";
@@ -611,11 +641,12 @@
     (event) => {
       if (!event.ctrlKey) return;
       event.preventDefault();
+      event.stopPropagation(); // xterm.js would scroll as well
       if (!event.deltaY) return;
       if (event.deltaMode !== 0 || Math.abs(event.deltaY) >= 50) zoomStep(-event.deltaY);
       else zoom(fontTarget * Math.exp(-event.deltaY / PINCH_UNITS));
     },
-    { passive: false },
+    { capture: true, passive: false },
   );
 
   // ------------------------------------------------------------ clipboard
@@ -633,6 +664,45 @@
       .then((text) => text && term.paste(text))
       .catch(() => showNotice("Reading the clipboard was blocked; use Ctrl+V."));
   };
+
+  // OSC 52: the program copies text. Reading the clipboard ("?") is refused, and the replay of
+  // earlier output does not copy again.
+  term.parser.registerOscHandler(52, (data) => {
+    const content = data.slice(data.indexOf(";") + 1);
+    if (history || !content || content === "?") return true;
+    let text;
+    try {
+      text = new TextDecoder().decode(Uint8Array.from(atob(content), (character) => character.charCodeAt(0)));
+    } catch {
+      return true; // not Base64
+    }
+    navigator.clipboard
+      .writeText(text)
+      .catch(() => showNotice("The program could not copy text: the browser allows it only while this page is in front."));
+    return true;
+  });
+
+  // ------------------------------------------------------------ progress (OSC 9;4)
+
+  // The sequence ConEmu introduced: ESC ] 9 ; 4 ; state ; percent. Windows Terminal shows it, too.
+  const progress = document.getElementById("progress");
+  const PROGRESS_STATES = ["", "normal", "error", "indeterminate", "paused"];
+  let progressValue = 0;
+  const showProgress = (state, value) => {
+    progress.hidden = state === 0;
+    progress.className = PROGRESS_STATES[state];
+    if (state === 1 || value > 0) progressValue = Math.min(value, 100); // error and paused may leave it out
+    if (state === 0) progressValue = 0;
+    progress.style.width = state === 3 ? "" : progressValue + "%";
+    progressText = state === 0 || state === 3 ? "" : progressValue + "% ";
+    applyTitle();
+  };
+  term.parser.registerOscHandler(9, (data) => {
+    const match = /^4;([0-4])(?:;(\d*))?$/.exec(data);
+    if (!match) return false;
+    showProgress(Number(match[1]), Number(match[2] || 0));
+    return true;
+  });
 
   // ------------------------------------------------------------ search (Ctrl+F)
 

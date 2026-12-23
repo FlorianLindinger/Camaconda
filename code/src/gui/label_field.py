@@ -2,10 +2,10 @@
 
 from collections.abc import Callable, Iterable
 
-from PySide6.QtCore import QSignalBlocker
+from PySide6.QtCore import QSignalBlocker, QSize
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QComboBox, QCompleter, QHBoxLayout, QLabel
-from src.gui.qt_widgets import ValueWidget
+from src.gui.widgets.base import ValueWidget
 
 
 class LabelField(ValueWidget[str, QComboBox]):
@@ -16,6 +16,7 @@ class LabelField(ValueWidget[str, QComboBox]):
     ) -> None:
         super().__init__()
         self.trigger_function = on_change
+        self._extra_width = 0
         self.widget = _LabelBox()
         self.widget.setEditable(True)
         self.widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -43,6 +44,23 @@ class LabelField(ValueWidget[str, QComboBox]):
             "GaSe_45deg. Enter saves a snapshot. The list holds the recent labels."
         )
 
+    @property
+    def extra_width(self) -> int:
+        """Pixels wanted beyond the usual width, for long labels."""
+        return self._extra_width
+
+    def offer_width(self, spare: int) -> None:
+        """Use up to ``spare`` free pixels; small changes keep the width steady."""
+        spare = max(0, spare)
+        if self._extra_width <= spare < self._extra_width + 2 * _WIDTH_STEP:
+            return
+        self._extra_width = spare // _WIDTH_STEP * _WIDTH_STEP
+        self.updateGeometry()
+
+    def sizeHint(self) -> QSize:
+        hint = super().sizeHint()
+        return QSize(hint.width() + self._extra_width, hint.height())
+
     def set(self, value: str) -> None:
         with QSignalBlocker(self.widget):
             self.widget.setEditText(value)
@@ -59,6 +77,8 @@ class LabelField(ValueWidget[str, QComboBox]):
 
 
 # --- Private helpers ---
+
+_WIDTH_STEP = 40  # [px]
 
 
 class _LabelBox(QComboBox):

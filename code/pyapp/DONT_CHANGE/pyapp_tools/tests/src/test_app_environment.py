@@ -12,10 +12,65 @@ from typing import Dict, List, Optional
 from unittest import mock
 
 import project_location
+from pyapp.DONT_CHANGE.scripts import app_data
 from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog as watchdog
 
 
 class AppEnvironmentTests(unittest.TestCase):
+    def test_installed_settings_and_crash_paths_follow_the_run_folder(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(
+            os.environ, {"PYAPP_DATA_MODE": "installed", "PYAPP_DATA_DIR": folder}
+        ):
+            root = Path(folder)
+            env = watchdog.app_environment(self.settings(), False, str(root / "logs" / "run.log"), "")
+            self.assertEqual(env["USER_SETTINGS_PATH"], str(root / "settings.py"))
+            self.assertEqual(env["LOG_DIR"], str(root / "logs"))
+            self.assertEqual(env["CRASH_LOG_DIR"], str(root / "crash logs"))
+            self.assertFalse((root / "settings.py").exists())
+
+    def test_preferred_storage_falls_back_when_an_enabled_data_path_is_blocked(self):
+        for blocked in ("logs", "crash logs", "settings.py", "portable logs"):
+            with self.subTest(blocked=blocked), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                installed = root / "installed"
+                installed.mkdir()
+                prefer_portable = blocked == "portable logs"
+                log_dir = root / "portable logs"
+                if blocked == "settings.py":
+                    (installed / blocked).mkdir()
+                else:
+                    blocker = log_dir if prefer_portable else installed / blocked
+                    blocker.write_text("Blocks the folder", encoding="utf-8")
+                s = self.settings(
+                    user_state_mode="prefer_portable" if prefer_portable else "prefer_installed",
+                    user_state_id="org.app",
+                    user_data_folder=str(installed),
+                    user_settings_path=str(root / "settings.py"),
+                    enable_log_for_no_terminal_start=True,
+                    log_path=str(log_dir / "output.txt"),
+                    crash_log_path=str(root / "portable crashes" / "report.txt"),
+                )
+                with mock.patch.object(app_data.paths, "GENERATED_DIR", str(root / "generated")):
+                    selected = app_data.select_storage(s)
+                self.assertEqual(selected.mode, "installed" if prefer_portable else "portable")
+
+    def test_disabled_logging_does_not_make_installed_storage_fall_back(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            installed = root / "installed"
+            installed.mkdir()
+            (installed / "logs").touch()
+            (installed / "crash logs").touch()
+            s = self.settings(
+                user_state_mode="prefer_installed",
+                user_state_id="org.app",
+                user_data_folder=str(installed),
+                log_path="output.txt",
+                enable_crash_log=False,
+            )
+            with mock.patch.object(app_data.paths, "GENERATED_DIR", str(root / "generated")):
+                self.assertEqual(app_data.select_storage(s).mode, "installed")
+
     def test_explicit_working_directory_accepts_absolute_and_settings_relative_paths(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

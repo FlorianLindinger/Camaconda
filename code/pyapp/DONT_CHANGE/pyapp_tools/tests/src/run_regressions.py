@@ -24,6 +24,8 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 
 TESTS = Path(__file__).parent
+# Their real consoles only behave as for a user on a desktop with a taskbar. The others run on a hidden one.
+NEED_EXPLORER = ("test_system_tray.py", "test_terminal_window.py")
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("names", nargs="*", metavar="group|pattern", help="groups or test file patterns (default: all)")
 parser.add_argument("-q", "--quiet", action="store_true", help="one dot per test instead of one line")
@@ -36,7 +38,7 @@ args = parser.parse_args()
 sys.path.insert(0, str(TESTS))
 from groups import FOLDERS, GROUPS, all_test_files, group_files
 from project_location import PROJECT_ROOT
-from pyapp.DONT_CHANGE.pyapp_tools.src import _durations, _ui
+from pyapp.DONT_CHANGE.pyapp_tools.src import _background, _durations, _hidden_desktop, _ui
 
 
 def selected_files() -> List[Path]:
@@ -102,6 +104,16 @@ if args.list:
 if args.smoke and args.names:
     parser.error("--smoke selects its own tests")
 files: List[Path] = [] if args.smoke else selected_files()
+exit_code = None
+if not args.folder:
+    _background.stay_in_background()
+needs_explorer = any(path.name in NEED_EXPLORER for path in files)
+if args.folder:  # a child process of -j, already where the others run
+    exit_code = _hidden_desktop.run_visible() if needs_explorer else None
+elif args.jobs != 1 or not needs_explorer:
+    exit_code = _hidden_desktop.run_hidden()
+if exit_code is not None:
+    raise SystemExit(exit_code)
 print(
     _ui.styled(f"Testing the launcher of {PROJECT_ROOT} with Python {sys.version.split()[0]}", _ui.HEADING), flush=True
 )
@@ -115,7 +127,7 @@ if not args.folder and (args.smoke or not args.names or args.names == ["slow"]):
             flush=True,
         )
 if args.jobs != 1 and len(files) > 1:
-    raise SystemExit(not run_in_parallel(files, args.jobs or os.cpu_count() or 1))
+    raise SystemExit(not run_in_parallel(files, args.jobs or _background.processors()))
 # One discovery per file: a selection may mix files of both folders. A new loader each time:
 # before Python 3.9, a loader keeps the first top-level folder and refuses the other folder.
 if args.smoke:

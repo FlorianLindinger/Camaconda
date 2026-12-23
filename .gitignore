@@ -54,6 +54,8 @@ nuitka-crash-report.xml
 captures/
 # vendor files a camera type needs on this PC only, e.g. a downloaded wheel
 /code/cameras/*/not_synced_sdk/
+# settings saved by the example app
+/code/examples/*/saved_settings.json
 
 
 # shortcuts in this folder:
@@ -62,6 +64,13 @@ captures/
 /logs/*
 # contents of "crash logs" folder in this folder:
 /crash logs/*
+
+# User profiles and captures in portable mode.
+/app-data/
+# Editable settings generated from code/pyapp/default_settings.py.
+/code/settings.py
+/code/settings.lock
+.pyapp-locks/
 
 # Optional Setup-generated command-line entry points.
 /batch_shortcuts/

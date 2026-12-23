@@ -11,10 +11,12 @@ import sys
 from pathlib import Path
 
 from pyapp.DONT_CHANGE.pyapp_settings import DEV_SETTINGS_PATH
+from pyapp.DONT_CHANGE.scripts.app_data import installed_data
 from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
 from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import make_abs_path_relative_to_file
+from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
 
 fail_message = "Failed to open the folder: {e}"
 
@@ -35,8 +37,15 @@ def main() -> None:
         folder = make_abs_path_relative_to_file(s.open_folder_path, DEV_SETTINGS_PATH)
     else:
         setting, description = FOLDERS[kind]
+        try:
+            installed = installed_data(s, interactive=bool(getattr(s, setting)))
+        except UserStateCancelled:
+            return
+        subfolder = "logs" if kind == "logs" else "crash logs"
         folder = get_log_folder_path(
-            getattr(s, setting), getattr(s, setting + "_is_relative_to_start_folder_if_relative")
+            getattr(s, setting),
+            getattr(s, setting + "_is_relative_to_start_folder_if_relative"),
+            folder=installed / subfolder if installed is not None else None,
         )
         if folder is None:
             raise SettingsError(f'There is no {description}: {setting} is None in "{DEV_SETTINGS_PATH}".')
