@@ -1,6 +1,6 @@
 # App changelog
 
-## 1.2.0 - 2026-12-23
+## 1.2.0 - 2026-12-25
 
 - Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
   Existing files stay in the Camaconda folder.
@@ -113,7 +113,7 @@
   upper half, ROI sum and average fit width below. Your own choice of plots stays. Turn the others on
   under **Metrics → Plots**.
 - When a video encoder fails, the message names recording formats that do not need it.
-- Update the bundled PyApp-Template launcher to 2.1.0. Run Setup once after updating.
+- Update the bundled PyApp-Template launcher to 2.2.0. Run Setup once after updating.
 
 ## 1.1.1 - 2026-12-20
 

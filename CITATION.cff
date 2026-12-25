@@ -3,10 +3,11 @@ title: Camaconda
 message: "If you use Camaconda in research, cite the release used for your measurements."
 type: software
 version: "1.2.0"
-date-released: "2026-12-23"
+date-released: "2026-12-25"
 authors:
   - given-names: Florian
     family-names: Lindinger
+    orcid: "https://orcid.org/0009-0004-5172-4401"
 abstract: "A Windows application for live laser beam profiling, measurement, and recording."
 repository-code: "https://github.com/FlorianLindinger/Camaconda"
 license: MIT
