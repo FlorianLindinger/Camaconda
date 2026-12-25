@@ -812,7 +812,7 @@ def test_bar_readouts_stay_in_place_and_can_be_copied(
         label.grab()  # painting finds out where each readout is
         return [left for left, *_ in label._text_areas]
 
-    now = time.monotonic()
+    now = 1000.0  # whole seconds: adding to the real time can round down
     monkeypatch.setattr(bottom_bar.time, "monotonic", lambda: now)
     places = show("1000", "-10.5")
     assert show("9.5", "7") == places
