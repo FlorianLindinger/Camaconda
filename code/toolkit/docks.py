@@ -23,7 +23,8 @@ from PySide6.QtWidgets import (
     QTabBar,
     QToolButton,
 )
-from src.gui.widgets.layouts import DockArea
+
+from toolkit.layouts import DockArea
 
 
 class DockWorkspace(DockArea):
@@ -47,8 +48,10 @@ class DockWorkspace(DockArea):
         self._dock_titles: dict[QDockWidget, QLabel] = {}
         #: hover text of each panel's tab
         self.tab_tooltips: dict[QDockWidget, str] = {}
-        #: hidden by the app (e.g. ROI View outside ROI mode): not offered to show
+        #: hidden by the app (e.g. a view that needs another mode): not offered to show
         self.mode_hidden: set[QDockWidget] = set()
+        #: these keep their title bar as tabs, e.g. because it holds a control
+        self.keeps_title_bar: set[QDockWidget] = set()
         self._tab_menu: QMenu | None = None
         # tabs shown before a press, newest last: a dragged-out tab leaves the one that
         # was shown before it, not Qt's right-hand neighbor
@@ -184,7 +187,7 @@ class DockWorkspace(DockArea):
             bar = title.parentWidget()
             if bar is None:
                 continue
-            compact = tabbed and dock in home and dock.objectName() != "view_roi"
+            compact = tabbed and dock in home and dock not in self.keeps_title_bar
             maximum = 0 if compact else 16777215
             if bar.maximumHeight() != maximum:
                 bar.setMaximumHeight(maximum)

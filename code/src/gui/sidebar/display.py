@@ -6,11 +6,11 @@ from enum import IntEnum
 from typing import TYPE_CHECKING
 
 from src import config
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox, Dropdown, RadioButtons
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox, Dropdown, RadioButtons
+from toolkit.live_label import LiveLabel
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

@@ -14,15 +14,12 @@ from PySide6.QtWidgets import (
     QLabel,
     QLayout,
     QSplitter,
-    QToolButton,
     QWidget,
 )
 from src import config
 from src.gui.bottom_bar import BarPlacement
-from src.gui.widgets.choices import Checkbox, ChoiceHeader, SourceDropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
-from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
+from toolkit.choices import Checkbox, ChoiceHeader
+from toolkit.sidebar import CollapsibleSection
 
 from tests.helpers import present, returns, run_events_for, saved_in
 
@@ -55,26 +52,6 @@ def test_display_modes_show_a_banner_and_copies_on_top_of_the_sidebar(
     window.display_controls.log_colors_checkbox.set_and_trigger(False)
     assert banner.isHidden() and active.isHidden()
     assert content.isAncestorOf(active)
-
-
-def test_source_dropdown(qapp: QApplication):
-    selected = []
-    dropdown = SourceDropdown(lambda: [("a", "Camera A")], on_change=selected.append)
-    dropdown.set("a")
-    assert dropdown.widget.currentText() == "Camera A"
-    dropdown.trigger()
-    dropdown.trigger()
-    assert selected == ["a"]
-
-
-def test_dropdown_triggers_again_after_forget(qapp: QApplication):
-    selected = []
-    dropdown = SourceDropdown(lambda: [("a", "Camera A")], on_change=selected.append)
-    dropdown.set("a")
-    dropdown.trigger()
-    dropdown.forget_last_trigger()
-    dropdown.trigger()
-    assert selected == ["a", "a"]
 
 
 def test_label_field_uses_free_space_in_its_bar(window: "MainWindow"):
@@ -169,19 +146,6 @@ def test_decimal_point_used_under_german_locale(qapp: QApplication, tmp_path: Pa
         assert widget.value() == 3.75
     finally:
         window.close()
-
-
-def test_number_selectors_do_not_trigger_while_constructed(qapp: QApplication):
-    # Limits that clamp the spin box's initial 0 used to call on_change before the
-    # owner (e.g. MainWindow.profile_panels) existed.
-    calls: list[float] = []
-    IntSelector(calls.append, start_value=1, min_int=1, max_int=10)
-    FloatSelector(calls.append, start_value=2.0, min_float=1.0, max_float=10.0)
-    assert calls == []
-
-    selector = IntSelector(calls.append, start_value=1, min_int=1, max_int=10)
-    selector.widget.setValue(3)
-    assert calls == [3]
 
 
 def test_sidebar_search_skips_recently_used_and_ends_with_blank_text(
@@ -336,7 +300,7 @@ def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     from cameras import Camera
     from src.gui.bottom_bar import BAR_BUTTON_SETTINGS
     from src.gui.main_window import IMPORTANT_SETTINGS
-    from src.gui.widgets.number_fields import FloatSelector
+    from toolkit.number_fields import FloatSelector
 
     important = window.important_settings
     places = window.bar_controls.button_places
@@ -622,28 +586,6 @@ def test_sidebar_wheel_scrolls_without_changing_controls(window: "MainWindow"):
         assert scrollbar.value() > 0
 
 
-def test_step_buttons_change_fields_and_stay_in_the_range(qapp: QApplication):
-    values: list[float] = []
-    field = FloatSelector(values.append, 100.0, -1e6, 1e7, 1, label="Exp.")
-    field.add_slider(inline=True)
-    field.add_step_buttons()
-    minus, plus = field.findChildren(QToolButton)
-    field.set_slider_range((10, 130), logarithmic=True)
-    plus.click()
-    assert field.get() == pytest.approx(120)
-    minus.click()
-    assert field.get() == pytest.approx(100)
-    plus.click()
-    plus.click()
-    assert field.get() == 130 and values[-1] == 130
-    field.set(500)  # typed beyond the slider: a step up must not jump down
-    plus.click()
-    assert field.get() == 500
-    field.set_slider_range(None)
-    plus.click()
-    assert field.get() == 501
-
-
 def test_sidebar_section_order_moves_actual_widgets(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
@@ -668,35 +610,6 @@ def test_sidebar_section_order_moves_actual_widgets(
     window._apply_sidebar_order(["Camera", "Recently used"])
     assert _widget_at(layout, 2) is window._sidebar_sections["Camera"]
     assert _widget_at(layout, 3) is window.recent_settings.section
-
-
-def test_buttons_or_menu_show_separate_buttons_only_when_the_row_fits(
-    qapp: QApplication,
-):
-    clicks = []
-    tooltips = {"A": "Show the first view", "B": "Show the second view"}
-    group = ButtonsOrMenu(
-        "View",
-        ((name, partial(clicks.append, name), text) for name, text in tooltips.items()),
-    )
-    row = ScrollingRow()
-    row.addWidget(group)
-    row.resize(400, 40)
-    row.show()
-    run_events_for(0.05)
-    assert group.is_expanded() and not group.buttons["A"].isHidden()
-    assert {
-        name: button.toolTip() for name, button in group.buttons.items()
-    } == tooltips
-    row.resize(present(group.menu_button.sizeHint()).width() + 2, 40)
-    run_events_for(0.05)
-    assert not group.is_expanded() and not group.menu_button.isHidden()
-    assert present(group.menu_button.menu()).toolTipsVisible()
-    for action in present(group.menu_button.menu()).actions():
-        assert action.toolTip() == tooltips[action.text()]
-        action.trigger()
-    assert clicks == ["A", "B"]
-    row.close()
 
 
 def test_opening_a_section_at_the_bottom_scrolls_to_its_content(
@@ -732,73 +645,8 @@ def test_opening_a_section_at_the_bottom_scrolls_to_its_content(
     assert bar.value() == 0
 
 
-def test_narrow_row_offers_its_hidden_controls_in_a_menu(
-    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
-):
-    from PySide6.QtWidgets import QInputDialog, QLabel, QMenu
-    from src.gui.widgets.buttons import Button
-    from src.gui.widgets.choices import Checkbox, Dropdown
-    from src.gui.widgets.number_fields import IntSelector
-    from src.gui.widgets.toolbar import ScrollingRow
-
-    clicks = []
-    shown = Checkbox(label="Show")
-    frames = IntSelector(start_value=3, max_int=50, label="Frames")
-    frames.setToolTip("Enable averaging to choose how many frames to combine.")
-    mode = Dropdown(["Signed", "Absolute"], label="Mode")
-    button = Button(partial(clicks.append, "open"), "Open")
-    row = ScrollingRow()
-    row.addWidget(QLabel("always here"))
-    optional = (shown, frames, mode, button)
-    for control in optional:
-        row.addWidget(control, optional=True)
-    row.row.addStretch()
-    row.resize(900, 40)
-    row.show()
-    run_events_for(0.05)
-    more = present(row.more_button)
-    assert more.isHidden() and not any(control.isHidden() for control in optional)
-
-    hidden_counts = []
-    for width in range(900, 100, -20):  # the last control hides first
-        row.resize(width, 40)
-        run_events_for(0.01)
-        hidden = [control.isHidden() for control in optional]
-        assert hidden == sorted(hidden) and more.isHidden() != any(hidden)
-        hidden_counts.append(sum(hidden))
-    assert hidden_counts == sorted(hidden_counts) and hidden_counts[-1] == 4
-
-    menu = present(more.menu())
-    frames.setEnabled(False)
-    menu.aboutToShow.emit()
-    disabled_frames = next(
-        action for action in menu.actions() if action.text().startswith("Frames:")
-    )
-    assert menu.toolTipsVisible() and not disabled_frames.isEnabled()
-    assert disabled_frames.toolTip() == frames.toolTip()
-    frames.setEnabled(True)
-    menu.aboutToShow.emit()
-    actions = {action.text(): action for action in menu.actions()}
-    assert list(actions) == ["Show", "Frames: 3…", "Mode", "Open"]
-    actions["Show"].trigger()
-    actions["Open"].trigger()
-    assert shown.get() and clicks == ["open"]
-    monkeypatch.setattr(QInputDialog, "getInt", returns((7, True)))
-    assert actions["Frames: 3…"].isEnabled()
-    actions["Frames: 3…"].trigger()
-    assert frames.get() == 7
-    choices = actions["Mode"].menu()
-    assert isinstance(choices, QMenu)
-    choices.actions()[1].trigger()
-    assert mode.get() == "Absolute"
-    row.resize(900, 40)
-    run_events_for(0.05)
-    assert more.isHidden() and not button.isHidden()
-    row.close()
-
-
 def test_review_controls_have_hover_help(window: "MainWindow"):
-    from src.gui.widgets.base import ValueWidget
+    from toolkit.base import ValueWidget
 
     missing = []
     for control in window.findChildren(ValueWidget):

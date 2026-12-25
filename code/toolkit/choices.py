@@ -16,8 +16,9 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QWidget,
 )
-from src.gui.widgets.base import ValueWidget, block_widget_signals, place_label
-from src.gui.widgets.layouts import FlowLayout
+
+from toolkit.base import ValueWidget, block_widget_signals, place_label
+from toolkit.layouts import FlowLayout
 
 log = logging.getLogger(__name__)
 

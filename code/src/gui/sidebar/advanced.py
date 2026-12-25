@@ -12,10 +12,10 @@ from cameras import Camera
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from src import config
 from src.gui.sidebar.diagnostics import Diagnostics
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

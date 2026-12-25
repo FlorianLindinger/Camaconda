@@ -14,9 +14,9 @@ from src.gui.image_view import XMarkerItem
 from src.gui.panels.alignment import Position
 from src.gui.per_camera import mark_per_camera
 from src.gui.sidebar.display import START_ZOOM_CHOICES, RoiMode, StartZoom
-from src.gui.widgets.base import ValueWidget
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.toolbar import ScrollingRow
+from toolkit.base import ValueWidget
+from toolkit.buttons import Button
+from toolkit.toolbar import ScrollingRow
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

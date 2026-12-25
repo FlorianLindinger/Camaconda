@@ -24,7 +24,7 @@ from src.core.stability_run import (
     StabilityRun,
 )
 from src.core.state import MetricSample, Settings, SharedData
-from src.core.utils import LockedValue
+from toolkit.utils import LockedValue
 
 
 class MetricsLoop:

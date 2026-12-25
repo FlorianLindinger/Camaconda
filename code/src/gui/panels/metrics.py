@@ -31,12 +31,12 @@ from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.time_plots import FitErrorPlot, MetricTimePlot
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.item_order import complete_order
-from src.gui.widgets.layouts import DockArea
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector
-from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
+from toolkit.choices import Checkbox
+from toolkit.item_order import complete_order
+from toolkit.layouts import DockArea
+from toolkit.live_label import LiveLabel
+from toolkit.number_fields import FloatSelector
+from toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 
 SIZE_PLOT_LABELS = {
     "fit_d_short": "Fit minor diameter",

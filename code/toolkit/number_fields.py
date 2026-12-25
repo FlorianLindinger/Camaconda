@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QToolButton,
     QVBoxLayout,
 )
-from src.gui.widgets.base import ValueWidget, block_widget_signals, place_label
+
+from toolkit.base import ValueWidget, block_widget_signals, place_label
 
 
 class IntSelector(ValueWidget[int, "_IntSpinBox"]):

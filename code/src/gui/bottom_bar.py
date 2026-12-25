@@ -33,7 +33,7 @@ from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status
 from src.core.utils import flip_y
-from src.gui.widgets.live_label import HOLD_SELECTION_S
+from toolkit.live_label import HOLD_SELECTION_S
 
 
 class BarPlacement(IntEnum):

@@ -8,9 +8,9 @@ from PySide6.QtWidgets import QPushButton, QVBoxLayout
 from src import config
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.profile_plot import ProfilePlot
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
+from toolkit.choices import Checkbox
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 
 
 class ProfilePanel(LazyPlotPanel):

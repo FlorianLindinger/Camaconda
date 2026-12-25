@@ -11,14 +11,14 @@ from src.analysis.dead_pixels import (
     find_outlier_pixels,
     raw_to_displayed_pixels,
 )
-from src.core.log import PROBLEM
 from src.core.saving import load_background, save_dead_pixels
 from src.core.state import Settings, SharedData
 from src.gui.image_view import ImageView
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.number_fields import FloatSelector
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox
+from toolkit.log import PROBLEM
+from toolkit.number_fields import FloatSelector
+from toolkit.sidebar import CollapsibleSection
 
 log = logging.getLogger(__name__)
 

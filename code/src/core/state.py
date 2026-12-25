@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, Signal
 from src import config
 from src.analysis.processing import ColormapMode, FitSummary, PowerScale
 from src.core.diff_reference import DiffFrame
-from src.core.utils import LockedValue, WatchedValue
+from toolkit.utils import LockedValue, WatchedValue
 
 FitIntensityBounds = tuple[
     tuple[float | None, float | None],

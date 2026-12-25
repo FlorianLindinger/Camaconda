@@ -14,7 +14,7 @@ src = [".."]  # sort imports of the app's own packages (cameras, src) together w
 extend-select = ["BLE"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "toolkit/tests"]
 pythonpath = ["."]
 markers = ["smoke: quick camera, analysis, recording and GUI checks for development pushes"]
 

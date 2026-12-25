@@ -17,8 +17,8 @@ from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BarPlacement
 from src.gui.sidebar.display import RoiMode, StartZoom
-from src.gui.widgets.choices import SourceDropdown
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.choices import SourceDropdown
+from toolkit.sidebar import CollapsibleSection
 
 from tests.helpers import (
     present,

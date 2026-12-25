@@ -14,7 +14,7 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtWidgets import QApplication
 from src import config
 from src.gui import saved_state
-from src.gui.widgets.windows import SidebarWindow
+from toolkit.windows import SidebarWindow
 
 from tests.helpers import returns, saved_in
 

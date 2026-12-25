@@ -9,7 +9,6 @@ from PySide6.QtCore import QObject, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from src import config
 from src.core.capture_requests import BackgroundRequest
-from src.core.log import PROBLEM
 from src.core.saving import (
     RecordingFormat,
     SnapshotFormat,
@@ -22,8 +21,9 @@ from src.gui.dead_pixel_preview import DeadPixelPreview
 from src.gui.file_naming import FILE_NAMING, output_target, placeholder_values
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.saving import SavePathSelector
-from src.gui.widgets.choices import Dropdown
 from src.outputs import Overwrite
+from toolkit.choices import Dropdown
+from toolkit.log import PROBLEM
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

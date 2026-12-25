@@ -37,14 +37,12 @@ from src.core.acquisition import AcquisitionLoop
 from src.core.capture_requests import BackgroundRequest
 from src.core.fit_loop import FitLoop
 from src.core.licenses import write_license_file
-from src.core.log import PROBLEM
 from src.core.metrics_loop import MetricsLoop
 from src.core.packages import PackageInstaller
 from src.core.state import AppSignals, Settings, SharedData, Status
 from src.gui.bottom_bar import BOTTOM_READOUTS
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.camera_test import CameraTestDialog
-from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
 from src.gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView
 from src.gui.panels.alignment import AlignmentPanel
@@ -72,17 +70,19 @@ from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.performance import PerformanceControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
-from src.gui.widgets.image_window import ImageWindow
-from src.gui.widgets.item_order import complete_order, edit_item_order
-from src.gui.widgets.saved_profile import SavedProfile
-from src.gui.widgets.sidebar import CollapsibleSection
-from src.gui.widgets.threads import LoopThread
 from src.gui.window.bars import Bars
 from src.gui.window.camera import CameraManager
 from src.gui.window.camera_view import FULL_IMAGE_TITLE, CameraViews
 from src.gui.window.capture import Captures
 from src.gui.window.display import SCENE_DOCKS, Drawing
 from src.gui.window.status import StatusReports
+from toolkit.docks import DockWorkspace
+from toolkit.image_window import ImageWindow
+from toolkit.item_order import complete_order, edit_item_order
+from toolkit.log import PROBLEM
+from toolkit.saved_profile import SavedProfile
+from toolkit.sidebar import CollapsibleSection
+from toolkit.threads import LoopThread
 
 log = logging.getLogger(__name__)
 
@@ -620,6 +620,7 @@ class MainWindow(ImageWindow):
         layout.addWidget(title, 1)
         if dock.objectName() == "view_roi":
             layout.addWidget(self.display_controls.roi_same_cmap_checkbox)
+            self.workspace.keeps_title_bar.add(dock)
         return_button = QToolButton(title_bar)
         return_button.setObjectName("return_to_tabs")
         return_button.setIcon(

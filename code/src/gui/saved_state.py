@@ -7,8 +7,8 @@ import logging
 
 import pyapp_api
 from src import config
-from src.gui.widgets.saved_profile import SavedProfile
-from src.gui.widgets.state_store import GuiStateStore
+from toolkit.saved_profile import SavedProfile
+from toolkit.state_store import GuiStateStore
 
 log = logging.getLogger(__name__)
 

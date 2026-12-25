@@ -11,7 +11,7 @@ from pyapp.DONT_CHANGE.scripts.standalone.user_state import (
 )
 from PySide6.QtCore import QEventLoop, QTimer
 from src.gui.bottom_bar import BarPlacement
-from src.gui.widgets.saved_profile import encode_value
+from toolkit.saved_profile import encode_value
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

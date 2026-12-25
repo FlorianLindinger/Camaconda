@@ -9,8 +9,9 @@ from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
 
 from PySide6.QtCore import QByteArray, QIODevice, QObject, QSaveFile, QTimer
 from PySide6.QtWidgets import QSplitter, QWidget
-from src.gui.widgets.base import ValueWidget
-from src.gui.widgets.saved_profile import (
+
+from toolkit.base import ValueWidget
+from toolkit.saved_profile import (
     SavedProfile,
     decode_object,
     decode_value,
@@ -18,7 +19,7 @@ from src.gui.widgets.saved_profile import (
 )
 
 if TYPE_CHECKING:
-    from src.gui.widgets.windows import SidebarWindow
+    from toolkit.windows import SidebarWindow
 
 log = logging.getLogger(__name__)
 

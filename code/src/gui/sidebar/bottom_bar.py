@@ -12,10 +12,10 @@ from src.gui.bottom_bar import (
     DEFAULT_READOUT_PLACES,
     BarPlacement,
 )
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import ChoiceHeader, ChoiceRow
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button
+from toolkit.choices import ChoiceHeader, ChoiceRow
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

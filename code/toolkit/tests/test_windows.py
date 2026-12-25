@@ -1,0 +1,172 @@
+"""The sidebar window, its saved values, movable tabs and the report dialog."""
+
+from functools import partial
+from pathlib import Path
+
+import pytest
+from PySide6.QtCore import QByteArray
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QToolButton,
+    QWidget,
+)
+
+from toolkit.choices import Checkbox, Dropdown
+from toolkit.docks import DockWorkspace
+from toolkit.layouts import FlowLayout
+from toolkit.number_fields import FloatSelector
+from toolkit.report_dialog import ReportDialog
+from toolkit.sidebar import CollapsibleSection
+from toolkit.tests.helpers import run_events_for
+from toolkit.windows import SidebarWindow
+
+
+class Profile:
+    """Saved values that stay in memory, instead of the launcher's profile."""
+
+    def __init__(self) -> None:
+        self.path = Path("profile.json")
+        self.values: dict[str, object] = {}
+        self.saves = 0
+
+    def save(self) -> None:
+        self.saves += 1
+
+
+class Window(SidebarWindow):
+    def __init__(self, profile: Profile | None) -> None:
+        super().__init__(title="Test", open_profile=lambda: profile)
+        self.limits: list[float] = []
+        self.limit = FloatSelector(self.limits.append, 1, 0, 10, label="Limit")
+        self.limit.setObjectName("limit")
+        self.mode = Dropdown(["Slow", "Fast"], label="Mode")
+        self.mode.setObjectName("mode")
+        self.unnamed = Checkbox(label="Not saved")
+        self.section = CollapsibleSection(
+            "Settings", self.limit, self.mode, self.unnamed
+        )
+        self.sidebar.add(self.section)
+
+
+@pytest.mark.smoke
+def test_named_widgets_are_restored_and_passed_on(qapp: QApplication):
+    profile = Profile()
+    first = Window(profile)
+    run_events_for(0.05)  # restores the (empty) saved state
+    first.limit.set_and_trigger(2.5)
+    first.mode.set_and_trigger("Fast")
+    first.unnamed.set_and_trigger(True)
+    first.section.set(False)
+    first.close()
+    assert profile.saves
+
+    second = Window(profile)
+    run_events_for(0.05)
+    assert second.limit.get() == 2.5 and second.limits[-1] == 2.5
+    assert second.mode.get() == "Fast" and not second.section.get()
+    assert not second.unnamed.get()  # no object name
+    second.close()
+
+
+def test_a_window_without_a_profile_saves_nothing(qapp: QApplication):
+    window = Window(None)
+    run_events_for(0.05)
+    window.limit.set_and_trigger(2.5)
+    assert window.gui_state.path is None and not window.gui_state.sync()
+    window.close()
+
+
+def test_saved_values_keep_their_types(qapp: QApplication):
+    values = {
+        "layout": QByteArray(b"\x01\xd9\x00\xff"),
+        "nested": {"state": QByteArray(b"\x00\x01"), "limits": [None, float("inf")]},
+        "names": ["Gray", "Turbo"],
+    }
+    profile = Profile()
+    first = SidebarWindow(open_profile=lambda: profile).gui_state
+    for key, value in values.items():
+        first.setValue(key, value)
+    assert first.sync()
+    again = SidebarWindow(open_profile=lambda: profile).gui_state
+    assert {key: again.value(key) for key in values} == values
+    again.setValue("names", None)
+    assert not again.contains("names")
+
+
+def test_tabs_can_be_hidden_and_keep_a_title_bar_if_asked(qapp: QApplication):
+    workspace = DockWorkspace()
+    docks = {}
+    for name in ("Image", "Plot", "Table"):
+        dock = workspace.add_panel(name.lower(), name, QLabel(name))
+        bar = QWidget()
+        layout = QHBoxLayout(bar)
+        title, button = QLabel(name), QToolButton()
+        layout.addWidget(title)
+        layout.addWidget(button)
+        dock.setTitleBarWidget(bar)
+        workspace.watch_dock(dock, button, title)
+        if docks:
+            workspace.tabifyDockWidget(docks["Image"], dock)
+        docks[name] = dock
+    workspace.keeps_title_bar.add(docks["Plot"])
+    workspace.resize(600, 400)
+    workspace.show()
+    run_events_for(0.1)
+    bars = {name: dock.titleBarWidget() for name, dock in docks.items()}
+    assert bars["Image"].maximumHeight() == bars["Table"].maximumHeight() == 0
+    assert bars["Plot"].maximumHeight() > 0
+
+    docks["Plot"].hide()
+    docks["Table"].hide()
+    workspace.mode_hidden.add(docks["Table"])  # hidden by the app: not offered
+    run_events_for(0.1)
+    assert workspace.hidden_docks() == [docks["Plot"]]
+    assert not workspace.hidden_tabs_button.isHidden()
+    workspace.return_to_tabs(docks["Plot"])
+    run_events_for(0.1)
+    assert not workspace.hidden_docks() and workspace.hidden_tabs_button.isHidden()
+    workspace.close()
+
+
+def test_closing_a_report_dialog_stops_its_test(qapp: QApplication):
+    calls: list[str] = []
+
+    class Dialog(ReportDialog):
+        def start_test(self) -> None:
+            calls.append("start")
+            self.set_running(True)
+            self.add_line("1 of 3 passed")
+
+        def stop_test(self) -> None:
+            calls.append("stop")
+            self.set_running(False)
+
+    parent = QWidget()
+    dialog = Dialog(parent, "Test", "What it does")
+    dialog.show()
+    dialog.start_button.click()
+    assert "1 of 3 passed" in dialog.report.toPlainText()
+    assert not dialog.start_button.isEnabled() and not dialog.copy_button.isEnabled()
+    dialog.close()
+    assert calls == ["start", "stop"] and dialog.start_button.isEnabled()
+    dialog.close()
+    assert calls == ["start", "stop"]  # nothing runs any more
+
+
+def test_flow_layout_wraps_when_the_row_gets_narrow(qapp: QApplication):
+    box = QWidget()
+    layout = FlowLayout(box, spacing=10)
+    buttons = [QPushButton(str(number)) for number in range(3)]
+    for button in buttons:
+        button.setFixedSize(100, 20)
+        layout.addWidget(button)
+    heights = map(partial(QWidget.heightForWidth, box), (320, 319, 100))
+    assert list(heights) == [20, 50, 80]
+    box.resize(319, 50)
+    box.show()
+    run_events_for(0.05)
+    assert [button.pos().toTuple() for button in buttons] == [(0, 0), (110, 0), (0, 30)]
+    box.close()

@@ -15,12 +15,13 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from src.gui.widgets.saved_profile import SavedProfile
-from src.gui.widgets.sidebar import Sidebar
-from src.gui.widgets.splitters import horizontal_splitter, vertical_splitter
-from src.gui.widgets.state_store import GuiStateStore
-from src.gui.widgets.terminal import OutputTerminal
-from src.gui.widgets.threads import LoopThread
+
+from toolkit.saved_profile import SavedProfile
+from toolkit.sidebar import Sidebar
+from toolkit.splitters import horizontal_splitter, vertical_splitter
+from toolkit.state_store import GuiStateStore
+from toolkit.terminal import OutputTerminal
+from toolkit.threads import LoopThread
 
 
 class SidebarWindow(QMainWindow):

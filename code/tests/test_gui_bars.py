@@ -14,7 +14,6 @@ from src import config
 from src.core.state import Status
 from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.sidebar.display import POWER_BAR_FILLS
-from src.gui.widgets.level_bar import ColoredProgressBar
 
 from tests.helpers import present, returns, run_events_for, without_fit_consumers
 
@@ -216,12 +215,6 @@ def test_top_bar_shows_what_is_placed_there_and_hides_when_empty(
     controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
     run_events_for(0.05)
     assert window.bars.top_bar.isHidden()
-
-
-def test_progress_bar_clamps(qapp: QApplication):
-    bar = ColoredProgressBar(min_val=0.0, max_val=100.0)
-    bar.set(130)
-    assert bar.get_fill_percent() == 100.0 and bar.get() == 130.0
 
 
 def test_tabs_messages_and_status_bar(
@@ -875,17 +868,6 @@ def test_long_quality_note_leaves_room_for_the_frame_rates(
     assert [s[0] for s in label.general_segments] == places
     note = label.fit_segments[-1][0]
     assert note.startswith("Quality problems: ") and note.endswith("…")
-
-
-def test_live_label_waits_while_its_text_is_selected(qapp: QApplication):
-    from src.gui.widgets.live_label import LiveLabel
-
-    label = LiveLabel("12.5 %")
-    label.setSelection(0, 4)
-    label.setText("13 %")
-    assert label.selectedText() == "12.5" and label.text() == "12.5 %"
-    label._release_timer.timeout.emit()
-    assert label.text() == "13 %" and not label.hasSelectedText()
 
 
 def test_bottom_bar_hides_help_and_rates_before_message(

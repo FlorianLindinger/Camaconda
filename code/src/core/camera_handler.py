@@ -8,9 +8,9 @@ import numpy as np
 from cameras import Camera, create_camera
 from cameras.file_source import FILE_PREFIX, FileCamera
 from src import config
-from src.core.log import PROBLEM
 from src.core.saving import load_camera_limits, load_dead_pixels
 from src.core.state import AppSignals
+from toolkit.log import PROBLEM
 
 log = logging.getLogger(__name__)
 

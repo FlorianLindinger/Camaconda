@@ -18,8 +18,8 @@ from cameras.file_source import FILE_PREFIX
 from cameras.simulated.benchmark import BenchmarkCamera, benchmark_key
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 from src.core.session import active_session
-from src.gui.report_dialog import ReportDialog
 from src.gui.sidebar.performance import CUSTOM, PRESETS
+from toolkit.report_dialog import ReportDialog
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

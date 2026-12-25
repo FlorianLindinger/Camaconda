@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QTimer
 from src import config
 from src.core import power
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox, Dropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox, Dropdown
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

@@ -33,12 +33,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from shiboken6 import isValid
-from src.gui.widgets.base import ValueWidget, literal_ampersands
-from src.gui.widgets.choices import ChoiceHeader, ChoiceRow
-from src.gui.widgets.terminal import OutputTerminal
+
+from toolkit.base import ValueWidget, literal_ampersands
+from toolkit.choices import ChoiceHeader, ChoiceRow
+from toolkit.terminal import OutputTerminal
 
 if TYPE_CHECKING:
-    from src.gui.widgets.windows import SidebarWindow
+    from toolkit.windows import SidebarWindow
 
 
 class CollapsibleSection(ValueWidget[bool, QToolButton]):

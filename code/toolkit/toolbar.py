@@ -15,10 +15,11 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QWidget,
 )
-from src.gui.widgets.base import literal_ampersands
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox, Dropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
+
+from toolkit.base import literal_ampersands
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox, Dropdown
+from toolkit.number_fields import FloatSelector, IntSelector
 
 
 class ButtonsOrMenu(QWidget):

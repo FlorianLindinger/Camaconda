@@ -25,10 +25,10 @@ from src.gui.file_naming import (
 )
 from src.gui.label_field import LabelField
 from src.gui.sidebar.session import SessionControls
-from src.gui.widgets.buttons import Button, FilePathSelector
-from src.gui.widgets.choices import Checkbox, Dropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button, FilePathSelector
+from toolkit.choices import Checkbox, Dropdown
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

@@ -1,7 +1,7 @@
 """Messages for the user, through Python's ``logging``.
 
 Modules log with ``logging.getLogger(__name__)``. Besides the standard levels there is
-``PROBLEM``: something the user should fix (a missing background, a camera that can't
+``PROBLEM``: something the user should fix (a missing file, a device that can't
 connect), shown with a "[Problem]" prefix like the "[Warning]" and "[Error]" ones.
 """
 
@@ -9,7 +9,8 @@ import logging
 import sys
 
 from PySide6.QtCore import QMessageLogContext, QtMsgType, qInstallMessageHandler
-from src.core.utils import print_is_suppressed
+
+from toolkit.utils import print_is_suppressed
 
 PROBLEM = 25  # between INFO and WARNING
 logging.addLevelName(PROBLEM, "PROBLEM")

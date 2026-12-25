@@ -15,9 +15,9 @@ def main() -> int:
     from PySide6.QtWidgets import QApplication
     from src.config import COMPILED, OPENCV_THREADS
     from src.core.freeze_recorder import FreezeRecorder
-    from src.core.log import hide_harmless_qt_messages, setup_logging
     from src.gui.main_window import MainWindow
     from src.gui.saved_state import prepare_saved_data
+    from toolkit.log import hide_harmless_qt_messages, setup_logging
 
     setup_logging()
     hide_harmless_qt_messages()

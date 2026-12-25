@@ -35,8 +35,8 @@ from src.analysis.processing import (
 )
 from src.core.state import Status
 from src.gui.bottom_bar import clipped_text
-from src.gui.widgets.level_bar import ColoredProgressBar
-from src.gui.widgets.live_label import LiveLabel
+from toolkit.level_bar import ColoredProgressBar
+from toolkit.live_label import LiveLabel
 
 
 class PowerColumn(QWidget):

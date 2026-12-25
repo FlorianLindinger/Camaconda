@@ -12,10 +12,10 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QFileDialog, QInputDialog, QLabel
 from src import config
 from src.core import session
-from src.core.log import PROBLEM
 from src.gui.file_naming import file_name_text
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.buttons import Button
+from toolkit.log import PROBLEM
+from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

@@ -2,7 +2,7 @@
 
 import cv2
 import numpy as np
-from src.core.utils import suppress_print
+from toolkit.utils import suppress_print
 
 from cameras.base import Camera, register_camera, try_call
 from cameras.hikmicro_mini2 import settings

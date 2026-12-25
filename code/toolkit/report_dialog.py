@@ -22,7 +22,7 @@ class ReportDialog(QDialog):
     def __init__(self, parent: QWidget, title: str, introduction: str) -> None:
         super().__init__(parent)
         self.setWindowTitle(title)
-        self.setModal(True)  # nothing else changes the camera or settings meanwhile
+        self.setModal(True)  # nothing else changes settings meanwhile
         self.resize(760, 480)
         self.running = False
         self.introduction = QLabel(introduction)

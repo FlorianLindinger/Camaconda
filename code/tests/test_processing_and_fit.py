@@ -23,12 +23,7 @@ from src.analysis.processing import (
     log_color_levels,
     orient,
 )
-from src.core.utils import (
-    LockedValue,
-    WatchedValue,
-    com_port_sort_key,
-    suppress_print,
-)
+from src.core.utils import com_port_sort_key
 
 from tests.helpers import present
 
@@ -431,32 +426,12 @@ def test_fit_summary_texts():
     assert "150" in medium and "150" in compact
 
 
-def test_utils():
-    box = LockedValue(1)
-    assert box.swap(2) == 1 and box.get() == 2
-    image, other = object(), object()
-    watched: WatchedValue[object | None] = WatchedValue(None)
-    watched.set(image)
-    assert watched.unread(image) and not watched.unread(other)
-    assert watched.get() is image and not watched.unread(image)
+def test_com_ports_are_sorted_by_number():
     assert sorted(["COM10", "COM2", "/dev/ttyUSB0"], key=com_port_sort_key) == [
         "/dev/ttyUSB0",
         "COM2",
         "COM10",
     ]
-
-
-def test_suppress_print_only_affects_this_thread(capsys: pytest.CaptureFixture[str]):
-    import threading
-
-    with suppress_print():
-        print("hidden")
-        thread = threading.Thread(target=lambda: print("visible"))
-        thread.start()
-        thread.join()
-    print("after")
-    out = capsys.readouterr().out
-    assert "hidden" not in out and "visible" in out and "after" in out
 
 
 def test_gaussian_image_peaks_at_center():

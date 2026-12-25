@@ -13,17 +13,17 @@ from PySide6.QtGui import QFont, QShowEvent
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 from src import config
 from src.analysis import stability
-from src.core.log import PROBLEM
 from src.core.metrics_loop import MetricsLoop
 from src.core.saving import notify_saved, unique_path
 from src.core.session import captures_folder
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.time_plots import MetricTimePlot
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector
-from src.gui.widgets.toolbar import ScrollingRow
 from src.outputs import Overwrite
+from toolkit.buttons import Button
+from toolkit.live_label import LiveLabel
+from toolkit.log import PROBLEM
+from toolkit.number_fields import FloatSelector
+from toolkit.toolbar import ScrollingRow
 
 log = logging.getLogger(__name__)
 

@@ -36,4 +36,4 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          "$RUNNER_TEMP/venv/Scripts/python.exe" -m pytest -q -p no:cacheprovider code/tests
+          "$RUNNER_TEMP/venv/Scripts/python.exe" -m pytest -q -p no:cacheprovider code/tests code/toolkit/tests

@@ -1,13 +1,12 @@
-"""The file behind ``GuiStateStore``, and how Qt values are written to it."""
+"""The saved values behind ``GuiStateStore``, and how Qt values are stored in them."""
 
 import base64
 import json
 import math
-from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
-from PySide6.QtCore import QByteArray, QIODevice, QSaveFile
+from PySide6.QtCore import QByteArray
 
 
 class SavedProfile(Protocol):
@@ -17,15 +16,6 @@ class SavedProfile(Protocol):
     values: dict[str, object]
 
     def save(self) -> None: ...
-
-
-def json_file_profile(path: Path) -> Callable[[], SavedProfile]:
-    """An ``open_profile`` function for apps that save in one JSON file of their own.
-
-    Of two running copies of the app, the one that saves last wins.
-    ``pyapp_api.open_user_state`` also handles that case.
-    """
-    return lambda: _JsonFile(path)
 
 
 def encode_value(value: object) -> object:
@@ -72,30 +62,3 @@ def decode_object(value: dict[str, object]) -> object:
     if value.keys() == {"$float"}:
         return float(str(value["$float"]))
     return value
-
-
-# --- Private helpers ---
-
-
-class _JsonFile:
-    """See ``json_file_profile``."""
-
-    def __init__(self, path: Path) -> None:
-        self.path = path
-        self.values: dict[str, object] = {}
-        if path.exists():
-            values: object = json.loads(path.read_text(encoding="utf-8"))
-            if not isinstance(values, dict):
-                raise ValueError(f"{path} does not hold saved settings.")
-            self.values.update(values)
-
-    def save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        content = json.dumps(self.values, ensure_ascii=False, indent=2).encode("utf-8")
-        file = QSaveFile(str(self.path))  # an interrupted save keeps the old file
-        if (
-            not file.open(QIODevice.OpenModeFlag.WriteOnly)
-            or file.write(content) != len(content)
-            or not file.commit()
-        ):
-            raise OSError(f"Could not save {self.path.name}: {file.errorString()}")

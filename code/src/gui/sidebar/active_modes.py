@@ -3,8 +3,8 @@
 from collections.abc import Iterable
 
 from src.gui.per_camera import copy_hover_text
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.sidebar import CollapsibleSection
+from toolkit.choices import Checkbox
+from toolkit.sidebar import CollapsibleSection
 
 
 class ActiveModes:

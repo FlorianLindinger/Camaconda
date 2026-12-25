@@ -43,11 +43,11 @@ from PySide6.QtWidgets import (
 from src import config
 from src.analysis.processing import colormap_indices, colormap_lut
 from src.core.state import FitResult
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.toolbar import ButtonsOrMenu, ScrollingRow
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox
+from toolkit.live_label import LiveLabel
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 
 if TYPE_CHECKING:
     from src.gui.panels.height_map_gl import GLItems, HeightMapView

@@ -23,15 +23,15 @@ from src.analysis import m2
 from src.analysis.second_moments import second_moment_widths
 from src.core.acquisition import AcquisitionLoop
 from src.core.capture_requests import FrameCapture, FrameCaptureResult
-from src.core.log import PROBLEM
 from src.core.session import captures_folder
 from src.core.state import Settings
 from src.gui.panels.live_plot import LivePlot
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.toolbar import ScrollingRow
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox
+from toolkit.live_label import LiveLabel
+from toolkit.log import PROBLEM
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.toolbar import ScrollingRow
 
 log = logging.getLogger(__name__)
 

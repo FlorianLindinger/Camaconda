@@ -11,9 +11,9 @@ from cameras import Camera
 from cameras.file_source import FileCamera
 from src.core.camera_handler import CameraHandler
 from src.core.capture_requests import BackgroundRequest, FrameConditions
-from src.core.log import PROBLEM
 from src.core.saving import read_background, save_background_image
 from src.core.state import AppSignals, Settings
+from toolkit.log import PROBLEM
 
 log = logging.getLogger(__name__)
 

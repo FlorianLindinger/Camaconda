@@ -33,15 +33,15 @@ from PySide6.QtWidgets import QMessageBox
 from shiboken6 import isValid
 from src import config
 from src.core.capture_requests import averaging_bytes
-from src.core.log import PROBLEM
 from src.core.packages import install_description
 from src.core.saving import camera_data_path, save_camera_limits
 from src.core.state import Settings, Status
 from src.gui.per_camera import with_note
 from src.gui.sidebar.advanced import SIMULATED_LABEL, UNDO_USB_DRIVER_TEXT
-from src.gui.widgets.choices import SourceDropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
 from src.gui.window.camera_view import METRICS_LINES_PREFERENCE, remembers_view
+from toolkit.choices import SourceDropdown
+from toolkit.log import PROBLEM
+from toolkit.number_fields import FloatSelector, IntSelector
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

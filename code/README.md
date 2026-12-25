@@ -24,10 +24,10 @@ code/
     gui/               main window, image view, docks, power bar, test dialogs,
                        panels/ (one module per tab, and their plots),
                        window/ (the main window's parts: camera, bars, image, captures, status),
-                       sidebar/ (one module per sidebar section),
-                       widgets/ (reusable Qt widgets by topic)
-  examples/small_gui/  small app to start another GUI from, see its README
-  tests/               pytest suite and run_all_tests.cmd
+                       sidebar/ (one module per sidebar section)
+  toolkit/             reusable base for other apps: Qt widgets by topic, docks, threads,
+                       log messages; imports nothing from src/ or cameras/, see its README
+  tests/               pytest suite and run_all_tests.cmd (also runs toolkit/tests)
   pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates
                        TODO.md lists open tasks
   pyapp_api.py         launcher API for installation, notifications and feedback

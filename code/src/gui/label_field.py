@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterable
 from PySide6.QtCore import QSignalBlocker, QSize
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QComboBox, QCompleter, QHBoxLayout, QLabel
-from src.gui.widgets.base import ValueWidget
+from toolkit.base import ValueWidget
 
 
 class LabelField(ValueWidget[str, QComboBox]):

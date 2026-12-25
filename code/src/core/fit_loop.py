@@ -19,7 +19,7 @@ from src.analysis.processing import (
 )
 from src.core.regions import RoiBounds, roi_bounds, roi_bounds_from_shape
 from src.core.state import FitIntensityBounds, FitJob, FitResult, Settings, SharedData
-from src.core.utils import call_by_name, prepare_worker_process
+from toolkit.utils import call_by_name, prepare_worker_process
 
 log = logging.getLogger(__name__)
 

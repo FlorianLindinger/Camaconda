@@ -7,10 +7,11 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
-from src.gui.widgets.base import refresh_widget_style
-from src.gui.widgets.saved_profile import SavedProfile
-from src.gui.widgets.splitters import horizontal_splitter, vertical_splitter
-from src.gui.widgets.windows import SidebarWindow
+
+from toolkit.base import refresh_widget_style
+from toolkit.saved_profile import SavedProfile
+from toolkit.splitters import horizontal_splitter, vertical_splitter
+from toolkit.windows import SidebarWindow
 
 log = logging.getLogger(__name__)
 

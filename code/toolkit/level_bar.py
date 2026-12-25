@@ -16,7 +16,8 @@ from PySide6.QtGui import (
     QPolygon,
 )
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QWidget
-from src.gui.widgets.base import blend_colors
+
+from toolkit.base import blend_colors
 
 
 class ColoredProgressBar(QWidget):

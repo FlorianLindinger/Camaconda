@@ -27,11 +27,11 @@ from src.gui.per_camera import camera_icon, with_note
 from src.gui.sidebar.advanced import REPORT_TEXT
 from src.gui.sidebar.display import RoiMode
 from src.gui.sidebar.performance import SHORT_NAMES
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.item_order import edit_item_order
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.terminal import message_color
+from toolkit.buttons import Button
+from toolkit.choices import Checkbox
+from toolkit.item_order import edit_item_order
+from toolkit.number_fields import FloatSelector, IntSelector
+from toolkit.terminal import message_color
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

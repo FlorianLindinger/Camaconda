@@ -26,9 +26,10 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
-from src.core.log import PROBLEM, message_text
-from src.core.utils import disguise_as_print, print_is_suppressed
-from src.gui.widgets.base import place_label
+
+from toolkit.base import place_label
+from toolkit.log import PROBLEM, message_text
+from toolkit.utils import disguise_as_print, print_is_suppressed
 
 
 def message_color(line: str) -> str | None:
