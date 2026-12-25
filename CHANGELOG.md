@@ -1,6 +1,6 @@
 # App changelog
 
-## 1.2.0 - 2026-12-23
+## 1.2.0 - 2026-12-25
 
 - Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.
   Existing files stay in the Camaconda folder.
