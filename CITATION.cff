@@ -11,6 +11,7 @@ authors:
 abstract: "A Windows application for live laser beam profiling, measurement, and recording."
 repository-code: "https://github.com/FlorianLindinger/Camaconda"
 license: MIT
+doi: 10.5281/zenodo.25640732  # all versions; each release also has its own
 keywords:
   - laser beam profiling
   - beam measurements

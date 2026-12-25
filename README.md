@@ -4,6 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/FlorianLindinger/Camaconda)](https://github.com/FlorianLindinger/Camaconda/releases)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#vendor-sdks-and-drivers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25640732-blue)](https://doi.org/10.5281/zenodo.25640732)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Pyrefly](https://img.shields.io/endpoint?url=https://pyrefly.org/badge.json)](https://github.com/facebook/pyrefly)
@@ -660,7 +661,8 @@ packages and tests. To add a camera, follow [Adding a camera type](#adding-a-cam
 ## Citing Camaconda
 
 Cite the release used to produce your measurements and include its version number.
-See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
+DOI for all versions: [10.5281/zenodo.25640732](https://doi.org/10.5281/zenodo.25640732). Its page lists the DOI of each release; cite the
+one that you used. See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
 
 ## Code signing policy
 
