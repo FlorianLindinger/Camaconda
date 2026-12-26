@@ -5,11 +5,11 @@ from dataclasses import dataclass
 
 from cameras import Camera
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QHideEvent, QShowEvent
 from PySide6.QtWidgets import QDialog, QGridLayout, QLabel, QVBoxLayout, QWidget
 from src.core.state import Settings
-from toolkit.buttons import Button
 
 
 @dataclass(frozen=True)

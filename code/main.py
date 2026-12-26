@@ -11,13 +11,13 @@ from pathlib import Path
 def main() -> int:
     import cv2
     import pyapp_api
+    from pyapp.DONT_CHANGE.toolkit.freeze_recorder import FreezeRecorder
+    from pyapp.DONT_CHANGE.toolkit.log import hide_harmless_qt_messages, setup_logging
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
     from src.config import COMPILED, OPENCV_THREADS
-    from src.core.freeze_recorder import FreezeRecorder
     from src.gui.main_window import MainWindow
     from src.gui.saved_state import prepare_saved_data
-    from toolkit.log import hide_harmless_qt_messages, setup_logging
 
     setup_logging()
     hide_harmless_qt_messages()

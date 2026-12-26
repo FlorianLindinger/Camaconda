@@ -6,6 +6,10 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button, FilePathSelector
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox, Dropdown
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtGui import QShowEvent
 from PySide6.QtWidgets import QFileDialog, QHBoxLayout, QLabel, QMenu, QToolButton
 from src import config
@@ -25,10 +29,6 @@ from src.gui.file_naming import (
 )
 from src.gui.label_field import LabelField
 from src.gui.sidebar.session import SessionControls
-from toolkit.buttons import Button, FilePathSelector
-from toolkit.choices import Checkbox, Dropdown
-from toolkit.number_fields import FloatSelector, IntSelector
-from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -125,7 +125,7 @@ class SaveControls:
             "the Diff tab's live reference."
         )
         self.snapshot_format_dropdown = Dropdown(
-            [fmt.label for fmt in SnapshotFormat], on_select_function=lambda _v: None
+            [fmt.label for fmt in SnapshotFormat], on_change=lambda _v: None
         )
         self.snapshot_format_dropdown.setObjectName("snapshot_format")
         self.snapshot_format_dropdown.setToolTip(
@@ -217,7 +217,7 @@ class SaveControls:
             if previous == fmt.label.replace("no overlays", "as shown"):
                 window.gui_state.setValue(key, fmt.label)
         self.record_format_dropdown = Dropdown(
-            [fmt.label for fmt in RecordingFormat], on_select_function=lambda _v: None
+            [fmt.label for fmt in RecordingFormat], on_change=lambda _v: None
         )
         self.record_format_dropdown.setObjectName("recording_format")
         self.record_format_dropdown.setToolTip(

@@ -4,6 +4,10 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import ChoiceHeader, ChoiceRow
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from src.gui.bottom_bar import (
     BAR_PLACEMENTS,
     BOTTOM_BUTTONS,
@@ -12,10 +16,6 @@ from src.gui.bottom_bar import (
     DEFAULT_READOUT_PLACES,
     BarPlacement,
 )
-from toolkit.buttons import Button
-from toolkit.choices import ChoiceHeader, ChoiceRow
-from toolkit.number_fields import FloatSelector, IntSelector
-from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

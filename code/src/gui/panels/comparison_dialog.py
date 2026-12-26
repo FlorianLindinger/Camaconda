@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from pyapp.DONT_CHANGE.toolkit.choices import Dropdown
 from PySide6.QtCore import QIODevice, QSaveFile, Qt, QThreadPool, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -15,7 +16,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from src.core.comparison_report import comparison_report
-from toolkit.choices import Dropdown
 
 
 class ComparisonDialog(QDialog):

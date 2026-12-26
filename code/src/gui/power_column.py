@@ -4,6 +4,8 @@ from collections.abc import Callable, Sequence
 from math import log1p
 
 import numpy as np
+from pyapp.DONT_CHANGE.toolkit.level_bar import ColoredProgressBar
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
 from PySide6.QtCore import QPoint, QRect, Qt
 from PySide6.QtGui import (
     QColor,
@@ -35,8 +37,6 @@ from src.analysis.processing import (
 )
 from src.core.state import Status
 from src.gui.bottom_bar import clipped_text
-from toolkit.level_bar import ColoredProgressBar
-from toolkit.live_label import LiveLabel
 
 
 class PowerColumn(QWidget):

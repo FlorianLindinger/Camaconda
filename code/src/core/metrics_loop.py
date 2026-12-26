@@ -5,6 +5,7 @@ from collections.abc import Set as AbstractSet
 
 import cv2
 import numpy as np
+from pyapp.DONT_CHANGE.toolkit.utils import LockedValue
 from src import config
 from src.analysis.m2 import aperture_notes
 from src.analysis.processing import FitSummary, find_peak
@@ -24,7 +25,6 @@ from src.core.stability_run import (
     StabilityRun,
 )
 from src.core.state import MetricSample, Settings, SharedData
-from toolkit.utils import LockedValue
 
 
 class MetricsLoop:

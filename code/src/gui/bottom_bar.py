@@ -14,6 +14,7 @@ from enum import IntEnum
 from itertools import takewhile
 from math import isfinite
 
+from pyapp.DONT_CHANGE.toolkit.live_label import HOLD_SELECTION_S
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
@@ -33,7 +34,6 @@ from src.analysis.processing import fit_error_color
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.core.state import Status
 from src.core.utils import flip_y
-from toolkit.live_label import HOLD_SELECTION_S
 
 
 class BarPlacement(IntEnum):

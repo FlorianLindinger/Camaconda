@@ -6,6 +6,11 @@ from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.item_order import edit_item_order
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.terminal import message_color
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStatusBar, QWidget
@@ -27,11 +32,6 @@ from src.gui.per_camera import camera_icon, with_note
 from src.gui.sidebar.advanced import REPORT_TEXT
 from src.gui.sidebar.display import RoiMode
 from src.gui.sidebar.performance import SHORT_NAMES
-from toolkit.buttons import Button
-from toolkit.choices import Checkbox
-from toolkit.item_order import edit_item_order
-from toolkit.number_fields import FloatSelector, IntSelector
-from toolkit.terminal import message_color
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -462,12 +462,10 @@ class Bars(QObject):
     def hide_bar_settings_in_important(self) -> None:
         """The Important section leaves out the settings a bar shows."""
         places = self.window.bar_controls.button_places
-        self.window.important_settings.set_hidden(
-            frozenset(
-                name
-                for key, name in BAR_BUTTON_SETTINGS.items()
-                if places[key].get() != BarPlacement.OFF
-            )
+        self.window.important.leave_out(
+            name
+            for key, name in BAR_BUTTON_SETTINGS.items()
+            if places[key].get() != BarPlacement.OFF
         )
 
     def _place_bar_items(self) -> None:

@@ -7,6 +7,12 @@ from itertools import combinations, pairwise
 
 import numpy as np
 import pyqtgraph as pg
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.item_order import complete_order
+from pyapp.DONT_CHANGE.toolkit.layouts import DockArea
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
+from pyapp.DONT_CHANGE.toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 from PySide6.QtCore import (
     QByteArray,
     QEvent,
@@ -31,12 +37,6 @@ from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.time_plots import FitErrorPlot, MetricTimePlot
-from toolkit.choices import Checkbox
-from toolkit.item_order import complete_order
-from toolkit.layouts import DockArea
-from toolkit.live_label import LiveLabel
-from toolkit.number_fields import FloatSelector
-from toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 
 SIZE_PLOT_LABELS = {
     "fit_d_short": "Fit minor diameter",

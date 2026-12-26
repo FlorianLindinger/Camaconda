@@ -1,9 +1,9 @@
 """How the interface shows which settings are saved for each camera."""
 
+from pyapp.DONT_CHANGE.toolkit.base import ValueWidget
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
-from toolkit.base import ValueWidget
 
 PER_CAMERA_NOTE = "Saved for each camera."
 

@@ -10,11 +10,11 @@ from pathlib import Path
 import pyapp_api
 import pytest
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserState
+from pyapp.DONT_CHANGE.toolkit.windows import SidebarWindow
 from PySide6.QtCore import QByteArray
 from PySide6.QtWidgets import QApplication
 from src import config
 from src.gui import saved_state
-from toolkit.windows import SidebarWindow
 
 from tests.helpers import returns, saved_in
 

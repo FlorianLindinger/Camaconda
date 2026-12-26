@@ -5,11 +5,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
+from pyapp.DONT_CHANGE.toolkit.terminal import OutputTerminal
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox, QSplitter
 from src.gui.bottom_bar import BarPlacement
-from toolkit.terminal import OutputTerminal
 
 from tests.helpers import present, records, returns, run_events_for, saved_in
 

@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox, ChoiceHeader
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QCoreApplication, QEvent, QLocale, QPoint, QPointF, Qt
 from PySide6.QtGui import QStandardItemModel, QValidator, QWheelEvent
 from PySide6.QtTest import QSignalSpy, QTest
@@ -18,8 +20,6 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.gui.bottom_bar import BarPlacement
-from toolkit.choices import Checkbox, ChoiceHeader
-from toolkit.sidebar import CollapsibleSection
 
 from tests.helpers import present, returns, run_events_for, saved_in
 
@@ -43,7 +43,7 @@ def test_display_modes_show_a_banner_and_copies_on_top_of_the_sidebar(
     assert banner_bottom <= window.workspace.mapTo(window, QPoint()).y()  # above
     content = present(window.sidebar.widget())
     assert active.isVisible()
-    assert active.y() < window.recent_settings.section.y()  # first in the sidebar
+    assert active.y() < window.recently_used.section.y()  # first in the sidebar
     copies = [box for box in active.findChildren(Checkbox) if not box.isHidden()]
     assert len(copies) == 2 and all(box.get() for box in copies)
     copies[0].widget.click()  # unticking a copy switches the mode off
@@ -152,7 +152,7 @@ def test_sidebar_search_skips_recently_used_and_ends_with_blank_text(
     window: "MainWindow",
 ):
     sidebar = window.sidebar
-    recent = window.recent_settings
+    recent = window.recently_used
     recent._note_used("colormap")
     run_events_for(0.02)
     shown = {w: w.isHidden() for w in sidebar.findChildren(CollapsibleSection)}
@@ -170,7 +170,7 @@ def test_sidebar_search_survives_replacing_hidden_recent_settings(window: "MainW
     from shiboken6 import isValid
 
     sidebar = window.sidebar
-    recent = window.recent_settings
+    recent = window.recently_used
     recent.set_count(2)
     recent._note_used("grid_lines")
     recent._note_used("colormap")
@@ -298,11 +298,11 @@ def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     window: "MainWindow",
 ):
     from cameras import Camera
+    from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
     from src.gui.bottom_bar import BAR_BUTTON_SETTINGS
     from src.gui.main_window import IMPORTANT_SETTINGS
-    from toolkit.number_fields import FloatSelector
 
-    important = window.important_settings
+    important = window.important
     places = window.bar_controls.button_places
     on_bars = {
         name
@@ -316,7 +316,7 @@ def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
     camera = Camera()
     camera.serial_number = "A"
     window.camera_manager.on_source_changed(camera)
-    important._sync()
+    important._copies._refresh(force=True)
     pixel_size = important.copies[1]  # below the camera
     assert isinstance(pixel_size, FloatSelector) and pixel_size.isEnabled()
     pixel_size.set_and_trigger(5.5)
@@ -334,14 +334,14 @@ def test_important_settings_copy_the_defaults_and_follow_the_chosen_order(
 def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     window: "MainWindow",
 ):
-    recent = window.recent_settings.section
+    recent = window.recently_used.section
     assert window.sidebar.widget() is not None
-    assert recent.isAncestorOf(window.recent_settings.empty_label)
-    assert window.recent_settings.copies == []
+    assert recent.isAncestorOf(window.recently_used.empty_label)
+    assert window.recently_used.copies == []
     layout = present(present(window.sidebar.widget()).layout())
     # above the sections (below Active modes), also after reordering
     assert _widget_at(layout, 0) is window.active_modes.section
-    assert _widget_at(layout, 1) is window.important_settings.section
+    assert _widget_at(layout, 1) is window.important.section
     assert _widget_at(layout, 2) is recent
     used = [
         window.display_controls.ruler_checkbox,
@@ -359,10 +359,10 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
         run_events_for(0.05)
     names = [s.objectName() for s in used]
     expected = list(dict.fromkeys(reversed(names)))[:5]
-    assert window.recent_settings.names == expected
+    assert window.recently_used.names == expected
     assert window.gui_state.value("sidebar/recent_settings") == expected
-    copies = window.recent_settings.copies
-    assert len(copies) == 5 and not window.recent_settings.empty_label.isVisible()
+    copies = window.recently_used.copies
+    assert len(copies) == 5 and not window.recently_used.empty_label.isVisible()
     ruler_copy = copies[0]
     assert isinstance(ruler_copy, Checkbox)
     # each copy says which section it comes from
@@ -380,17 +380,17 @@ def test_recently_used_settings_are_copied_to_the_top_of_the_sidebar(
     )
     run_events_for(0.4)  # ... and the copy follows changes made elsewhere
     assert ruler_copy.get() == window.display_controls.ruler_checkbox.get()
-    assert window.recent_settings.names == expected  # using a copy doesn't reorder
+    assert window.recently_used.names == expected  # using a copy doesn't reorder
     count = window.advanced_controls.recent_settings_count
     assert count.get() == config.RECENT_SETTINGS
     count.set_and_trigger(2)
-    assert len(window.recent_settings.copies) == 2
+    assert len(window.recently_used.copies) == 2
     count.set_and_trigger(5)  # the older names come back
-    assert len(window.recent_settings.copies) == 5
+    assert len(window.recently_used.copies) == 5
 
 
 def test_recently_used_ignores_settings_that_keep_their_value(window: "MainWindow"):
-    recent, display = window.recent_settings, window.display_controls
+    recent, display = window.recently_used, window.display_controls
     grid = display.grid_lines_selector
     QTest.mouseClick(grid.widget.lineEdit(), Qt.MouseButton.LeftButton)
     QTest.keyClick(grid.widget.lineEdit(), Qt.Key.Key_Left)
@@ -600,8 +600,8 @@ def test_sidebar_section_order_moves_actual_widgets(
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
     assert _widget_at(layout, 0) is window.active_modes.section  # always first
-    assert _widget_at(layout, 1) is window.important_settings.section
-    assert _widget_at(layout, 2) is window.recent_settings.section
+    assert _widget_at(layout, 1) is window.important.section
+    assert _widget_at(layout, 2) is window.recently_used.section
     assert _widget_at(layout, 3).objectName() == "section_Fit"
     assert _widget_at(layout, 4).objectName() == "section_Camera"
     saved_order = window.gui_state.value("sidebar/section_order", type=list)
@@ -609,7 +609,7 @@ def test_sidebar_section_order_moves_actual_widgets(
     assert saved_order[:4] == ["Important", "Recently used", "Fit", "Camera"]
     window._apply_sidebar_order(["Camera", "Recently used"])
     assert _widget_at(layout, 2) is window._sidebar_sections["Camera"]
-    assert _widget_at(layout, 3) is window.recent_settings.section
+    assert _widget_at(layout, 3) is window.recently_used.section
 
 
 def test_opening_a_section_at_the_bottom_scrolls_to_its_content(
@@ -646,7 +646,7 @@ def test_opening_a_section_at_the_bottom_scrolls_to_its_content(
 
 
 def test_review_controls_have_hover_help(window: "MainWindow"):
-    from toolkit.base import ValueWidget
+    from pyapp.DONT_CHANGE.toolkit.base import ValueWidget
 
     missing = []
     for control in window.findChildren(ValueWidget):

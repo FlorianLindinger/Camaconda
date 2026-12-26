@@ -5,13 +5,13 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 import logging
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox, Dropdown
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QTimer
 from src import config
 from src.core import power
-from toolkit.buttons import Button
-from toolkit.choices import Checkbox, Dropdown
-from toolkit.number_fields import FloatSelector, IntSelector
-from toolkit.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from pyapp.DONT_CHANGE.toolkit.choices import SourceDropdown
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QWidget
@@ -17,8 +19,6 @@ from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BarPlacement
 from src.gui.sidebar.display import RoiMode, StartZoom
-from toolkit.choices import SourceDropdown
-from toolkit.sidebar import CollapsibleSection
 
 from tests.helpers import (
     present,
@@ -809,8 +809,8 @@ def test_settings_saved_per_camera_say_so(window: "MainWindow"):
         assert len(setting.findChildren(QLabel, "per_camera_symbol")) == 1
     assert PER_CAMERA_NOTE in window.bars.status_auto_exposure_checkbox.toolTip()
     assert PER_CAMERA_NOTE not in fit.fit_rate_selector.toolTip()
-    window.important_settings.set_names(["fit_max_width_px", "fit_max_rate_hz"])
-    marked, other = window.important_settings.copies
+    window.important.set_names(["fit_max_width_px", "fit_max_rate_hz"])
+    marked, other = window.important.copies
     assert marked.findChildren(QLabel, "per_camera_symbol")
     assert not other.findChildren(QLabel, "per_camera_symbol")
 

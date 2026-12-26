@@ -7,12 +7,12 @@ from collections.abc import Callable
 from cameras import Camera
 from cameras.base import try_call
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from src import config
 from src.analysis.processing import PowerScale
 from src.core.camera_handler import CameraHandler
 from src.core.capture_requests import FrameConditions
 from src.core.state import Settings
-from toolkit.log import PROBLEM
 
 log = logging.getLogger(__name__)
 

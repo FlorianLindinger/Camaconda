@@ -6,9 +6,9 @@ The profile is ``gui-state.json``; the calibrations are in ``cameras`` beside it
 import logging
 
 import pyapp_api
+from pyapp.DONT_CHANGE.toolkit.saved_profile import SavedProfile
+from pyapp.DONT_CHANGE.toolkit.state_store import GuiStateStore
 from src import config
-from toolkit.saved_profile import SavedProfile
-from toolkit.state_store import GuiStateStore
 
 log = logging.getLogger(__name__)
 

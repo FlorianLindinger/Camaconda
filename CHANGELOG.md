@@ -3,6 +3,8 @@
 ## unreleased
 
 - Thin lines show where tabs that are beside or above each other meet. Drag them to resize the tabs.
+- **Important** and **Recently used** can also show the camera choice, the folders for saved files and
+  where bar items are placed.
 
 ## 1.2.0 - 2026-12-25
 

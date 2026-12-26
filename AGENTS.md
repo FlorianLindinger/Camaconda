@@ -7,10 +7,10 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Layout:** [code/README.md, "Code layout"](code/README.md#code-layout). `code/main.py` starts the GUI;
   `code/src/core` (state, acquisition threads, saving), `code/src/analysis` (fits, ISO 11146
   moments, processing), `code/src/gui` (main window and its parts in `window/`, the tabs in `panels/`, `sidebar/`
-  sections), `code/toolkit` (reusable widgets by topic, threads, log messages).
-- **Toolkit:** `code/toolkit` must not import `src`, `cameras` or `pyapp_api` (a test checks this),
-  so other apps can copy it; see [its README](code/toolkit/README.md). Put code there only if it is
-  useful without cameras and beams, with its tests in `code/toolkit/tests`.
+  sections).
+- **Toolkit:** the reusable widgets, threads and log messages come from PyApp-Template
+  (`from pyapp.DONT_CHANGE.toolkit...`); see [its README](code/pyapp/DONT_CHANGE/toolkit/README.md).
+  Look there before writing a widget. Never change it here: improve it in PyApp-Template, which also has its tests.
 - **Cameras:** one folder per type in `code/cameras`; read
   [code/cameras/README.md](code/cameras/README.md) first. A new type starts as a copy of
   `code/cameras/template_company_series/`. A type's extra packages are declared in its
@@ -28,7 +28,7 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
   `CITATION.cff`. A test compares them with `app_version` and the changelog.
 - **Python 3.10:** `.github/workflows/python-3.10.yml` runs all tests with the newest packages from
   the README's `pip install` line, because users may run the app in their own environment.
-- **Tests:** pytest in `code/tests` and `code/toolkit/tests`, with the simulated camera and Qt offscreen: no camera or
+- **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
   display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
   `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui_bars.py -k status_bar`.

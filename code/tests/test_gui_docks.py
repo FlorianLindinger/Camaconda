@@ -276,7 +276,11 @@ def test_moving_several_tabs_out_goes_back_through_the_chosen_tabs(
     window: "MainWindow",
 ):
     workspace, docks = window.workspace, window.docks
-    run_events_for(0.3)  # the tab bars are watched once they are laid out
+    # the tab bars are watched once they are laid out
+    deadline = time.monotonic() + 5
+    while not workspace._watched_bars and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert workspace._watched_bars
     chosen = [docks[key] for key in ("m2", "full", "stability", "profile")]
     for dock in chosen:
         dock.raise_()

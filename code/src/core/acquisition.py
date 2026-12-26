@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 from cameras import Camera
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from src import config
 from src.analysis.processing import (
     ColormapMode,
@@ -75,7 +76,6 @@ from src.core.state import (
     Status,
 )
 from src.outputs import Overwrite
-from toolkit.log import PROBLEM
 
 log = logging.getLogger(__name__)
 

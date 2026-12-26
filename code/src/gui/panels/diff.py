@@ -5,6 +5,10 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from pyapp.DONT_CHANGE.toolkit.choices import Dropdown
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
+from pyapp.DONT_CHANGE.toolkit.toolbar import ScrollingRow
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
@@ -26,10 +30,6 @@ from src.core.diff_reference import (
 )
 from src.gui.image_view import ImageView
 from src.gui.panels.comparison_dialog import ComparisonDialog
-from toolkit.choices import Dropdown
-from toolkit.live_label import LiveLabel
-from toolkit.number_fields import FloatSelector
-from toolkit.toolbar import ScrollingRow
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
 

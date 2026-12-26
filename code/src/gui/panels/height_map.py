@@ -8,6 +8,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from numpy.typing import ArrayLike
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 from PySide6.QtCore import (
     QEvent,
     QObject,
@@ -43,11 +48,6 @@ from PySide6.QtWidgets import (
 from src import config
 from src.analysis.processing import colormap_indices, colormap_lut
 from src.core.state import FitResult
-from toolkit.buttons import Button
-from toolkit.choices import Checkbox
-from toolkit.live_label import LiveLabel
-from toolkit.number_fields import FloatSelector, IntSelector
-from toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 
 if TYPE_CHECKING:
     from src.gui.panels.height_map_gl import GLItems, HeightMapView

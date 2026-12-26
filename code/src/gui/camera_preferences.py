@@ -4,7 +4,7 @@ import logging
 from math import isfinite
 
 from cameras import Camera
-from toolkit.state_store import GuiStateStore
+from pyapp.DONT_CHANGE.toolkit.state_store import GuiStateStore
 
 
 class CameraPreferences:

@@ -8,6 +8,11 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
+from pyapp.DONT_CHANGE.toolkit.toolbar import ScrollingRow
 from PySide6.QtCore import QTimer, Signal
 from PySide6.QtGui import QFont, QShowEvent
 from PySide6.QtWidgets import QFrame, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
@@ -19,11 +24,6 @@ from src.core.session import captures_folder
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.time_plots import MetricTimePlot
 from src.outputs import Overwrite
-from toolkit.buttons import Button
-from toolkit.live_label import LiveLabel
-from toolkit.log import PROBLEM
-from toolkit.number_fields import FloatSelector
-from toolkit.toolbar import ScrollingRow
 
 log = logging.getLogger(__name__)
 
