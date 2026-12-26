@@ -19,8 +19,9 @@ import urllib.error
 import urllib.request
 import zipfile
 from http.client import HTTPException
+from importlib import metadata
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional, Sequence
+from typing import Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 REPOSITORY = "FlorianLindinger/PyApp-Template"
 LATEST_RELEASE_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
@@ -34,6 +35,22 @@ NEEDED_RULES = {
     ".gitattributes": ("*.bat text eol=crlf", "*.cmd text eol=crlf"),
     ".gitignore": ("/*.lnk", "/logs/*", "/crash logs/*", "/batch_shortcuts/"),
 }
+# What stays in the project folder when "add" moves an app into its code folder. Names starting with "." stay too.
+PROJECT_FILES = re.compile(
+    r"(readme|licen[cs]e|changelog|contributing|citation|security|notice|agents|claude)(\..*)?|docs?|makefile"
+    r"|dockerfile|pyproject\.toml|requirements.*\.txt|.*\.lock|.*\.lnk",
+    re.IGNORECASE,
+)
+OVERVIEW = """\
+Turn Python scripts into Windows apps with PyApp-Template.
+
+Start a new app in a new folder:
+  uvx pyapp-template new "My App"
+
+Add the launcher to a project you already have (run this in its folder):
+  uvx pyapp-template add
+
+All options: uvx pyapp-template new --help   or   uvx pyapp-template add --help"""
 
 
 class UserError(Exception):
@@ -51,7 +68,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(
         prog="pyapp-template", description="Turn Python scripts into Windows apps with PyApp-Template."
     )
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--version", action="version", version=f"pyapp-template {_version()}")
+    commands = parser.add_subparsers(dest="command")
     new = commands.add_parser("new", help="create a new app in a new folder")
     new.add_argument(
         "name",
@@ -59,7 +77,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default="App built with PyApp-Template",
         help="the name of the app and its folder (default: %(default)s)",
     )
-    add = commands.add_parser("add", help="add the launcher to an existing project; never changes its files")
+    add = commands.add_parser("add", help="add the launcher to an existing project; keeps its files")
     add.add_argument("folder", nargs="?", default=".", help="the project folder (default: the current one)")
     add.add_argument("--name", help="the name of the app (default: the name of the folder)")
     add.add_argument("--main", help="the Python file that starts the app, e.g. code/app.py")
@@ -75,6 +93,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         setup.add_argument("--no-setup", dest="setup", action="store_false", help=argparse.SUPPRESS)
         command.add_argument("--zip", type=Path, help="use this downloaded PyApp-Template-<version>.zip")
     options = parser.parse_args(argv)
+    if options.command is None:
+        print(OVERVIEW)
+        return 0
     try:
         if os.name != "nt" and options.setup:
             raise UserError("Setup runs on Windows. Run this command without --setup to create the files here.")
@@ -82,8 +103,16 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             project = new_app(Path.cwd(), options.name, options.zip, options.python, options.packages)
         else:
             folder = Path(options.folder).resolve()
-            project = add_launcher(folder, options.name, options.main, options.zip, options.python, options.packages)
-        return run_setup(project) if options.setup else 0
+            main_script, moved = offer_code_folder(folder, options.main)
+            try:
+                project = add_launcher(folder, options.name, main_script, options.zip, options.python, options.packages)
+            except BaseException:  # Ctrl+C during the download too
+                _move_back(folder, moved)
+                raise
+        if options.setup:
+            return run_setup(project)
+        _print_next_steps(project)
+        return 0
     except (UserError, OSError) as error:
         print(f"ERROR  {error}", file=sys.stderr)
         return 1
@@ -103,11 +132,14 @@ def new_app(
     check_name(name)
     check_environment(python, packages)
     project = parent / name
-    if project.exists():
+    empty_folder = project.is_dir() and not any(project.iterdir())
+    if project.exists() and not empty_folder:
         raise UserError(f'"{project}" already exists. Choose another name, or use "add" for an existing project.')
     with tempfile.TemporaryDirectory(prefix=".pyapp-", dir=str(parent)) as folder:
         files = _unpack(archive, Path(folder))
         _set_settings(files / SETTINGS, {"program_name": name}, python, packages)
+        if empty_folder:
+            project.rmdir()  # Windows cannot rename onto it; fails if it got files in the meantime
         files.rename(project)
     print(f'Created "{project}". Your code goes into code\\main.py.')
     return project
@@ -123,7 +155,7 @@ def add_launcher(
 ) -> Path:
     """Add the launcher to the existing `project` without changing its files; returns the folder."""
     if not project.is_dir():
-        raise UserError(f'"{project}" is not a folder.')
+        raise UserError(f'"{project}" is not a folder. To create a new app, use "pyapp-template new".')
     if (project / "code" / "pyapp").exists():
         raise UserError(
             "This project already has code\\pyapp. To update its launcher, use its developer tool update-launcher."
@@ -166,6 +198,39 @@ def add_launcher(
         elif item not in NEEDED_RULES:
             print(f"Kept your own {item}.")
     return project
+
+
+def offer_code_folder(project: Path, main_script: Optional[str]) -> Tuple[Optional[str], List[str]]:
+    """Offer to move an app without a code folder into one; returns the main script and the moved names.
+
+    Asks only in a terminal. Projects built as a package are left alone: moving their files breaks the build.
+    """
+    if not project.is_dir() or (project / "code").exists() or project in (Path.home(), Path(project.anchor)):
+        return main_script, []
+    scripts = sorted(path.name for path in project.glob("*.py") if path.name != "__init__.py")
+    is_package = any((project / name).exists() for name in ("setup.py", "setup.cfg", "__init__.py"))
+    is_package = is_package or "[build-system]" in _read_text(project / "pyproject.toml")
+    if not scripts or is_package or not sys.stdin.isatty():
+        return main_script, []
+    if main_script is None and "main.py" not in scripts and len(scripts) > 1:
+        raise UserError(f"Which file starts the app? Found {', '.join(scripts)}. Name it, e.g. --main {scripts[0]}")
+    if main_script is not None and not (project / main_script).is_file():
+        raise UserError(f'"{project / main_script}" does not exist. Give --main relative to the project folder.')
+    names = sorted(path.name for path in project.iterdir() if not _stays(path))
+    print(f'The launcher needs your app in a folder named "code". These would move into "{project / "code"}":')
+    print("".join(f"  {name}\n" for name in names), end="")
+    if input("Move them? [y/N] ").strip().lower() not in ("y", "yes"):
+        raise UserError("Nothing was changed.")
+    (project / "code").mkdir()
+    moved: List[str] = []
+    try:
+        for name in names:
+            (project / name).rename(project / "code" / name)
+            moved.append(name)
+    except BaseException:  # e.g. a file that is open in another program
+        _move_back(project, moved)
+        raise
+    return main_script and str(Path("code") / main_script), moved
 
 
 def find_main_script(project: Path, given: Optional[str]) -> Path:
@@ -265,6 +330,36 @@ def run_setup(project: Path) -> int:
 
 
 # --- Private helpers ---
+
+
+def _version() -> str:
+    try:
+        return metadata.version("pyapp-template")
+    except metadata.PackageNotFoundError:
+        return "(not installed, run from its source files)"
+
+
+def _stays(path: Path) -> bool:
+    """Whether `path` belongs to the project folder, not to the app's code."""
+    is_environment = (path / "pyvenv.cfg").is_file()
+    return path.name.startswith(".") or is_environment or bool(PROJECT_FILES.fullmatch(path.name))
+
+
+def _move_back(project: Path, names: Sequence[str]) -> None:
+    """Undo offer_code_folder, unless the launcher is already in the code folder."""
+    code = project / "code"
+    if (code / "pyapp").exists():
+        return
+    for name in names:
+        (code / name).rename(project / name)
+    if code.is_dir() and not any(code.iterdir()):
+        code.rmdir()
+
+
+def _print_next_steps(project: Path) -> None:
+    setup = next((path.name for path in sorted(project.glob("Setup*.cmd"))), "the Setup file")
+    print(f'\nNext, on Windows:\n  1. Double-click "{setup}" in that folder.')
+    print("  2. Start your app with the shortcut that Setup creates there.")
 
 
 def _manual_download() -> str:

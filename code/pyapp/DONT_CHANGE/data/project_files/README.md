@@ -39,8 +39,10 @@ With **PyApp-Template**, you send a project folder. Your colleague runs Setup on
 then starts the app from the Start menu. Setup uses [uv](https://docs.astral.sh/uv/) to get
 Python and the packages you chose. No command line is needed.
 
-You can keep a console script or use a GUI such as Tkinter or PySide6. The source stays
-readable and editable. If you fix a bug in `main.py`, you can send just that file.
+You can keep a console script or use a GUI such as Tkinter or PySide6. For PySide6, an optional
+[toolkit](code/pyapp/DONT_CHANGE/toolkit/README.md) gives you a ready-made window with a settings sidebar.
+
+The source of your app stays readable and editable. If you fix a bug in `main.py`, you can send just that file.
 The next launch runs the fix.
 
 <p align="center">
@@ -507,6 +509,18 @@ being committed or pushed.
 
 The demo imports `pyapp_api`. You can use the same helpers in a console script or another
 GUI framework. They are optional.
+
+For a PySide6 app, the optional [toolkit](code/pyapp/DONT_CHANGE/toolkit/README.md) includes:
+
+- a window with a searchable settings sidebar, foldable sections and quick access to the last used settings
+- number, text and file fields, sliders and lists that remember their values
+- tabs that can be moved, hidden and shown again
+- background tasks that keep the window responsive
+- log messages shown inside the window, and a record of what blocked a hanging window
+- saving files without overwriting or half-written results
+- a window for live images
+
+Its [demo](code/pyapp/DONT_CHANGE/toolkit/README.md#what-it-offers) shows every part with the code to copy.
 
 | Call | What it does |
 | --- | --- |

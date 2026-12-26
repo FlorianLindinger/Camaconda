@@ -1,0 +1,10 @@
+# Checked with PySide6 installed, see pyapp_tools/src/test_toolkit.py.
+preset = "strict"
+project-includes = ["**/*.py"]
+search-path = ["../../../../.."]  # the code folder: pyapp.DONT_CHANGE...
+python-version = "3.10"  # the oldest that Pyrefly knows; the tests also run on 3.8
+python-platform = "windows"
+
+[errors]
+# @override needs Python 3.12 (typing) or typing_extensions
+missing-override-decorator = "ignore"

@@ -87,6 +87,17 @@ EARLIER_TEMPLATE_ICO_HASHES = {
     "68e406f8ef28000f8094183222a494d7003f4e5d866750f2019e4c0d9d0f45db",  # open_code.ico
     "0fe9209e6b1cdc4b41484aff3a6d134640741e7085259ba3ed5549322ade527d",  # folder.ico
     "88c575d4ef14563a2722a130aed2f7d73d5adfc34bdd8955626c2ea7d8bdc0e4",  # help.ico
+    # 2.2.0
+    "e641b56a7efcbbe2991f517c1ba99bf322f14e77002a55623b71c5e528690d31",  # icon.ico
+    "34138077903966cc37d0092b43f7a542bf490658b145ddf2bf9f8fac20f04e67",  # settings.ico
+    "155ff026330b02f671a348cb631a7eeb6a85ca6804f4707cd680748f26ccb3ae",  # stop.ico
+    "f9d54d04c784cb2d0a9ef94ba0eb90ae24b625f50aaede5308c68846e0833b2f",  # log.ico
+    "a41731c2119e6f39b78313cacf22be4b1ab0e3f5ca8480b9100e835d76456f34",  # success.ico
+    "32b906ccdfa7f868dd1b476a6bbb556dccbee4e478d9fe4b495266f93afe9c04",  # failure.ico
+    "614aef254ac96be7c3686fdb5377e9e578b449ca4b570dcf19f0403d804aad4d",  # crash_log.ico
+    "e3a8bd3ab2364fb0cca89c7b6ecfacf2de028fd4f34d6f4ce02147e2c9080bbc",  # open_code.ico
+    "981767c42ce9e5677d15532b6f41eab7c1d78467b59b88700ad3535afb194c2a",  # folder.ico
+    "c2d0985d52e1ed1874e171251372e1fe061b8c09f76e7e37f6a657acb913ce45",  # help.ico
 }
 SYMBOL_TILE = "symbol_tile.png"  # behind every symbol; the app's own replaces the bundled one
 ICON_DELETE_TIMEOUT_SECONDS = 2.0

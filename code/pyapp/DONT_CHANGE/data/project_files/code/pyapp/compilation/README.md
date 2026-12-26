@@ -315,8 +315,8 @@ file when it exists.
 
 A Windows EXE app can call `confirm_close()` or `on_close()` for its GUI window, and
 `minimize_to_tray()` or `close_to_tray()` to keep a running window in the notification area.
-`report_error()`, `report_issue()`, `keep_awake()`, `set_title()` (with a console) and `instance_count()`
-work too. `report_issue()` needs `github_repository`. With
+`report_error()`, `report_issue()`, `keep_awake()`, `on_battery()`, `set_title()` (with a console) and
+`instance_count()` work too. `report_issue()` needs `github_repository`. With
 `instance_policy = "focus"` at build time, another start of the same EXE path restores the
 running window when available.
 `restart()` restarts the EXE with its original command-line arguments and working directory.

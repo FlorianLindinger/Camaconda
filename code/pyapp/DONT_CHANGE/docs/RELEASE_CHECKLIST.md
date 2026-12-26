@@ -198,13 +198,14 @@ Smart App Control may block downloaded `.cmd` files completely, and Setup is one
 
 ## Publishing the CLI on PyPI
 
-When releasing the CLI alongside the template, also complete these steps.
+The CLI has the same version as the template release (`2.4.0` for `v2.4.0`). Publish it after every
+GitHub release, even if the CLI did not change.
 
-1. Before final checks, set `[project].version` in [the CLI configuration](../pyapp_tools/cli/pyproject.toml)
-   to the GitHub version without `v` (e.g. `1.2.0` for `v1.2.0`). `release.bat` updates only the launcher version.
-2. Get the version change onto `main`. Only when authorized to publish, manually run
+1. Check that `release.bat` set `[project].version` in [the CLI configuration](../pyapp_tools/cli/pyproject.toml)
+   to the new version.
+2. After the GitHub release is published, and only when authorized to publish, manually run
    [Publish the command pyapp-template on PyPI](https://github.com/FlorianLindinger/PyApp-Template/actions/workflows/pyapp-template-publish-command.yml)
    on `main`. Running it on `dev` tests the build and skips upload.
 3. Smoke-test the published version in a temporary directory, e.g.
-   `uvx --from "pyapp-template==1.2.0" pyapp-template new "PyPI Smoke" --no-setup`.
+   `uvx --from "pyapp-template==2.4.0" pyapp-template new "PyPI Smoke" --no-setup`.
    Check the unpacked launcher version too. The CLI downloads the latest GitHub template release.

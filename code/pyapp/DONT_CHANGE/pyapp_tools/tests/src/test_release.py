@@ -119,17 +119,23 @@ class PublishTests(unittest.TestCase):
         self.assertIn("--draft", create)
 
 
+CLI = b'[project]\r\nname = "x"\r\nversion = "1.0.0"\r\nrequires-python = ">=3.8"\r\n'
+
+
 class FailedReleaseTests(unittest.TestCase):
     def release_in(self, folder: str, build_zip: mock.Mock) -> Path:
         """release.main(["patch"]) on fake files in folder; returns the protected baseline path."""
         settings, changelog = Path(folder) / "pyapp_settings.py", Path(folder) / "CHANGELOG.md"
         settings.write_bytes(b'LAUNCHER_VERSION = "1.2.3"\r\nPROTECTED = {"PROTECTED_PATHS": ["run.bat"]}\r\n')
         changelog.write_bytes(CHANGELOG.replace("\n", "\r\n").encode("utf-8"))
+        cli = Path(folder) / "pyproject.toml"
+        cli.write_bytes(CLI)
         baseline = Path(folder) / "protected_baseline.json"
         with mock.patch.multiple(
             release,
             SETTINGS_PATH=settings,
             CHANGELOG_PATH=changelog,
+            CLI_PATH=cli,
             BASELINE_PATH=baseline,
             git=mock.Mock(return_value=""),
             tracked_launcher_files=mock.Mock(return_value=[]),
@@ -145,6 +151,7 @@ class FailedReleaseTests(unittest.TestCase):
                 self.release_in(folder, mock.Mock(side_effect=OSError("disk full")))
             self.assertIn(b'"1.2.3"', files[0].read_bytes())
             self.assertIn(b"## unreleased", files[1].read_bytes())
+            self.assertEqual((Path(folder) / "pyproject.toml").read_bytes(), CLI)
             self.assertFalse((Path(folder) / "protected_baseline.json").exists())
 
     def test_a_release_saves_what_is_protected_with_its_version(self):
@@ -155,7 +162,32 @@ class FailedReleaseTests(unittest.TestCase):
             zip_path.write_bytes(b"")
             baseline = self.release_in(folder, mock.Mock(return_value=zip_path))
             data = json.loads(baseline.read_text(encoding="utf-8"))
+            # The command pyapp-template gets the same version.
+            self.assertEqual((Path(folder) / "pyproject.toml").read_bytes(), CLI.replace(b"1.0.0", b"1.2.4"))
         self.assertEqual((data["launcher_version"], data["PROTECTED_PATHS"]), ("1.2.4", ["run.bat"]))
+
+    def test_the_toolkit_changelog_gets_the_version_only_if_it_has_notes(self):
+        for text, dated in (
+            (CHANGELOG, True),
+            ("# Toolkit\n\n## unreleased\n\n## 1.0.0 - 2026-01-01\n\n- Old\n", False),
+        ):
+            for error in (None, OSError("disk full")):
+                with self.subTest(dated=dated, error=error), tempfile.TemporaryDirectory() as folder:
+                    changelog = Path(folder) / "toolkit" / "CHANGELOG.md"
+                    changelog.parent.mkdir()
+                    changelog.write_bytes(text.encode("utf-8"))
+                    zip_path = Path(folder) / "release.zip"
+                    zip_path.write_bytes(b"")
+                    build = mock.Mock(return_value=zip_path, side_effect=error)
+                    if error:
+                        with self.assertRaises(OSError):
+                            self.release_in(folder, build)
+                    else:
+                        self.release_in(folder, build)
+                    after = changelog.read_text(encoding="utf-8")
+                    self.assertEqual("## 1.2.4 - " in after, dated and error is None)
+                    if error or not dated:
+                        self.assertEqual(after, text)
 
     def test_check_all_runs_and_quick_skips_its_slow_checks(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
@@ -201,6 +233,8 @@ class FailedReleaseTests(unittest.TestCase):
             previous = launcher / release.RELEASES_FOLDER / "PyApp-Template-launcher-1.2.4.zip"
             previous.parent.mkdir(parents=True)
             previous.write_bytes(b"preserve me")
+            cli = root / "pyproject.toml"
+            cli.write_bytes(CLI)
 
             def reject(candidate: Path, vm: str, *, timeout: int, evidence: Path) -> None:
                 self.assertEqual(vm, "PyApp-Windows11")
@@ -213,6 +247,7 @@ class FailedReleaseTests(unittest.TestCase):
                 PROJECT_ROOT=root,
                 SETTINGS_PATH=settings,
                 CHANGELOG_PATH=changelog,
+                CLI_PATH=cli,
                 BASELINE_PATH=baseline,
                 git=mock.Mock(return_value=""),
                 tracked_launcher_files=mock.Mock(return_value=[release.LAUNCHER_FOLDER + "pyapp_settings.py"]),
@@ -226,6 +261,7 @@ class FailedReleaseTests(unittest.TestCase):
             self.assertEqual(previous.read_bytes(), b"preserve me")
             self.assertEqual(list(previous.parent.iterdir()), [previous])
             self.assertEqual(settings.read_bytes(), original)
+            self.assertEqual(cli.read_bytes(), CLI)
             self.assertEqual(changelog.read_bytes(), CHANGELOG.encode())
             self.assertEqual(baseline.read_bytes(), b"old baseline")
 

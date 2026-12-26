@@ -52,6 +52,7 @@ KNOWN_TEMPLATE_WORKFLOWS: Dict[str, FrozenSet[str]] = {
             "05b535a6541bf85ae59d9bbd5ff1217102b1f008d7f75cd204e9e882ce3df14c",
             "d8b91c10b34bc8b2af3afb66c55ec31b5f97b87be4371f539abd3142caed6c51",
             "f28b40140d1a088acb4cc6af523d9a000297b089b2bd4897ac510f2a5054e0fd",
+            "a65a3799abc6b945429973364e4bafa6e27fc60edb9868cea9361d8ad710e1f8",
         }
     ),
     "pyapp-template-monthly.yml": frozenset(

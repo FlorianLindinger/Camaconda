@@ -1,5 +1,5 @@
 # The command line tool "pyapp-template" (uvx pyapp-template new MyApp). It downloads the newest
-# release of the template, so a new template version needs no new version of this package.
+# release of the template. "release.bat" sets the version: always the one of the template release.
 [project]
 name = "pyapp-template"
 version = "2.1.0"

@@ -536,6 +536,22 @@ class WithoutLauncherTests(unittest.TestCase):
             app_api.highlight("purple")
 
 
+@unittest.skipUnless(os.name == "nt", "Windows power state")
+class BatteryTests(unittest.TestCase):
+    def test_only_a_known_battery_state_counts(self):
+        for answered, ac_line, expected in ((1, 0, True), (1, 1, False), (1, 255, False), (0, 0, False)):
+            kernel = mock.Mock()
+            kernel.GetSystemPowerStatus.return_value = answered
+            status = power._PowerStatus(ac_line)
+            with self.subTest(answered=answered, ac_line=ac_line), mock.patch.object(
+                power.ctypes, "WinDLL", return_value=kernel
+            ), mock.patch.object(power, "_PowerStatus", return_value=status):
+                self.assertIs(app_api.on_battery(), expected)
+
+    def test_windows_answers(self):
+        self.assertIsInstance(app_api.on_battery(), bool)
+
+
 @unittest.skipUnless(os.name == "nt", "Windows power requests")
 @mock.patch.object(app_api, "_launched", True)
 class KeepAwakeTests(unittest.TestCase):

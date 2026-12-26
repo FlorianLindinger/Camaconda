@@ -509,7 +509,10 @@ class NotificationTests(unittest.TestCase):
         restricted = (
             "$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n" + notifications.TOAST_SCRIPT
         )
-        with mock.patch.object(notifications, "TOAST_SCRIPT", restricted):
+        # PowerShell can need longer than a real run waits for it, on a busy PC
+        with mock.patch.object(notifications, "TOAST_SCRIPT", restricted), mock.patch.object(
+            notifications, "WAIT_SECONDS", 60
+        ):
             problem = notifications.show("title", "message", "app-id")
         self.assertRegex(problem or "", "^No Windows notification: a company policy [^\\n]+$")
 

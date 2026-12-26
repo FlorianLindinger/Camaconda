@@ -220,6 +220,36 @@ class StandaloneTests(unittest.TestCase):
                         if len(allowed) > len(own):
                             self.assertIn(top, allowed)
 
+    def test_the_toolkit_imports_only_its_packages_and_itself(self):
+        # Apps without PySide6 have this folder too, and its README promises that a copy of it works.
+        folder = DONT_CHANGE / "toolkit"
+        stdlib = getattr(sys, "stdlib_module_names", None)  # Python 3.10+
+        files = [*folder.glob("*.py"), *(folder / "tests").glob("*.py")]
+        self.assertGreater(len(files), 10)
+        for path in files:
+            in_tests = path.parent != folder
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                names: List[str] = []
+                if isinstance(node, ast.ImportFrom):
+                    self.assertLessEqual(
+                        node.level, 2 if in_tests else 1, f"{path.name}:{node.lineno} leaves the folder"
+                    )
+                    names = [] if node.level else [node.module or ""]
+                elif isinstance(node, ast.Import):
+                    names = [alias.name for alias in node.names]
+                for name in names:
+                    top = name.split(".")[0]
+                    if top not in ("PySide6", "shiboken6", "numpy") and not (in_tests and top == "pytest"):
+                        with self.subTest(path.name, name=name):
+                            self.assertNotIn(top, ("pyapp", "pyapp_api", "toolkit", "scripts"))
+                            if stdlib is not None:
+                                self.assertIn(top, stdlib)
+
+    def test_the_launcher_never_loads_the_toolkit(self):
+        # It needs packages that most apps do not have.
+        for path in [DONT_CHANGE / "app_api.py", *(DONT_CHANGE / "scripts").rglob("*.py")]:
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"(import|from)\s+\S*\btoolkit\b", path.name)
+
 
 class ReadmeLinkTests(unittest.TestCase):
     def test_only_tmp_inside_the_checkout_is_ignored(self):

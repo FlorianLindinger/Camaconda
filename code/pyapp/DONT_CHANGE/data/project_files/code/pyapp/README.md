@@ -179,6 +179,9 @@ If a profile file is unreadable, keep a copy and recover a snapshot from `backup
 
 ### PySide6 window state
 
+The optional [toolkit](DONT_CHANGE/toolkit/README.md) saves and restores the window, tabs and named widgets for
+you. Without it, do this:
+
 Give each dock and toolbar a stable, unique `objectName`. Set up the default layout before
 restoring it and use `remember_app_window_placement = False` when the app manages geometry.
 Then call the following on startup and during a successful close, respectively.

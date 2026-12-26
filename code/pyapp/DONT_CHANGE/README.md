@@ -19,6 +19,7 @@ or change it. Single topics have their own documents:
 | [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | How to write the notes of a template or app release, with templates to copy |
 | [browser_terminal/README.md](browser_terminal/README.md) | The browser terminal, a package that also works outside the launcher |
 | [scripts/standalone/README.md](scripts/standalone/README.md) | The modules that can be copied into other projects |
+| [toolkit/README.md](toolkit/README.md) | Optional building blocks for PySide6 apps: sidebar, saved widgets, tabs, threads |
 | [pyapp_tools/tests/README.md](pyapp_tools/tests/README.md) | The launcher's tests: groups and what each file covers |
 | [pyapp_tools/README.md](pyapp_tools/README.md) | Checks, release and maintenance tools for the template itself |
 | [../compilation/README.md](../compilation/README.md) | `.exe` builds of the app with Nuitka or PyInstaller |
@@ -442,6 +443,7 @@ and prompts from external programs manage their own UI.
 | `.gitignore`, `.gitattributes` | Keep `tmp/`, caches and `__pycache__` out of Git; CRLF for batch files, LF for the Git hooks. |
 | `docs/` | `RUNTIME_SETTINGS.md`, `RUNTIME_OPTIONS.md`, `WINDOW_LIFECYCLE.md`, `RELEASE_CHECKLIST.md` and `RELEASE_NOTES.md` (see the table at the top). |
 | `browser_terminal/` | The browser terminal, self-contained ([its README](browser_terminal/README.md)). |
+| `toolkit/` | Optional PySide6 widgets for apps ([its README](toolkit/README.md)). The launcher never imports it. It has its own Ruff and Pyrefly settings. |
 | `tmp/` | Created at runtime, never committed: `runtime.cmd` (bootstrap cache), `environment.ok`/`.lock`, `bootstrap.lock`, `running/` (registry), `runs/<id>/` (per-run files: `launch.json`, `wrapper.json`, `ready`, `startup.json`, `result.json`, `traceback.json`, `bootstrap.log`, `stop-requested`; deleted by a launch, Stop or Setup when no instance is running and the folder is at least 5 minutes old), `diagnostics.log`. Safe to delete while the app is not running. |
 
 ### `B/`: entry points
@@ -666,7 +668,8 @@ project's own values. The dev tools that change a setting add a missing one to t
 bootstrap's fallbacks in `resolve_runtime.py` are the same values (checked by the tests).
 
 The newest heading in `CHANGELOG.md` names the same version (also checked by the tests);
-releases are tagged `v<version>` on GitHub. Setup and the `status` dev tool show the version.
+releases are tagged `v<version>` on GitHub. The command `pyapp-template` on PyPI has the same version
+([its rules](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi)). Setup and the `status` dev tool show the version.
 
 ## Tests, linting and type checking
 
@@ -675,7 +678,8 @@ releases are tagged `v<version>` on GitHub. Setup and the `status` dev tool show
   runs one group. `pyapp_tools/tests/run_all.bat` and `run_<group>.bat` do the same by
   double-click. `test_windows.py` runs on Windows only. [pyapp_tools/tests/README.md](pyapp_tools/tests/README.md) lists the
   groups and what each file covers. The browser terminal's page has its own tests:
-  `node --test browser_terminal/tests/test_web.cjs`.
+  `node --test browser_terminal/tests/test_web.cjs`. The toolkit's tests need PySide6:
+  `pyapp_tools/checks/single/test_toolkit.bat` gets it through uv.
 - **Lint, format and types:** `python pyapp_tools/src/verify_launcher.py` runs Ruff and Pyrefly
   with this folder's `ruff.toml` and `pyrefly.toml`, which apply here only (the app's own code
   keeps the developer's settings); `--fix` applies Ruff's safe fixes and formatting first.

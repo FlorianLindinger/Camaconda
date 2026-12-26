@@ -15,6 +15,7 @@ Function overview (see each function's docstring for details)
         on_settings_changed(callback)       React when the user saves code/settings.py.
         restart()                           End this run and relaunch the app.
         keep_awake(display=False)           Prevent sleep within a with block.
+        on_battery()                        Check whether the computer runs on its battery.
         install_packages(*names, scope="project")  Choose project, local or temporary.
         add_packages(*names, permanent=True)
                                             Install packages while the app runs.
@@ -129,6 +130,7 @@ __all__ = [
     "message_box",
     "minimize_to_tray",
     "notify",
+    "on_battery",
     "on_close",
     "on_new_start",
     "on_settings_changed",
@@ -907,6 +909,17 @@ def keep_awake(display: bool = False) -> Generator[None, None, None]:
         _awake.system -= 1
         _awake.display -= display_count
         set_awake(_awake.system > 0, _awake.display > 0)
+
+
+def on_battery() -> bool:
+    """Whether the computer runs on its battery now, e.g. to update a display less often.
+
+    False without a battery, if Windows does not know, and elsewhere than Windows. Works with and
+    without the launcher. It does not wait, so a timer can call it every few seconds.
+    """
+    from pyapp.DONT_CHANGE.scripts.standalone.power import on_battery as read_state
+
+    return read_state()
 
 
 def on_settings_changed(callback: Callable[[], None]) -> bool:

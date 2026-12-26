@@ -4,6 +4,27 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 ## unreleased
 
+- **Toolkit:** copies of the last used and the important settings on top of the sidebar, safe saving of files, and a
+  record of what the app did while its window hung. [Details](toolkit/CHANGELOG.md).
+- `pyapp_api.on_battery()` tells whether the computer runs on its battery.
+- **`uvx pyapp-template new` accepts an empty folder** with the app's name instead of stopping. `add` with a missing
+  folder now points to `new`.
+- **`uvx pyapp-template add` works without a `code` folder:** it lists the files it would move into one and asks first.
+- `uvx pyapp-template` alone explains both commands instead of showing an error. `new` and `add` say what to do next,
+  and `--version` shows the version. From the next release on, that is the version of the PyApp-Template release.
+
+## 2.3.0 - 2026-12-26
+
+**What to do:** run `update-launcher`, then Setup.
+
+- **Toolkit for PySide6 apps:** `code/pyapp/DONT_CHANGE/toolkit` has a window with a settings sidebar, widgets that
+  remember their values, movable tabs and background tasks. It is optional: apps that don't import it need no extra
+  packages. A demo shows every part with the code to copy.
+  [Start an app with it](toolkit/README.md#start-an-app-with-it). It has its own [changelog](toolkit/CHANGELOG.md).
+- **New default icon:** a glowing puzzle box. Apps without their own `icon.png` get it with
+  `code/pyapp/icons/regenerate icons.cmd`, then Setup.
+- Type checkers accept a PySide6 `QMainWindow` in `save_qt_window()` and `restore_qt_window()`.
+
 ## 2.2.0 - 2026-12-23
 
 **What to do:** run `update-launcher`, then Setup. If GitHub builds your `.exe`, commit the changed workflow.

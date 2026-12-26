@@ -5,8 +5,8 @@
     check_all.py static       no tests: leaks, changelog, repository, project files copy, Ruff and
                               Pyrefly (seconds)
     check_all.py slow         the slow tests, test_all_pythons, test_fresh_clone, check_path_lengths,
-                              the browser page tests (Node.js), the app's tests and Linux in WSL
-                              (minutes)
+                              the browser page tests (Node.js), the toolkit's tests, the app's
+                              tests and Linux in WSL (minutes)
     check_all.py compile      a build of every compilation preset (Nuitka: minutes each)
     check_all.py --pushing    development pushes use smoke tests by default, with the refs Git gives the hook on
                               stdin, stopping at the first failure
@@ -118,6 +118,12 @@ SLOW_STEPS = (
     ),
     # The regression tests skip it without Node.js; here a missing Node.js fails.
     Step("Browser page tests (Node.js)", [sys.executable, "-B", str(SOURCE / "test_browser_page.py")], standalone=True),
+    Step(
+        "Toolkit (PySide6) on two Pythons",
+        [sys.executable, "-B", "-X", "utf8", str(SOURCE / "test_toolkit.py")],
+        standalone=True,
+        beside=(1.0, 2),
+    ),
     APP_TESTS,
 )
 LINUX_STEP = Step(

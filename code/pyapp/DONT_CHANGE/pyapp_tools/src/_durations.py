@@ -32,6 +32,7 @@ USUAL: Dict[str, Seconds] = {
     "check_workflows.py": (0, 10),
     "check_path_lengths.py": (0, 2),
     "test_browser_page.py": (0, 2),
+    "test_toolkit.py": (1, 5),
     "run-tests": (1, 5),
     "check-ruff-pyrefly": (2, 5),
     "check_candidate.py": (2, 5),

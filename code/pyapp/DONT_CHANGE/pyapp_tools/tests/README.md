@@ -30,6 +30,9 @@ Running single files with `python -m unittest` from `tests/src` works too; set
 `PYTHONIOENCODING=utf-8` so the launcher's output symbols can be printed. Avoid pytest here: its
 `.pytest_cache` folders make `test_git` fail until they are deleted.
 
+The tests in `qt` need PySide6 and are in no group: `pyapp_tools/checks/single/test_toolkit.bat` runs them, with
+packages from uv.
+
 ## Windows during the tests
 
 Workers, Git and checker children and WPF helpers open no extra console windows; captured
