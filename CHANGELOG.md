@@ -1,5 +1,9 @@
 # App changelog
 
+## unreleased
+
+- Thin lines show where tabs that are beside or above each other meet. Drag them to resize the tabs.
+
 ## 1.2.0 - 2026-12-25
 
 - Captures, logs and crash logs go to `Documents\Camaconda`, like those of the single `.exe`.

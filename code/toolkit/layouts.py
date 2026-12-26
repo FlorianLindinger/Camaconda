@@ -28,6 +28,11 @@ class DockArea(QMainWindow):
         self.setTabPosition(
             Qt.DockWidgetArea.AllDockWidgetAreas, QTabWidget.TabPosition.North
         )
+        # a thin line in the middle of the gap that the user drags; visible in both themes
+        self.setStyleSheet(
+            "QMainWindow::separator { width: 1px; height: 1px; margin: 2px; "
+            "background: #808080; }"
+        )
 
     def createPopupMenu(self) -> QMenu | None:
         return None  # The default menu can hide docks.

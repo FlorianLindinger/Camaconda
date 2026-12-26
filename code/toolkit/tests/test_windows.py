@@ -4,7 +4,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QByteArray
+from PySide6.QtCore import QByteArray, Qt
 from PySide6.QtWidgets import (
     QApplication,
     QHBoxLayout,
@@ -170,3 +170,21 @@ def test_flow_layout_wraps_when_the_row_gets_narrow(qapp: QApplication):
     run_events_for(0.05)
     assert [button.pos().toTuple() for button in buttons] == [(0, 0), (110, 0), (0, 30)]
     box.close()
+
+
+def test_a_line_shows_where_the_panels_meet(qapp: QApplication):
+    area = DockWorkspace()
+    left = area.add_panel("left", "Left", QWidget())
+    right = area.add_panel("right", "Right", QWidget())
+    area.splitDockWidget(left, right, Qt.Orientation.Horizontal)
+    area.resize(400, 300)
+    area.show()
+    run_events_for(0.1)
+    image = area.grab().toImage()
+    ratio = image.devicePixelRatio()
+    gap = range(left.geometry().right() + 1, right.geometry().left())
+    colors = [
+        image.pixelColor(round(x * ratio), round(200 * ratio)).name() for x in gap
+    ]
+    assert len(set(colors)) == 2 and colors[0] == colors[-1]  # the line in the middle
+    area.close()
