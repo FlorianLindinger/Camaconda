@@ -5,13 +5,13 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 import logging
 from typing import TYPE_CHECKING
 
+import pyapp_api
 from pyapp.DONT_CHANGE.toolkit.buttons import Button
 from pyapp.DONT_CHANGE.toolkit.choices import Checkbox, Dropdown
 from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
 from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QTimer
 from src import config
-from src.core import power
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -140,7 +140,7 @@ class PerformanceControls:
 
     def refresh(self) -> None:
         """Follow the power supply and show which preset the values fit."""
-        on_battery = power.on_battery()
+        on_battery = pyapp_api.on_battery()
         if on_battery != self._on_battery:
             self._on_battery = on_battery
             self._on_battery_choice()
