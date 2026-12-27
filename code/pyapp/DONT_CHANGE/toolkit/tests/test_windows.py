@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 
 import pytest
-from PySide6.QtCore import QByteArray, QEvent, Qt
+from PySide6.QtCore import QByteArray, QEvent, QObject, Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .. import windows as windows_module
 from ..choices import Checkbox, Dropdown
 from ..docks import DockWorkspace
 from ..layouts import FlowLayout
@@ -193,6 +194,35 @@ def test_a_new_theme_restyles_the_sidebar(qapp: QApplication):
     finally:
         qapp.setPalette(before)
         window.close()
+
+
+def test_the_start_opens_no_other_window_and_styles_nothing_twice(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    class Shown(QObject):
+        def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+            is_shown = event.type() == QEvent.Type.Show
+            if is_shown and isinstance(watched, QWidget) and watched.isWindow():
+                shown.append(watched)
+            return False
+
+    shown: list[QWidget] = []
+    restyled: list[QWidget] = []
+    monkeypatch.setattr(windows_module, "refresh_widget_style", restyled.append)
+    watcher = Shown()
+    qapp.installEventFilter(watcher)
+    try:
+        window = SidebarWindow()
+        window._queue_theme_refresh()
+        window.show()
+        run_events_for(0.05)
+    finally:
+        qapp.removeEventFilter(watcher)
+    assert shown == [window] and window not in restyled
+    assert window.sidebar.is_expanded()
+    button = window.sidebar.toggle_button
+    assert not button.text() and not button.icon().isNull()
+    window.close()
 
 
 def test_the_bottom_bar_can_be_set_replaced_and_removed(qapp: QApplication):

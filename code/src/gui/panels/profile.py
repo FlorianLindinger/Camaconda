@@ -9,6 +9,7 @@ from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
 from pyapp.DONT_CHANGE.toolkit.toolbar import ButtonsOrMenu, ScrollingRow
 from PySide6.QtWidgets import QPushButton, QVBoxLayout
 from src import config
+from src.gui.icons import draw_pin, set_symbol
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.profile_plot import ProfilePlot
 
@@ -42,7 +43,9 @@ class ProfilePanel(LazyPlotPanel):
         name = "profile_show_fit" if key == "profile" else "profile_max_show_fit"
         self.show_fit.setObjectName(name)
         self.show_fit.setToolTip("Dashed profiles of the Gaussian fit (runs the fit)")
-        pin = _toggle_button("📌", "Pin the current profile peaks")
+        pin = _toggle_button("", "Pin the current profile peaks")
+        pin.setAccessibleName("Pin")
+        set_symbol(pin, draw_pin)
         pin.toggled.connect(self._show_pins)
         track = _toggle_button(
             "Max", "Show the highest profile peaks since switching on"

@@ -6,6 +6,9 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 - **Toolkit:** copies of the last used and the important settings on top of the sidebar, safe saving of files, and a
   record of what the app did while its window hung. [Details](toolkit/CHANGELOG.md).
+- **`release-app` shows newer package versions** for the app's Python before it asks to continue, also those your
+  version limits exclude. It changes no packages.
+- `open_folder_path` can start in the user's Documents folder: `"{documents}/{program_name}"`.
 - `pyapp_api.on_battery()` tells whether the computer runs on its battery.
 - **`uvx pyapp-template new` accepts an empty folder** with the app's name instead of stopping. `add` with a missing
   folder now points to `new`.

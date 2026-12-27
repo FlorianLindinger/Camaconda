@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis.second_moments import D80_TO_GAUSSIAN_DIAMETER
+from src.gui.icons import draw_pin, set_symbol
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.time_plots import FitErrorPlot, MetricTimePlot
 
@@ -201,7 +202,9 @@ class MetricsTimePlots(LazyPlotPanel):
         # count of exposure changes and ROI pixels of the newest sample shown
         self._conditions: tuple[float, float] | None = None
         one_plot = " in every plot (right-click a plot for only that one)"
-        self.pin_button = _toggle("📌", f"Pin the current value{one_plot}")
+        self.pin_button = _toggle("", f"Pin the current value{one_plot}")
+        self.pin_button.setAccessibleName("Pin")
+        set_symbol(self.pin_button, draw_pin)
         self.track_max_button = _toggle(
             "Max", f"Track the highest value since switching on{one_plot}"
         )

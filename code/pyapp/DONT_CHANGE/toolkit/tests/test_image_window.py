@@ -8,6 +8,7 @@ import numpy as np
 import pytest
 from numpy.typing import NDArray
 from PySide6.QtCore import QEvent
+from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QLabel
 
 from ..image_window import ImageWindow
@@ -81,10 +82,13 @@ def test_a_theme_change_refreshes_the_widgets_once(
 ):
     window = Window()
     run_events_for(0.05)
+    dark = QPalette(window.palette())
+    dark.setColor(QPalette.ColorRole.Window, QColor("#102030"))
     refreshed: list[object] = []
     monkeypatch.setattr(
         f"{SidebarWindow.__module__}.refresh_widget_style", refreshed.append
     )
+    window.setPalette(dark)
     for _ in range(3):
         QApplication.sendEvent(window, QEvent(QEvent.Type.ThemeChange))
     run_events_for(0.05)

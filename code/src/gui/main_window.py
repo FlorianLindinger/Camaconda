@@ -44,7 +44,6 @@ from src.analysis.processing import COLORMAPS
 from src.core.acquisition import AcquisitionLoop
 from src.core.capture_requests import BackgroundRequest
 from src.core.fit_loop import FitLoop
-from src.core.licenses import write_license_file
 from src.core.metrics_loop import MetricsLoop
 from src.core.packages import PackageInstaller
 from src.core.state import AppSignals, Settings, SharedData, Status
@@ -768,6 +767,8 @@ class MainWindow(ImageWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _show_licenses(self) -> None:
+        from src.core.licenses import write_license_file  # rarely needed
+
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(write_license_file())))
 
     # --- Qt events ---
@@ -814,7 +815,7 @@ class MainWindow(ImageWindow):
             self.drawing.show_metrics_fps()
         if event.type() in THEME_REFRESH_EVENT_TYPES:
             if self._ui_built:
-                self.bars.set_snapshot_icons()
+                self.bars.set_icons()
             for plot in self.findChildren(LivePlot):
                 plot.apply_theme()
             if self._ui_built:

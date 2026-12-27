@@ -93,6 +93,7 @@ class SidebarWindow(QMainWindow):
         self._title_widget: QWidget | None = None
         self._bottom_widget: QWidget | None = None
         super().__init__()
+        self._styled_palette = self.palette()  # the colors the widgets are made with
         self.resize(int(default_width), int(default_height))
 
         self.gui_state = self.state_store_type(open_profile or _no_profile, self)
@@ -286,6 +287,9 @@ class SidebarWindow(QMainWindow):
     def _apply_theme_refresh(self) -> None:
         self._theme_refresh_pending = False
         _repair_check_mark_colors(self)
+        if self.palette() == self._styled_palette:
+            return  # e.g. at the start: restyling every widget would only take time
+        self._styled_palette = self.palette()
         for widget in (self, *self.findChildren(QWidget)):
             refresh_widget_style(widget)
 

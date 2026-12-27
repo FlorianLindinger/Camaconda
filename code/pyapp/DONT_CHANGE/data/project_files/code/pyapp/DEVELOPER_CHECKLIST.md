@@ -562,6 +562,8 @@ download page for that tag, with your notes and any extra files you attach.
       such as `1.0.0`. Later, choose what changed. For example, starting from `1.2.0`,
       a **patch** (`1.2.1`) fixes a bug, a **minor** release (`1.3.0`) adds a compatible feature
       and a **major** release (`2.0.0`) tells users to expect breaking changes.
+- [ ] The tool lists packages with newer versions. To update them first, cancel, run `upgrade`,
+      test the app and commit `uv.lock`. Otherwise continue with the recorded versions.
 - [ ] The tool sets `app_version`, fills in an empty `github_repository`, dates the changelog
       entry, commits the changes and creates a local tag. Check the version and repository,
       then use the push command it shows so the tag reaches GitHub too.

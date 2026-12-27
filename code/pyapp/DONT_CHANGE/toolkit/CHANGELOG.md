@@ -9,6 +9,10 @@ updates both. Renamed and removed parts come first, with what to write instead.
   Your own `ValueWidget` needs a `make_copy` for it. `on_copy` can mark the copies, and `ImportantSettings.leave_out` hides
   those that your app shows elsewhere.
 - New: `SafeFiles` and `unique_path` in `files.py`, `FreezeRecorder` in `freeze_recorder.py`.
+- **Windows open faster**, by about 0.4 s in Camaconda: the sidebar no longer opens as a window of its own for a moment,
+  its button is drawn instead of the character ☰, and widgets are styled again only after a change of the colors.
+  `Sidebar(button_label=...)` still takes a text. Tip: avoid other special characters such as 📌 on widgets that are there
+  from the start. The first one makes Windows load its replacement fonts, which takes about 0.3 s.
 - `Sidebar.set_unsearched` accepts several sections.
 
 ## 2.3.0 - 2026-12-26

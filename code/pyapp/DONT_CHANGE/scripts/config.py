@@ -382,6 +382,9 @@ def settings() -> ModuleType:
     fill_missing_settings(module)
     if getattr(module, "user_state_mode", "") == "prompt":
         vars(module)["user_state_mode"] = "prompt_installed"  # Keep older projects working.
+    vars(module)["open_folder_path"] = with_program_name(
+        getattr(module, "open_folder_path", ""), getattr(module, "program_name", "")
+    )
     for name in SHORTCUT_NAME_SETTINGS:
         value = getattr(module, name, "")
         if isinstance(value, str) and FOLDER_PLACEHOLDER in value:
@@ -394,11 +397,20 @@ def settings() -> ModuleType:
 FOLDER_PLACEHOLDER = "<folder>"
 
 
+def with_program_name(folder: Any, program_name: object) -> Any:
+    """open_folder_path with {program_name} replaced, as in user_data_folder."""
+    if not isinstance(folder, str) or "{program_name}" not in folder:
+        return folder
+    from pyapp.DONT_CHANGE.scripts.standalone.file_tools import sanitize_filename
+
+    return folder.replace("{program_name}", sanitize_filename(str(program_name), max_length=100))
+
+
 def with_folder_name(name: str, open_folder_path: object) -> str:
     """name with FOLDER_PLACEHOLDER replaced by the capitalized last folder of open_folder_path ("Folder" if none)."""
     from pathlib import PureWindowsPath
 
-    folder = PureWindowsPath(open_folder_path).name if isinstance(open_folder_path, str) else ""
+    folder = PureWindowsPath(open_folder_path).name.strip("{}") if isinstance(open_folder_path, str) else ""
     return name.replace(FOLDER_PLACEHOLDER, folder[:1].upper() + folder[1:] if folder else "Folder")
 
 

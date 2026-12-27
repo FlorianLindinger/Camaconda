@@ -295,6 +295,15 @@ class ValidationTests(unittest.TestCase):
             startfile.assert_called_once_with(target)
             self.assertTrue(Path(target).is_dir())
 
+    def test_open_folder_path_can_start_in_documents(self):
+        from pyapp.DONT_CHANGE.scripts.actions import open_folder
+
+        setting = config.with_program_name("{documents}/{program_name}", "My: App")
+        self.assertEqual(setting, "{documents}/My_ App")
+        with mock.patch.object(open_folder, "documents_folder", return_value=Path("C:/Docs")):
+            self.assertEqual(open_folder.open_folder(setting), "C:\\Docs\\My_ App")
+            self.assertEqual(open_folder.open_folder("{documents}"), "C:\\Docs")
+
     def test_the_help_shortcut_opens_help_url(self):
         from pyapp.DONT_CHANGE.scripts.actions import open_file
 
@@ -570,6 +579,7 @@ class FolderShortcutNameTests(unittest.TestCase):
         self.assertEqual(config.with_folder_name("App (<folder>)", "..\\..\\captures"), "App (Captures)")
         self.assertEqual(config.with_folder_name("App (<folder>)", "D:/data/run logs/"), "App (Run logs)")
         self.assertEqual(config.with_folder_name("App (<folder>)", ""), "App (Folder)")
+        self.assertEqual(config.with_folder_name("App (<folder>)", "{documents}"), "App (Documents)")
         self.assertEqual(config.with_folder_name("App (Data)", "x"), "App (Data)")
 
 

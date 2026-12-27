@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import TypedDict
 
 import pytest
+from pyapp.DONT_CHANGE.scripts.actions.open_folder import open_folder
+from pyapp.DONT_CHANGE.scripts.config import settings
 from PySide6.QtWidgets import QApplication
 from src import config
 from src.core import licenses, packages
@@ -84,9 +86,8 @@ def test_the_build_includes_modules_that_are_imported_by_name():
 
 
 def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
-    settings = runpy.run_path(str(PYAPP / "developer_settings.py"))
     captures = Path(runpy.run_path(config.__file__)["CAPTURES_DIR"])
-    assert Path(settings["open_folder_path"]) == captures
+    assert Path(open_folder(settings().open_folder_path)) == captures
 
 
 def test_nuitka_build_uses_persistent_data_folders():

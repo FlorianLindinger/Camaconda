@@ -215,6 +215,7 @@ open_help_shortcut_name = f"{program_name} (Help)"
 user_settings_path = "..\\settings.py"
 # Folder that the Folder shortcut opens, e.g. where the app saves captures or exports, relative to
 # this file, such as "..\\..\\captures"; created on the first click. "" to disable.
+# "{documents}/{program_name}" is the app's folder in the user's Documents, as in user_data_folder.
 # The shortcut follows a changed path; run Setup only after switching it on or off (""):
 open_folder_path = ""
 # Help that the Help shortcut and the taskbar menu's "help" entry open:

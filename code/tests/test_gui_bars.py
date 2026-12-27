@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QSplitter, QTabBar, QWidget
 from src import config
@@ -19,6 +19,24 @@ from tests.helpers import present, returns, run_events_for, without_fit_consumer
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
+
+
+def test_the_bar_icons_follow_the_text_color(window: "MainWindow"):
+    bars = window.bars
+    buttons = (
+        bars.status_snapshot_button,
+        bars.status_bg_button,
+        bars.status_record_button,
+        bars.status_captures_button,
+    )
+    for color in ("#ff0000", "#0000ff"):
+        palette = QPalette(window.palette())
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(color))
+        window.setPalette(palette)
+        for button in buttons:
+            image = button.widget.icon().pixmap(64).toImage()
+            pixels = [image.pixelColor(x, y) for x in range(64) for y in range(64)]
+            assert {p.name() for p in pixels if p.alpha() == 255} == {color}
 
 
 def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(

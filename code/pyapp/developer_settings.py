@@ -8,24 +8,6 @@ exists. Keep each of them on ONE line as a plain literal ("text", True, False):
 no expressions, f-strings or line continuations.
 """
 
-import os
-from pathlib import Path
-
-
-def _documents_folder() -> Path:
-    """The Windows user's Documents folder, also when it was moved, e.g. to OneDrive."""
-    if os.name == "nt":
-        import winreg
-
-        key = r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as folders:
-                return Path(os.path.expandvars(winreg.QueryValueEx(folders, "Personal")[0]))
-        except OSError:
-            pass
-    return Path.home() / "Documents"
-
-
 # IMPORTANT:
 # Start with program_name, python_version and packages. Keep main_script_path for code/main.py.
 # Fold regions in VS Code to browse by topic. Developer Tools > Project > settings-diff
@@ -328,9 +310,9 @@ user_settings_path = ""
 # Folder that the Folder shortcut opens, e.g. where the app saves captures or exports, relative to
 # this file, such as "..\\..\\captures"; created on the first click. "" to disable.
 # The shortcut follows a changed path; run Setup only after switching it on or off (""):
-# Camaconda saves captures there (CAPTURES_DIR in code/src/config.py). This setting has no {documents}, so
-# _documents_folder at the top of this file looks the folder up:
-open_folder_path = str(_documents_folder() / program_name)
+# "{documents}/{program_name}" is the app's folder in the user's Documents, as in user_data_folder.
+# Camaconda saves captures there (CAPTURES_DIR in code/src/config.py):
+open_folder_path = "{documents}/{program_name}"
 # Help that the Help shortcut and the taskbar menu's "help" entry open:
 #   a web address, such as "https://github.com/you/your-app#readme"
 #   a file relative to this file, such as "..\\..\\HELP.md", or with its full path, such as "C:\\Docs\\HELP.pdf"

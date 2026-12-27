@@ -19,7 +19,7 @@ from typing import Dict, List, NamedTuple, Optional, Union
 from urllib.parse import quote
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings
+from pyapp.DONT_CHANGE.scripts.config import all_packages, app_version_text, requirement_key, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     finish_tool,
@@ -30,6 +30,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_warn,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
+from pyapp.DONT_CHANGE.scripts.dev_tools.package_list import show_newer_versions
 from pyapp.DONT_CHANGE.scripts.env.uv import TextCompletedProcess
 from pyapp.DONT_CHANGE.scripts.errors import SetupError, git_missing
 from pyapp.DONT_CHANGE.scripts.github.issues import URL_LIMIT, detected_repository, issue_target
@@ -84,6 +85,9 @@ def cmd_release_app(arguments: List[str]) -> None:
     print_fields(fields)
     print_heading("Changes")
     print(entry.notes)
+    packages = {requirement_key(requirement) for requirement in all_packages(s)}
+    if packages:
+        show_newer_versions(packages)
     print()
     print_info(
         f"This sets {' and '.join(changes)}, dates the entry in {CHANGELOG}, commits both files and adds the tag."

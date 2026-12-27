@@ -14,7 +14,7 @@ from PySide6.QtCore import (
     Qt,
     QTimer,
 )
-from PySide6.QtGui import QWheelEvent
+from PySide6.QtGui import QIcon, QPainter, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSpinBox,
@@ -196,7 +196,7 @@ class Sidebar(QScrollArea):
     start_width, max_width, minimum_width
         Widths [px].
     button_label
-        Text of the button that hides and shows it.
+        Text of the button that hides and shows it; None: a drawn menu symbol.
     spacing
         Gap between the settings [px].
     """
@@ -211,7 +211,7 @@ class Sidebar(QScrollArea):
         expanded_state: bool = True,
         start_width: int = 200,
         max_width: int = 400,
-        button_label: str = "☰",
+        button_label: str | None = None,
         spacing: int = 4,
         minimum_width: int = 50,
     ) -> None:
@@ -260,7 +260,9 @@ class Sidebar(QScrollArea):
         self._unsearched: tuple[QWidget, ...] = ()
 
         # Toggle button
-        self.toggle_button = QPushButton(button_label)
+        self.toggle_button = (
+            _MenuButton() if button_label is None else QPushButton(button_label)
+        )
         self.toggle_button.setFixedSize(30, 30)
         self.toggle_button.clicked.connect(self.toggle_expanded)
 
@@ -270,7 +272,8 @@ class Sidebar(QScrollArea):
         self.column_layout.addWidget(self.search)
         self.column_layout.addWidget(self, 1)
         self.column.setMaximumWidth(max_width)  # wider only spreads the settings out
-        self.column.setVisible(expanded_state)
+        if not expanded_state:  # showing it before it has a parent would open a window
+            self.column.hide()
         self._expanded_width = start_width  # also remembered while hidden
         QTimer.singleShot(0, self, self._set_start_width)
 
@@ -472,6 +475,32 @@ class Sidebar(QScrollArea):
 
 
 # --- Private helpers ---
+
+
+class _MenuButton(QPushButton):
+    """Three lines in the text color of the theme.
+
+    Drawn, as the first character that is missing in the Windows font makes Windows load its
+    replacement fonts, which delays the start by about 0.3 s.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._update_icon()
+
+    def changeEvent(self, event: QEvent) -> None:
+        super().changeEvent(event)
+        if event.type() in (QEvent.Type.PaletteChange, QEvent.Type.StyleChange):
+            self._update_icon()
+
+    def _update_icon(self) -> None:
+        pixmap = QPixmap(64, 64)  # 4 times the shown size: sharp on every screen
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        for y in (16, 32, 48):  # multiples of 4: whole pixels at the shown size
+            painter.fillRect(12, y, 40, 4, self.palette().buttonText())
+        painter.end()
+        self.setIcon(QIcon(pixmap))
 
 
 def _search_text(widget: QWidget) -> str:
