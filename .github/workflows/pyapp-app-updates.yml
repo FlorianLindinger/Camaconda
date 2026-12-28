@@ -1,0 +1,62 @@
+# Setup manages this workflow when "updates-monthly" is selected in github_actions.
+# To customize it, rename the generated file and remove that choice from the setting.
+# It changes no packages: one issue lists the newer versions, and is updated or closed later.
+name: Package updates
+
+on:
+  schedule:
+    - cron: '23 4 1 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pyapp-package-updates
+
+jobs:
+  check:
+    name: Look for newer package versions
+    # Windows, because the versions that fit can depend on the system.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Compare uv.lock with the newest versions
+        shell: cmd
+        env:
+          PYAPP_ENTRYPOINT_NO_PAUSE: "1"
+        run: call code\pyapp\DONT_CHANGE\B\run.bat dev list-packages --updates-report "%RUNNER_TEMP%\package-updates.md" < NUL
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-updates
+          path: ${{ runner.temp }}/package-updates.md
+          if-no-files-found: error
+          retention-days: 7
+
+  # A job of its own, so the app's packages never run with the permission to write issues.
+  issue:
+    name: Update the issue
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package-updates
+          path: ${{ runner.temp }}/report
+      - name: Open, update or close the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 code/pyapp/DONT_CHANGE/scripts/github/package_updates_issue.py "$RUNNER_TEMP/report/package-updates.md"
