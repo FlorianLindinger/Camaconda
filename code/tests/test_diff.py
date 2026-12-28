@@ -251,6 +251,9 @@ def test_compare_saved_dialog_exports_original_analysis(
         assert not dialog.export.isEnabled() and dialog.preview.toPlainText() == ""
         assert not panel._reference
     finally:
+        # left open, it would cover the windows of later tests: no mouse hover there
+        if window.diff_panel.comparison is not None:
+            window.diff_panel.comparison.close()
         window.close()
 
 
