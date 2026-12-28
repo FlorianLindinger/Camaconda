@@ -103,7 +103,9 @@ because it is not signed yet; see the [code signing policy](#code-signing-policy
 `Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
-Grey cameras. Cameras that need an extra Python package work only with the launcher version above.
+Grey cameras. For cameras that need an extra Python package, choose **Install support** in the camera
+dropdown: it downloads the package once (needs internet access). Cameras that need a wheel file from
+the manufacturer (Spinnaker) work only with the launcher version above.
 
 #### Uninstall the single .exe
 
@@ -112,7 +114,7 @@ Close Camaconda and delete:
 1. the `.exe`
 2. `Documents\Camaconda` (**Advanced → Open Data Folder**): settings (`gui-state.json`), camera
    calibrations (`cameras`), captures and logs. Keep what you still need
-3. `%LOCALAPPDATA%\Camaconda`: icons and the unpacked Aravis camera driver
+3. `%LOCALAPPDATA%\Camaconda`: icons, installed camera packages and the unpacked Aravis camera driver
 
 ### Existing Python environment
 

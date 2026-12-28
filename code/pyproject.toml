@@ -18,6 +18,15 @@ testpaths = ["tests"]
 pythonpath = ["."]
 markers = ["smoke: quick camera, analysis, recording and GUI checks for development pushes"]
 
+# Optional: `python -m pytest --cov` with pytest-cov
+[tool.coverage.run]
+core = "sysmon"  # also counts code in Qt's own threads; needs Python 3.12
+source = ["src", "cameras"]
+omit = ["cameras/*/not_synced_sdk/*", "cameras/template_company_series/*"]
+
+[tool.coverage.report]
+exclude_also = ["if TYPE_CHECKING:"]
+
 [tool.pyrefly]
 search-path = ["."]
 # Pyrefly's default excludes, plus PyApp-Template's launcher files (checked by its own tools)

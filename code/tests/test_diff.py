@@ -252,3 +252,31 @@ def test_compare_saved_dialog_exports_original_analysis(
         assert not panel._reference
     finally:
         window.close()
+
+
+def test_diff_reports_unreadable_references_and_keeps_the_last_one(
+    qapp: "QApplication", tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+
+    good, broken = tmp_path / "good.tiff", tmp_path / "broken.tiff"
+    tifffile.imwrite(good, np.ones((2, 2), np.uint16), photometric="minisblack")
+    broken.write_bytes(b"not a TIFF")
+    window = MainWindow(open_profile=saved_in(tmp_path / "state"))
+    try:
+        panel = window.diff_panel
+        assert panel.load_reference(good)
+        assert not panel.load_reference(broken)
+        assert "Could not read TIFF" in panel.notice.text()
+        assert "Keeping the current reference" in panel.notice.text()
+        assert present(panel._reference).source == good
+        good.write_bytes(b"overwritten")
+        assert not panel._refresh_source(good, force=True)
+        assert "Using the app's saved copy" in panel.notice.text()
+        window.shared.diff_frame.set(DiffFrame(np.ones((3, 5), np.uint16), None))
+        panel._redraw()
+        assert "Image sizes differ" in panel.summary.text()
+        panel._clear_reference()
+        assert panel._reference is None and not panel.reload_button.isEnabled()
+    finally:
+        window.close()

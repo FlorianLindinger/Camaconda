@@ -2,10 +2,12 @@
 
 import time
 from typing import TYPE_CHECKING
+from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from src import config
@@ -325,3 +327,69 @@ def test_3d_view_without_an_opengl_display_says_so_instead_of_crashing(
     assert "doesn't provide" in message.text()
     panel.update_map(np.arange(16).reshape(4, 4), (0, 15), "Gray", lambda v: v)
     assert panel.height_limits == (0, 15)
+
+
+def test_3d_wire_is_cut_where_it_leaves_the_height_range():
+    from src.gui.panels.height_map import _clip_wire_heights
+
+    segments = np.array(
+        [
+            [[0, 0, 0], [10, 0, 100]],  # through the whole range
+            [[0, 5, 30], [10, 5, 40]],  # inside
+            [[0, 9, 90], [10, 9, 95]],  # above
+            [[0, 7, 20], [10, 7, 20]],  # level, on the limit
+        ],
+        dtype=np.float64,
+    )
+    clipped, visible = _clip_wire_heights(segments, 20, 80)
+    assert visible.tolist() == [True, True, False, True]
+    assert clipped[0].tolist() == [[2, 0, 20], [8, 0, 80]]
+    assert np.array_equal(clipped[1:], segments[[1, 3]])
+
+
+def test_3d_axes_and_wires_match_the_image(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    """What is sent to the graphics card, which the tests don't have."""
+    panel = window.height_map_panel
+    items = Mock()
+    monkeypatch.setattr(panel, "_items", items)
+    monkeypatch.setattr(panel, "_text", QColor("white"))
+    panel.restore_saved_state((0, 50))
+    outline = np.array([[[10, 10]], [[20, 10]], [[20, 30]]], np.int32)
+    panel.show_contours.set(True)
+    panel.update_map(
+        np.full((41, 81), 30.0), (0, 100), "Default", lambda image: image,
+        fit=(70, 25, 27, 26, 18, 0.2, 5, 0.01),
+        contours=[((255, 160, 0), outline)],
+    )  # fmt: skip
+    panel._draw_surface()
+    panel._draw_contours()
+    panel._draw_fit_wire()
+    panel._draw_axes()
+    labels, _color = items.set_labels.call_args.args
+    assert [text for _pos, text in labels["x"]] == [
+        "0",
+        "20",
+        "40",
+        "60",
+        "80",
+        "Horizontal [px]",
+    ]
+    assert [text for _pos, text in labels["y"]][-1] == "Vertical [px]"
+    heights = {text: position[2] for position, text in labels["z"][:-1]}
+    assert heights["0"] == pytest.approx(0)
+    assert heights["50"] == pytest.approx(panel.BOX_HEIGHT)
+    left, right = (labels["x"][index][0][0] for index in (0, 4))
+    assert -left == pytest.approx(right)  # centered
+    surface = items.surface.setData.call_args.kwargs
+    assert surface["z"].shape == (81, 41) and len(surface["colors"]) == 81 * 41
+    assert np.allclose(surface["z"], 30 / 50 * panel.BOX_HEIGHT)
+    contour = items.contours.setData.call_args.kwargs["pos"]
+    assert contour.shape == (6, 3)
+    assert (contour[:, 2] > surface["z"].max()).all()  # clear of the surface
+    wire = items.wire.setData.call_args.kwargs["pos"]
+    assert len(wire) and wire[:, 2].max() <= panel.BOX_HEIGHT * 1.0001
+    items.set_labels.reset_mock()
+    panel._draw_axes()  # nothing changed
+    items.set_labels.assert_not_called()

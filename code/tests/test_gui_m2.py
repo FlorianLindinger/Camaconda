@@ -166,6 +166,59 @@ def test_m2_panel_rejects_bad_points_and_saves_metadata(
     assert (tmp_path / "m2_plot.png").stat().st_size > 1000
 
 
+def test_m2_points_can_be_moved_removed_and_forgotten(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.analysis import m2
+
+    panel = window.m2_panel
+    panel._session_dir = tmp_path
+    window.camera_manager._set_pixel_size(None)
+    for z in (0.0, 1.0, 2.0):
+        _deliver_m2_point(panel, _beam(0), z, pixel_size=None)
+
+    def positions() -> list[float]:
+        saved, _wavelength = m2.load_csv(tmp_path / "m2.csv")
+        assert saved == panel.points
+        return [point.z_mm for point in saved]
+
+    present(panel.table.item(0, 0)).setText("1,5")  # a German decimal comma
+    assert positions() == [1.0, 1.5, 2.0]
+    present(panel.table.item(0, 0)).setText("abc")
+    assert positions() == [1.0, 1.5, 2.0]
+    assert present(panel.table.item(0, 0)).text().startswith("1")
+    panel.remove_selected()  # nothing selected
+    panel.table.selectRow(1)
+    panel.remove_selected()
+    assert positions() == [1.0, 2.0]
+
+    monkeypatch.setattr(panel, "_confirm", returns(False))
+    panel.clear()
+    assert positions() == [1.0, 2.0]
+    monkeypatch.setattr(panel, "_confirm", returns(True))
+    panel.clear()
+    assert not panel.points and (tmp_path / "m2.csv").exists()
+
+    choose = "src.gui.panels.m2.QFileDialog.getOpenFileName"
+    monkeypatch.setattr(choose, returns(("", "")))
+    panel.open_session()  # cancelled
+    assert not panel.points
+    monkeypatch.setattr(choose, returns((str(tmp_path / "m2.csv"), "")))
+    panel.open_session()
+    assert positions() == [1.0, 2.0]
+    (tmp_path / "broken.csv").write_text("no points", "utf-8")
+    panel.open_session(tmp_path / "broken.csv")
+    assert positions() == [1.0, 2.0]  # kept
+
+    window.camera_manager._set_pixel_size(3.0)
+    monkeypatch.setattr(panel, "_confirm", returns(False))
+    panel.apply_calibration()
+    assert [point.pixel_size_um for point in panel.points] == [None, None]
+    monkeypatch.setattr(panel, "_confirm", returns(True))
+    panel.apply_calibration()
+    assert [point.pixel_size_um for point in panel.points] == [3.0, 3.0]
+
+
 def test_m2_panel_fits_tilted_beams_along_their_own_axes(
     window: "MainWindow", tmp_path: Path
 ):
@@ -280,7 +333,7 @@ def _deliver_m2_point(
     z: float,
     *,
     roi: tuple[int, int, int, int] | None = None,
-    pixel_size: float = 2.0,
+    pixel_size: float | None = 2.0,
     background: bool = True,
 ) -> None:
     """Hand ``panel`` a finished capture as the acquisition thread would."""

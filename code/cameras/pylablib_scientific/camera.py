@@ -4,6 +4,7 @@ All families share ``start_acquisition`` / ``read_newest_image`` / ``set_exposur
 seconds); only finding and opening a camera differs.
 """
 
+import sys
 from typing import Any
 
 import numpy as np
@@ -12,12 +13,17 @@ from cameras.base import register_camera, try_call
 from cameras.pylablib_scientific import settings
 from cameras.sdk_camera import SdkCamera, float_pair
 
+# The single .exe can only install wheels. pylablib needs pyft232, which has none, so its
+# installer would take pylablib 0.4.2 of 2020, which fails with today's NumPy. The
+# lightweight package has the same cameras without that requirement.
+_PACKAGE = "pylablib-lightweight" if getattr(sys, "frozen", False) else "pylablib"
+
 
 class PylablibCamera(SdkCamera):
     """One pylablib camera family; subclasses say how to list and open cameras."""
 
     sdk_module = "pylablib"
-    pip_requirements = (("pylablib", "pylablib"),)
+    pip_requirements = (("pylablib", _PACKAGE),)
     exposure_unit = "ms"
     gain_unit = None
     pixel_size_um = settings.PIXEL_SIZE_UM

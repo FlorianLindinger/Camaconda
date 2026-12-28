@@ -142,6 +142,7 @@ class AdvancedControls:
             lambda _v: window.status_reports.update_warning_banner(),
             "Simulate High Power Warning",
         )
+        self.simulate_warning_checkbox.restore_closed_state = False
         self.simulate_warning_checkbox.setToolTip(
             "Show the high power warning banner for testing"
         )

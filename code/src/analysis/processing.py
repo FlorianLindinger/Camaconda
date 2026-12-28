@@ -955,15 +955,6 @@ def strip_html(text: object) -> str:
     return re.sub(r"<[^>]*>", "", str(text or ""))
 
 
-def average_frames(frames: Sequence[np.ndarray]):
-    """Return a copy for one frame or the float32 mean of several frames."""
-    average = FrameAccumulator(len(frames))
-    for frame in frames:
-        if not average.add(frame, ()):
-            raise ValueError("Frame shapes changed during averaging")
-    return average.finish()[0]
-
-
 def draw_text_box_multiline(
     image: np.ndarray,
     text: object,
@@ -1121,46 +1112,6 @@ def invert_marker_inplace(
     if not np.any(valid):
         return
     image[valid] = 255 - image[valid]
-
-
-def draw_grid_lines_inplace(
-    image: np.ndarray,
-    line_count: float | str = 0,
-    color: _RGB = (170, 170, 170),
-    alpha: float = 0.35,
-):
-    n_lines = max(0, int(line_count))
-    if n_lines <= 0:
-        return
-    h, w = image.shape[:2]
-    if h <= 0 or w <= 0:
-        return
-    spacing = max(float(max(h, w)) / float(n_lines + 1), 1.0)
-    idx = np.arange(1, n_lines + 1, dtype=np.float32)
-    rows = np.unique(np.round(idx * spacing).astype(np.int32))
-    cols = np.unique(np.round(idx * spacing).astype(np.int32))
-    rows = rows[(rows >= 0) & (rows < h)]
-    cols = cols[(cols >= 0) & (cols < w)]
-    if rows.size == 0 and cols.size == 0:
-        return
-    a = float(np.clip(alpha, 0.0, 1.0))
-    c = np.array(color, dtype=np.float32)
-    if rows.size > 0:
-        if a >= 1.0:
-            image[rows, :, :] = c.astype(np.uint8)
-        else:
-            base = image[rows, :, :].astype(np.float32)
-            image[rows, :, :] = np.clip(base * (1.0 - a) + c * a, 0, 255).astype(
-                np.uint8
-            )
-    if cols.size > 0:
-        if a >= 1.0:
-            image[:, cols, :] = c.astype(np.uint8)
-        else:
-            base = image[:, cols, :].astype(np.float32)
-            image[:, cols, :] = np.clip(base * (1.0 - a) + c * a, 0, 255).astype(
-                np.uint8
-            )
 
 
 # --- Private helpers ---

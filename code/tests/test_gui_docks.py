@@ -4,6 +4,7 @@ import time
 from typing import TYPE_CHECKING
 
 import pytest
+from pyapp.DONT_CHANGE.toolkit.testing import run_events_until
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QAction, QMouseEvent
 from PySide6.QtTest import QTest
@@ -203,7 +204,7 @@ def test_dividers_stay_when_the_window_gets_its_size_after_the_layout(
     image.raise_()
     run_events_for(0.1)
     workspace.resizeDocks([image, metrics], [5000, 1], Qt.Orientation.Horizontal)
-    run_events_for(0.1)
+    run_events_for(1)  # the contents of the tabs still change their smallest widths
     widths = image.width(), metrics.width()
     assert sum(widths) < workspace.width()  # side by side
     layout = workspace.get_saved_state()
@@ -212,7 +213,8 @@ def test_dividers_stay_when_the_window_gets_its_size_after_the_layout(
     workspace.restore_saved_state(layout)
     run_events_for(0.05)
     window.resize(2400, 900)
-    run_events_for(0.1)
+    # a busy computer needs longer than a fixed time
+    run_events_until(lambda: (image.width(), metrics.width()) == widths)
     assert (image.width(), metrics.width()) == widths
 
 

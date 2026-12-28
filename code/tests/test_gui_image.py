@@ -732,6 +732,74 @@ def test_color_names_match_matplotlib():
 # --- Private helpers ---
 
 
+def test_markers_can_be_dragged_in_the_roi_view(window: "MainWindow"):
+    view = window.roi_view_image
+    window.docks["roi"].raise_()
+    run_events_for(0.1)
+    marker = window.image_view.x_marker
+    window.display_controls.show_x_checkbox.set_and_trigger(True)
+    marker.set_center(150, 100, user_positioned=True)
+    rgb = np.full((400, 500, 3), 40, dtype=np.uint8)
+
+    def draw() -> QImage:
+        window.settings.roi_rect = (100, 50, 200, 100)
+        view.update_view(
+            rgb, same_colors=True, grid_lines=0, edge_numbers=True, ruler=True
+        )
+        return view.pixmap().toImage()
+
+    without = draw()
+    box = view.contentsRect()
+    pixmap = view.pixmap()
+    left = box.left() + (box.width() - pixmap.width()) / 2
+    top = box.top() + (box.height() - pixmap.height()) / 2
+    scale = pixmap.width() / 200
+
+    def at(x: float, y: float) -> QPoint:
+        return QPointF(left + (x - 100) * scale, top + (y - 50) * scale).toPoint()
+
+    QTest.mouseMove(view, at(150, 100))
+    assert view.cursor().shape() == Qt.CursorShape.SizeAllCursor
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=at(150, 100))
+    QTest.mouseMove(view, at(220, 80))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=at(220, 80))
+    center = marker.center_in_image()
+    assert (center.x(), center.y()) == pytest.approx((220, 80), abs=1)
+    assert draw() != without  # drawn at its new place
+    assert (rgb == 40).all()  # never into the main image
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=at(120, 140))  # beside it
+    QTest.mouseMove(view, at(130, 140))
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=at(130, 140))
+    assert marker.center_in_image() == center
+    assert view.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+
+def test_alignment_map_puts_the_beam_on_its_side_of_the_target(qapp: QApplication):
+    from src.gui.panels.alignment import AlignmentState, AlignmentView
+
+    view = AlignmentView()
+    for size in ((600, 300), (300, 600)):  # numbers beside or below the map
+        view.resize(*size)
+        view.show_state(
+            AlignmentState(
+                beam=(130.0, 70.0),
+                target=(100.0, 50.0),
+                tolerance_px=5.0,
+                trail=((120.0, 60.0), (130.0, 70.0)),
+            )
+        )
+        area, _text = view._areas()
+        image = view.grab().toImage()
+        white = [
+            (x, y)
+            for x in range(int(area.width()))
+            for y in range(int(area.height()))
+            if image.pixelColor(x, y).name() == "#ffffff"
+        ]
+        x, y = np.mean(white, axis=0)
+        assert x > area.center().x() and y < area.center().y()  # right and up
+
+
 def _red_at_row(image: QImage, row: int, x: int) -> int:
     return image.pixelColor(x, row).red()
 

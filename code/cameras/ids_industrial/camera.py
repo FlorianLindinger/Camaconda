@@ -37,6 +37,7 @@ class IdsPeakCamera(SdkCamera):
         self._device: Any = None  # SDK object: the SDK has no type information
         self._nodes: Any = None
         self._stream: Any = None
+        self._library_open = False
 
     @classmethod
     def _find_cameras(cls):
@@ -55,6 +56,7 @@ class IdsPeakCamera(SdkCamera):
         from ids_peak import ids_peak
 
         ids_peak.Library.Initialize()
+        self._library_open = True
         manager = ids_peak.DeviceManager.Instance()
         manager.Update()
         found = [d for d in manager.Devices() if d.SerialNumber() == self.serial]
@@ -134,11 +136,13 @@ class IdsPeakCamera(SdkCamera):
     def close(self) -> None:
         nodes, stream = self._nodes, self._stream
         self._nodes = self._stream = self._device = None
-        if nodes is None:
+        if not self._library_open:
             return
+        self._library_open = False
         from ids_peak import ids_peak
 
-        try_call(lambda: nodes.FindNode("AcquisitionStop").Execute())
+        if nodes is not None:
+            try_call(lambda: nodes.FindNode("AcquisitionStop").Execute())
         if stream is not None:
             try_call(stream.KillWait)
             try_call(
@@ -147,5 +151,6 @@ class IdsPeakCamera(SdkCamera):
             try_call(lambda: stream.Flush(ids_peak.DataStreamFlushMode_DiscardAll))
             for buffer in try_call(stream.AnnouncedBuffers, []):
                 try_call(lambda buffer=buffer: stream.RevokeBuffer(buffer))
-        try_call(lambda: nodes.FindNode("TLParamsLocked").SetValue(0))
+        if nodes is not None:
+            try_call(lambda: nodes.FindNode("TLParamsLocked").SetValue(0))
         try_call(ids_peak.Library.Close)

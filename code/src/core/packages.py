@@ -8,13 +8,8 @@ import sys
 import threading
 
 import pyapp_api
-from PySide6.QtCore import QObject, QProcess, QTimer, Signal
+from PySide6.QtCore import QObject, QProcess, Signal
 from src import config
-
-COMPILED_INSTALL_TEXT = (
-    "The single .exe cannot install packages. Use the normal Camaconda for this camera: "
-    "https://github.com/FlorianLindinger/Camaconda/releases"
-)
 
 
 def install_command(packages: tuple[str, ...]) -> list[str]:
@@ -31,6 +26,11 @@ def install_command(packages: tuple[str, ...]) -> list[str]:
 
 def install_description(packages: tuple[str, ...]) -> str:
     """What installing ``packages`` runs, for the confirmation dialog."""
+    if config.COMPILED:
+        return (
+            f"uv pip install {' '.join(packages)}  (downloads uv and Python too; the packages "
+            f"are kept in %LOCALAPPDATA%\\{config.APP_NAME}\\packages)"
+        )
     if pyapp_api.launched():
         return f"uv pip install {' '.join(packages)}  (the launcher's uv, into Camaconda's environment)"
     return " ".join(install_command(packages))
@@ -39,39 +39,36 @@ def install_description(packages: tuple[str, ...]) -> str:
 class PackageInstaller(QObject):
     """Installs packages in the background, one install at a time.
 
-    Started by the PyApp launcher, its ``pyapp_api.add_packages`` installs them (its uv, under
-    its environment lock, not recorded in uv.lock); otherwise pip or uv runs as a QProcess.
+    Under the PyApp launcher and in the single .exe, ``pyapp_api.add_packages`` installs them
+    (not recorded in uv.lock); otherwise pip or uv runs as a QProcess.
     """
 
     #: packages, success, pip's output
     finished = Signal(tuple, bool, str)
-    #: from the launcher install's thread: success
-    _launcher_done = Signal(bool)
+    #: from the thread of ``pyapp_api.add_packages``: success
+    _pyapp_done = Signal(bool)
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self._process: QProcess | None = None
-        self._launcher_install = False
+        self._pyapp_install = False
         self._packages: tuple[str, ...] = ()
-        self._launcher_done.connect(self._on_launcher_done)
+        self._pyapp_done.connect(self._on_pyapp_done)
 
     @property
     def running(self) -> bool:
-        return self._process is not None or self._launcher_install
+        return self._process is not None or self._pyapp_install
 
     def install(self, packages: tuple[str, ...]) -> bool:
         """Start installing ``packages``; False if another install still runs."""
         if self.running or not packages:
             return False
         self._packages = tuple(packages)
-        if config.COMPILED:
-            # sys.executable is Camaconda here, not a Python that could run pip
-            QTimer.singleShot(0, lambda: self._finish(False, COMPILED_INSTALL_TEXT))
-            return True
-        if pyapp_api.launched():
-            self._launcher_install = True
+        # in the .exe, sys.executable is Camaconda, not a Python that could run pip
+        if config.COMPILED or pyapp_api.launched():
+            self._pyapp_install = True
             # add_packages waits for uv: never on the GUI thread
-            threading.Thread(target=self._install_with_launcher, daemon=True).start()
+            threading.Thread(target=self._install_with_pyapp, daemon=True).start()
             return True
         process = QProcess(self)
         program, *arguments = install_command(self._packages)
@@ -84,16 +81,14 @@ class PackageInstaller(QObject):
         process.start()
         return True
 
-    def _install_with_launcher(self) -> None:
+    def _install_with_pyapp(self) -> None:
         # the signal hands the result to the GUI thread (a queued connection)
-        self._launcher_done.emit(
-            pyapp_api.add_packages(*self._packages, permanent=False)
-        )
+        self._pyapp_done.emit(pyapp_api.add_packages(*self._packages, permanent=False))
 
-    def _on_launcher_done(self, ok: bool) -> None:
-        self._launcher_install = False
+    def _on_pyapp_done(self, ok: bool) -> None:
+        self._pyapp_install = False
         log_path = os.environ.get("LOG_PATH", "")
-        # uv's messages went to the launcher's log, not to this process
+        # pyapp_api tells only the result; uv's messages went to the log
         output = (
             ""
             if ok
