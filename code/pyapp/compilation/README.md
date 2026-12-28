@@ -186,7 +186,7 @@ The Windows menu groups presets and custom builds under **Console**, **No consol
 Enter builds the configured Windows default when it appears in the list.
 **Build release locally** uses `github_compilation_preset` and the same startup test setting as the GitHub Actions
 compile workflow. An empty list skips the build. Results are saved under `output/github-windows/`.
-GitHub Actions handles uploads and attaches the executables to the tagged release.
+GitHub Actions uploads the executables as a workflow artifact.
 The startup test for a browser build runs the app without opening a browser on the build PC.
 **Make portable** (option 0) bundles Python, uv and the packages with the regular launcher so the project
 can run offline on another PC after Setup. When upgrading an app configured for a Windows folder build, choose
@@ -325,9 +325,12 @@ running window when available.
 
 Camaconda's Windows workflow reads `github_compilation_preset` in
 `developer_settings.py`. The default, `custom-nuitka-exe-console`, builds one
-Nuitka `.exe` with a console on GitHub's Windows runner. The workflow runs on
-release tags whose commits are in `main`'s history and can run manually from
-`main` under **Actions ? Compile app ? Run workflow**.
+Nuitka `.exe` with a console on GitHub's Windows runner. Start it by hand from `main` under
+**Actions ? Compile app ? Run workflow**. A release tag starts no build: attach the executable
+that you tested.
+
+A build takes more than an hour, mostly for compiling C files. The workflow keeps the compiled files for the
+next build, so another build within a few days can be much faster. GitHub deletes them after 7 days without a build.
 
 The workflow starts the compiled app once, signs a build provenance attestation,
 and uploads the executable as a workflow artifact for testing before release.

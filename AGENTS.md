@@ -25,7 +25,8 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
 - **Release:** before the developer tool `release-app`, set `version` and `date-released` in
-  `CITATION.cff`. A test compares them with `app_version` and the changelog.
+  `CITATION.cff`. A test compares them with `app_version` and the changelog. Build the `.exe` by hand on `main`
+  (**Compile app** on GitHub), test it with a camera and attach that file: a tag starts no build.
 - **Python 3.10:** the GitHub checks also run all tests on it, with the newest packages that `packages`
   allows (`test_python_versions`), because users may run the app in their own environment. Keep the
   README's `pip install` line in step with `packages`. On your PC: `run-tests --python 3.10`.

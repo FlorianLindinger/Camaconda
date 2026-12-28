@@ -4,11 +4,10 @@
 # this repository's commit by this workflow, with
 #   gh attestation verify <file> --repo <owner>/<repository>
 # The generated executable stays in the workflow artifacts until it has been tested.
+# Start it by hand on main. A tag starts no build: the release gets the executable that was tested.
 name: Compile app
 
 on:
-  push:
-    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -18,7 +17,7 @@ permissions:
 
 jobs:
   compile:
-    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')
+    if: github.ref == 'refs/heads/main'
     name: PyApp compile
     runs-on: windows-latest
     timeout-minutes: 180
@@ -27,10 +26,6 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require the release tag to point to a commit on main
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: git merge-base --is-ancestor HEAD refs/remotes/origin/main
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
@@ -39,12 +34,27 @@ jobs:
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
         run: call code\pyapp\DONT_CHANGE\B\run.bat dev sync < NUL
+      # Compiling the C files takes most of the time, so unchanged ones are reused from the last build.
+      # Another compiler version reuses nothing. GitHub deletes caches that were not used for 7 days.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\Nuitka\Nuitka\Cache\clcache
+          key: nuitka-clcache-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: nuitka-clcache-
       # The release build honors "start_test" from the Windows build settings.
       - name: Compile the Windows app presets
         shell: cmd
         env:
           PYAPP_ENTRYPOINT_NO_PAUSE: "1"
         run: call code\pyapp\DONT_CHANGE\B\run.bat dev compile-app --github < NUL
+      # Also after a failed build: its compiled files help the next try.
+      - name: Save the compiler cache
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~\AppData\Local\Nuitka\Nuitka\Cache\clcache
+          key: nuitka-clcache-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Package the build
         shell: pwsh
         run: |
