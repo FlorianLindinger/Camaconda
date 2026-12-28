@@ -255,7 +255,7 @@ These settings also apply to compiled Windows apps:
 | `prevent_sleep`, `keep_display_awake` | As in folder launches |
 | `start_with_windows` | Registered at each start of the program, so it follows a moved `.exe`; removed by a build without the setting and by `pyapp_api.uninstall()`. `windows_startup_launch_mode` does not apply. |
 | `execution_timeout_seconds` | The program is asked to close, ended after `stop_timeout_seconds` if necessary, and counts as failed. It is not started again. |
-| `working_directory` | Relative to the folder of the `.exe`. An absolute folder must exist on every PC, otherwise the program shows a message and ends. |
+| `working_directory` | Relative to the folder of the `.exe`. With `""` or `"<shortcut>"`, the program starts in the folder Windows chooses. An absolute folder must exist on every PC, otherwise the program shows a message and ends. |
 | `on_success`, `on_failure`, `on_ctrl_c` | `sound`, `notify`, `open_log` and `open_crash_log`; in console and browser builds also `close`, `flash`, `highlight` and `to_front` for the [program's own window](#console-window) |
 | `print_prefix`, `input_prefix` and their `postfix` settings | In console and browser builds |
 | `log_print_prefix`, `log_print_postfix` | In the log, so only in builds without a console |

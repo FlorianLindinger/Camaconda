@@ -99,7 +99,7 @@ folders. They do not register an actual Windows sign-in entry or display a Ctrl+
 | `test_resolve_runtime.py` | `scripts/bootstrap/resolve_runtime.py`: settings, `uv_version` rules, messages for company PCs, the uv download folder, the runtime cache |
 | `test_uv_fallback.py` | installing a Python retries once with a newer uv, and reports the error when none is available |
 | `test_imports.py` | stdlib/local/launcher exclusions, nested `pyapp` folders, optional-import guards, unparsable files, installed metadata, the mapping file |
-| `test_app_workflows.py` | `github_actions`: Setup creates, updates and removes only its own workflow files |
+| `test_app_workflows.py` | `github_actions`: Setup creates, updates and removes only its own workflow files; the monthly issue with newer package versions |
 | `test_template_workflows.py` | Setup deletes the template's own workflows and contributing guide only in an app and only unchanged; every template workflow job is skipped outside PyApp-Template |
 
 ### `browser`: the browser terminal

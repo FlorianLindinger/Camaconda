@@ -27,8 +27,6 @@ def settings(**overrides: object) -> SimpleNamespace:
         **{
             "terminal_opacity": None,
             "always_on_top": False,
-            "hide_minimize_button": False,
-            "hide_maximize_button": False,
             "confirm_on_close": "close",
             "program_name": "Test",
             **overrides,
@@ -78,7 +76,7 @@ class NativeWindow(unittest.TestCase):
                 "import pyapp.DONT_CHANGE.pyapp_settings as app_settings; "
                 f"app_settings.ALWAYS_ON_TOP_STATE_PATH = {str(Path(folder) / 'always_on_top.json')!r}; "
                 "s = SimpleNamespace(terminal_opacity=0.8, always_on_top=True, "
-                "hide_minimize_button=True, hide_maximize_button=True, allow_minimize=False, allow_maximize=False, confirm_on_close='block'); "
+                "allow_minimize=False, allow_maximize=False, confirm_on_close='block'); "
                 "configure(s, 'conhost'); "
                 "from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import terminal_window, set_progress, flash; "
                 "hwnd = terminal_window(include_hidden=True); assert hwnd; "
@@ -171,8 +169,8 @@ class NativeWindow(unittest.TestCase):
                 settings(
                     terminal_opacity=alpha,
                     always_on_top=True,
-                    hide_minimize_button=True,
-                    hide_maximize_button=True,
+                    allow_minimize=False,
+                    allow_maximize=False,
                     confirm_on_close="block",
                 ),
                 classic=True,

@@ -4,14 +4,18 @@ Everything that makes your Python code a Windows app: its settings, the launcher
 environment it runs in, its icons and tools. Your own code lives one folder up, in `code/`
 (`main.py` and your modules); here you mostly edit `developer_settings.py` and `default_settings.py`.
 
+**New here? Follow the [developer checklist](DEVELOPER_CHECKLIST.md) or read the [manual](MANUAL.md).**
+
 - [What is in this folder](#what-is-in-this-folder)
 - [developer_settings.py](#developer_settingspy)
+- [Settings for different PCs](#settings-for-different-pcs)
 - [Developer tools](#developer-tools)
 - [The app's tests: code/tests](#the-apps-tests-codetests)
 - [icons/](#icons)
 - [generated/](#generated)
 - [fallback_start/ and Linux](#fallback_start-and-linux)
 - [Git](#git)
+  - [Screenshots for your README](#screenshots-for-your-readme)
 - [What you can delete](#what-you-can-delete)
 - [DONT_CHANGE/](#dont_change)
 
@@ -20,6 +24,9 @@ environment it runs in, its icons and tools. Your own code lives one folder up, 
 | Item | What it is | You | Git |
 | --- | --- | --- | --- |
 | [developer_settings.py](developer_settings.py) | All settings of the app: name, version, Python, packages, shortcuts, logs, windows | edit | commit |
+| [DEVELOPER_SETTINGS_EXPLANATION.md](DEVELOPER_SETTINGS_EXPLANATION.md) | Every setting with its default, to search; Setup keeps it up to date | read | commit |
+| [MANUAL.md](MANUAL.md) | How to set up, share and update your app, the settings by topic, and troubleshooting | read | commit |
+| [DEVELOPER_CHECKLIST.md](DEVELOPER_CHECKLIST.md) | What to do, from the first start to a release | read | commit |
 | `package_files_seen.json` | Your answers when Setup offered the packages of a `requirements.txt`, `pyproject.toml`, ...: not asked again (on any PC) until such a file changes | leave alone | commit |
 | [Open Developer Tools Menu.cmd](Open%20Developer%20Tools%20Menu.cmd) | Menu of all developer tools | use | commit |
 | [compilation/](compilation/README.md) | Build settings and `Compilation Tools Menu.bat` | edit if you build | commit |
@@ -173,6 +180,9 @@ If a profile file is unreadable, keep a copy and recover a snapshot from `backup
 
 ### PySide6 window state
 
+The optional [toolkit](DONT_CHANGE/toolkit/README.md) saves and restores the window, tabs and named widgets for
+you. Without it, do this:
+
 Give each dock and toolbar a stable, unique `objectName`. Set up the default layout before
 restoring it and use `remember_app_window_placement = False` when the app manages geometry.
 Then call the following on startup and during a successful close, respectively.
@@ -221,7 +231,7 @@ default `packages` block.
 
 | Command | What it does |
 | --- | --- |
-| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows local requirements and packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. |
+| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows local requirements and packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. [Get a monthly GitHub issue](#monthly-issue-with-newer-package-versions) with newer versions. |
 | `add [names]` | `uv add`: installs the packages, adds them to `packages` in `developer_settings.py` and updates `generated/uv.lock`. Asks for names when none are given. |
 | `remove [names]` | Lists `packages` and removes the chosen ones. |
 | `clear-packages` | Lists `packages`, asks, then empties it and syncs (back to 0 packages). The `requirements_path` file is kept. |
@@ -265,6 +275,23 @@ available change to `code/pyapp/developer_settings.py`:
 Each setting has **Copy this setting**, **Ask again next time** and **Don't ask again until this file
 changes**. Package import choices are independent. PyApp keeps the source TOML intact, including
 the Ruff, Pyrefly and pytest settings. Run `package-files` to review dismissed offers.
+
+#### Monthly issue with newer package versions
+
+Add `"updates-monthly"` to `github_actions` in `developer_settings.py`, run Setup and commit the new
+workflow file. GitHub then checks on the first day of each month (UTC) which main packages have newer versions, and
+lists them in one issue. It changes no packages.
+
+- The issue is updated every month and closes itself when there is nothing left to do. If you close it, a new one
+  opens only for other versions.
+- It names your own limit if that excludes a version, such as `<4`. A version that another package does not allow
+  yet is listed as "waiting for" that package, but is no reason to open an issue.
+- To try it at once, open **Actions → Package updates → Run workflow** on GitHub.
+- The check runs on Windows for a few minutes. In a private repository, that uses your GitHub Actions minutes.
+- GitHub switches off scheduled workflows in public repositories without activity for 60 days. The
+  **Actions** page then offers to switch them on again.
+- It does not replace the [security alerts](DEVELOPER_CHECKLIST.md), which come as soon as a
+  vulnerability is known.
 
 #### Dependencies from pyproject.toml
 
@@ -325,6 +352,7 @@ install that expires at the next exact sync, choose `scope="temporary"`.
 | `clean` | Deletes logs, crash logs or per-run diagnostics. |
 | `remove-shortcuts` | Removes every shortcut Setup created. Run Setup to create them again. |
 | `make-self-contained` | Copies uv and Python into `generated/` and switches the settings to them, so the folder runs on other PCs without internet. Shows what it changes and asks first. |
+| `undo-self-contained` | The way back: sets `python_source`, `uv_prefer` and `uv_install_if_missing` to what they were before `make-self-contained`, so the app uses the uv and Python of this PC again. Shows the changes and asks first. Then run Setup; it rebuilds the environment with the same package versions (with internet if uv, Python or a package is missing). The copies in `generated/uv` and `generated/pythons` can then be deleted. |
 | `update-launcher [--check] [--zip PATH] [--allow-major]` | Updates `DONT_CHANGE` to the newest PyApp-Template release (or a downloaded `.zip`). Shows the versions, the changelog, new and removed settings and the changed files, and asks first. Refuses a new major version without `--allow-major`. The swap happens in a new window after this one closes; the previous version stays in `generated/backups`. Changes to installed or prepared release files after preview cancel the swap. |
 
 ### Update the app
@@ -372,7 +400,7 @@ the app running. No timing files are kept.
 | `report-problem` | Opens the app's configured problem report form with version details. |
 | `request-feature` | Opens the app's configured feature request form. |
 | `check-for-updates` | Checks GitHub for a newer release of the app and prints the result. |
-| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release of an app](DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app). |
+| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. Before it asks to continue, it lists packages with newer versions for the app's Python. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release your app](MANUAL.md#release-your-app). |
 
 **App checks.** The menu asks for the levels on each run; Enter uses `project`. On the command
 line `project` is the default too:
@@ -396,6 +424,7 @@ The checks read the saved files, skip `app_check_exclude_folders` and change not
   `developer_settings.py`, `generated/.python-version` and `generated/uv.lock`.
 - **A folder that runs offline on another PC:** `make-self-contained` → copy the whole folder
   (a Git clone lacks the local uv, Python and packages) → run Setup there once.
+  Undo it with `undo-self-contained`, then run Setup.
 
 ## The app's tests: code/tests
 
@@ -475,6 +504,9 @@ test_runs = {
   `run-tests --workers 4`, several times. Tests with time limits, often GUI tests, can fail on a busy
   PC. GitHub's PCs are slower, so tests that pass in parallel on yours can still fail there. Use
   `run-tests --workers 4` on your PC and keep the setting at 1 in that case.
+- If people also use your app in their own, older Python, set for example `test_python_versions = ["3.10"]`. The GitHub
+  checks then run the tests on it too, with the newest packages that your `packages` setting allows.
+  `run-tests --python 3.10` does the same on your PC, without changing the app's environment.
 - `run-tests --changed` (pytest and a local PC only) runs the tests affected by changed Python code. The first
   run takes all tests to learn what each one uses. It can miss changes to data files and to
   code run in other processes, so run all tests before a release.
@@ -522,6 +554,7 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `.venv/` | The app's Python environment | Ignored |
 | `uv/` | Local copy of uv when configured, for example after `make-self-contained` | Ignored |
 | `pythons/` | Python installed for this project when `python_source = "local"` | Ignored |
+| `self_contained_undo.json` | The settings from before `make-self-contained`, for `undo-self-contained` | Ignored |
 | `uv-cache/` | Local download cache when `uv_cache = "local"` | Ignored |
 | `backups/` | The previous launcher after `update-launcher` and the previous app files after `update-app` | Ignored |
 | `app_files.json` | The files of the installed release after `update-app` | Ignored |
@@ -573,6 +606,42 @@ These rules make untracked files eligible for `git add`; they do not stage, comm
 anything, and they do not remove files that are already tracked. To explain why a path is
 ignored, run `pyapp_tools/checks/single/check_repository.bat --why PATH` inside `DONT_CHANGE`.
 
+### Screenshots for your README
+
+For a public GitHub app, keep large screenshots and animated WebPs on a separate
+`media` branch. They appear in the README without adding files to your release ZIP.
+Readers need internet access to see them. Keep icons and any files the app opens
+in the app itself.
+
+1. In PowerShell, open your app repository. With a recent version of Git, use
+   [a worktree](https://git-scm.com/docs/git-worktree) to create a folder **beside**
+   your app. It starts on an empty branch. Your app folder stays on its usual branch.
+
+   ```powershell
+   git worktree add --orphan -b media ..\app-media
+   ```
+
+2. Copy a screenshot named `demo.png` into `app-media`. Check it for private information.
+   From your app folder, publish just that file to your own GitHub repository.
+
+   ```powershell
+   git -C ..\app-media add -- demo.png
+   git -C ..\app-media commit -m "Add demo screenshot"
+   git -C ..\app-media push -u origin media
+   ```
+
+3. In your app's `README.md`, replace `OWNER` and `REPO` with your GitHub account and
+   repository name. Describe what the screenshot shows.
+
+   ```markdown
+   ![The main window after opening a sample file](https://raw.githubusercontent.com/OWNER/REPO/media/demo.png)
+   ```
+
+Open the README on GitHub to check the image. To update it, replace `demo.png` in
+`app-media` and repeat step 2. If `media` already exists, use
+`git worktree add ..\app-media media` to open it in a new folder. A full Git clone
+can still download the [history of other branches](https://git-scm.com/docs/git-clone).
+
 ## What you can delete
 
 None of these is needed to run your app (paths from the project folder):
@@ -583,6 +652,7 @@ None of these is needed to run your app (paths from the project folder):
 | `.github/CONTRIBUTING.md` | How to work on the template itself. Setup removes it if unchanged. |
 | `.github/SECURITY.md` | Where to report a security problem in the template. Setup removes it if unchanged. |
 | `AGENTS.md` | Instructions for AI coding agents. Keep it if you use one. |
+| `code/pyapp/MANUAL.md` | The manual of PyApp-Template, which is also [on GitHub](https://github.com/FlorianLindinger/PyApp-Template/blob/main/code/pyapp/MANUAL.md). |
 | `code/pyproject.toml` | Ruff, Pyrefly and pytest settings. Without it, the checks use the tools' defaults. |
 | `code/pyapp_api.py` | Only needed if your code uses `import pyapp_api` and also runs without the launcher. |
 | `code/main.py`, `code/pyapp/default_settings.py` | The example app and shipped settings defaults. Point `main_script_path` at your main file. Set `user_settings_path = ""` to disable the Settings shortcut. |

@@ -113,7 +113,7 @@ open another Windows Terminal window with two tabs: nothing below may change it.
 | The same with `dx`. | The window comes back by itself (`"to_front"` in `on_failure`). Windows may refuse the foreground, above all for Windows Terminal; then the tray icon or taskbar must still reach it. |
 | Minimize to the tray. In Task Manager, right-click **Windows Explorer**, **Restart**. | The window comes back by itself, without a leftover tray icon. |
 | Put `import not_installed_xyz` at the top of `main.py` and start. Remove it afterwards. | The launcher names the missing package and offers what to do. |
-| Set `start_minimized = True` and start. | The window starts minimized and opens normally from the taskbar. |
+| Set `start_window = "minimized"` and start. | The window starts minimized and opens normally from the taskbar. |
 | Set `terminal_opacity = 0.8` and `always_on_top = True` and start. | The window is slightly transparent and stays above other windows. |
 | Add `"close"` to `on_success`, start and type `e`. | The window closes by itself; the notification still appears. |
 

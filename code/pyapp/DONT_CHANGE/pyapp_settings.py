@@ -29,7 +29,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "2.4.0"
+LAUNCHER_VERSION = "2.5.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -323,6 +323,7 @@ PROTECTED_SETTING_NAMES = [
     "use_shortcut_start_folder",
     "start_menu_shortcuts",
     "start_minimized",
+    "start_window",
     "show_splash_screen_for_no_terminal_start",
     "show_program_name_banner",
     "set_app_window_icon",

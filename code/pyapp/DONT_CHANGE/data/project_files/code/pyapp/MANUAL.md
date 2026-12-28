@@ -484,8 +484,7 @@ Run `settings-diff` to see your changes and which ones need Setup.
 | `main_script_path`<br>`"..\\main.py"` | Choose the Python file to start, relative to `code/pyapp/`. |
 | `main_args`<br>`[]` | Supply arguments as a list of strings, such as `["--verbose"]`. |
 | `main_environment`<br>`{}` | Set environment variables for your script, such as `{"MODE": "demo"}`. |
-| `use_shortcut_start_folder`<br>`False` | Use the starting folder Windows supplies instead of the main script’s folder. |
-| `working_directory`<br>`""` | Override the working folder with an existing absolute path or one relative to `code/pyapp/`. |
+| `working_directory`<br>`""` | Leave empty for the main script’s folder, use `"<shortcut>"` for the starting folder Windows supplies, or set an existing folder, absolute or relative to `code/pyapp/`. |
 
 </details>
 
@@ -499,8 +498,7 @@ Run `settings-diff` to see your changes and which ones need Setup.
 | `splash_screen_messages`<br>`["Built with PyApp-Template launcher"]` | Rotate through these messages, one per splash screen. |
 | `start_with_windows`<br>`False` | Start the app when the user signs in. Run Setup to apply. |
 | `windows_startup_launch_mode`<br>`"terminal"` | Choose `"terminal"`, `"no_terminal"` or `"browser"` for sign-in. |
-| `start_minimized`<br>`False` | Start minimized and skip the splash. |
-| `start_maximized`<br>`False` | Start with a maximized window. |
+| `start_window`<br>`"normal"` | Choose `"normal"`, `"minimized"` (also skips the splash) or `"maximized"`. |
 | `prevent_sleep`<br>`False` | Ask Windows to prevent idle sleep while the app runs. |
 | `keep_display_awake`<br>`False` | Ask Windows to keep the display on while the app runs. |
 
@@ -528,7 +526,7 @@ Run `settings-diff` to see your changes and which ones need Setup.
 | Setting and default | What it controls |
 | --- | --- |
 | `git_hooks`<br>`["leaks"]` | Select local checks. Add `"ruff"` or `"pyrefly"` for commits and `"tests"` for pushes. |
-| `github_actions`<br>`["leaks-main", "checks-main"]` | Generate workflows for leaks and code checks. Use `-main` for the main branch or `-all` for all branches. Compilation is optional. |
+| `github_actions`<br>`["leaks-main", "checks-main"]` | Generate workflows for leaks and code checks. Use `-main` for the main branch or `-all` for all branches. Optional: compilation, and `"updates-monthly"` for an issue with newer package versions. |
 | `github_compilation_preset`<br>`[]` | List build presets in order when using `"compile-main"` or `"compile-all"`. |
 | `test_runs`<br>`{}` | Map triggers to test suites. See [examples for pytest and unittest](README.md#test-selection). |
 | `app_test_workers`<br>`1` | Set how many pytest workers can run concurrently. Try parallel runs before making them automatic. |
@@ -605,10 +603,8 @@ Run `settings-diff` to see your changes and which ones need Setup.
 | `bring_to_front_on_first_print`<br>`False` | Restore the classic console or browser on the first output. |
 | `have_running_animation_in_taskbar`<br>`False` | Show a moving progress indicator while the app runs. |
 | `wrap_terminal_output`<br>`True` | Wrap long lines. The browser terminal also has a live wrap switch. |
-| `hide_minimize_button`<br>`False` | Hide or disable the classic console’s minimize button. |
-| `hide_maximize_button`<br>`False` | Hide or disable the classic console’s maximize button. |
-| `allow_minimize`<br>`True` | Allow minimizing through the classic console’s window controls. |
-| `allow_maximize`<br>`True` | Allow maximizing through the classic console’s window controls. |
+| `allow_minimize`<br>`True` | Allow minimizing the classic console. `False` removes the button and blocks the menu command. |
+| `allow_maximize`<br>`True` | Allow maximizing the classic console, in the same way. |
 | `confirm_on_close`<br>`"close"` | Use `"block"` for the classic console or `"prompt"` or `"hide"` for a browser tab. `"hide"` keeps the app running. |
 | `browser_terminal_address`<br>`""` | Choose a local address and port or leave automatic. Keep the generated link and its key private. |
 
@@ -683,6 +679,114 @@ Run `settings-diff` to see your changes and which ones need Setup.
 | `use_system_certificates`<br>`False` | Use the Windows certificate store, for example with a company proxy. |
 
 </details>
+
+### Setting details
+
+What the short comments in `developer_settings.py` leave out. Settings that need no more explanation are not listed.
+
+#### Python and packages
+
+- **`python_version`** accepts these forms. Every version uv offers for 64-bit Windows works, from 3.8.2 on.
+
+  | Value | Python |
+  | --- | --- |
+  | `""` | The newest stable version, chosen once and then kept |
+  | `"3.14"` | The newest 3.14 patch |
+  | `"3.14.6"` | Exactly that patch |
+  | `"3.12-3.14"`, `">=3.12"` or `"3"` | Any version inside, in either order. `"3.12-3.14.2"` stops at 3.14.2. The one chosen on the first start is kept while it is inside. |
+  | `"3.14t"` | The free-threaded build |
+  | `"pypy@3.11"` | Any other request that uv understands |
+
+  The dev tool `update-python` moves a kept version to a newer one.
+- **`packages`** also accepts `#` comments and `--hash` options.
+- **`requirements_path`**: the dev tools change only `packages`, so remove a package of this file in the file itself.
+  For an existing `pyproject.toml`, best let Setup or the dev tool `package-files` copy its dependencies once. To keep
+  reading it instead, use `"../../pyproject.toml"`, leave `packages` empty and edit `[project].dependencies` there.
+- **`package_indexes`**: put the login in your Windows user environment, as `UV_INDEX_<NAME>_USERNAME` and
+  `UV_INDEX_<NAME>_PASSWORD`. Write the name in capitals, with `_` instead of `-`.
+- **`uv_version`**: if that uv cannot provide `python_version`, the newest uv is downloaded to
+  `%LOCALAPPDATA%\PyApp-Template\uv` and used from then on. It is not put on PATH, so your global uv stays the default.
+  `uv_install_if_missing = "never"` or an exact `uv_version` turns this off.
+
+#### Startup and shortcuts
+
+- **`show_splash_screen_for_no_terminal_start`**: the splash shows for at least 0.5 seconds, in parallel with the app,
+  and closes at the latest 30 seconds after the app started. It begins once Python was found, needs no packages and is
+  skipped if Python has no Tk.
+- **`splash_screen_messages`**: a message that needs more than three lines ends with `...`. Setup and
+  `show_splash_screen.bat` warn about it. The next message is remembered per PC.
+- **Shortcut names**: for an app that normally starts without a terminal, use `program_name` for `no_terminal`,
+  `f"{program_name} (Debug)"` or `""` for `terminal` and `""` for the browser. `<folder>` is capitalized:
+  `"..\\..\\captures"` becomes `Captures`. The Settings and Folder shortcuts follow a changed path without Setup.
+- **`working_directory = "<shortcut>"`**: Setup leaves "Start in" of the shortcuts empty, so a moved shortcut does not
+  keep its old folder. Windows then chooses the folder, which is not always the shortcut's own. Compiled apps start in
+  that folder with `""` too, and the fallback start uses the main script's folder.
+- **`generate_batch_shortcuts_for_args_launch`**: the files for starts without a terminal wait until the app has started
+  and can briefly show their console.
+
+#### GitHub and tests
+
+- **`check_for_app_updates`** compares the latest release tag, such as `v1.3.0`, with `app_version`. A click on the
+  notification opens the release page. The jump list's `check_for_updates` and `change_version` need this setting too.
+- **`keep_on_update`** also applies to downgrades and the dev tool `update-app`.
+- **`github_actions`**
+  - The leak and code checks run on pushes and pull requests, the code checks also in merge queues. Both can be started
+    by hand. The code checks are skipped if they already passed with the same files; `.md` and `.rst` files do not count.
+  - The compile workflow also attests the build. With `-main`, tagged commits must be in the history of `main`, and it
+    can be started by hand only on `main`.
+  - Choose one option per workflow. The older names `"leaks"`, `"checks"` and `"compile"` mean `"leaks-main"`,
+    `"checks-main"` and `"compile-all"`.
+- **`git_hooks`**: `"pyrefly"` ignores warnings and uses the app's environment. Your own hooks, such as
+  `code/git_hooks/pre-commit`, run after these.
+- **`test_runs`**: `"push_main"` applies to `main` and tags, `"commit_main"` replaces `"commit"` on `main`, and
+  `"scheduled"` adds a weekly GitHub workflow. Mark tests with `@pytest.mark.smoke`, `.slow` or `.manual`, or name
+  unittest methods `test_smoke_...`, `test_slow_...` or `test_manual_...`. Manual tests run only if you ask for them.
+- **`app_test_workers`** also applies to GitHub Actions, whose slower PCs gain less.
+
+#### Running, stopping and crashes
+
+- **What counts as what:** success is the end of the script, `sys.exit()`, `sys.exit(0)` or `os._exit(0)`. Failure is
+  everything that went wrong: an unhandled exception, a syntax error, a missing package, `sys.exit()` with another
+  value, a crash of the interpreter, an end without a report such as `os._exit(1)`, or a launcher error.
+- **`"notify"`** needs Windows PowerShell and an enabled Start Menu shortcut that starts the app. Do not disturb and
+  Windows' notification settings can suppress it. It has no sound of its own.
+- **`restart_after_crash`** counts from each start by hand. The report shows for 3 seconds before the restart, and the
+  log notes it.
+- **`keyboard_interrupt_action`** does not suppress a `KeyboardInterrupt` that the app raises itself, or its own handlers.
+- **`stop_timeout_seconds`**: windows get a normal close request, a console app gets Ctrl+C. With
+  `pyapp_api.on_shutdown_requested`, this is the time to acknowledge the stop; cleanup then gets up to 30 more seconds.
+- **`execution_timeout_seconds`** asks the app to close and terminates it after `stop_timeout_seconds`. It writes a crash
+  log and triggers the failure actions.
+- **`after_interpreter_crash_script`** runs in a fresh Python with the app's working folder and environment, without
+  input. It receives the app's arguments and a final `crashed`, and its output goes to a `.recovery.log`. It can be
+  `main.py` itself. A crash of this script starts no further recovery.
+- **`main_environment`**: `PYTHON*` variables have no effect on `main.py` because it runs with `-E`.
+- **`issue_log_lines`** keeps at most 1000 characters per line.
+
+#### Taskbar jump list
+
+- `"auto"` follows the shortcut's setting. `"on"` shows an available entry even without a shortcut.
+- `report_problem` and `request_feature` need their settings and a `github_repository`. `check_for_updates` and
+  `change_version` need `check_for_app_updates`, `app_version` and a GitHub repository. `help` needs `help_url_or_path`.
+- `minimize_to_tray` and `always_on_top` apply to desktop windows. `restart` uses the launch mode of that taskbar button.
+- Separators appear only between groups that have entries.
+- Windows adds the button's own launch mode below the menu. Keep the other launch modes last, so they are next to it.
+
+#### Terminals
+
+- **`wrap_terminal_output`** is the default of the browser terminal's **Wrap lines** switch. Without wrapping it scrolls
+  up to 1,000 columns. The browser remembers the user's choice.
+- **`bring_to_front_on_first_print`** does not work in Windows Terminal, and Windows may refuse to change the focus.
+- **`always_on_top`** does not take the keyboard focus repeatedly. Windows Terminal draws its own window buttons, so
+  `allow_minimize` and `allow_maximize` do not apply there.
+- **`confirm_on_close`**: the browser asks only after somebody used the page, also on reload, and can suppress the
+  question. Closing a native console cannot be cancelled. The setting does not change `"close"` in `on_success` and
+  `on_failure`, Ctrl+C, Stop or Task Manager.
+- **`browser_terminal_address`**: the browser terminal needs Windows 10 1809 or newer. Its address can be bookmarked and
+  works while the app runs; Setup shows it. The key is kept per PC in `pyapp/generated` and never committed. Setup also
+  registers the link `<program name>://start`, which starts the app in the browser terminal.
+- **`traceback_link_editor`**: newer versions of Windows Terminal ask before they open a link. To stop that, add
+  `"safeUriSchemes": ["vscode", "cursor", "pycharm"]` to its settings.json.
 
 ## Troubleshooting
 

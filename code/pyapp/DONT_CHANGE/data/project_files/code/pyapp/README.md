@@ -231,7 +231,7 @@ default `packages` block.
 
 | Command | What it does |
 | --- | --- |
-| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows local requirements and packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. |
+| `list-packages [--outdated]` | What is installed and why: the main packages with their limit, locked version and how many dependencies each brings in, then every dependency with the packages that need it. Shows local requirements and packages that are missing, at another version or installed by hand (`sync` fixes them), and main packages no file in `code/` imports. `--outdated` also asks PyPI for newer versions. Changes nothing. [Get a monthly GitHub issue](#monthly-issue-with-newer-package-versions) with newer versions. |
 | `add [names]` | `uv add`: installs the packages, adds them to `packages` in `developer_settings.py` and updates `generated/uv.lock`. Asks for names when none are given. |
 | `remove [names]` | Lists `packages` and removes the chosen ones. |
 | `clear-packages` | Lists `packages`, asks, then empties it and syncs (back to 0 packages). The `requirements_path` file is kept. |
@@ -275,6 +275,23 @@ available change to `code/pyapp/developer_settings.py`:
 Each setting has **Copy this setting**, **Ask again next time** and **Don't ask again until this file
 changes**. Package import choices are independent. PyApp keeps the source TOML intact, including
 the Ruff, Pyrefly and pytest settings. Run `package-files` to review dismissed offers.
+
+#### Monthly issue with newer package versions
+
+Add `"updates-monthly"` to `github_actions` in `developer_settings.py`, run Setup and commit the new
+workflow file. GitHub then checks on the first day of each month (UTC) which main packages have newer versions, and
+lists them in one issue. It changes no packages.
+
+- The issue is updated every month and closes itself when there is nothing left to do. If you close it, a new one
+  opens only for other versions.
+- It names your own limit if that excludes a version, such as `<4`. A version that another package does not allow
+  yet is listed as "waiting for" that package, but is no reason to open an issue.
+- To try it at once, open **Actions → Package updates → Run workflow** on GitHub.
+- The check runs on Windows for a few minutes. In a private repository, that uses your GitHub Actions minutes.
+- GitHub switches off scheduled workflows in public repositories without activity for 60 days. The
+  **Actions** page then offers to switch them on again.
+- It does not replace the [security alerts](DEVELOPER_CHECKLIST.md), which come as soon as a
+  vulnerability is known.
 
 #### Dependencies from pyproject.toml
 

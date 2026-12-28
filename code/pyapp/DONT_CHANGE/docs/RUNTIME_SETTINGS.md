@@ -25,16 +25,16 @@ preview shows the next start's line without moving on). Long app names first get
 font, then two lines, then an ellipsis.
 No Pillow, NumPy or Qt packages are needed. The shipped
 placeholder icon selects the bundled default, just like notifications.
-Minimized starts suppress it unless `start_maximized` takes precedence. Setup, developer
+Minimized starts suppress it. Setup, developer
 tools, the direct fallback start and starts that focus an existing instance do not show it.
 It closes on startup errors as well as success, and its pipe lifetime also handles an
 abrupt launcher exit.
 
 ## Working folder
 
-`working_directory = ""` preserves `use_shortcut_start_folder`. A nonempty value takes
-precedence: use an absolute path or a path relative to `code/pyapp/developer_settings.py`,
-such as `".."` for the code folder. The folder must exist. This changes the app's working
+`working_directory = ""` is the main script's folder and `"<shortcut>"` the folder Windows starts
+the shortcut in. Any other value is an absolute path or a path relative to
+`code/pyapp/developer_settings.py`, such as `".."` for the code folder. The folder must exist. This changes the app's working
 directory, not its import paths. The Windows/Linux fallback start also honors this setting.
 `WDIR_IS_SCRIPT_DIR` reflects an explicit directory correctly.
 

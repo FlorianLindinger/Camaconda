@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from .. import freeze_recorder
 from ..freeze_recorder import FreezeRecorder
-from ..testing import run_events_for
+from ..testing import run_events_for, run_events_until
 
 
 def _busy_with_a_slow_calculation(seconds: float) -> None:
@@ -25,9 +25,15 @@ def test_freeze_is_recorded_once_with_its_function(
     run_events_for(1.2)  # responds: nothing to record
     assert "not responded" not in capsys.readouterr().out
     _busy_with_a_slow_calculation(1.6)
-    run_events_for(0.3)
+    printed: list[str] = []
+
+    def responds_again() -> bool:  # its thread can be late on a busy PC
+        printed.append(capsys.readouterr().out)
+        return "responds again" in "".join(printed)
+
+    run_events_until(responds_again)
     recorder.stop()
-    output = capsys.readouterr().out
+    output = "".join(printed) + capsys.readouterr().out
     assert output.count("The window has not responded for 0.3 s") == 1
     assert output.count("The window responds again after") == 1
     main_thread = output.split("MainThread", 1)[1].split("\n\n")[0]

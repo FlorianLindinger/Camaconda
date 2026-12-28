@@ -41,6 +41,7 @@ CHOICES = {
     "uv_cache": ("global", "local"),
     "instance_policy": ("allow", "focus", "prevent", "replace", "ask"),
     "app_window_title_bar": ("dark", "light", "windows", ""),
+    "start_window": ("normal", "minimized", "maximized"),
 }
 SHORTCUT_KINDS = (
     "terminal",
@@ -72,6 +73,7 @@ APP_WORKFLOWS = (
     "checks-all",
     "compile-main",
     "compile-all",
+    "updates-monthly",
     "leaks",
     "checks",
     "compile",
@@ -140,7 +142,15 @@ OLDER_SETTINGS: Dict[str, object] = {
     "crash_log_path": "..\\..\\crash logs\\crash_log_%Y-%m-%d_%H-%M-%S.txt",
     "log_path_is_relative_to_start_folder_if_relative": False,
     "crash_log_path_is_relative_to_start_folder_if_relative": False,
+    # Replaced by start_window, working_directory and allow_minimize / allow_maximize (apply_merged_settings).
+    "start_minimized": False,
+    "start_maximized": False,
+    "use_shortcut_start_folder": False,
+    "hide_minimize_button": False,
+    "hide_maximize_button": False,
 }
+# working_directory: the folder Windows starts the shortcut in. Windows forbids < and > in folder names.
+SHORTCUT_START_FOLDER = "<shortcut>"
 # The file name in the default of an older path comes from the setting that replaced it.
 LOG_FILE_NAMES = {"log_path": "log_file_name", "crash_log_path": "crash_log_file_name"}
 OUTCOMES = ("success", "failure", "keyboard_interrupt")
@@ -411,6 +421,7 @@ def fill_missing_settings(module: Union[ModuleType, SimpleNamespace]) -> List[st
     for path, name in LOG_FILE_NAMES.items():
         if hasattr(module, path) and name in filled:
             filled.remove(name)  # the project sets the whole path: no note about the name
+    apply_merged_settings(module, filled)
     fill_older_settings(module)
     apply_event_actions(module, filled)
     _add_newer_menu_entries(module)
@@ -428,6 +439,29 @@ def fill_older_settings(module: Union[ModuleType, SimpleNamespace]) -> None:
         if isinstance(value, str) and isinstance(file_name, str):
             value = value.rpartition("\\")[0] + "\\" + file_name
         setattr(module, name, value)
+
+
+def apply_merged_settings(module: Union[ModuleType, SimpleNamespace], filled: List[str]) -> None:
+    """Let the older settings that others replaced still work, and set start_minimized / start_maximized.
+
+    Values of a wrong type stay as they are, so validate() reports them.
+    """
+    states = ("minimized", "maximized")  # maximized wins, so it is last
+    own = [state for state in states if hasattr(module, "start_" + state)]
+    vars(module)["START_WINDOW_TWICE"] = ["start_" + state for state in own if "start_window" not in filled]
+    if own and "start_window" in filled:
+        filled.remove("start_window")  # the project uses the older settings: no note about the new one
+        for state in own:
+            if getattr(module, "start_" + state) is True:
+                vars(module)["start_window"] = state
+    for state in states:
+        if state not in own:
+            setattr(module, "start_" + state, getattr(module, "start_window", "") == state)
+    if getattr(module, "use_shortcut_start_folder", False) is True and not getattr(module, "working_directory", ""):
+        vars(module)["working_directory"] = SHORTCUT_START_FOLDER
+    for button in ("minimize", "maximize"):
+        if getattr(module, f"hide_{button}_button", False) is True:
+            setattr(module, "allow_" + button, False)
 
 
 def apply_event_actions(module: Union[ModuleType, SimpleNamespace], filled: List[str]) -> None:

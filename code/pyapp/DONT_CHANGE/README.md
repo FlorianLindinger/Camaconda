@@ -265,9 +265,9 @@ threads absent from the traceback cannot provide their variables.
 ## The other shortcuts
 
 Setup leaves each generated shortcut's **Start in** property empty, so it does not retain an
-old folder after the link is moved. With `use_shortcut_start_folder = True`, the app keeps
+old folder after the link is moved. With `working_directory = "<shortcut>"`, the app keeps
 the starting folder Windows supplies. This uses the shortcut's position when Windows starts
-it there; the launcher does not determine the `.lnk` file's physical location. With `False`,
+it there; the launcher does not determine the `.lnk` file's physical location. With `""`,
 the app switches to the main script's folder. Direct batch starts keep the caller's starting
 folder when enabled. Import paths are independent of this setting.
 Run Setup to clear **Start in** on existing generated shortcuts. Explicit `wdir` overrides
@@ -545,7 +545,7 @@ These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes t
 | --- | --- |
 | `terminal_window.py` | Native terminal alpha, caption buttons, always-on-top and supported close policies; identifies a dedicated WT window by a temporary random title. |
 | `taskbar_status.py` | When the native terminal shows taskbar activity, green/red completion and attention flashing (from the settings), and the validated window-handle handoff. |
-| `app_window_settings.py` | The app's own windows, whatever GUI framework made them: the project icon and name instead of a default icon and title, the last window placement (applied when Windows creates the window), the title bar color; without a terminal also `start_minimized`/`start_maximized` on the first window and the taskbar animation. |
+| `app_window_settings.py` | The app's own windows, whatever GUI framework made them: the project icon and name instead of a default icon and title, the last window placement (applied when Windows creates the window), the title bar color; without a terminal also `start_window` on the first window and the taskbar animation. |
 | `windows_focus.py` | Finds and activates the windows of a running instance, also one that is hidden in the system tray. |
 | `win_notifications.py` | Silent Windows toasts through a fixed PowerShell WinRT script, escaped plain-text XML, per-outcome switches/templates and blocked-notification diagnostics. Clicking opens the crash log or log; one tag, so a new toast replaces the last. |
 | `download_mark.py` | Setup: removes the download mark (Zone.Identifier stream) from the project's scripts and programs, so Windows does not warn before them. |
@@ -559,6 +559,7 @@ These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes t
 | --- | --- |
 | `app_hooks.py` | Points the app's Git repository at `data/git_hooks/` (`git_hooks` in the settings); `pyapp_tools/src/run_app_hooks.py` runs the chosen checks. |
 | `app_workflows.py` | The GitHub Actions an app can switch on (`github_actions` in the settings); Setup copies them from `data/workflows/`. |
+| `package_updates_issue.py` | Runs only in the workflow `updates.yml` (`"updates-monthly"`): opens, updates or closes the one issue with newer package versions from `list-packages --updates-report`. |
 | `issues.py` | `github_repository`: the app's GitHub repository (found in the git remote `origin` when empty) or issue form; the address of a prefilled problem report or feature request (none when `problem_reports` / `feature_requests` is off); the repository for update checks. |
 | `template_workflows.py` | Removes the template's own `.github/workflows/pyapp-template-*.yml`, `.github/CONTRIBUTING.md` and `.github/SECURITY.md` from an app, each only when unchanged; the workflows also only while the app has added none. |
 | `app_update.py` | `check_for_app_updates`: in the app's process, on a background thread, asks GitHub at most once a day for a release newer than `app_version` and shows one Windows notification per version (a click opens the release page); state in `tmp/app_update_check.json`. |

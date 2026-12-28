@@ -22,7 +22,7 @@ PUSH_REFS_ENV = "PYAPP_SETTINGS_PUSH_REFS"
 def settings_part(text: str) -> str:
     """Keep settings, values and comments; ignore compatibility annotations and the editor footer."""
     text = text.replace("\r\n", "\n")
-    text = text[text.index("# IMPORTANT:\n") :]
+    text = text[text.index("# region ") :]
     text = re.sub(r"(?m)^(\w+): [^=\n]+ =", r"\1 =", text)
     end = text.find("# open this file if someone runs it")
     return re.sub(r"\s*# =+\s*$", "", (text if end < 0 else text[:end]).rstrip())

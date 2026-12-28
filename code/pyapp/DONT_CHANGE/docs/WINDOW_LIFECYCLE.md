@@ -19,8 +19,7 @@ while off uses a horizontally scrollable 1,000-column terminal. The live gear-me
 is remembered and overrides the developer default. Longer lines still wrap at 1,000 columns.
 Redirected files/pipes and the full text saved in logs are not reformatted by this setting.
 
-`allow_minimize=False` disables the normal conhost minimize route. Hiding its minimize button
-removes that route too. Tray replacement observes an actual minimized window; it does not
+`allow_minimize=False` disables the normal conhost minimize route and removes its button. Tray replacement observes an actual minimized window; it does not
 override those restrictions or turn browser hide into native minimize-to-tray.
 
 ## Native transitions

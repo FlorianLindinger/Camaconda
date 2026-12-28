@@ -81,7 +81,7 @@ class AppEnvironmentTests(unittest.TestCase):
             chosen = root / "chosen folder"
             chosen.mkdir()
             script = root / "main.py"
-            s = self.settings(use_shortcut_start_folder=True, working_directory=str(chosen))
+            s = self.settings(working_directory=str(chosen))
             self.assertEqual(run_setup.app_working_folder(s, str(script)), str(chosen))
             with mock.patch.object(watchdog.paths, "DEV_SETTINGS_PATH", str(root / "developer_settings.py")):
                 s.working_directory = "chosen folder"
@@ -95,10 +95,10 @@ class AppEnvironmentTests(unittest.TestCase):
         inherited = str(project_location.PROJECT_ROOT / "shortcut location")
         with mock.patch.dict(os.environ, {"PYAPP_START_DIR": inherited}):
             self.assertEqual(
-                run_setup.app_working_folder(self.settings(use_shortcut_start_folder=True), str(script)), inherited
+                run_setup.app_working_folder(self.settings(working_directory="<shortcut>"), str(script)), inherited
             )
             self.assertEqual(
-                run_setup.app_working_folder(self.settings(use_shortcut_start_folder=False), str(script)),
+                run_setup.app_working_folder(self.settings(), str(script)),
                 str(script.parent),
             )
 
@@ -113,7 +113,6 @@ class AppEnvironmentTests(unittest.TestCase):
                 "enable_crash_log": True,
                 "crash_log_path": "crashes/report.txt",
                 "crash_log_path_is_relative_to_start_folder_if_relative": True,
-                "use_shortcut_start_folder": False,
                 "close_after_failure": False,
                 "close_after_success": True,
                 **changes,
@@ -271,7 +270,7 @@ class AppEnvironmentTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(
             run_setup, "clean_python_environment", return_value={"PYAPP_RUN_DIR": "internal", "OTHER": "kept"}
         ):
-            env = run_setup.app_environment(self.settings(use_shortcut_start_folder=True), True, "", "")
+            env = run_setup.app_environment(self.settings(working_directory="<shortcut>"), True, "", "")
         self.assertEqual(env["START_DIR"], str(Path.cwd()))
         self.assertEqual(env["WDIR_IS_SCRIPT_DIR"], "0")
         self.assertNotIn("PYAPP_RUN_DIR", env)

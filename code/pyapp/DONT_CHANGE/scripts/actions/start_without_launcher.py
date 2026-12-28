@@ -319,7 +319,8 @@ def main() -> int:
     env["PYTHONPATH"] = os.pathsep.join(filter(None, folders))
     # The variables the launcher gives the app, as far as they make sense without it.
     directory = text_setting(settings, "working_directory")
-    working = configured_path(directory) if directory else main_script.parent
+    # "<shortcut>" is the folder of a start through a shortcut, which this start does not have.
+    working = configured_path(directory) if directory not in ("", "<shortcut>") else main_script.parent
     if not working.is_dir():
         print(style(f' ERROR  working_directory does not exist or is not a folder: "{working}"', "1;31"))
         return 1

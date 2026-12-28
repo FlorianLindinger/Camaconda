@@ -1,5 +1,5 @@
 {
-  "launcher_version": "2.4.0",
+  "launcher_version": "2.5.0",
   "note": "Written by pyapp_tools/release: what was protected at that release. Do not edit by hand.",
   "PROTECTED_PATHS": [
     "B\\run.bat",
@@ -183,6 +183,7 @@
     "use_shortcut_start_folder",
     "start_menu_shortcuts",
     "start_minimized",
+    "start_window",
     "show_splash_screen_for_no_terminal_start",
     "show_program_name_banner",
     "set_app_window_icon",

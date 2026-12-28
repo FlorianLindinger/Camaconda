@@ -158,7 +158,8 @@ enable:
 | **Secret Protection** and its **Push protection** | Finds passwords and keys in the repository and stops a push that contains one. | If a secret was pushed, replace it where you got it. Deleting the file is not enough, because the history keeps it. |
 
 - [ ] All four are enabled. Leave **Dependabot version updates** off: it opens a pull request for
-      every new version, and PyApp's own actions are updated with the launcher.
+      every new version, and PyApp's own actions are updated with the launcher. To hear about new
+      versions, add `"updates-monthly"` to `github_actions` instead: one issue lists them all.
 - [ ] **Optional:** add `.github/SECURITY.md` with the versions you still fix and how soon you usually
       answer. Private reporting works without it.
 
@@ -579,6 +580,7 @@ download page for that tag, with your notes and any extra files you attach.
 
 - [ ] **Packages.** Close the app, check `list-packages --outdated` and try updating one package
       at a time with `upgrade`. Test your app before committing the new `uv.lock`.
+      `"updates-monthly"` in `github_actions` reminds you with a GitHub issue.
 - [ ] **Security.** Open the **Security** tab on GitHub and go through new alerts.
 - [ ] **Python:** `update-python` for the latest patch of a fixed series such as 3.14. A loose version
       can also move to a newer series. Use `change-python` to choose another version.

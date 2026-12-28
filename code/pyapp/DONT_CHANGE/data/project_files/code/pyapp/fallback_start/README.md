@@ -45,7 +45,7 @@ chosen Python, the app fails on its first import of it.
 
 Both read the main file, its arguments, environment variables and the package list from
 `../developer_settings.py` as plain values, without running the file. The app runs from
-`working_directory` when it is set (absolute, or relative to `developer_settings.py`), otherwise
+`working_directory` when it is a folder (absolute, or relative to `developer_settings.py`), otherwise
 from the main script's folder. The `code` folder is on the import path after the main script's
 folder, as with the launcher. Windows backslashes in relative paths in the settings also work on
 Linux. Arguments after the script's name go unchanged to the app. On Linux you can also run the

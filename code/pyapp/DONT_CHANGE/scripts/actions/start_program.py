@@ -287,11 +287,9 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
     from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import needs_window, validate_close_mode
 
     validate_close_mode(s, mode)
-    if mode == "wt" and (
-        s.hide_minimize_button or s.hide_maximize_button or not s.allow_minimize or not s.allow_maximize
-    ):
+    if mode == "wt" and (not s.allow_minimize or not s.allow_maximize):
         print_warn(
-            "Windows Terminal owns its caption actions; hide/allow minimize/maximize settings apply only to conhost."
+            "Windows Terminal has its own window buttons: allow_minimize and allow_maximize need the classic console."
         )
     # This (minimized) window shows progress while the environment is prepared: give it the
     # app's title, icon and taskbar group.

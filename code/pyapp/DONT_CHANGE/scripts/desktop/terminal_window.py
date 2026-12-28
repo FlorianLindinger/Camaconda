@@ -146,11 +146,11 @@ def apply_window_settings(
             raise ctypes.WinError(ctypes.get_last_error())
     allow_minimize = getattr(s, "allow_minimize", True)
     allow_maximize = getattr(s, "allow_maximize", True)
-    if classic and (s.hide_minimize_button or s.hide_maximize_button or not allow_minimize or not allow_maximize):
+    if classic and (not allow_minimize or not allow_maximize):
         style = user.GetWindowLongW(hwnd, GWL_STYLE)
-        if s.hide_minimize_button or not allow_minimize:
+        if not allow_minimize:
             style &= ~WS_MINIMIZEBOX
-        if s.hide_maximize_button or not allow_maximize:
+        if not allow_maximize:
             style &= ~WS_MAXIMIZEBOX
         set_style(GWL_STYLE, style)
     if classic and s.confirm_on_close == "block":
@@ -187,8 +187,6 @@ def configure(s: Union[ModuleType, SimpleNamespace], mode: str) -> None:
     if mode == "conhost" and not (
         needs_window(s)
         or on_top
-        or s.hide_minimize_button
-        or s.hide_maximize_button
         or s.confirm_on_close == "block"
         or not getattr(s, "allow_minimize", True)
         or not getattr(s, "allow_maximize", True)
