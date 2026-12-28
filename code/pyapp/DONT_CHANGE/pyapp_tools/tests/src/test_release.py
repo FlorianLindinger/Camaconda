@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sys
 import tempfile
 import unittest
@@ -95,6 +96,28 @@ class ZipTests(unittest.TestCase):
                     if case == "extra":
                         archive.writestr("unexpected", b"")
                 with self.assertRaisesRegex(RuntimeError, "manifest|differs"):
+                    release.verify_zip(candidate, "1.0.0", names)
+
+    def test_verify_zip_accepts_other_line_endings_only_where_they_do_not_matter(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(release, "PROJECT_ROOT", Path(folder)):
+            launcher = Path(folder) / release.LAUNCHER_FOLDER
+            launcher.mkdir(parents=True)
+            settings = b'LAUNCHER_VERSION = "1.0.0"\n'
+            for name, checkout, zipped, accepted in (
+                ("notes.md", b"a\r\nb\r\n", b"a\nb\n", True),
+                ("icon.png", b"\0a\r\n", b"\0a\n", False),
+                ("run.bat", b"a\r\n", b"a\n", False),
+                ("run.sh", b"a\n", b"a\r\n", False),
+            ):
+                (launcher / "pyapp_settings.py").write_bytes(settings.replace(b"\n", b"\r\n"))
+                (launcher / name).write_bytes(checkout)
+                names = [release.LAUNCHER_FOLDER + file for file in ("pyapp_settings.py", name)]
+                candidate = Path(folder) / "candidate.zip"
+                with zipfile.ZipFile(candidate, "w") as archive:
+                    archive.writestr(release.archive_name(names[0]), settings)
+                    archive.writestr(release.archive_name(names[1]), zipped)
+                expected = contextlib.nullcontext() if accepted else self.assertRaisesRegex(RuntimeError, name)
+                with self.subTest(name=name), expected:
                     release.verify_zip(candidate, "1.0.0", names)
 
 

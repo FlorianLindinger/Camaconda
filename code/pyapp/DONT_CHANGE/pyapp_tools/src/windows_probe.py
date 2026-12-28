@@ -111,6 +111,8 @@ def check_account() -> None:
     kernel = ctypes.windll.kernel32
     print("Profile", ascii(profile))
     print("Language", locale.getlocale()[0], "UI", hex(kernel.GetUserDefaultUILanguage()))
+    runtime = Path(os.environ["SYSTEMROOT"], "System32", "vcruntime140.dll").is_file()
+    print("Visual C++ runtime", "installed" if runtime else "missing, as on a new PC")
     print("Code pages: ANSI", kernel.GetACP(), "OEM", kernel.GetOEMCP(), "Python", locale.getpreferredencoding(False))
     if "S-1-5-32-544" in groups:
         raise RuntimeError("The guest account is an administrator. See pyapp_tools/README.md: a standard user.")

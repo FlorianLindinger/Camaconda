@@ -411,6 +411,10 @@ test_runs = {}
 # applies to GitHub Actions, whose slower PCs gain less. Tests that share files, hardware or exact
 # timing (often GUI tests) can fail in parallel, so try it first: dev run-tests --workers 4
 app_test_workers = 1
+# Also run the app tests on these Python versions in the GitHub checks, for example ["3.10"] if people
+# use the app in their own Python 3.10. They get the newest packages that the "packages" setting allows.
+# Try it first: dev run-tests --python 3.10
+test_python_versions = []
 # Extra folders to skip for Ruff and Pyrefly in local app checks and GitHub Actions.
 # Paths are relative to the repository root, for example ["code/vendor", "code/tests/fixtures"].
 app_check_exclude_folders = []

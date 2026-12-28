@@ -7,9 +7,9 @@ from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication, QLabel
 from shiboken6 import delete
 
+from ..testing import run_events_for, run_events_until
 from ..threads import LoopThread, run_once
 from ..utils import LockedValue, WatchedValue, suppress_print
-from .helpers import run_events_for, run_events_until
 
 
 def test_shared_values_can_be_swapped_and_know_if_they_were_read():

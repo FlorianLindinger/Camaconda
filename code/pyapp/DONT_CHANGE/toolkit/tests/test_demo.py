@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QDockWidget, QPlainTextEdit, QPushBu
 from .. import demo
 from ..buttons import Button
 from ..choices import Dropdown
-from .helpers import run_events_until
+from ..testing import WINDOW_CHECKS, check_window, run_events_until
 from .test_readme import FOLDER, table_of_parts
 
 # Nothing to see: for saving, other processes and values shared between threads.
@@ -26,6 +26,11 @@ NOT_IN_THE_DEMO = {
     "Sidebar",  # made by SidebarWindow
     "OutputTerminal",  # made by SidebarWindow
     "WatchedValue",
+    "MemoryProfile",  # for tests, like the next four
+    "check_lazy_imports",
+    "check_window",
+    "run_events_for",
+    "run_events_until",
     "call_by_name",
     "clean_sys_path",
     "prepare_worker_process",
@@ -78,6 +83,11 @@ def test_the_demo_runs(
     finally:
         window.close()
     assert not [record for record in caplog.records if record.exc_info]
+
+
+@pytest.mark.parametrize("check", WINDOW_CHECKS)
+def test_the_window_of_the_demo(check: str):
+    check_window(lambda _open_profile: demo.DemoWindow(), checks=[check])
 
 
 def test_the_demo_runs_as_a_file():

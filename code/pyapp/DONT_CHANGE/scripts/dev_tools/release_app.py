@@ -161,7 +161,7 @@ def _run_git(root: Path, *arguments: str) -> TextCompletedProcess:
         raise SetupError(
             git_missing(
                 "the commit and tag of the release",
-                "Then try again in a new window, or release on GitHub by hand (README: Release your app).",
+                "Then try again in a new window, or release on GitHub by hand (code/pyapp/MANUAL.md: Release your app).",
             )
         )
     # Fixed Git commands in the project's own repository.

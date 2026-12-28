@@ -30,10 +30,11 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     SUB_ICONS,
     SUCCESS_ICON_PATH,
 )
-from pyapp.DONT_CHANGE.scripts.config import default_setting_expressions, validate
+from pyapp.DONT_CHANGE.scripts.config import default_setting_expressions
 from pyapp.DONT_CHANGE.scripts.config import settings as load_settings
 from pyapp.DONT_CHANGE.scripts.console_tools import ANSI_DIM, ANSI_GOOD, ask, styled
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.image_tools import (
     PowerShellRestrictedError,
     generate_ico_from_png,
@@ -98,6 +99,17 @@ EARLIER_TEMPLATE_ICO_HASHES = {
     "e3a8bd3ab2364fb0cca89c7b6ecfacf2de028fd4f34d6f4ce02147e2c9080bbc",  # open_code.ico
     "981767c42ce9e5677d15532b6f41eab7c1d78467b59b88700ad3535afb194c2a",  # folder.ico
     "c2d0985d52e1ed1874e171251372e1fe061b8c09f76e7e37f6a657acb913ce45",  # help.ico
+    # 2.3.0
+    "cf02c5712a4d0a11a067c84902274061501aeb148073e0abd97ae65d4ddc6df7",  # icon.ico
+    "667fb6e6c58925c0b78fd4fdaa67cfd40c6b5842a07305a6b23a21808aa394c3",  # settings.ico
+    "5f26bf36365c88ab8e341fd1af8cfa5885bb804969dc78f4fd9af91deebb2550",  # stop.ico
+    "f8a32cf308af42907e851ae0bec786ad217cf0b76c9a0b29a112af65944dfa1d",  # log.ico
+    "a3130f1308a8b0358a0441ec02037638417612ef172677bf6062cb9e62cff54f",  # success.ico
+    "cd28bc3910dd24d962ad68f678fb1f212d3837d682d60ce737e056c173bab067",  # failure.ico
+    "a70cca27360e381da764d1a194239ae95587371806099e6d530d91c7eb19a1c4",  # crash_log.ico
+    "64ed7d515b9b0e1703a3c9fe6f327d86ba1790b057a6bce8448239d652d1e432",  # open_code.ico
+    "753a61225c1da060fa65bb26d62845d85aa53d7245631053a4e40c306840d0f1",  # folder.ico
+    "86ca2eb02ad93f66a79e7c9c5799b1d64f85791c1fa1ad96ebeac6ba5444e8f7",  # help.ico
 }
 SYMBOL_TILE = "symbol_tile.png"  # behind every symbol; the app's own replaces the bundled one
 ICON_DELETE_TIMEOUT_SECONDS = 2.0

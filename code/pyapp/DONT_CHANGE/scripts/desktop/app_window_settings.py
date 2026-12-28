@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import sys
 import threading
 import time
 from ctypes import wintypes
@@ -495,7 +496,12 @@ class ProjectIcon:
             return True  # Windows draws its generic icon
         program = _program_of_window(hwnd)
         if program not in self._defaults:
+            from pyapp.DONT_CHANGE.pyapp_settings import APP_PYTHON_DIR
+
             files = [Path(program), *Path(program).parent.glob("DLLs/*tk*.dll"), *Path(program).parent.glob("*tk*.dll")]
+            if Path(program).parent == Path(APP_PYTHON_DIR):  # a copy of the python.exe that also runs this process
+                home = Path(sys.executable).parent
+                files += [*home.glob("DLLs/*tk*.dll"), *home.glob("*tk*.dll")]
             # A compiled single .exe unpacks its modules and DLLs into a temporary folder.
             files += Path(__file__).parents[4].glob("*tk*.dll")
             defaults = {_render(handle) for file in files for handle in _file_icons(file)}

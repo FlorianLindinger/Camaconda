@@ -205,8 +205,8 @@ def _install(root: Path, names: List[str]) -> Result:
                 continue
             python = next((work / "python").glob("*/python.exe"))
             command = [uv, "pip", "install", "--python", str(python), "--target", str(folder / "packages")]
-            command += ["--only-binary", ":all:", "--constraint", str(constraints), "--", *wanted]
-            result = _run_uv(command, env)
+            command += ["--constraint", str(constraints)]
+            result = _install_newest(command, wanted, env)
             if result.ok:
                 _copy_library(python.parent, folder)
                 (folder / _STATE).write_text(
@@ -215,6 +215,23 @@ def _install(root: Path, names: List[str]) -> Result:
                 _activate()
             break
     return result
+
+
+def _install_newest(command: List[str], names: List[str], env: Dict[str, str]) -> Result:
+    """Run uv's install command; if that fails, again with only ready-made wheels.
+
+    Wheels only from the start would hide new versions: when a dependency has no wheel, uv takes an old
+    version of the package that did not need it. Most packages without a wheel are plain Python and build
+    anywhere; the others need a compiler, which few PCs have.
+    """
+    newest = _run_uv([*command, "--", *names], env)
+    if newest.ok:
+        return newest
+    wheels = _run_uv([*command, "--only-binary", ":all:", "--", *names], env)
+    if not wheels.ok:
+        return newest  # its message has the actual reason
+    note = "The newest versions could not be installed (see above). Installed versions with ready-made wheels, maybe older:"
+    return Result(True, f"{newest.output}\n{note}\n{wheels.output}")
 
 
 _KEPT = ("UV_INDEX", "UV_DEFAULT_INDEX", "UV_EXTRA_INDEX", "UV_SYSTEM_CERTS", "UV_NATIVE_TLS")  # a company's own index

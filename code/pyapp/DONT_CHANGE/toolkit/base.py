@@ -21,7 +21,7 @@ def refresh_widget_style(widget: QWidget) -> None:
     if style is not None:
         style.unpolish(widget)
         style.polish(widget)
-    widget.update()
+    QWidget.update(widget)  # lists and tables have their own update(index)
 
 
 def place_label(

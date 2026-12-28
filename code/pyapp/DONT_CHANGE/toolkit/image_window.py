@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +52,8 @@ class ImageWindow(SidebarWindow):
         default_sidebar_expanded_state: bool = True,
         open_profile: Callable[[], SavedProfile | None] | None = None,
         add_output_terminal: bool = True,
+        recent_settings: int = 0,
+        important_settings: Iterable[str] | None = None,
     ) -> None:
         super().__init__(
             title=title,
@@ -63,6 +65,8 @@ class ImageWindow(SidebarWindow):
             default_sidebar_expanded_state=default_sidebar_expanded_state,
             open_profile=open_profile,
             add_output_terminal=add_output_terminal,
+            recent_settings=recent_settings,
+            important_settings=important_settings,
         )
         self.current_image: NDArray[Any] | None = None
         self._last_image_id: int | None = None

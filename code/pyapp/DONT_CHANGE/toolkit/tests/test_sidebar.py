@@ -13,8 +13,8 @@ from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 from ..choices import Checkbox, ChoiceHeader, ChoiceRow
 from ..number_fields import FloatSelector
 from ..sidebar import CollapsibleSection
+from ..testing import run_events_for, run_events_until
 from ..windows import SidebarWindow
-from .helpers import run_events_for, run_events_until
 
 
 class Window(SidebarWindow):

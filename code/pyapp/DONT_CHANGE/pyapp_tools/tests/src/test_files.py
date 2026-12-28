@@ -265,10 +265,11 @@ class ReadmeLinkTests(unittest.TestCase):
             (app / "tmp" / "scratch.cmd").touch()
             self.assertEqual(batch_files(root), [app / "run.cmd"])
 
-    def test_links_in_the_readmes_point_to_existing_files_and_headings(self):
+    def test_links_in_the_guides_point_to_existing_files_and_headings(self):
         import urllib.parse
 
-        files = readme_files()
+        guides = [path for path in (PROJECT_ROOT / "code" / "pyapp").glob("*.md") if path.name != "README.md"]
+        files = [*readme_files(), *guides]
         self.assertGreaterEqual(len(files), 5)
         broken = []
         for readme in files:
@@ -289,7 +290,7 @@ class ReadmeLinkTests(unittest.TestCase):
                     and anchor not in heading_anchors(document.read_text(encoding="utf-8"))
                 ):
                     broken.append(place + "  (no such heading)")
-        self.assertEqual(broken, [], "broken links in README files")
+        self.assertEqual(broken, [], "broken links in the guides")
 
     def test_heading_anchors_follow_github(self):
         # The README headings use an en dash (U+2013), which GitHub drops like other punctuation.

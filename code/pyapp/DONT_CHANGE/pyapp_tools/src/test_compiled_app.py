@@ -294,6 +294,8 @@ def main():
             found = {{"value": settings.PROBE_VALUE}}
         finally:
             path.write_bytes(initial)
+    elif task == "parity reset":
+        found = {{"reset": pyapp_api.reset_settings()}}
     elif task.startswith("parity "):
         state = pyapp_api.open_user_state()
         settings = importlib.import_module("settings")
@@ -391,6 +393,7 @@ def wait(child, run_dir, mode, until_window=False):
 start_program.wait_for_watchdog = wait
 raise SystemExit(start_program.main())
 """
+DEFAULT_SETTINGS = "PROBE_VALUE = 'default'\n"
 FIRST_BUTTON = 1000  # first button in text_dialog.py
 
 
@@ -553,6 +556,8 @@ def _build(app: _App, backend: str) -> None:
         "enable_log_for_no_terminal_start = False\nenable_crash_log = False\non_failure = [\x27close\x27]\n",
         encoding="utf-8",
     )
+    defaults = source / "pyapp" / "default_settings.py"
+    defaults.write_text(DEFAULT_SETTINGS, encoding="utf-8")
     main_script.write_text(MAIN, encoding="utf-8")
     (source / "plugins" / "__init__.py").touch()
     (source / "plugins" / "by_name.py").write_text('VALUE = "loaded by name"\n', encoding="utf-8")
@@ -585,6 +590,7 @@ def _build(app: _App, backend: str) -> None:
         splash=True,
         built_with=versions,
         user_settings_file=source / "settings.py",
+        user_settings_defaults=defaults,
         recovery_script=recovery,
         entries=build_jump_list.menu_entries(menu, licenses=True, logs=True, crash_logs=True),
         issues={
@@ -686,6 +692,7 @@ def _check_parity(app: _App) -> None:
         code, changed, _ = app.run("parity reload", repository=repository)
         _expect("settings reload exit code", code, 0)
         _expect("settings reloaded in the running process", changed, {"value": "refreshed"})
+        _check_reset(app, installed, repository)
     _check_focus_and_restart(app)
     _check_stop(app)
 
@@ -709,6 +716,21 @@ def _check_parity(app: _App) -> None:
         finally:
             portable.unlink(missing_ok=True)
             paths.portable_file.unlink(missing_ok=True)
+
+
+def _check_reset(app: _App, installed: Path, repository: bool) -> None:
+    """reset_settings() writes the shipped defaults and keeps the old file; puts everything back."""
+    before = installed.read_bytes()
+    backups = app.documents / "settings backups"
+    try:
+        code, found, _ = app.run("parity reset", repository=repository)
+        _expect("reset exit code", code, 0)
+        _expect("settings reset", found, {"reset": True})
+        _expect("settings after the reset", installed.read_text(encoding="utf-8"), DEFAULT_SETTINGS)
+        _expect("backup of the old settings", [path.read_bytes() for path in backups.glob("*.py")], [before])
+    finally:
+        installed.write_bytes(before)
+        shutil.rmtree(str(backups), ignore_errors=True)
 
 
 def _check_focus_and_restart(app: _App) -> None:

@@ -134,10 +134,12 @@ Afterwards delete the folder and the "Release Test" entries in the Start Menu.
 
 - [ ] Check notification text, tray recovery instructions and repeated minimize notices with
   Windows notifications enabled. With Do not disturb/notifications disabled, verify recovery
-  still works and diagnostics explain blocked completion notifications. How: turn on **Do not disturb**
+  still works and diagnostics explain blocked completion notifications. The Windows VM test does this
+  with notifications turned off, for an app window. For **Do not disturb** and the terminals: turn it on
   in the notification center, repeat the first step of "Both terminals" and one `de`.
 - [ ] Check multi-monitor placement/DPI and keyboard restore/focus. A simulated `TaskbarCreated`
-  regression is useful evidence, but does not replace the real Explorer restart above. How: move the
+  regression is useful evidence, but does not replace the real Explorer restart above. The Windows VM
+  test changes the scaling to 150 % on one screen, so only the second monitor is left. How: move the
   window to a second monitor, ideally with another scaling, and repeat the first two steps of "Both
   terminals". It must return to that monitor, and typing must reach it without a click.
 

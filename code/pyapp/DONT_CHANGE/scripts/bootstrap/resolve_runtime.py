@@ -236,7 +236,7 @@ def version_satisfies(version: Optional[str], spec: str) -> bool:
         if not clause:
             continue
         # Dot-separated whole numbers only: "0..9" or "1." would reach int("") below.
-        # scripts/config.py UV_VERSION_CLAUSE validates with the same pattern.
+        # scripts/settings_validation.py UV_VERSION_CLAUSE validates with the same pattern.
         match = re.fullmatch(r"(>=|<=|==|!=|~=|>|<)?\s*([0-9]+(?:\.[0-9]+)*)", clause)
         if not match:
             raise BootstrapError(f"developer_settings.py: uv_version clause '{clause}' is not understood.")

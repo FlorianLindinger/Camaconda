@@ -67,7 +67,8 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 - Report only checks that ran. Separate existing failures from new ones.
 - Append pytest or unittest selectors to `& $run dev run-tests -v` for focused checks.
   For bug fixes add or extend `test_*.py` in `code/tests/` or the configured pytest location.
-  Test GUI logic without opening a blocking window.
+  Test GUI logic without opening a blocking window. For a window made with the toolkit, start with its
+  [ready-made tests](code/pyapp/DONT_CHANGE/toolkit/README.md#test-your-window).
 - For quick checks use `& $run dev run-tests --suite smoke`. Mark fast unattended tests
   `test_smoke_...` or `@pytest.mark.smoke`. `standard` adds unmarked tests, `all` adds slow ones.
   Use `--suite manual` for interactive tests. With empty `test_runs`, plain discovery can

@@ -17,7 +17,7 @@ from typing import Callable, Dict, Generator, List, Optional, Sequence, Tuple, U
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.compiled import extras
-from pyapp.DONT_CHANGE.scripts.config import main_script_path, settings, validate
+from pyapp.DONT_CHANGE.scripts.config import main_script_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_BOLD,
     ANSI_CAUTION,
@@ -48,6 +48,7 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.common import (
 from pyapp.DONT_CHANGE.scripts.dev_tools.named_modules import OPTIONS, named_modules
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.app_logs import CRASH_LOGS, data_folder
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import FileLock, atomic_json
 from pyapp.DONT_CHANGE.scripts.standalone.processes import terminate_tree

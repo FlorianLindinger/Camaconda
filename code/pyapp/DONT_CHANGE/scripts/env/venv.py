@@ -35,7 +35,6 @@ from pyapp.DONT_CHANGE.scripts.config import (
     project_source,
     require_editable_packages,
     settings,
-    validate,
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
@@ -81,6 +80,7 @@ from pyapp.DONT_CHANGE.scripts.env.uv import (
 )
 from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled, NeedsVisibleConsole, SetupError
 from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import FileLock
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import recorded_request, request_matches
 

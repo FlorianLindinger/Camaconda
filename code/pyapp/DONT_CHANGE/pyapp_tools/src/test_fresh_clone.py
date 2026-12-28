@@ -135,7 +135,7 @@ def clone_main_script(clone: Path, value: str, project: Path = PROJECT_ROOT) -> 
     directly would overwrite the real app.
     """
     clone_code = (clone / "code").resolve()
-    # Keep os.path.isabs: it matches the launcher's own check in config._resolve_main_script.
+    # Keep os.path.isabs: it matches the launcher's own check in config.resolve_main_script.
     if os.path.isabs(value):  # noqa: PTH117
         try:
             relative = Path(value).resolve().relative_to((project / "code").resolve())

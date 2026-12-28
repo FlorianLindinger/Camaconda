@@ -4,17 +4,49 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 ## unreleased
 
-- **Toolkit:** copies of the last used and the important settings on top of the sidebar, safe saving of files, and a
-  record of what the app did while its window hung. [Details](toolkit/CHANGELOG.md).
+## 2.4.0 - 2026-12-28
+
+**What to do:** run `update-launcher`, then Setup.
+
+- **Toolkit:** windows open faster. New are copies of the last used and the important settings on top of the sidebar,
+  safe saving of files, and a record of what the app did while its window hung. [Details](toolkit/CHANGELOG.md).
+- **Shorter README, new manual:** the README is now a start page. Everything else moved to `code/pyapp/MANUAL.md`, so it
+  stays in your project when you replace the README. Existing apps get the file with `Create missing project files.cmd`.
 - **`release-app` shows newer package versions** for the app's Python before it asks to continue, also those your
   version limits exclude. It changes no packages.
+- **Task Manager shows your app's name** on its **Details** tab instead of `python.exe`: apps now run from a small copy
+  of it named after `program_name`. If that is not possible, for example because of a company policy, they start as
+  before. Worker processes are still called `python.exe`. What the new name can change:
+  - PySide6 and PyQt apps that never call `setApplicationName()` have the `.exe` name as their application name. If yours
+    also saves files in `QStandardPaths` app folders or uses Qt WebEngine, call `setApplicationName("python")` to keep
+    using the old folders.
+  - Windows can ask once more whether the app may accept network connections.
+- **The default icon has no blue background anymore:** the puzzle box now has a dark outline instead. Apps without
+  their own `icon.png` get it with `code/pyapp/icons/regenerate icons.cmd`, then Setup.
+- **Ready-made tests for toolkit windows** find icons that disappear in the dark theme, texts that are cut off, settings
+  that are not saved and more. [Add them to your app](toolkit/README.md#test-your-window).
+- **Test older Python versions too:** `test_python_versions = ["3.10"]` lets the GitHub checks run your app's tests on
+  Python 3.10 as well, and `run-tests --python 3.10` does so on your PC.
+- **Fixed: toolkit windows could lose saved settings** if the function of one setting failed at the start, for example
+  because a device was off.
+- **Toolkit windows warn in the log** if two settings have the same object name, because only one of them is saved.
+- **Fixed: the leak check on GitHub** now scans all commits of a pull request with Gitleaks. After a second push it
+  scanned only the new ones. Run Setup and commit the changed workflow.
+- **The GitHub workflow that compiles your app is safer:** your app's packages now run in a job without the right to
+  sign or publish. A second job does that. If you use it, commit the changed workflow after Setup. If you added code
+  signing to your own copy, see the [new steps](../DEVELOPER_CHECKLIST.md#optional--sign-the-windows-executable).
 - `open_folder_path` can start in the user's Documents folder: `"{documents}/{program_name}"`.
+- **`pyapp_api.reset_settings()`**, for a "Restore defaults" button: it backs up the user's `settings.py` in the app's data
+  folder and restores `default_settings.py`. It works in compiled apps too.
+- **Fixed: `add_packages()` in a compiled app could install a very old version** of a package without a message, if one
+  of its dependencies had no ready-made wheel. It now installs the newest version and builds such dependencies. If that
+  fails, it still takes versions with wheels, and the log says so.
 - `pyapp_api.on_battery()` tells whether the computer runs on its battery.
 - **`uvx pyapp-template new` accepts an empty folder** with the app's name instead of stopping. `add` with a missing
   folder now points to `new`.
 - **`uvx pyapp-template add` works without a `code` folder:** it lists the files it would move into one and asks first.
 - `uvx pyapp-template` alone explains both commands instead of showing an error. `new` and `add` say what to do next,
-  and `--version` shows the version. From the next release on, that is the version of the PyApp-Template release.
+  and `--version` shows the version, which is now the same as that of the PyApp-Template release.
 
 ## 2.3.0 - 2026-12-26
 

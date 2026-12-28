@@ -279,6 +279,8 @@ class _Copies:
             copy = setting.make_copy(_label(setting)) if isValid(setting) else None
             if copy is None:
                 continue
+            if isinstance(copy, ValueWidget):
+                copy.restore_closed_state = False  # the setting itself is saved
             self._on_copy(setting, copy)
             self._pairs.append((setting, copy))
             row = _with_caption(copy, _group_path(setting)) if captions else copy

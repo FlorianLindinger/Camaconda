@@ -36,7 +36,7 @@ class SafeFiles:
 
     Notes
     -----
-    The drafts are hidden files beside the final ones, with the same ending. They remain only if
+    The drafts are beside the final files, with names like ``.3f2a....scan.csv``. They remain only if
     the whole program is ended while it writes.
     """
 
@@ -123,6 +123,11 @@ def _free_names(paths: list[Path]) -> Iterator[list[Path]]:
 
 def _install(drafts: Sequence[Path], paths: Sequence[Path], *, overwrite: bool) -> None:
     """Rename all drafts, or none if one fails."""
+    if overwrite and len(paths) == 1 and not paths[0].is_dir():
+        drafts[0].replace(
+            paths[0]
+        )  # in one step: the old file is there until the new one is
+        return
     backups: list[Path] = []
     with ExitStack() as undo:
         for draft, path in zip(drafts, paths):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import builtins
 import json
 import logging
+from collections import Counter
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, runtime_checkable
@@ -67,6 +68,7 @@ class GuiStateStore(QObject):
         self._save_timer = QTimer(self, singleShot=True, interval=self._SAVE_DELAY_MS)
         self._save_timer.timeout.connect(self.sync)
         self.do_not_save_on_next_close = False
+        self._restored = False
         pending = self.value(self._PENDING_PROFILE, "", type=str)
         if isinstance(pending, str) and pending:
             try:
@@ -184,8 +186,9 @@ class GuiStateStore(QObject):
                 self.setValue(self._PENDING_PROFILE, pending)
             self.sync()
             return
-        for key, value in self._widget_state().items():
-            self.setValue(key, value)
+        if self._restored:  # else the window was closed at once, and has only defaults
+            for key, value in self._widget_state().items():
+                self.setValue(key, value)
         self.sync()
 
     def export_profile(self, path: Path) -> None:
@@ -236,12 +239,20 @@ class GuiStateStore(QObject):
         }
         for widget in self._named(QSplitter):
             values[f"splitter/{widget.objectName()}"] = widget.saveState()
+        # One value that cannot be saved must not cost the others.
         for widget in self._named(ValueWidget):
             if widget.restore_closed_state:
-                values[f"value/{widget.objectName()}"] = widget.get()
+                try:
+                    values[f"value/{widget.objectName()}"] = encode_value(widget.get())
+                except Exception as error:
+                    log.warning(_failed("save", widget, error), exc_info=True)
         for widget in self._named(QWidget):
             if isinstance(widget, _SavesState):
-                values[f"custom/{widget.objectName()}"] = widget.get_saved_state()
+                try:
+                    state = encode_value(widget.get_saved_state())
+                    values[f"custom/{widget.objectName()}"] = state
+                except Exception as error:
+                    log.warning(_failed("save", widget, error), exc_info=True)
         sidebar = self._window.sidebar
         values["sidebar/expanded"] = sidebar.is_expanded()
         values["sidebar/width"] = sidebar.get_expanded_width()
@@ -269,6 +280,8 @@ class GuiStateStore(QObject):
         return values
 
     def restore_state(self) -> None:
+        self._restored = True
+        self._warn_about_equal_names()
         if (geometry := self.value("window/geometry")) is not None:
             self._window.restoreGeometry(geometry)
         if (state := self.value("window/state")) is not None:
@@ -285,16 +298,17 @@ class GuiStateStore(QObject):
                     widget.set_and_trigger(value)
                 else:
                     widget.set(value)
-            except (TypeError, ValueError) as e:
-                log.warning(f"Could not restore {widget.objectName()}: {e}")
+            except Exception as error:
+                # also of the app's on_change, e.g. because a device is off
+                log.warning(_failed("restore", widget, error), exc_info=True)
         for widget in self._named(QWidget):
             if isinstance(widget, _RestoresState):
                 value = self.value(f"custom/{widget.objectName()}")
                 if value is not None:
                     try:
                         widget.restore_saved_state(value)
-                    except (KeyError, TypeError, ValueError) as error:
-                        log.warning(f"Could not restore {widget.objectName()}: {error}")
+                    except Exception as error:
+                        log.warning(_failed("restore", widget, error), exc_info=True)
         sidebar = self._window.sidebar
         if (expanded := self.value("sidebar/expanded")) is not None:
             sidebar.set_expanded_state(str(expanded).lower() in ("true", "1"))
@@ -305,11 +319,44 @@ class GuiStateStore(QObject):
         profile.values.clear()
         profile.values.update(self._values)
 
+    def _warn_about_equal_names(self) -> None:
+        # One key per name: the last widget overwrites the values of the others.
+        kinds: tuple[tuple[str, list[str]], ...] = (
+            ("splitters", [w.objectName() for w in self._named(QSplitter)]),
+            (
+                "settings",
+                [
+                    w.objectName()
+                    for w in self._named(ValueWidget)
+                    if w.restore_closed_state
+                ],
+            ),
+            (
+                "widgets with their own saved state",
+                [
+                    w.objectName()
+                    for w in self._named(QWidget)
+                    if isinstance(w, _SavesState)
+                ],
+            ),
+        )
+        for kind, names in kinds:
+            for name, count in Counter(names).items():
+                if count > 1:
+                    log.warning(
+                        f'{count} {kind} have the object name "{name}": only the value of one '
+                        "is saved. Give each its own name with setObjectName()."
+                    )
+
     def _named(self, cls: type[Q]) -> list[Q]:
         return [w for w in self._window.findChildren(cls) if w.objectName()]
 
 
 # --- Private helpers ---
+
+
+def _failed(action: str, widget: QWidget, error: Exception) -> str:
+    return f"Could not {action} {widget.objectName()}: {error}"
 
 
 @runtime_checkable

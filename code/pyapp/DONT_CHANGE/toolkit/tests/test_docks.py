@@ -18,7 +18,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..docks import DockWorkspace
-from .helpers import present, run_events_for, run_events_until
+from ..testing import run_events_for, run_events_until
+from .helpers import present
 
 
 class Workspace(DockWorkspace):

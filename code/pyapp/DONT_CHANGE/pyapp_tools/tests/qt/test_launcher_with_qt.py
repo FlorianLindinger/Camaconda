@@ -5,6 +5,7 @@ Run by pyapp_tools/src/test_toolkit.py, which supplies PySide6: the launcher's o
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -12,7 +13,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Tuple
+from typing import List, Tuple
+from unittest import mock
 
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtWidgets import QApplication, QDockWidget, QLabel, QMainWindow
@@ -22,7 +24,24 @@ CODE = DONT_CHANGE.parents[1]
 if str(CODE) not in sys.path:
     sys.path.insert(0, str(CODE))
 
+from pyapp.DONT_CHANGE import pyapp_settings
+from pyapp.DONT_CHANGE.scripts.runtime import run_setup
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import StatePaths, UserState, open_state
+
+# Prints where Qt saves an app's files, with its own idea of the app's name and with the one of python.exe.
+SAVE_FOLDERS = """
+import json
+from PySide6.QtCore import QCoreApplication, QStandardPaths
+
+def folders():
+    kinds = (QStandardPaths.StandardLocation.AppDataLocation, QStandardPaths.StandardLocation.AppLocalDataLocation)
+    return [QStandardPaths.writableLocation(kind) for kind in kinds]
+
+app = QCoreApplication([])
+unnamed = folders()
+app.setApplicationName("python")
+print(json.dumps([unnamed, folders()]))
+"""
 
 # Uses the app like a person: waits for a reading, prints the interval, changes it and closes the window.
 USE_STARTER_APP = """
@@ -123,6 +142,40 @@ class StarterAppTests(unittest.TestCase):
                 self.assertEqual(done.returncode, 0, done.stderr)
                 self.assertNotIn("Traceback", done.stderr)  # Qt goes on after an error in a slot
                 self.assertIn(expected, done.stdout)
+
+
+class AppNameTests(unittest.TestCase):
+    """The release notes of 2.4.0 tell Qt apps without a name how to keep their old folders."""
+
+    def folders(self, root: Path, *, named: bool) -> List[List[str]]:
+        """What SAVE_FOLDERS prints in an app that the launcher starts, with or without its own process name."""
+        base = getattr(sys, "_base_executable", sys.executable)
+        env = {**os.environ, "PYTHONUTF8": "1", "PYTHONPATH": os.pathsep.join(sys.path)}
+        patches = [mock.patch.object(sys, "executable", base)]
+        patches.append(mock.patch.object(pyapp_settings, "APP_PYTHON_DIR", str(root / "copies")))
+        if not named:
+            patches.append(mock.patch.object(run_setup, "_named_python", return_value=""))
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        child = run_setup.start_app_python(
+            str(root / "env/Scripts/python.exe"), ["-c", SAVE_FOLDERS], "Lab App", cwd=str(root), env=env, capture=True
+        )
+        output = child.communicate(timeout=60)[0].decode("utf-8")
+        self.assertEqual(child.returncode, 0, output)
+        return json.loads(output.splitlines()[-1])
+
+    def test_an_app_without_a_name_can_keep_the_folders_of_python_exe(self) -> None:
+        base = getattr(sys, "_base_executable", sys.executable)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            # This Python's own venv module; PySide6 comes from PYTHONPATH.
+            subprocess.run([base, "-I", "-m", "venv", "--without-pip", str(root / "env")], check=True)  # noqa: S603
+            unnamed, as_python = self.folders(root, named=True)
+            before, _ = self.folders(root, named=False)
+        self.assertEqual([Path(path).name for path in unnamed], ["Lab App", "Lab App"])
+        self.assertEqual([Path(path).name for path in before], ["python", "python"])
+        self.assertEqual(as_python, before)
 
 
 def make_window() -> Tuple[QMainWindow, QDockWidget]:

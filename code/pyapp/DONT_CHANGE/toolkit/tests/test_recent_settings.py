@@ -23,9 +23,10 @@ from ..choices import (
 from ..number_fields import FloatSelector, IntSelector
 from ..recent_settings import ImportantSettings, RecentSettings
 from ..sidebar import CollapsibleSection
+from ..testing import run_events_for
 from ..text_field import TextField
 from ..windows import SidebarWindow
-from .helpers import present, returns, run_events_for
+from .helpers import present, returns
 from .test_windows import Profile
 
 

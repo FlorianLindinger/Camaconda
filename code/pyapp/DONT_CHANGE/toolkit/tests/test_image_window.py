@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 import numpy as np
@@ -12,8 +13,8 @@ from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QApplication, QLabel
 
 from ..image_window import ImageWindow
+from ..testing import run_events_for, run_events_until
 from ..windows import SidebarWindow
-from .helpers import run_events_for, run_events_until
 
 
 class Window(ImageWindow):
@@ -41,6 +42,23 @@ def test_each_new_image_is_shown_once(qapp: QApplication):
         run_events_until(lambda count=count: len(window.shown) == count)
         run_events_for(0.05)
     assert [id(image) for image in window.shown] == [id(image) for image in images]
+    window.close()
+
+
+def test_it_takes_every_parameter_of_a_sidebar_window(qapp: QApplication):
+    def parameters(window: type[SidebarWindow]) -> dict[str, object]:
+        found = inspect.signature(window.__init__).parameters
+        return {name: parameter.default for name, parameter in found.items()}
+
+    own, expected = parameters(ImageWindow), parameters(SidebarWindow)
+    assert {name: own.get(name) for name in expected} == expected
+
+    class NoImage(ImageWindow):
+        def get_image(self) -> None:
+            return None
+
+    window = NoImage(QLabel(), recent_settings=5, important_settings=["gain"])
+    assert window.recent_settings is not None and window.important_settings is not None
     window.close()
 
 

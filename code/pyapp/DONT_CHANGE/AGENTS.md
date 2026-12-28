@@ -11,7 +11,8 @@ See [startup](README.md#what-happens-when-you-start-the-app) and [file map](READ
 ## Before editing
 
 - Keep launcher code Python 3.8 compatible and standard-library only. It runs before package
-  installation. `scripts/app_api_support.py` also runs under the app's Python.
+  installation. `scripts/app_api_support.py` and `scripts/app_api_jobs.py`
+  also run under the app's Python.
 - Limit `scripts/config.py` top-level imports to modules available in the snapshot fixture
   (`copy_app_checker` in `pyapp_tools/tests/src/snapshot_fixture.py`).
 - Keep `browser_terminal/` self-contained: copied into another project, the folder must still work. Use only the
@@ -57,9 +58,9 @@ Removing or renaming any `PROTECTED_*` entry in `pyapp_settings.py` requires a M
 
 1. Match names, values and comments in `../developer_settings.py` and `data/developer_settings_default.py`.
    Only defaults have annotations. Sync project files as above.
-2. Update `scripts/config.py` (`validate`, shared name tuples and loops), consumers and
+2. Update `scripts/config.py` (shared name tuples), `scripts/settings_validation.py` (`validate`), consumers and
    `PROTECTED_SETTING_NAMES`. Search for the old name or a sibling setting in `SimpleNamespace` fixtures.
-3. Update tests. Document user-facing settings in the root README. For renames or removals
+3. Update tests. Document user-facing settings in `../MANUAL.md`. For renames or removals
    also update `../README.md` and give migration steps in the changelog. Unknown settings are ignored.
 
 **Entry batches, shortcuts and icons**

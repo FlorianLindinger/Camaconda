@@ -270,13 +270,15 @@ class SidebarWindow(QMainWindow):
         return result
 
     def closeEvent(self, event: QCloseEvent) -> None:
-        self.sidebar.search.clear()  # save the sections as they are without search
-        self.gui_state.save_state()
-        for thread in self.threads:
-            thread.quit()
-        if self.output_terminal is not None:
-            self.output_terminal.close()
-        event.accept()
+        try:
+            self.sidebar.search.clear()  # save the sections as they are without search
+            self.gui_state.save_state()
+        finally:
+            for thread in self.threads:
+                thread.quit()
+            if self.output_terminal is not None:
+                self.output_terminal.close()
+            event.accept()
 
     def _queue_theme_refresh(self) -> None:
         if self._theme_refresh_pending:

@@ -5,11 +5,13 @@ from __future__ import annotations
 import faulthandler
 import logging
 import re
+import sys
 import tempfile
 import threading
 import time
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
+from PySide6.QtGui import QGuiApplication
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +33,8 @@ class FreezeRecorder(QObject):
     -----
     One record per freeze, then one message when the window responds again. A call that
     keeps Python's global lock stops this thread too, so it is only recorded afterwards.
+    After a freeze the window titles are set again, because Windows can leave its
+    "(Not Responding)" in them.
     """
 
     _asked = Signal()
@@ -43,6 +47,7 @@ class FreezeRecorder(QObject):
         super().__init__()
         self._limit_s = limit_s
         self._start_limit_s = start_limit_s
+        self._frozen = False
         self._answered = threading.Event()
         self._stopped = threading.Event()
         # queued: answered by the event loop, so a timer's delays don't count
@@ -64,6 +69,9 @@ class FreezeRecorder(QObject):
     @Slot()
     def _answer(self) -> None:
         self._answered.set()
+        if self._frozen:
+            self._frozen = False
+            QTimer.singleShot(_TITLE_DELAY_MS, self, _set_titles_again)
 
     def _watch(self) -> None:
         limit = self._start_limit_s
@@ -75,6 +83,7 @@ class FreezeRecorder(QObject):
             self._asked.emit()
             while not self._answered.wait(limit):
                 if time.monotonic() - asked < limit + _SLEEP_MARGIN_S:
+                    self._frozen = True
                     self._record_freeze(limit)
                     self._answered.wait()
                     if not self._stopped.is_set():
@@ -102,6 +111,28 @@ class FreezeRecorder(QObject):
 _ASK_EVERY_S = 0.5
 # a wait this much longer than asked: the computer was asleep
 _SLEEP_MARGIN_S = 3.0
+# Windows first has to remove the copy of the window that it shows during a freeze
+_TITLE_DELAY_MS = 1000
+
+
+def _set_titles_again() -> None:
+    """Make Windows draw the titles of all windows again, in the title bar and the taskbar."""
+    if sys.platform != "win32" or QGuiApplication.platformName() != "windows":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    user = ctypes.WinDLL("user32")
+    user.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    user.SetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+    for window in QGuiApplication.topLevelWindows():
+        if not window.isVisible():
+            continue
+        title = ctypes.create_unicode_buffer(1024)
+        if user.GetWindowTextW(window.winId(), title, len(title)):
+            # not setTitle: Qt ignores an unchanged title, and Windows may too
+            user.SetWindowTextW(window.winId(), title.value + " ")
+            user.SetWindowTextW(window.winId(), title.value)
 
 
 def _thread_stacks() -> str:

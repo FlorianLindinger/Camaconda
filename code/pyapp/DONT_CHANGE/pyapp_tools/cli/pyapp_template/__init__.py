@@ -103,7 +103,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             project = new_app(Path.cwd(), options.name, options.zip, options.python, options.packages)
         else:
             folder = Path(options.folder).resolve()
-            main_script, moved = offer_code_folder(folder, options.main)
+            main_script, moved = offer_code_folder(folder, options.main, options.zip)
             try:
                 project = add_launcher(folder, options.name, main_script, options.zip, options.python, options.packages)
             except BaseException:  # Ctrl+C during the download too
@@ -116,7 +116,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (UserError, OSError) as error:
         print(f"ERROR  {error}", file=sys.stderr)
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):  # EOFError: Ctrl+Z instead of an answer
         print("Canceled.", file=sys.stderr)
         return 130
 
@@ -200,7 +200,9 @@ def add_launcher(
     return project
 
 
-def offer_code_folder(project: Path, main_script: Optional[str]) -> Tuple[Optional[str], List[str]]:
+def offer_code_folder(
+    project: Path, main_script: Optional[str], archive: Optional[Path] = None
+) -> Tuple[Optional[str], List[str]]:
     """Offer to move an app without a code folder into one; returns the main script and the moved names.
 
     Asks only in a terminal. Projects built as a package are left alone: moving their files breaks the build.
@@ -214,9 +216,18 @@ def offer_code_folder(project: Path, main_script: Optional[str]) -> Tuple[Option
         return main_script, []
     if main_script is None and "main.py" not in scripts and len(scripts) > 1:
         raise UserError(f"Which file starts the app? Found {', '.join(scripts)}. Name it, e.g. --main {scripts[0]}")
-    if main_script is not None and not (project / main_script).is_file():
-        raise UserError(f'"{project / main_script}" does not exist. Give --main relative to the project folder.')
     names = sorted(path.name for path in project.iterdir() if not _stays(path))
+    if main_script is not None:
+        script = (project / main_script).resolve()
+        if not script.is_file():
+            raise UserError(f'"{script}" does not exist. Give --main relative to the project folder.')
+        if _top_name(project, script) not in names:
+            raise UserError(
+                f'"{script}" would not move into the code folder. The launcher only starts files from there.'
+            )
+        main_script = str(script.relative_to(project))
+    if archive is not None and _top_name(project, archive.resolve()) in names:
+        raise UserError(f'"{archive}" would move into the code folder. Put the ZIP outside the project folder first.')
     print(f'The launcher needs your app in a folder named "code". These would move into "{project / "code"}":')
     print("".join(f"  {name}\n" for name in names), end="")
     if input("Move them? [y/N] ").strip().lower() not in ("y", "yes"):
@@ -343,6 +354,11 @@ def _stays(path: Path) -> bool:
     """Whether `path` belongs to the project folder, not to the app's code."""
     is_environment = (path / "pyvenv.cfg").is_file()
     return path.name.startswith(".") or is_environment or bool(PROJECT_FILES.fullmatch(path.name))
+
+
+def _top_name(project: Path, path: Path) -> str:
+    """The file or folder directly in `project` that holds `path`; "" if it is somewhere else."""
+    return path.relative_to(project).parts[0] if project in path.parents else ""
 
 
 def _move_back(project: Path, names: Sequence[str]) -> None:

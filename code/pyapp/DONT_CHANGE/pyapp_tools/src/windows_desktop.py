@@ -71,11 +71,8 @@ def exercise(project: Path, output: Path) -> None:
     code = project / "code"
     settings = code / "pyapp/developer_settings.py"
     original = settings.read_text(encoding="utf-8")
-    demo = (code / "pyapp/DONT_CHANGE/data/project_files/code/main.py").read_text(encoding="utf-8")
-    if demo.count("    root.mainloop()") != 1:
-        raise RuntimeError("Update the guest probe for the example's new event loop.")
     script = code / "main.py"
-    script.write_text(demo.replace("    root.mainloop()", CONTROLS), encoding="utf-8")
+    script.write_text(controlled_example(project), encoding="utf-8")
     samples: List[float] = []
 
     def policy(name: str) -> None:
@@ -121,6 +118,7 @@ def exercise(project: Path, output: Path) -> None:
             raise RuntimeError("Expected a window icon and WS_EX_TOPMOST.")
         USER.MoveWindow(window, 100, 120, 420, 300, True)
         if run == 0:
+            _check_process_name(pid)
             _check_icon(project, window)
             _capture(project, output, "example", window)
             for topmost in (0, 8):  # off and on again, as the choice outlasts this run
@@ -203,6 +201,26 @@ def exercise(project: Path, output: Path) -> None:
             raise RuntimeError(f"The notification button did not open {log.name!a}; windows: {_window_titles()}")
         _close_reports()
     print("PASS Notification buttons open the crash log and the log")
+
+
+def _check_process_name(pid: int) -> None:
+    """Task Manager's Details tab must show the app's name; tasklist reads the same one."""
+    tasklist = Path(os.environ["SYSTEMROOT"], "System32", "tasklist.exe")
+    # A fixed Windows tool, asked about the app's own process.
+    listed = subprocess.run(  # noqa: S603
+        [str(tasklist), "/fi", f"PID eq {pid}", "/fo", "csv", "/nh"], capture_output=True, text=True, check=True
+    ).stdout
+    if not listed.lstrip().startswith(f'"{TITLE}.exe"'):
+        raise RuntimeError(f"The app's process does not have its name: {listed.strip()!a}")
+    print("PASS Task Manager shows the app's name")
+
+
+def controlled_example(project: Path) -> str:
+    """The template's example app, which also does what _request asks for."""
+    demo = (project / "code/pyapp/DONT_CHANGE/data/project_files/code/main.py").read_text(encoding="utf-8")
+    if demo.count("    root.mainloop()") != 1:
+        raise RuntimeError("Update the guest probe for the example's new event loop.")
+    return demo.replace("    root.mainloop()", CONTROLS)
 
 
 def exercise_browser(project: Path, output: Path, *, stop: bool = False) -> None:

@@ -110,6 +110,30 @@ def test_replacing_several_files_works_for_all_or_none(
     assert names(tmp_path) == {"a.csv", "b.csv"}
 
 
+def test_a_single_file_is_replaced_in_one_step(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    target = tmp_path / "a.csv"
+    target.write_text("old")
+    replace = Path.replace
+    sources: list[Path] = []
+
+    def noted(source: Path, to: Path) -> Path:
+        sources.append(source)
+        return replace(source, to)
+
+    monkeypatch.setattr(Path, "replace", noted)
+    with SafeFiles(target, overwrite=True) as files:
+        files.drafts[0].write_text("new")
+    assert sources == files.drafts and target.read_text() == "new"
+    (tmp_path / "folder").mkdir()
+    with pytest.raises(IsADirectoryError), SafeFiles(
+        tmp_path / "folder", overwrite=True
+    ) as files:
+        files.drafts[0].write_text("new")
+    assert names(tmp_path) == {"a.csv", "folder"}
+
+
 def test_unique_path_counts_up(tmp_path: Path):
     path = tmp_path / "scan.csv"
     found: list[str] = []

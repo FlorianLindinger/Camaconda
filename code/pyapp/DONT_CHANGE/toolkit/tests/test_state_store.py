@@ -7,12 +7,14 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QLabel, QSplitter
 
+from ..base import ValueWidget
 from ..number_fields import FloatSelector
 from ..state_store import GuiStateStore
+from ..testing import run_events_for
+from ..threads import LoopThread
 from ..windows import SidebarWindow
-from .helpers import run_events_for
 
 
 class Disk:
@@ -172,6 +174,84 @@ def test_a_damaged_pending_file_and_values_do_not_stop_the_start(
     assert not window.gui_state.contains("profile/pending")
 
 
+def test_one_failing_setting_does_not_cost_the_others(
+    qapp: QApplication, caplog: pytest.LogCaptureFixture
+):
+    disk = Disk()
+    disk.values = {
+        "value/device": 3,
+        "value/path": "a",
+        "value/limit": 7,
+        "custom/note": {"text": "hello"},
+    }
+
+    def switch_on(_value: float) -> None:
+        raise OSError("The device is off.")
+
+    class PathField(ValueWidget[object, QLabel]):
+        def __init__(self) -> None:
+            super().__init__()
+            self.widget = QLabel()
+
+        def get(self) -> object:
+            return Path("a")  # not a type that can be saved
+
+        def set(self, value: object) -> None:
+            pass
+
+    class DeviceWindow(Window):
+        def __init__(self) -> None:
+            super().__init__(disk.open)
+
+        def show(self) -> None:  # before the settings are restored
+            self.device = FloatSelector(switch_on, 1, 0, 10, label="Device")
+            self.device.setObjectName("device")
+            self.path_field = PathField()
+            self.path_field.setObjectName("path")
+            self.sidebar.add(self.device, self.path_field)
+            super().show()
+
+    window = DeviceWindow()
+    assert (window.device.get(), window.limit.get()) == (3, 7)
+    assert window.note.text() == "hello"
+    assert "Could not restore device: The device is off." in caplog.text
+    window.threads.append(thread := LoopThread(lambda: None))
+    window.close()
+    assert not thread._thread.isRunning()
+    assert "Could not save path" in caplog.text
+    assert disk.values["value/device"] == 3 and disk.values["value/limit"] == 7
+    assert disk.values["custom/note"] == {"text": "hello"}
+
+
+def test_equal_object_names_are_reported_at_the_start(
+    qapp: QApplication, caplog: pytest.LogCaptureFixture
+):
+    class TwiceWindow(Window):
+        def show(self) -> None:  # before the settings are restored
+            for saved in (True, False):  # an unsaved one, such as a copy, is no problem
+                field = FloatSelector(
+                    None, 1, 0, 100, label="Again", restore_closed_state=saved
+                )
+                field.setObjectName("limit")
+                self.sidebar.add(field)
+            note = SavesItself("second")
+            note.setObjectName("note")
+            splitter = QSplitter()
+            splitter.setObjectName("sidebar_main_splitter")
+            self.sidebar.add(note, splitter)
+            super().show()
+
+    Window(Disk().open)
+    assert "object name" not in caplog.text
+    TwiceWindow(Disk().open)
+    assert '2 settings have the object name "limit"' in caplog.text
+    assert (
+        '2 widgets with their own saved state have the object name "note"'
+        in caplog.text
+    )
+    assert '2 splitters have the object name "sidebar_main_splitter"' in caplog.text
+
+
 def test_after_a_reset_the_next_start_uses_the_defaults(qapp: QApplication):
     disk = Disk()
     window = Window(disk.open)
@@ -183,6 +263,17 @@ def test_after_a_reset_the_next_start_uses_the_defaults(qapp: QApplication):
     window.close()
     assert disk.values == {}
     assert Window(disk.open).limit.get() == 1
+
+
+def test_a_window_closed_at_once_keeps_the_saved_values(qapp: QApplication):
+    disk = Disk()
+    disk.values = {"value/limit": 42}
+    window = SidebarWindow(title="Test", open_profile=disk.open)
+    limit = FloatSelector(None, 1, 0, 100, label="Limit")
+    limit.setObjectName("limit")
+    window.sidebar.add(limit)
+    window.close()  # before the first turn of the event loop, which restores
+    assert disk.values["value/limit"] == 42
 
 
 def test_values_are_converted_to_the_type_asked_for(qapp: QApplication):

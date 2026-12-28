@@ -78,7 +78,12 @@ KNOWN_GUIDES: Dict[str, FrozenSet[str]] = {
             "fe9bd6e6a1d9bb2764a18e0afe34c5b16bdb86790a7022984ebfb35be6721533",
         }
     ),
-    "SECURITY.md": frozenset({"aa89329fb61b9849c5b949da1cfee382fffb31d4a889648593814f0e98ff8630"}),
+    "SECURITY.md": frozenset(
+        {
+            "549e5c5bf204610bf4a14219e00ab9fd5de907a9679a38db1fb953e5aec3c92e",
+            "aa89329fb61b9849c5b949da1cfee382fffb31d4a889648593814f0e98ff8630",
+        }
+    ),
 }
 # What the template itself has in .github; anything else there is the app's.
 TEMPLATE_GITHUB_ENTRIES = frozenset({"workflows", "ISSUE_TEMPLATE", *KNOWN_GUIDES})

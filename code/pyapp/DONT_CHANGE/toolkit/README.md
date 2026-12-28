@@ -69,6 +69,11 @@ one explains its parameters, and `demo.py` has an example.
 | What the app was doing when its window did not respond | `FreezeRecorder` | `freeze_recorder.py` |
 | `logging` messages in the console and below the sidebar | `setup_logging`, `OutputTerminal` | `log.py`, `terminal.py` |
 | Less noise from Qt or a chatty library | `hide_harmless_qt_messages`, `suppress_print` | `log.py`, `utils.py` |
+| **Tests of your app** | | |
+| Ready-made tests of the whole window: tabs, themes, small screens, saved settings | `check_window` | `testing.py` |
+| A test that the start does not load slow packages | `check_lazy_imports` | `testing.py` |
+| Settings for a test, without a file | `MemoryProfile` | `testing.py` |
+| Letting Qt work in a test, for a time or until something happens | `run_events_for`, `run_events_until` | `testing.py` |
 | **Saved settings** | | |
 | Saving other values, export, import and reset (`window.gui_state`) | `GuiStateStore` | `state_store.py` |
 
@@ -76,8 +81,9 @@ Everything else in the files is a helper of these.
 
 ## Good to know
 
-- **Saving:** only widgets with an `objectName` are saved; the others are skipped without a message. Restored values
-  call your `on_change` functions at the start, so that the app matches the window.
+- **Saving:** only widgets with an `objectName` are saved; the others are skipped without a message. Each name needs to be
+  unique: if two settings share one, only one value is saved, and the log warns at the start. Restored values call your
+  `on_change` functions at the start, so that the app matches the window.
 - **"Recently used" and "Important"** list only widgets with an `objectName` in the sidebar. Your own `ValueWidget` needs
   a `make_copy`, see `ColorField` in `demo.py`. After adding settings later, call `window.watch_settings()`.
 - **`set()` never calls `on_change`**, unlike the setters of Qt. Use `set_and_trigger()` for that. Fields that you type
@@ -234,6 +240,43 @@ right = Qt.DockWidgetArea.RightDockWidgetArea
 self.workspace.add_tab("fit", "Fit", self.fit_plot, area=right)  # beside the others
 self.main_widget = self.workspace
 ```
+
+## Test your window
+
+This file, `code/tests/test_window.py`, tries the whole window without showing it. It takes a few seconds and needs
+`pytest`, which `run-tests` adds if `code/pyproject.toml` has a `[tool.pytest.ini_options]` section:
+
+```py
+import pytest
+from main import MainWindow
+from pyapp.DONT_CHANGE.toolkit.testing import WINDOW_CHECKS, check_window
+
+
+@pytest.mark.parametrize("check", WINDOW_CHECKS)
+def test_window(check: str) -> None:
+    check_window(
+        lambda open_profile: MainWindow(open_profile=open_profile), checks=[check]
+    )
+```
+
+`MainWindow` must pass `open_profile` on to `SidebarWindow`, so that the test does not touch your saved settings:
+
+```py
+def __init__(self, open_profile=pyapp_api.open_user_state) -> None:
+    super().__init__(title="My App", open_profile=open_profile)
+```
+
+| Check | What it finds |
+| --- | --- |
+| `start` | Parts that open as a window of their own for a moment |
+| `contents` | Errors when a tab or section opens |
+| `themes` | Texts and icons that disappear after a change between light and dark |
+| `small_screen` | A window too large for 1920 x 1080 at 200 % scaling, and texts that are cut off there |
+| `saved` | Settings without a name, two with the same name, and values that change at the next start |
+| `memory` | Widgets and threads that stay after the window is closed |
+
+`ignore=["name"]` leaves out what you do on purpose. It does not replace a look at the real window: Windows draws some
+things differently.
 
 ## Change a widget
 

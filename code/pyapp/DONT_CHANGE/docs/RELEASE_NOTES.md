@@ -76,7 +76,7 @@ Download `PyApp-Template-X.Y.Z.zip`, extract it and run
 The tag must be newer than `app_version` in `developer_settings.py`: `check_for_app_updates`
 compares the two. The developer tool `release-app` sets `app_version`, dates the changelog entry,
 commits, tags the same number (`v1.2.0`) and shows a first release text. The steps:
-[Release your app](../data/project_files/README.md#release-your-app).
+[Release your app](../data/project_files/code/pyapp/MANUAL.md#release-your-app).
 
 For apps using [versioned user state](../data/project_files/code/pyapp/README.md#versioned-user-state),
 tell readers what will carry over. Installed settings stay with the stable app ID.

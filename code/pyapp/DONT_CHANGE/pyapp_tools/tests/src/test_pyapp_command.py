@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Union
 from unittest import mock
 
 import support  # noqa: F401 - first: makes the template importable
@@ -203,9 +203,9 @@ class CommandTests(unittest.TestCase):
                 self.assertIn(message, str(raised.exception))
                 self.assertEqual(files_in(project), files)
 
-    def add_in_a_terminal(self, project: Path, answer: str, *arguments: str) -> int:
+    def add_in_a_terminal(self, project: Path, answer: Union[str, BaseException], *arguments: str) -> int:
         with mock.patch.object(tool.sys, "stdin", mock.Mock(isatty=lambda: True)), mock.patch(
-            "builtins.input", return_value=answer
+            "builtins.input", side_effect=[answer]
         ), contextlib.redirect_stderr(self.output):
             return tool.main(["add", str(project), "--zip", str(self.archive), *arguments])
 
@@ -226,6 +226,33 @@ class CommandTests(unittest.TestCase):
         self.assertFalse(set(files) & set(moves))
         self.assertIn(b'main_script_path = "..\\\\app.py"', files[tool.SETTINGS])
         self.assertIn('1. Double-click "Setup - run first.cmd"', self.output.getvalue())
+
+    def test_add_takes_a_main_file_with_an_absolute_path(self):
+        project = self.project({"src/app.py": b"", "other.py": b""})
+        self.assertEqual(self.add_in_a_terminal(project, "y", "--main", str(project / "src" / "app.py")), 0)
+        self.assertIn(b'main_script_path = "..\\\\src\\\\app.py"', files_in(project)[tool.SETTINGS])
+
+    def test_add_checks_the_paths_before_it_asks(self):
+        files = {"app.py": b"", "docs/conf.py": b"", "downloads/template.zip": self.archive.read_bytes()}
+        project = self.project(files)
+        outside = self.root / "outside.py"
+        outside.touch()
+        for arguments, message in (
+            (("--main", "docs/conf.py"), "would not move"),
+            (("--main", str(outside)), "would not move"),
+            (("--zip", str(project / "downloads" / "template.zip")), "outside the project folder"),
+        ):
+            with self.subTest(arguments), mock.patch.object(tool, "_move_back") as moved_back:
+                self.assertEqual(self.add_in_a_terminal(project, "y", *arguments), 1)
+                self.assertIn(message, self.output.getvalue())
+                moved_back.assert_not_called()
+                self.assertEqual(files_in(project), files)
+
+    def test_the_end_of_the_input_cancels_add(self):
+        project = self.project({"app.py": b""})
+        self.assertEqual(self.add_in_a_terminal(project, EOFError()), 130)
+        self.assertIn("Canceled", self.output.getvalue())
+        self.assertEqual(files_in(project), {"app.py": b""})
 
     def test_add_leaves_an_app_without_a_code_folder_alone_when_it_should(self):
         broken = self.root / "broken.zip"

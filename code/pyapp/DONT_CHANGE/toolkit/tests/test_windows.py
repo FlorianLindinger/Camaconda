@@ -25,8 +25,9 @@ from ..layouts import FlowLayout
 from ..number_fields import FloatSelector
 from ..report_dialog import ReportDialog
 from ..sidebar import CollapsibleSection
+from ..testing import run_events_for
 from ..windows import SidebarWindow
-from .helpers import returns, run_events_for
+from .helpers import returns
 
 
 class Profile:

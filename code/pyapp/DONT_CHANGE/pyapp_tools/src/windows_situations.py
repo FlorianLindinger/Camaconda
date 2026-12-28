@@ -1,20 +1,39 @@
 """More situations for the disposable Windows guest, after windows_desktop.py. Never drive the host desktop.
 
 What a person would otherwise check by hand: the shortcuts that open files, every kind of crash, links in
-Windows Terminal, the app's own update notification, a new Python version and the pinned taskbar icon.
+Windows Terminal, the app's own update notification, another screen scaling, notifications turned off, a new
+Python version and the pinned taskbar icon.
 """
 
 from __future__ import annotations
 
+import ctypes
+import json
 import os
 import shutil
 import subprocess
+import sys
+import time
+from ctypes import wintypes
 from pathlib import Path
 from typing import Callable, List, Tuple
 from urllib.parse import unquote
 
 import test_fresh_clone as fresh
-from windows_desktop import FAILED, TITLE, USER, _capture, _close, _close_reports, _visible_windows
+from windows_desktop import (
+    FAILED,
+    TITLE,
+    USER,
+    _bounds,
+    _capture,
+    _close,
+    _close_reports,
+    _registered,
+    _request,
+    _tray_window,
+    _visible_windows,
+    controlled_example,
+)
 
 # A public app made from the template, with releases: its version 0.0.1 always has an update.
 APP_WITH_RELEASES = "FlorianLindinger/Camaconda"
@@ -55,6 +74,9 @@ def exercise(project: Path, output: Path) -> None:
         _terminal_links(project, output, script)
         configure(f'app_version = "0.0.1"\ngithub_repository = "{APP_WITH_RELEASES}"\n')
         _app_update(project, output, script)
+        configure("")
+        _other_scaling(project, output, script)
+        _notifications_off(project, script)
     finally:
         settings.write_bytes(original)
         script.write_bytes(original_script)
@@ -201,6 +223,211 @@ def _app_update(project: Path, output: Path, script: Path) -> None:
     run("taskkill.exe", "/f", "/im", "msedge.exe")
     _stop(project)
     print("PASS A newer release of the app is announced and the click opens its page")
+
+
+def _open_example(project: Path, script: Path) -> int:
+    """Start the example app; returns its window, not the launcher's start picture with the same title."""
+    code = project / "code"
+    for ticket in code.glob("*.started"):
+        ticket.unlink()
+    script.write_text(controlled_example(project), encoding="utf-8")
+    _start(project, "No-Terminal")
+
+    def windows() -> List[int]:
+        apps = {int(ticket.stem) for ticket in code.glob("*.started")}
+        return [window for window in _titled(lambda title: title == TITLE) if _process(window) in apps]
+
+    if not fresh.wait_until(lambda: bool(windows()), 60):
+        raise RuntimeError("The example app did not open.")
+    time.sleep(1)  # the launcher places the window
+    return windows()[0]
+
+
+def _process(window: int) -> int:
+    owner = wintypes.DWORD()
+    USER.GetWindowThreadProcessId(window, ctypes.byref(owner))
+    return owner.value
+
+
+def _through_the_tray(project: Path, window: int, situation: str) -> None:
+    """Hide the window into the tray and click the tray icon: it comes back at the same place."""
+    before = _edges(window)
+    _request(project / "code", "tray")
+    if not fresh.wait_until(
+        lambda: not USER.IsWindowVisible(window) and bool(_tray_window()) and _registered(_tray_window()), 15
+    ):
+        raise RuntimeError(f"The tray did not take the window {situation}.")
+    USER.PostMessageW(_tray_window(), 0x8001, 1, 0x202)
+    if not fresh.wait_until(lambda: bool(USER.IsWindowVisible(window)), 15):
+        raise RuntimeError(f"The window did not come back from the tray {situation}.")
+    if not _similar(before, _edges(window)):
+        raise RuntimeError(f"The tray moved the window {situation}: {before} -> {_edges(window)}")
+
+
+def _edges(window: int) -> Tuple[int, int, int, int]:
+    rect = _bounds(window)
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def _similar(first: Tuple[int, ...], second: Tuple[int, ...]) -> bool:
+    return all(abs(a - b) <= 12 for a, b in zip(first, second))
+
+
+def _other_scaling(project: Path, output: Path, script: Path) -> None:
+    """Change the scaling while the app runs, then start it again with the new scaling."""
+    size = USER.GetSystemMetrics(0), USER.GetSystemMetrics(1)
+    if not _set_resolution(1600, 1200):  # Windows offers 150 % only on a large screen
+        raise RuntimeError("This virtual screen has no 1600 x 1200 mode for the scaling test.")
+    try:
+        window = _open_example(project, script)
+        USER.MoveWindow(window, 100, 120, 520, 400, True)
+        _set_scaling(150)
+        time.sleep(3)  # Windows tells every window
+        if not USER.IsWindowVisible(window):
+            raise RuntimeError("The window disappeared with the new scaling.")
+        _through_the_tray(project, window, "after the scaling changed")
+        _capture(project, output, "scaling-changed", window)
+        before = _edges(window)
+        _stop(project)
+        window = _open_example(project, script)
+        if not fresh.wait_until(lambda: _similar(before, _edges(window)), 10):
+            raise RuntimeError(f"Placement at 150 % was not restored: {before} -> {_edges(window)}")
+        _through_the_tray(project, window, "at 150 %")
+        _capture(project, output, "scaling-restarted", window)
+        _stop(project)
+    finally:
+        _set_scaling(100)
+        _set_resolution(*size)
+        time.sleep(3)
+    print("PASS Another screen scaling keeps the window, its place and the tray icon")
+
+
+def _set_resolution(width: int, height: int) -> bool:
+    class Mode(ctypes.Structure):  # DEVMODEW
+        _fields_ = [
+            ("name", wintypes.WCHAR * 32),
+            ("versions", wintypes.WORD * 2),
+            ("size", wintypes.WORD),
+            ("extra", wintypes.WORD),
+            ("fields", wintypes.DWORD),
+            ("position", wintypes.LONG * 2),
+            ("orientation", wintypes.DWORD * 2),
+            ("printer", ctypes.c_short * 5),
+            ("form", wintypes.WCHAR * 32),
+            ("pixels", wintypes.WORD),
+            ("bits", wintypes.DWORD),
+            ("width", wintypes.DWORD),
+            ("height", wintypes.DWORD),
+            ("rest", wintypes.DWORD * 10),
+        ]
+
+    mode = Mode()
+    mode.size = ctypes.sizeof(Mode)
+    number = 0
+    while USER.EnumDisplaySettingsW(None, number, ctypes.byref(mode)):
+        if (mode.width, mode.height, mode.bits) == (width, height, 32):
+            changed = USER.ChangeDisplaySettingsW(ctypes.byref(mode), 0) == 0
+            time.sleep(2)
+            return changed
+        number += 1
+    return False
+
+
+def _set_scaling(percent: int) -> None:
+    """Choose the scaling as Settings does: a number of steps from the one that Windows recommends."""
+
+    class Scaling(ctypes.Structure):  # DISPLAYCONFIG_DEVICE_INFO_HEADER and its data
+        _fields_ = [
+            ("type", ctypes.c_int),
+            ("size", wintypes.UINT),
+            ("adapter", wintypes.DWORD * 2),
+            ("source", wintypes.UINT),
+            ("steps", ctypes.c_int * 3),  # get: lowest, current, highest; set: the new one
+        ]
+
+    paths, modes = wintypes.UINT(), wintypes.UINT()
+    USER.GetDisplayConfigBufferSizes(2, ctypes.byref(paths), ctypes.byref(modes))
+    path = (wintypes.DWORD * (18 * paths.value))()  # DISPLAYCONFIG_PATH_INFO starts with adapter and source
+    if USER.QueryDisplayConfig(
+        2, ctypes.byref(paths), path, ctypes.byref(modes), (ctypes.c_byte * (64 * modes.value))(), None
+    ):
+        raise RuntimeError("Cannot read the display configuration.")
+    request = Scaling(-3, ctypes.sizeof(Scaling))
+    request.adapter[0], request.adapter[1], request.source = path[0], path[1], path[2]
+    if USER.DisplayConfigGetDeviceInfo(ctypes.byref(request)):
+        raise RuntimeError("Cannot read the screen scaling.")
+    lowest, current, highest = request.steps
+    scales = (100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500)
+    steps = lowest + scales.index(percent)  # the lowest is always 100 %
+    print(f"Scaling steps {lowest} to {highest}, now {current}, wanted {steps} ({percent} %)")
+    if steps > highest:
+        raise RuntimeError(f"This screen does not offer {percent} %.")
+    request.type, request.size = -4, ctypes.sizeof(Scaling) - 8  # one step instead of three
+    request.steps[0] = steps
+    if USER.DisplayConfigSetDeviceInfo(ctypes.byref(request)):
+        raise RuntimeError(f"Windows did not accept {percent} % scaling.")
+
+
+def _notifications_off(project: Path, script: Path) -> None:
+    """With the app's notifications turned off, its tray icon works and the launcher says what blocks them."""
+    problem = _notify(project)
+    if problem:
+        raise RuntimeError(f"A notification failed before the test: {problem}")
+    _allow_notifications(project, 0)
+    try:
+        window = _open_example(project, script)
+        _through_the_tray(project, window, "without notifications")
+        _stop(project)
+        # Windows can need a few notifications until it notices the changed switch.
+        if not fresh.wait_until(lambda: "notification blocked" in _notify(project), 120):
+            raise RuntimeError("The launcher does not report the blocked notification.")
+    finally:
+        _allow_notifications(project, 1)
+    print("PASS With notifications turned off, the tray works and the launcher reports the blocked one")
+
+
+def _notify(project: Path) -> str:
+    """Show a notification of the app; returns the launcher's explanation if Windows blocks it.
+
+    Waits longer than the end of a run does: Windows PowerShell takes about 10 seconds in a virtual machine.
+    """
+    code = (
+        "import sys\n"
+        "from pyapp.DONT_CHANGE.scripts.desktop import win_notifications\n"
+        "win_notifications.WAIT_SECONDS = 90\n"
+        "sys.stdout.reconfigure(encoding='utf-8')\n"
+        "print(win_notifications.show('Test', 'Notification', sys.argv[1]) or '')\n"
+    )
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-B", "-c", code, _app_ids(project)[0]],
+        cwd=project / "code",
+        env=fresh.clean_environment(),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=120,
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(f"The notification helper failed: {result.stderr[-2000:]}")
+    return result.stdout.strip()
+
+
+def _allow_notifications(project: Path, value: int) -> None:
+    """Turn the app's own switch in Settings > System > Notifications on (1) or off (0).
+
+    Windows reads the main switch above it only at the next sign-in.
+    """
+    import winreg
+
+    for app_id in _app_ids(project):
+        folder = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings" + "\\" + app_id
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, folder) as key:
+            winreg.SetValueEx(key, "Enabled", 0, winreg.REG_DWORD, value)
+
+
+def _app_ids(project: Path) -> List[str]:
+    """The app IDs that Setup registered for notifications."""
+    return json.loads((project / "code/pyapp/generated/registered_app_ids.json").read_text(encoding="utf-8"))
 
 
 def _change_python(project: Path, script: Path) -> None:

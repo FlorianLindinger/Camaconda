@@ -143,7 +143,8 @@ Three Pythons can be involved, but usually they are the same installation:
    `script_wrapper.py --config tmp\runs\<id>\wrapper.json`. When the `.venv` is a CPython venv of
    the launcher's own Python, it starts that base `python.exe` directly with `__PYVENV_LAUNCHER__`
    set, as the venv's `python.exe` would (one process start less; `sys.executable`, `sys.prefix` and
-   `sys.path` are the same). It shows the app's output in the
+   `sys.path` are the same), from a copy named `<program_name>.exe` in `tmp\app-python`, so that Task
+   Manager's Details tab shows the app's name. It shows the app's output in the
    console; the wrapper writes the log. Output that bypasses Python's streams (native code, child
    processes) goes to `output.log` in the run folder (`tmp\runs\<id>`) first, which the wrapper merges into
    the log as it arrives; after a failure with output the watchdog moves it next to the log as
@@ -493,6 +494,9 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | File | Purpose |
 | --- | --- |
 | `bg_watchdog.py` | Owns one run: job object, registry, console appearance, log, starts the wrapper, copies output, hands the outcome to `process_exit.py`. |
+| `run_setup.py` | What the watchdog starts the app with: working folder, interpreter, environment variables, the wrapper's configuration. |
+| `run_control.py` | What ends or hides a running app: the tray's Stop, the time limit, "Minimize to tray", a closed window. |
+| `run_outcome.py` | How a run ended (exit mode, the note in the log) and what stays in the log folder. |
 | `script_wrapper.py` | Runs inside the app Python: clean environment, `sys.argv` like `python main.py`, main-script folder first on `sys.path` followed by the code folder, logging and prefixes, runs `main.py`, writes the result and traceback report. |
 | `_pyapp.py` | The protocol shared by wrapper and watchdog (traceback reports, the installed packages for crash logs). Imported in the app process as the top-level module `_pyapp`, a name that cannot shadow the app's modules. |
 | `_pyapp_output.py` | The print, input and log prefixes and the split of printed output into console, log and memory. Compiled apps use it too. |
@@ -507,7 +511,8 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | --- | --- |
 | `startup_profile.py` | Measures one terminal launch from bootstrap to the first observed app window. |
 | `entrypoint.py` | Runs every tool with one error, exit-code and "Press Enter" policy (`fail_message`, `pause_on_success`). |
-| `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings), validates every setting (all problems at once, with allowed values), checks the `[bootstrap]` rules and edits settings in place (keeps comments and CRLF). |
+| `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings) and answers questions about its values. |
+| `settings_validation.py` | Checks every setting (all problems at once, with allowed values) and the `[bootstrap]` rules. |
 | `errors.py` | `SettingsError`, `SetupError`, `LaunchCancelled`, and the message for a missing Git. |
 | `diagnostics.py` | Records deliberately ignored errors in `tmp/diagnostics.log`. |
 | `console_tools.py` | Message styles, prompts, console title/icon/colors/taskbar identity, minimize/foreground, opening files in the editor. |
@@ -519,12 +524,13 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `browser_links.py` | The browser terminal's stable address and its start link (`<name>://start`). |
 | `settings_defaults.py` | Compare template settings in working files, the staged Git index or pushed commit tips without executing or modifying settings. |
 | `app_api_support.py` | The machinery behind `app_api.py`: finding the app's window, the taskbar (ITaskbarList3), the restart helper, forwarded starts. Not part of the public contract. |
+| `app_api_jobs.py` | The longer jobs behind `app_api.py`: notifications, crash logs of caught errors, the places of saved files. Not part of the public contract. |
 | `hidden_caches.py` | Gives `__pycache__`, `.ruff_cache`, `.pytest_cache` and `.mypy_cache` in the project root, `code`, `code/pyapp` and the test folders the hidden attribute; run by Setup, every start and after each run. |
 | `import_finder.py` | `standalone/find_imports.py` with the launcher's defaults: the app's code folder (not `pyapp/`), the project environment, `data/import_to_package.txt`. |
 
 ### `scripts/compiled/`: inside a compiled app
 
-These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes the code that calls them.
+These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes the code that calls them (`build_code.py`).
 
 | File | Purpose |
 | --- | --- |
@@ -612,6 +618,7 @@ wiring lives in the module that uses them.
 | `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
 | `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
 | `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
+| `build_code.py` | The code that `build_parts.py` fills in and adds to the build: the package started before the main script, and compiler hooks. |
 | `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
 | `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |
 | `license_texts.py` | Collects the license texts of Python and the packages for a build; runs in the app's Python. |

@@ -291,11 +291,11 @@ def show_newer_versions(main: Set[str]) -> None:
     try:
         code, listed, _ = _outdated()
         upgrade_code, out, err = (code, "", "") if code else _upgrade_preview()
-        _, exported, _ = run_uv_captured(_EXPORT, check=False)
+        export_code, exported, _ = run_uv_captured(_EXPORT, check=False)
     except SetupError:  # e.g. uv cannot be downloaded: no reason to stop a release
-        code = upgrade_code = 1
+        code = upgrade_code = export_code = 1
         listed = out = err = exported = ""
-    if code or upgrade_code:
+    if code or upgrade_code or export_code:
         print_warn(NOT_CHECKED)
         return
     locked, newest, allowed = parse_export(exported), parse_outdated(listed), parse_upgrades(out + "\n" + err)

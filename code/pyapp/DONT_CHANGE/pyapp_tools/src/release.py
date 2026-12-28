@@ -148,7 +148,10 @@ def archive_name(path: str) -> str:
 
 
 def verify_zip(candidate: Path, version: str, files: List[str]) -> None:
-    """Require one exact copy of every tracked launcher file and the expected version."""
+    """Require one copy of every tracked launcher file and the expected version.
+
+    Git decides the line endings of a checkout, so they count only where Windows or Linux needs one kind.
+    """
     expected = {archive_name(name): PROJECT_ROOT / name for name in files}
     with zipfile.ZipFile(candidate) as archive:
         names = archive.namelist()
@@ -157,11 +160,24 @@ def verify_zip(candidate: Path, version: str, files: List[str]) -> None:
         if missing or extra or len(names) != len(expected):
             raise RuntimeError(f"ZIP manifest mismatch or duplicate entries. Missing {missing}, unexpected {extra}.")
         for member, source in expected.items():
-            if archive.read(member) != source.read_bytes():
+            content = archive.read(member)
+            if _without_cr(content) != _without_cr(source.read_bytes()):
                 raise RuntimeError(f"ZIP differs from the checkout at {member}.")
+            if _wrong_line_endings(member, content):
+                raise RuntimeError(f"ZIP has the wrong line endings in {member}.")
         settings = archive.read("DONT_CHANGE/pyapp_settings.py").decode("utf-8")
         if current_version(settings) != version:
             raise RuntimeError("The zip does not contain the new version.")
+
+
+def _without_cr(content: bytes) -> bytes:
+    return content if b"\0" in content else content.replace(b"\r\n", b"\n")
+
+
+def _wrong_line_endings(name: str, content: bytes) -> bool:
+    if name.endswith((".bat", ".cmd")):
+        return b"\n" in content.replace(b"\r\n", b"")
+    return name.endswith(".sh") and b"\r" in content
 
 
 def build_zip(

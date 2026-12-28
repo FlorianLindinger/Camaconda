@@ -20,8 +20,9 @@ from ..choices import Checkbox, Dropdown, SourceDropdown
 from ..level_bar import ColoredProgressBar
 from ..live_label import LiveLabel
 from ..number_fields import FloatSelector, IntSelector
+from ..testing import run_events_for
 from ..toolbar import ButtonsOrMenu, ScrollingRow
-from .helpers import present, returns, run_events_for
+from .helpers import present, returns
 
 
 def test_progress_bar_clamps(qapp: QApplication):

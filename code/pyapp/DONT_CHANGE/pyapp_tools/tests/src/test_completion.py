@@ -25,7 +25,7 @@ from project_location import CODE
 
 from pyapp.DONT_CHANGE import app_api
 from pyapp.DONT_CHANGE import pyapp_settings as app_api_settings
-from pyapp.DONT_CHANGE.scripts import config, console_tools
+from pyapp.DONT_CHANGE.scripts import config, console_tools, settings_validation
 from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status as taskbar
 from pyapp.DONT_CHANGE.scripts.desktop import win_notifications as notifications
 from pyapp.DONT_CHANGE.scripts.runtime import process_exit
@@ -951,7 +951,7 @@ class CompletionSettingsTests(unittest.TestCase):
             ("windows_notification_message_on_failure", None),
         ):
             with self.subTest(name=name), self.assertRaisesRegex(config.SettingsError, name):
-                config.validate(settings(**{name: value}))
+                settings_validation.validate(settings(**{name: value}))
         old = settings()
         self.assertIs(old.have_running_animation_in_taskbar, False)
         self.assertEqual(old.sound_after_success, r"%WINDIR%\Media\notify.wav")

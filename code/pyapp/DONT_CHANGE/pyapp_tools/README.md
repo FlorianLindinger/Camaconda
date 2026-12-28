@@ -80,7 +80,7 @@ logs, screenshots and `results.json`. To choose another empty directory, pass
 | History | The leak check over every commit on every branch and tag: the quick check reads only outgoing commits, a release publishes all of them. |
 | Latest tools | Fresh isolated Ruff and Pyrefly via uv. The monthly GitHub workflow runs `verify_launcher.py --latest` too. |
 | Candidate | Exact ZIP contents against tracked working files. The real updater extracts and swaps the launcher in a customized fixture, encounters a Windows sharing violation, retries and rolls back. Checks app code, settings, dependencies, lock file, icon and a read-only ZIP destination. |
-| Documentation | Pastes the README's settings examples into `developer_settings.py` and validates the result, as a start does. Checks that the guide names only existing developer commands. |
+| Documentation | Pastes the settings examples of the README and `MANUAL.md` into `developer_settings.py` and validates the result, as a start does. Checks that the guide names only existing developer commands. |
 | Workflows | The syntax of the template's and the apps' GitHub workflow files (actionlint) |
 | App checks | Run `dev check-ruff-pyrefly` with the app's own lint, format and type rules. App Pyrefly warnings remain informational. |
 | Slow | Real downloads, supported Python checks, a fresh clone of HEAD, path lengths, Node.js browser tests, the app's tests and Linux in WSL (shell tests, fallback start and build) |
@@ -405,8 +405,9 @@ Guest Additions, automatic sign-in and the Startup copy.
 4. **More situations** opens the Settings, Edit-Code and Logs shortcuts, crashes the app in seven ways without
    a terminal (syntax error, exception, hard crash and silent exit, with and without a window) and once
    minimized, Ctrl+clicks the links of a crash report in Windows Terminal, clicks the announcement of a
-   newer app release, switches the Python version, and pins the app to the taskbar: a crash must stay
-   on the pinned icon, also after a move. Windows 10 has no Windows Terminal; its links are skipped there.
+   newer app release, changes the screen scaling to 150 % while the app runs and starts it again, turns off
+   the app's notifications (the tray must still work, and the launcher must say what blocks them), switches the
+   Python version, and pins the app to the taskbar: a crash must stay on the pinned icon, also after a move. Windows 10 has no Windows Terminal; its links are skipped there.
 5. **Offline** boots a second fresh clone. Before boot the host disables every virtual
    network adapter and checks the result. The guest runs Setup from the self-contained
    copy with uv offline, verifies local executables and launches via the recreated shortcuts. The

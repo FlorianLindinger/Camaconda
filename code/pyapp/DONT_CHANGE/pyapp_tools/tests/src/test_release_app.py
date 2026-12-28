@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import io
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -108,7 +109,7 @@ class ReleaseTest(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.object(release_app, "confirm", side_effect=answers), contextlib.redirect_stdout(output):
             release_app.cmd_release_app([version])
-        return output.getvalue()
+        return re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())  # colored with FORCE_COLOR, as on GitHub
 
     def add_entry(self) -> None:
         self.changelog.write_bytes(EXAMPLE.encode() + "\r\n## unreleased\r\n\r\n- Größer\r\n".encode())
@@ -176,6 +177,8 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotIn("by-hand", output)
             answers["pip"], answers["lock"] = (0, "[]", ""), (0, "", "")
             self.assertIn("Every package is at its newest version", self.release(False))
+            answers["export"] = (2, "", "no uv.lock")
+            self.assertIn("could not be checked", self.release(False))
 
     def test_a_failed_package_check_does_not_stop_the_release(self):
         self.add_entry()

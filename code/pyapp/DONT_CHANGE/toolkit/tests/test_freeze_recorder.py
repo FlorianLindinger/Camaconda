@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication
 
 from .. import freeze_recorder
 from ..freeze_recorder import FreezeRecorder
-from .helpers import run_events_for
+from ..testing import run_events_for
 
 
 def _busy_with_a_slow_calculation(seconds: float) -> None:
@@ -32,6 +32,24 @@ def test_freeze_is_recorded_once_with_its_function(
     assert output.count("The window responds again after") == 1
     main_thread = output.split("MainThread", 1)[1].split("\n\n")[0]
     assert "_busy_with_a_slow_calculation" in main_thread
+
+
+def test_titles_are_set_again_once_after_a_freeze(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    calls: list[str] = []
+    monkeypatch.setattr(freeze_recorder, "_TITLE_DELAY_MS", 0)
+    monkeypatch.setattr(
+        freeze_recorder, "_set_titles_again", lambda: calls.append("set")
+    )
+    recorder = FreezeRecorder(limit_s=0.2, start_limit_s=0.2)
+    recorder.start()
+    run_events_for(0.8)
+    assert not calls
+    time.sleep(1.0)
+    run_events_for(0.8)
+    recorder.stop()
+    assert calls == ["set"]
 
 
 def test_sleep_of_the_computer_is_no_freeze(

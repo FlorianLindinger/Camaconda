@@ -17,7 +17,6 @@ from pyapp.DONT_CHANGE.scripts.config import (
     requirements_file_entries,
     requirements_file_path,
     settings,
-    validate,
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
@@ -43,6 +42,7 @@ from pyapp.DONT_CHANGE.scripts.env.uv import uv_exe, uv_succeeds, uv_version
 from pyapp.DONT_CHANGE.scripts.env.venv import read_venv_config, venv_home_valid, venv_version
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 
 
 def _size_text(files: List[Path]) -> str:
@@ -197,6 +197,8 @@ def setting_action(name: str) -> str:
         return "Next app check"
     if name == "app_test_workers":
         return "Next test run"
+    if name == "test_python_versions":
+        return "Next run of the GitHub checks"
     if name.startswith("uv_") or name in ("use_system_certificates", "register_python_globally"):
         return "Next environment setup"
     if name.endswith("_shortcut_name") or name in (

@@ -162,6 +162,11 @@ class ExistingProjectTests(unittest.TestCase):
                 "or raise the MAJOR version of LAUNCHER_VERSION and describe in CHANGELOG.md what projects have to change"
             )
 
+    def test_every_setting_is_protected(self):
+        """Else a rename in a minor version would go unnoticed."""
+        defaults = config.default_setting_expressions(pyapp_settings.DEFAULT_SETTINGS_PATH)
+        self.assertEqual(sorted(set(defaults) - set(pyapp_settings.PROTECTED_SETTING_NAMES)), [])
+
     def test_protected_setting_names_still_exist(self):
         defaults = config.default_setting_expressions(pyapp_settings.DEFAULT_SETTINGS_PATH)
         older = {name for actions in config.EVENT_ACTIONS.values() for name in actions.values()}  # still accepted
