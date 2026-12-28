@@ -121,7 +121,7 @@ def prestart_watchdog() -> Optional[PrestartedWatchdog]:
 # are checked; a terminal window must not appear for a launch that then fails or is cancelled.
 _prestarted = prestart_watchdog() if __name__ == "_pyapp_entry" else None
 
-from pyapp.DONT_CHANGE.scripts.config import settings, terminal_color_code, validate
+from pyapp.DONT_CHANGE.scripts.config import settings, terminal_color_code
 from pyapp.DONT_CHANGE.scripts.console_tools import print_warn
 from pyapp.DONT_CHANGE.scripts.desktop.splash import startup_splash
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
@@ -132,6 +132,7 @@ from pyapp.DONT_CHANGE.scripts.launcher_ui import (
     set_terminal_appearance_once,
 )
 from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 
 
 def resolve_mode(s: Union[ModuleType, SimpleNamespace], requested: str) -> str:

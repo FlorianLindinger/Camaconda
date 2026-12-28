@@ -6,6 +6,10 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Dropdown
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
+from pyapp.DONT_CHANGE.toolkit.toolbar import ScrollingRow
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
@@ -23,10 +27,6 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from src.core.state import MetricSample, Settings, SharedData
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Dropdown
-from src.gui.widgets.number_fields import FloatSelector
-from src.gui.widgets.toolbar import ScrollingRow
 
 #: x, y in image pixels, counted from the left and from the bottom row
 Position = tuple[float, float]

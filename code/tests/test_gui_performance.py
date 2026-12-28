@@ -5,9 +5,9 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pyapp_api
 import pytest
 from PySide6.QtWidgets import QApplication
-from src.core import power
 from src.gui.bottom_bar import BarPlacement
 from src.gui.sidebar.performance import (
     BALANCED,
@@ -65,7 +65,7 @@ def test_low_power_on_battery_ends_when_plugged_in(
     fit = window.fit_controls.fit_rate_selector
 
     def supply(*, battery: bool) -> None:
-        monkeypatch.setattr(power, "on_battery", returns(battery))
+        monkeypatch.setattr(pyapp_api, "on_battery", returns(battery))
         controls.refresh()
 
     supply(battery=True)
@@ -94,7 +94,7 @@ def test_low_power_on_battery_is_not_saved_as_the_users_rates(
 ):
     from src.gui.main_window import MainWindow
 
-    monkeypatch.setattr(power, "on_battery", returns(True))
+    monkeypatch.setattr(pyapp_api, "on_battery", returns(True))
     window = MainWindow(open_profile=saved_in(tmp_path / "state"))
     run_events_for(0.1)  # the start restores the saved values
     window.fit_controls.fit_rate_selector.set_and_trigger(8)
@@ -103,7 +103,7 @@ def test_low_power_on_battery_is_not_saved_as_the_users_rates(
     assert window.settings.fit_rate_hz == 2
     window.close()
 
-    monkeypatch.setattr(power, "on_battery", returns(False))
+    monkeypatch.setattr(pyapp_api, "on_battery", returns(False))
     window = MainWindow(open_profile=saved_in(tmp_path / "state"))
     try:
         run_events_for(0.1)

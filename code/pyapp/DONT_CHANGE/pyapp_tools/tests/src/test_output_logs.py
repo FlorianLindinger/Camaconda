@@ -16,7 +16,7 @@ from unittest import mock
 import project_location  # also makes this checkout's code importable
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.config import fill_missing_settings
-from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog, process_exit
+from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog, process_exit, run_outcome
 from pyapp.DONT_CHANGE.scripts.runtime._pyapp import ExitMode
 
 SETTINGS = types.SimpleNamespace(
@@ -487,11 +487,11 @@ class LogWithoutPrintsTests(unittest.TestCase):
             for prints, removed in (("", True), ("12:00:00 | hello\n", False), ("---- my own line\n", False)):
                 with self.subTest(prints=prints):
                     log = Path(folder) / "log.txt"
-                    bg_watchdog.log_note(str(log), "Started App.")
+                    run_outcome.log_note(str(log), "Started App.")
                     with log.open("a", encoding="utf-8") as stream:
                         stream.write(prints)
-                    bg_watchdog.log_note(str(log), "Ended normally after 1.0 s (exit code 0).")
-                    self.assertEqual(bg_watchdog.remove_log_without_prints(str(log)), removed)
+                    run_outcome.log_note(str(log), "Ended normally after 1.0 s (exit code 0).")
+                    self.assertEqual(run_outcome.remove_log_without_prints(str(log)), removed)
                     self.assertEqual(log.exists(), not removed)
                     log.unlink(missing_ok=True)
 
@@ -508,8 +508,8 @@ class RawOutputTests(unittest.TestCase):
             log = str(Path(folder) / "log.txt")
             raw = run_dir / paths.RAW_OUTPUT_FILE_NAME
             raw.write_text(content, encoding="utf-8")
-            bg_watchdog.keep_raw_output(str(raw), log, mode, run_dir)
-            kept = Path(log + bg_watchdog.OUTPUT_LOG_SUFFIX)
+            run_outcome.keep_raw_output(str(raw), log, mode, run_dir)
+            kept = Path(log + run_outcome.OUTPUT_LOG_SUFFIX)
             if kept.exists():
                 self.assertEqual(kept.read_text(encoding="utf-8"), content)
             return raw.exists(), kept.exists()
@@ -530,18 +530,18 @@ class RawOutputTests(unittest.TestCase):
 
     def test_a_missing_one_is_no_error(self):
         with tempfile.TemporaryDirectory() as folder:
-            bg_watchdog.keep_raw_output(str(Path(folder) / "none"), str(Path(folder) / "log.txt"), 0, Path(folder))
-            bg_watchdog.keep_raw_output("", "", 0, Path(folder))
+            run_outcome.keep_raw_output(str(Path(folder) / "none"), str(Path(folder) / "log.txt"), 0, Path(folder))
+            run_outcome.keep_raw_output("", "", 0, Path(folder))
 
     def test_output_from_before_the_wrapper_started_is_saved(self):
         with tempfile.TemporaryDirectory() as folder:
             raw = Path(folder) / paths.RAW_OUTPUT_FILE_NAME
-            bg_watchdog.save_early_output(str(raw), b"Fatal Python error")
+            run_outcome.save_early_output(str(raw), b"Fatal Python error")
             self.assertEqual(raw.read_bytes(), b"Fatal Python error")
             # The wrapper's own capture is never replaced.
-            bg_watchdog.save_early_output(str(raw), b"pipe copy")
+            run_outcome.save_early_output(str(raw), b"pipe copy")
             self.assertEqual(raw.read_bytes(), b"Fatal Python error")
-            bg_watchdog.save_early_output("", b"no log")
+            run_outcome.save_early_output("", b"no log")
 
 
 if __name__ == "__main__":

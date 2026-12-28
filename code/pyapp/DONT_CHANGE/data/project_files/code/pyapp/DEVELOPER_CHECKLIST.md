@@ -344,6 +344,8 @@ def test_fractional_minutes() -> None:
       **Testing** view, use `add pytest`. This also installs it for your app's users.
 - [ ] When the tests get slow, try `run-tests --workers 4` with pytest. This runs tests in
       parallel. If several runs pass reliably and finish sooner, set `app_test_workers = 4`.
+- [ ] If people also use your app in their own, older Python, try `run-tests --python 3.10` and set
+      `test_python_versions = ["3.10"]`. The GitHub checks then test both versions.
 
 ## 7. Before you share it
 
@@ -439,9 +441,10 @@ systems unless specifically requested by the user or the person installing or op
 - [ ] Rename `.github/workflows/pyapp-app-compile.yml`, for example to `signed-build.yml`, and remove
       the `compile` choice from `github_actions`. Setup then leaves your version alone. Compare it with
       the template's workflow after launcher updates.
-- [ ] Move the `upload-artifact` step to right after **Package the build** and give it `id: unsigned`.
-      Add these steps after it, **before** the attestation: signing changes the file, so a proof made
-      earlier would not match.
+- [ ] In the job `compile`, give the `upload-artifact` step `id: unsigned`, and add
+      `unsigned: ${{ steps.unsigned.outputs.artifact-id }}` to the job's `outputs`.
+- [ ] In the job `publish`, add these steps after the download, **before** the attestation: signing
+      changes the file, so a proof made earlier would not match.
 
 ```yaml
       - name: Sign with SignPath
@@ -452,7 +455,7 @@ systems unless specifically requested by the user or the person installing or op
           organization-id: <from SignPath>
           project-slug: <from SignPath>
           signing-policy-slug: <from SignPath>
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          github-artifact-id: ${{ needs.compile.outputs.unsigned }}
           output-artifact-directory: signed
           wait-for-completion-timeout-in-seconds: 7200  # you approve by hand meanwhile
       - name: Use the signed files
@@ -461,7 +464,7 @@ systems unless specifically requested by the user or the person installing or op
         run: Copy-Item signed/*.exe dist/ -Force
 ```
 
-- [ ] Allow at least the same extra time in the job's `timeout-minutes`.
+- [ ] Allow at least the same extra time in `timeout-minutes` of the job `publish`.
 
 **5. For each release.**
 
@@ -562,6 +565,8 @@ download page for that tag, with your notes and any extra files you attach.
       such as `1.0.0`. Later, choose what changed. For example, starting from `1.2.0`,
       a **patch** (`1.2.1`) fixes a bug, a **minor** release (`1.3.0`) adds a compatible feature
       and a **major** release (`2.0.0`) tells users to expect breaking changes.
+- [ ] The tool lists packages with newer versions. To update them first, cancel, run `upgrade`,
+      test the app and commit `uv.lock`. Otherwise continue with the recorded versions.
 - [ ] The tool sets `app_version`, fills in an empty `github_repository`, dates the changelog
       entry, commits the changes and creates a local tag. Check the version and repository,
       then use the push command it shows so the tag reaches GitHub too.

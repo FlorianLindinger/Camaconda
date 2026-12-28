@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Protocol, TypeVar
 
 import cv2
 import numpy as np
-from src.core.utils import com_port_sort_key, suppress_print
+from pyapp.DONT_CHANGE.toolkit.utils import suppress_print
+from src.core.utils import com_port_sort_key
 
 FLIR_USB_VENDOR_ID = 0x09CB
 _T = TypeVar("_T")

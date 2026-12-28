@@ -10,12 +10,16 @@ are run by DONT_CHANGE/pyapp_tools/tests/run_all.bat instead.
 
 With pytest, app_test_workers (or --workers N) runs tests in parallel with pytest-xdist, and --changed
 runs only the tests affected by changed Python code with pytest-testmon. uv adds both for the run only.
+
+--python 3.10 runs the tests on another Python version, in a temporary environment with the newest
+packages that the settings allow. The GitHub checks do so for each of test_python_versions.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -25,7 +29,7 @@ from types import ModuleType
 from typing import Dict, Generator, List, Optional, Sequence, Tuple
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import AUTO_SUITES, display_path, event_suite, settings
+from pyapp.DONT_CHANGE.scripts.config import AUTO_SUITES, display_path, event_suite, requirements_file_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     print_choices,
@@ -114,10 +118,11 @@ def summary(codes: Sequence[int]) -> str:
 # --- Private helpers ---
 
 
-def _take_options(arguments: Sequence[str], workers: int) -> Tuple[List[str], int, bool]:
-    """Remove --workers N and --changed; returns (the other arguments, workers, changed)."""
+def _take_options(arguments: Sequence[str], workers: int) -> Tuple[List[str], int, bool, Optional[str]]:
+    """Remove --workers N, --changed and --python V; returns (the other arguments, workers, changed, python)."""
     rest: List[str] = []
     changed = False
+    python: Optional[str] = None
     values = iter(arguments)
     for argument in values:
         if argument == "--changed":
@@ -127,11 +132,33 @@ def _take_options(arguments: Sequence[str], workers: int) -> Tuple[List[str], in
             if not value.isdecimal() or int(value) < 1:
                 raise SetupError("Use --workers with a number, such as --workers 4.")
             workers = int(value)
+        elif argument == "--python":
+            python = next(values, "")
+            if not re.fullmatch(r"3\.\d+(\.\d+)?t?", python):
+                raise SetupError("Use --python with a version, such as --python 3.10.")
         else:
             rest.append(argument)
     if changed and os.environ.get("CI"):
         raise SetupError("--changed can miss changed data files. Run all tests in CI.")
-    return rest, workers, changed
+    if changed and python:
+        raise SetupError("--changed works only with the app's own Python. Leave out one of --changed and --python.")
+    return rest, workers, changed, python
+
+
+@contextlib.contextmanager
+def _other_python(uv: str, s: ModuleType, python: str, added: Sequence[str]) -> Generator[List[str], None, None]:
+    """A command prefix that runs another Python with the app's packages in a temporary environment."""
+    with tempfile.TemporaryDirectory(prefix="pyapp_tests_") as folder:
+        listed = Path(folder) / "requirements.txt"
+        listed.write_text(s.packages, encoding="utf-8")
+        second = requirements_file_path(s)
+        files = [str(listed), *([second] if second else [])]
+        prefix = [uv, "run", "--no-project", "--isolated", "--python", python]
+        for file in files:
+            prefix += ["--with-requirements", file]
+        for package in added:
+            prefix += ["--with", package]
+        yield [*prefix, "python"]
 
 
 def _report_crash(outcome: str, size_before: int) -> None:
@@ -187,6 +214,8 @@ def _show_rules(s: ModuleType) -> None:
         if action in ("checks", "checks-main", "checks-all"):
             scope = "all branches" if action == "checks-all" else "main"
             ci = f"{event_suite(s.test_runs, 'github_actions') or 'off'} (pushes and PRs to {scope}, merge queue)"
+            if s.test_python_versions:
+                ci += f", also on Python {', '.join(s.test_python_versions)}"
             break
     print_info("App rules after Setup. Counts below use working files, including local edits.")
     if is_template_repository(str(PROJECT_FOLDER)) or s.program_name == "PyApp-Template":
@@ -217,16 +246,17 @@ def _run_tests(arguments: List[str], *, preview: bool) -> None:
     s = settings()
     runs = getattr(s, "test_runs", {})
     suite = "all" if isinstance(runs, dict) and runs else None
-    workers, changed = 1, False
+    workers, changed, python = 1, False, None
+    versions: List[Optional[str]] = [None]  # None: the app's own Python
     if not preview:
-        arguments, workers, changed = _take_options(arguments, getattr(s, "app_test_workers", 1))
+        arguments, workers, changed, python = _take_options(arguments, getattr(s, "app_test_workers", 1))
     if preview:
         _show_rules(s)
         suite = "preview"
     elif arguments[:1] == ["--choose"]:
         run_choice_menu(
             _choose_suite,
-            lambda choice: _run_test_selection(s, choice, arguments[1:], workers, changed, preview, started),
+            lambda choice: _run_test_selection(s, choice, arguments[1:], workers, changed, preview, started, python),
         )
         return
     elif arguments[:1] == ["--suite"]:
@@ -244,7 +274,21 @@ def _run_tests(arguments: List[str], *, preview: bool) -> None:
                 return
             if suite not in AUTO_SUITES:
                 raise SetupError(f"Invalid automatic suite for {event}.")
-    _run_test_selection(s, suite, arguments, workers, changed, preview, started)
+        if event == "github_actions":
+            versions += s.test_python_versions
+    if python:
+        versions = [python]
+    failures: List[str] = []
+    for version in versions:
+        try:
+            _run_test_selection(s, suite, arguments, workers, changed, preview, started, version)
+        except SetupError as error:
+            if len(versions) == 1:
+                raise
+            print_error(str(error))
+            failures.append(f"Python {version}" if version else "the app's Python")
+    if failures:
+        raise SetupError(f"The app tests failed on {' and '.join(failures)} (see above).")
 
 
 def _run_test_selection(
@@ -255,6 +299,7 @@ def _run_test_selection(
     changed: bool,
     preview: bool,
     started: float,
+    python: Optional[str] = None,
 ) -> None:
     if suite == "changed":
         suite, changed = "all", True
@@ -290,11 +335,16 @@ def _run_test_selection(
     elif changed or workers > 1:
         print_info("Parallel tests and --changed need pytest. Running all tests one after another.")
         changed = False
-    if plugins or (config and not installed):
+    other: contextlib.AbstractContextManager[List[str]] = contextlib.nullcontext(runner)
+    if python or plugins or (config and not installed):
         from pyapp.DONT_CHANGE.scripts.env.uv import uv_environment, uv_exe
 
-        pytest = pytest_requirement(app_python.exe) if installed else "pytest"
-        runner = pytest_for_this_run(uv_exe(), app_python.exe, [pytest, *plugins])
+        if python:
+            other = _other_python(uv_exe(), s, python, ["pytest", *plugins] if config or installed else [])
+        else:
+            pytest = pytest_requirement(app_python.exe) if installed else "pytest"
+            runner = pytest_for_this_run(uv_exe(), app_python.exe, [pytest, *plugins])
+            other = contextlib.nullcontext(runner)
         env = uv_environment(s, python_command=False)  # the launcher's Python and cache settings
     if config:
         where = "as configured in " + display_path(str(config))
@@ -308,7 +358,8 @@ def _run_test_selection(
         env = {**(env or os.environ), "TESTMON_DATAFILE": str(TESTMON_DATA)}
     elif plugins:
         how += f", {workers} tests at a time"
-    print_fields([("Tests", where), ("Runner", how), ("Python", display_path(app_python.exe))])
+    used = f"{python}, with the newest packages that the settings allow" if python else display_path(app_python.exe)
+    print_fields([("Tests", where), ("Runner", how), ("Python", used)])
     print(flush=True)
     if config:
         # Without testpaths, pytest would also collect the launcher's own tests below code/pyapp.
@@ -317,8 +368,8 @@ def _run_test_selection(
     size_before = _file_size(summary_path)
     # On GitHub, route plain pytest through the suite runner too for its job summary.
     run_suite = suite or (DISCOVERY if summary_path else None)
-    commands = test_commands(runner, app_python.flags, folders, installed or bool(config), arguments, run_suite)
-    with _progress(env) as env:
+    with other as runner, _progress(env) as env:
+        commands = test_commands(runner, app_python.flags, folders, installed or bool(config), arguments, run_suite)
         codes = [
             # The app's interpreter runs its test runner on the app's own tests.
             subprocess.run(  # noqa: S603

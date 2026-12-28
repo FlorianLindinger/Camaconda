@@ -211,8 +211,9 @@ def remembered_on_top(state: Path, setting: bool) -> bool:
 def notification_id() -> str:
     """The identity under which Windows shows this program's notifications."""
     from ... import app_api
+    from ..app_api_jobs import compiled_notification_id
 
-    return app_api._compiled_notification_id(app_api._compiled_program())
+    return compiled_notification_id(app_api._compiled_program())
 
 
 def variable_values(error: BaseException, details: str) -> str:

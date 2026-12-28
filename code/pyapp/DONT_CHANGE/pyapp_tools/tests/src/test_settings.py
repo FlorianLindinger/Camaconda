@@ -22,7 +22,7 @@ from project_location import CODE, DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config, entrypoint, settings_edit
+from pyapp.DONT_CHANGE.scripts import config, entrypoint, settings_edit, settings_validation
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.settings_defaults import comparison_revisions, settings_difference
 
@@ -38,7 +38,7 @@ class ValidationTests(unittest.TestCase):
             module = load()
             with mock.patch.object(config.importlib, "import_module", return_value=module):
                 self.assertEqual(load_config().user_state_mode, "prompt_installed")
-            config.validate(module)
+            settings_validation.validate(module)
 
     def test_new_launch_settings_reject_invalid_types_and_choices(self):
         for name, value in (
@@ -60,19 +60,19 @@ class ValidationTests(unittest.TestCase):
                 _,
                 load,
             ), self.assertRaisesRegex(SettingsError, name):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_github_compilation_accepts_multiple_preset_names(self):
         line = 'github_compilation_preset = ["nuitka-exe-optimized", "custom-pyinstaller-exe"]'
         with support.temporary_settings(append([line])) as (_, load):
-            config.validate(load())
+            settings_validation.validate(load())
 
     def test_hide_root_items_requires_root_names_and_booleans(self):
         with support.temporary_settings(append(['hide_root_items = {"AGENTS.md": False, ".github": True}'])) as (
             _,
             load,
         ):
-            config.validate(load())
+            settings_validation.validate(load())
         for entries in (
             {"../outside": True},
             {"sub\\file": False},
@@ -83,7 +83,7 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(entries=entries), support.temporary_settings(
                 append([f"hide_root_items = {entries!r}"])
             ) as (_, load), self.assertRaisesRegex(SettingsError, "hide_root_items"):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_jump_list_dictionary_and_mode_labels_are_validated(self):
         for entries, labels, invalid in (
@@ -105,9 +105,9 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(entries=entries, labels=labels), support.temporary_settings(append(lines)) as (_, load):
                 if invalid:
                     with self.assertRaisesRegex(SettingsError, invalid):
-                        config.validate(load())
+                        settings_validation.validate(load())
                 else:
-                    config.validate(load())
+                    settings_validation.validate(load())
 
     def test_github_repository_and_app_version_are_checked(self):
         for lines, problem in (
@@ -119,13 +119,13 @@ class ValidationTests(unittest.TestCase):
                 _,
                 load,
             ), self.assertRaisesRegex(SettingsError, problem):
-                config.validate(load())
+                settings_validation.validate(load())
         # Update checks are on by default: without app_version they are simply off, not an error.
         with support.temporary_settings(append(['github_repository = "you/app"', "app_version = None"])) as (
             _,
             load,
         ):
-            config.validate(load())
+            settings_validation.validate(load())
 
     def test_settings_fstrings_resolve_program_name_once_and_missing_titles_use_project_name(self):
         def renamed(text: str) -> str:
@@ -133,7 +133,7 @@ class ValidationTests(unittest.TestCase):
 
         with support.temporary_settings(renamed) as (_, load):
             s = load()
-            config.validate(s)
+            settings_validation.validate(s)
             self.assertEqual(s.title_after_success, "[Finished] Example {app}")
             self.assertEqual(s.windows_notification_title, "Example {app}")
             self.assertEqual(s.windows_notification_message_on_success, "Example {app} finished successfully.")
@@ -148,12 +148,12 @@ class ValidationTests(unittest.TestCase):
                 _,
                 load,
             ):
-                config.validate(load())
+                settings_validation.validate(load())
         for expression in ('"0.8"', '""', "True", "0", "-0.1", "1.01", 'float("nan")', 'float("inf")'):
             with self.subTest(expression=expression), support.temporary_settings(
                 append([f"terminal_opacity = {expression}"])
             ) as (_, load), self.assertRaisesRegex(SettingsError, "terminal_opacity"):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_window_switches_and_close_choices(self):
         for name in ("always_on_top", "hide_minimize_button", "hide_maximize_button", "wrap_terminal_output"):
@@ -161,22 +161,22 @@ class ValidationTests(unittest.TestCase):
                 _,
                 load,
             ), self.assertRaisesRegex(SettingsError, name):
-                config.validate(load())
+                settings_validation.validate(load())
         for value in ("prompt", "block", "close", "hide"):
             with self.subTest(value=value), support.temporary_settings(append([f"confirm_on_close = {value!r}"])) as (
                 _,
                 load,
             ):
-                config.validate(load())
+                settings_validation.validate(load())
         with support.temporary_settings(append(['confirm_on_close = "ask"'])) as (_, load), self.assertRaisesRegex(
             SettingsError, "confirm_on_close"
         ):
-            config.validate(load())
+            settings_validation.validate(load())
 
     def test_start_position_requires_a_boolean(self):
         with support.temporary_settings(append(['use_shortcut_start_folder = "yes"'])) as (_, load):
             with self.assertRaises(SettingsError) as raised:
-                config.validate(load())
+                settings_validation.validate(load())
             self.assertIn("use_shortcut_start_folder", str(raised.exception))
 
     def test_completion_foreground_defaults_and_boolean_validation(self):
@@ -192,7 +192,7 @@ class ValidationTests(unittest.TestCase):
 
             with self.subTest(name=name), support.temporary_settings(without_list) as (_, load):
                 with self.assertRaises(SettingsError) as raised:
-                    config.validate(load())
+                    settings_validation.validate(load())
                 self.assertIn(name, str(raised.exception))
 
     def test_packages_accepts_only_strings(self):
@@ -201,7 +201,7 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(value=value), support.temporary_settings(append([f"packages = {value!r}"])) as (_, load):
                 module = load()
                 with self.assertRaises(SettingsError) as raised:
-                    config.validate(module)
+                    settings_validation.validate(module)
                 self.assertIn("packages", str(raised.exception))
                 self.assertIn("requirements string", str(raised.exception))
                 with self.assertRaises(SettingsError):
@@ -209,7 +209,7 @@ class ValidationTests(unittest.TestCase):
         for value in ("", "requests", "requests\nnumpy>=2\n"):
             with self.subTest(value=value), support.temporary_settings(append([f"packages = {value!r}"])) as (_, load):
                 module = load()
-                config.validate(module)
+                settings_validation.validate(module)
                 self.assertEqual(module.packages, value)
                 self.assertEqual(config.all_packages(module), value.splitlines())
 
@@ -232,7 +232,7 @@ class ValidationTests(unittest.TestCase):
     def test_empty_strings_disable_optional_text_settings(self):
         with support.temporary_settings(append(f'{name} = ""' for name in self.DISABLED_TEXT_SETTINGS)) as (_, load):
             module = load()
-            config.validate(module)
+            settings_validation.validate(module)
             self.assertEqual(config.requirements_file_entries(module), [])
             self.assertIsNone(config.requirements_file_path(module))
             for name in self.DISABLED_TEXT_SETTINGS:
@@ -295,6 +295,15 @@ class ValidationTests(unittest.TestCase):
             startfile.assert_called_once_with(target)
             self.assertTrue(Path(target).is_dir())
 
+    def test_open_folder_path_can_start_in_documents(self):
+        from pyapp.DONT_CHANGE.scripts.actions import open_folder
+
+        setting = config.with_program_name("{documents}/{program_name}", "My: App")
+        self.assertEqual(setting, "{documents}/My_ App")
+        with mock.patch.object(open_folder, "documents_folder", return_value=Path("C:/Docs")):
+            self.assertEqual(open_folder.open_folder(setting), "C:\\Docs\\My_ App")
+            self.assertEqual(open_folder.open_folder("{documents}"), "C:\\Docs")
+
     def test_the_help_shortcut_opens_help_url(self):
         from pyapp.DONT_CHANGE.scripts.actions import open_file
 
@@ -318,7 +327,7 @@ class ValidationTests(unittest.TestCase):
             _,
             load,
         ), self.assertRaises(SettingsError) as raised:
-            config.validate(load())
+            settings_validation.validate(load())
         message = str(raised.exception)
         for name in self.DISABLED_TEXT_SETTINGS:
             with self.subTest(name=name):
@@ -330,7 +339,7 @@ class ValidationTests(unittest.TestCase):
 
     def test_shipped_settings_are_valid(self):
         with support.temporary_settings() as (_, load):
-            config.validate(load())
+            settings_validation.validate(load())
 
     def test_wrong_values_are_reported_by_name(self):
         bad = [
@@ -346,7 +355,7 @@ class ValidationTests(unittest.TestCase):
             'packages = ["requests", "  "]',
         ]
         with support.temporary_settings(append(bad)) as (_, load), self.assertRaises(SettingsError) as raised:
-            config.validate(load())
+            settings_validation.validate(load())
         message = str(raised.exception)
         for line in bad:
             self.assertIn(line.split(" =")[0], message)
@@ -359,12 +368,12 @@ class ValidationTests(unittest.TestCase):
         for value in (">=0..9", "1.", "0.11.32,,>="):
             with self.subTest(value=value), support.temporary_settings(with_uv_version(value)) as (_, load):
                 with self.assertRaises(SettingsError) as raised:
-                    config.validate(load())
+                    settings_validation.validate(load())
                 self.assertIn("uv_version", str(raised.exception))
         for value in ("", "0.11.32", ">=0.9,<1", "~=0.11", "==0.11.32, !=0.11.31"):
             with self.subTest(value=value), support.temporary_settings(with_uv_version(value)) as (_, load):
                 self.assertEqual(load().uv_version, value)
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_terminal_colors(self):
         code = config.terminal_color_code
@@ -376,7 +385,7 @@ class ValidationTests(unittest.TestCase):
         ):
             with self.subTest(lines=lines), support.temporary_settings(append(lines)) as (_, load):
                 with self.assertRaises(SettingsError) as raised:
-                    config.validate(load())
+                    settings_validation.validate(load())
                 self.assertIn("terminal_bg_color and terminal_text_color", str(raised.exception))
 
     def test_stop_timeout_must_be_finite(self):
@@ -384,22 +393,22 @@ class ValidationTests(unittest.TestCase):
             with self.subTest(value=value):
                 line = f"stop_timeout_seconds = {value}"
                 with support.temporary_settings(append([line])) as (_, load), self.assertRaises(SettingsError):
-                    config.validate(load())
+                    settings_validation.validate(load())
         finite = append(["stop_timeout_seconds = 0", "stop_timeout_seconds = 2.5"])
         with support.temporary_settings(finite) as (_, load):
-            config.validate(load())
+            settings_validation.validate(load())
 
     def test_execution_timeout_is_none_or_positive(self):
         for value in ("0", "-1", 'float("inf")', '"10"', "True"):
             with self.subTest(value=value):
                 line = f"execution_timeout_seconds = {value}"
                 with support.temporary_settings(append([line])) as (_, load), self.assertRaises(SettingsError):
-                    config.validate(load())
+                    settings_validation.validate(load())
         for value in ("None", "0.5", "3600"):
             with self.subTest(value=value), support.temporary_settings(
                 append([f"execution_timeout_seconds = {value}"])
             ) as (_, load):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_the_bootstrap_tags_name_exactly_the_settings_the_bootstrap_reads(self):
         # "[bootstrap]" in a setting's comment tells people its extra rules (validated below).
@@ -418,7 +427,7 @@ class ValidationTests(unittest.TestCase):
     def test_bootstrap_settings_must_be_unique_and_unindented(self):
         lines = ['uv_cache = "local"', "if True:", '    uv_prefer = "local"']
         with support.temporary_settings(append(lines)):
-            problems = config._bootstrap_literal_problems()
+            problems = settings_validation._bootstrap_literal_problems()
         self.assertTrue(any("uv_cache is set 2 times" in p for p in problems), problems)
         self.assertTrue(any(p.startswith("uv_prefer (line") for p in problems), problems)
 
@@ -570,6 +579,7 @@ class FolderShortcutNameTests(unittest.TestCase):
         self.assertEqual(config.with_folder_name("App (<folder>)", "..\\..\\captures"), "App (Captures)")
         self.assertEqual(config.with_folder_name("App (<folder>)", "D:/data/run logs/"), "App (Run logs)")
         self.assertEqual(config.with_folder_name("App (<folder>)", ""), "App (Folder)")
+        self.assertEqual(config.with_folder_name("App (<folder>)", "{documents}"), "App (Documents)")
         self.assertEqual(config.with_folder_name("App (Data)", "x"), "App (Data)")
 
 
@@ -581,7 +591,7 @@ class DefaultsTests(unittest.TestCase):
     def test_defaults_file_is_complete_and_valid(self):
         defaults = self.DEFAULTS.read_text(encoding="utf-8")
         with support.temporary_settings(lambda text: defaults) as (_, load):
-            config.validate(load())
+            settings_validation.validate(load())
 
     def test_defaults_file_is_identical_to_the_shipped_settings(self):
         for revision in comparison_revisions():
@@ -606,7 +616,7 @@ class DefaultsTests(unittest.TestCase):
             self.assertIs(module.start_minimized, False)
             self.assertIs(module.bring_to_front_on_first_print, False)
             self.assertEqual(module.terminal_shortcut_name, "Other App")  # f"{program_name}" of the project
-            config.validate(module)
+            settings_validation.validate(module)
 
     def test_an_app_from_before_the_change_version_entry_shows_it(self):
         cases: List[Tuple[Dict[str, str], List[str]]] = [
@@ -629,7 +639,7 @@ class DefaultsTests(unittest.TestCase):
         with support.temporary_settings(append(['log_path = "..\\\\own\\\\app.txt"'])) as (_, load):
             module = load()
             self.assertEqual(config.fill_missing_settings(module), [])
-            config.validate(module)
+            settings_validation.validate(module)
             self.assertEqual(module.log_path, "..\\own\\app.txt")
             self.assertEqual(module.crash_log_path, config.OLDER_SETTINGS["crash_log_path"])
         self.assertEqual(set(config.OLDER_SETTINGS) & set(config.default_setting_expressions()), set())
@@ -638,7 +648,7 @@ class DefaultsTests(unittest.TestCase):
         with support.temporary_settings(append(['log_file_name = "app_%Y.log"'])) as (_, load):
             module = load()
             config.fill_missing_settings(module)
-            config.validate(module)
+            settings_validation.validate(module)
             self.assertEqual(module.log_path, "..\\..\\logs\\app_%Y.log")
             self.assertEqual(module.crash_log_path, config.OLDER_SETTINGS["crash_log_path"])
         for bad in ("", "logs/app.txt", "..\\app.txt", "%H:%M.txt", "%D.txt", "%Q.txt", 'a"b.txt', None):
@@ -647,7 +657,7 @@ class DefaultsTests(unittest.TestCase):
                 _,
                 load,
             ), self.assertRaisesRegex(SettingsError, "log_file_name"):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_an_older_log_path_needs_no_note_about_the_file_name(self):
         def older(text: str) -> str:
@@ -662,7 +672,7 @@ class DefaultsTests(unittest.TestCase):
         with support.temporary_settings(append(['on_failure = ["notify", "open_crash_log"]'])) as (_, load):
             module = load()
             config.fill_missing_settings(module)
-            config.validate(module)
+            settings_validation.validate(module)
         on = {action for action, name in config.EVENT_ACTIONS["on_failure"].items() if getattr(module, name)}
         self.assertEqual(on, {"notify", "open_crash_log"})
         self.assertIs(module.close_after_success, True)  # on_success = ["close"] as shipped
@@ -676,7 +686,7 @@ class DefaultsTests(unittest.TestCase):
         with support.temporary_settings(older) as (_, load):
             module = load()
             filled = config.fill_missing_settings(module)
-            config.validate(module)
+            settings_validation.validate(module)
         self.assertEqual(filled, ["on_ctrl_c"], "no note about lists whose switches the app sets")
         self.assertIs(module.play_sound_after_failure, False)
         self.assertIs(module.close_after_success, False)
@@ -687,7 +697,7 @@ class DefaultsTests(unittest.TestCase):
             module = load()
             config.fill_missing_settings(module)
             with self.assertRaises(SettingsError) as raised:
-                config.validate(module)
+                settings_validation.validate(module)
         self.assertIn("on_failure replaces play_sound_after_failure", str(raised.exception))
 
     def test_editing_a_missing_setting_appends_it(self):
@@ -721,10 +731,10 @@ class MainScriptTests(unittest.TestCase):
             with support.temporary_settings(append([f'main_script_path = r"{script}"'])) as (
                 _,
                 load,
-            ), mock.patch.object(config, "PYTHON_SCRIPTS_DIR", str(code)), mock.patch.object(
+            ), mock.patch.object(settings_validation, "PYTHON_SCRIPTS_DIR", str(code)), mock.patch.object(
                 config, "BACKEND_DIR", str(code / "pyapp")
             ):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_any_file_in_the_code_folder_is_allowed(self):
         self.check("start.py")
@@ -740,13 +750,13 @@ class MainScriptTests(unittest.TestCase):
             _,
             load,
         ), self.assertRaises(SettingsError) as raised:
-            config.validate(load())
+            settings_validation.validate(load())
         self.assertIn("does not exist", str(raised.exception))
         self.assertIn("main_script_path", str(raised.exception))  # names the setting to fix
 
     def test_a_directory_is_not_reported_as_a_missing_path(self):
         with tempfile.TemporaryDirectory(suffix=".py") as folder:
-            problem = config._main_script_problem(folder)
+            problem = settings_validation._main_script_problem(folder)
         self.assertIsNotNone(problem)
         self.assertIn("or is not a file", problem or "")
 
@@ -785,7 +795,7 @@ class EditingTests(unittest.TestCase):
 
     def test_a_byte_order_mark_is_accepted_and_kept(self):
         with support.temporary_settings(lambda text: "\ufeff" + text) as (path, load):
-            config.validate(load())
+            settings_validation.validate(load())
             settings_edit.edit_settings({"python_version": "3.13"})
             self.assertEqual(load().python_version, "3.13")
             self.assertEqual(path.read_bytes().count(codecs.BOM_UTF8), 1)
@@ -860,7 +870,7 @@ class EditingTests(unittest.TestCase):
         )
         block = ['packages = """', "requests>=2  # via x", "numpy==2.1", '"""']
         with support.temporary_settings(append(block)) as (path, load):
-            config.validate(load())
+            settings_validation.validate(load())
             settings_edit.set_list_setting("packages", ["a", "b>=1"])
             self.assertEqual(support.load_settings_file(path).packages.split(), ["a", "b>=1"])  # still a block
 
@@ -918,7 +928,7 @@ class EditingTests(unittest.TestCase):
     def test_bad_line_in_a_block_is_named(self):
         block = ['packages = """', "requests", "-r base.txt", '"""']
         with support.temporary_settings(append(block)) as (_, load), self.assertRaises(SettingsError) as raised:
-            config.validate(load())
+            settings_validation.validate(load())
         self.assertIn("-r base.txt", str(raised.exception))
 
     def test_unknown_setting_is_an_error(self):

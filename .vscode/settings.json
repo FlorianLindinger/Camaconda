@@ -52,10 +52,13 @@
     "files.insertFinalNewline": true,
     // For the Code Spell Checker extension, if installed: the launcher's name is not a typo.
     "cSpell.words": [
+        "basler",
+        "beamprofiler",
         "Camaconda",
         "libusb",
         "pointgrey",
-        "pyapp"
+        "pyapp",
+        "wincam"
     ],
     "cSpell.diagnosticLevel": "Hint",
 }

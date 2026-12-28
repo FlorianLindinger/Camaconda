@@ -4,12 +4,12 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox, Dropdown
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtGui import QStandardItemModel
 from PySide6.QtWidgets import QLabel
 from src import config
-from src.gui.widgets.choices import Checkbox, Dropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

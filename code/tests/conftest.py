@@ -16,7 +16,7 @@ if str(CODE_DIR) not in sys.path:
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from src.core.log import setup_logging
+from pyapp.DONT_CHANGE.toolkit.log import setup_logging
 
 setup_logging()  # messages reach stdout, where tests read them with capsys
 
@@ -52,12 +52,11 @@ def qapp() -> "QApplication":
 @pytest.fixture
 def window(qapp: "QApplication", tmp_path: Path):
     """The real window with an empty profile; no camera is chosen yet."""
-    import pyqtgraph as pg
     from PySide6.QtCore import QCoreApplication, QEvent
     from src.gui.main_window import MainWindow
     from src.gui.sidebar.display import RoiMode
 
-    from tests.helpers import saved_in
+    from tests.helpers import delete_plot_menus, saved_in
 
     win = MainWindow(open_profile=saved_in(tmp_path / "state"))
     win.show()
@@ -70,13 +69,6 @@ def window(qapp: "QApplication", tmp_path: Path):
         # Flush queued callbacks while the window still exists. Each closed window
         # otherwise keeps thousands of Qt widgets until the test process exits.
         qapp.processEvents()
-        for plot in win.findChildren(pg.PlotWidget):
-            # pyqtgraph owns both menus outside the window's widget tree.
-            item = plot.getPlotItem()
-            if item is None:
-                continue
-            for menu in (plot.getViewBox().menu, item.ctrlMenu):
-                if menu is not None:
-                    menu.deleteLater()
+        delete_plot_menus(win)
         win.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)

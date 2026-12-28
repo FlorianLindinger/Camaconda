@@ -71,7 +71,7 @@ ROI_SUM_UNIT_TOOLTIP = (
 SIDEBAR_MAX_WIDTH_PX = 400  # wider only spreads the settings out
 RECENT_SETTINGS = 5  # copies of the last changed settings in "Recently used" (default)
 RECENT_LABELS = 10  # labels for saved files offered again
-RECENT_SETTINGS_MAX = 20  # most selectable under Advanced; this many names are kept
+RECENT_SETTINGS_MAX = 20  # most selectable under Advanced
 DEAD_PIXEL_UNDO_STEPS = 20  # changes "Undo Last Change" remembers
 COLORMAP_HISTORY_DELAY_MS = 10 * 60 * 1000
 
@@ -188,10 +188,6 @@ ZOOM_SIDE_PANEL_REFRESH_S = 1.0  # side panels while the image is zoomed or move
 DRAG_3D_IMAGE_REFRESH_S = 0.1
 INTERACTION_HOLD_S = 0.25  # "dragging" lasts this long after the last movement
 BANNER_HOLD_S = 0.5  # a warning banner goes away only after its cause is gone this long
-# a window that does not respond for this long counts as frozen (longer while starting):
-# what the program was doing then goes to the log
-FREEZE_LIMIT_S = 2.0
-FREEZE_START_LIMIT_S = 10.0
 MINIMIZED_SLEEP_S = 0.25
 MINIMIZED_CONNECTION_CHECK_S = 5.0  # minimized without reading: check the camera
 

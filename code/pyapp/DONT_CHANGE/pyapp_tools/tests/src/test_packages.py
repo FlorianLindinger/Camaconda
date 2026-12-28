@@ -16,7 +16,7 @@ import support  # first: makes the template importable
 # isort: split
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts import config, settings_edit
+from pyapp.DONT_CHANGE.scripts import config, settings_edit, settings_validation
 from pyapp.DONT_CHANGE.scripts.env import local_packages, pyproject, uv, venv
 from pyapp.DONT_CHANGE.scripts.errors import NeedsVisibleConsole, SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.standalone import python_request
@@ -298,7 +298,7 @@ test = ["pytest"]
             s = SimpleNamespace(**vars(load()))
             s.requirements_path = "source/pyproject.toml"
             s.dependency_groups = ["hardware", "camera"]
-            config.validate(s)
+            settings_validation.validate(s)
             pyproject.reconcile_pyproject(s, (3, 10))
             expected = [
                 "numpy>=2",
@@ -350,16 +350,16 @@ test = ["pytest"]
                     source.write_text(text, encoding="utf-8")
                     s.dependency_groups = groups
                     with self.assertRaisesRegex(SettingsError, "pyproject.toml"):
-                        config.validate(s)
+                        settings_validation.validate(s)
                     self.assertFalse(Path(pyproject.PYPROJECT_PATH).exists())
             source.write_text(self.source, encoding="utf-8")
             s.packages = "other"
             with self.assertRaisesRegex(SettingsError, "empty"):
-                config.validate(s)
+                settings_validation.validate(s)
             s.requirements_path = ""
             s.dependency_groups = ["hardware"]
             with self.assertRaisesRegex(SettingsError, "dependency_groups"):
-                config.validate(s)
+                settings_validation.validate(s)
 
     def test_editing_commands_refuse_before_running_uv_or_writing_settings(self):
         from pyapp.DONT_CHANGE.scripts.dev_tools import package_files, packages
@@ -431,7 +431,7 @@ class RequirementsFileTests(unittest.TestCase):
 
     def test_both_lists_reach_the_environment(self):
         _, load = self.settings_with("# from the file\nnumpy>=2 \\\n    --hash=sha256:aa\n")
-        config.validate(load())
+        settings_validation.validate(load())
         self.assertEqual(config.all_packages(load()), ["requests", "numpy>=2"])
         pyproject.reconcile_pyproject(load(), (3, 14))
         self.assertEqual(pyproject.declared_dependencies(), ["requests", "numpy>=2"])
@@ -441,12 +441,12 @@ class RequirementsFileTests(unittest.TestCase):
             with self.subTest(content=content):
                 _, load = self.settings_with(content)
                 with self.assertRaises(SettingsError) as raised:
-                    config.validate(load())
+                    settings_validation.validate(load())
                 self.assertIn(expected, str(raised.exception))
         path, load = self.settings_with("numpy\n")
         (path.parent / "requirements.txt").unlink()
         with self.assertRaises(SettingsError) as raised:
-            config.validate(load())
+            settings_validation.validate(load())
         self.assertIn("cannot be read", str(raised.exception))
         self.assertIn("requirements_path", str(raised.exception))  # names the setting to fix
         self.assertIn('requirements_path = ""', str(raised.exception))

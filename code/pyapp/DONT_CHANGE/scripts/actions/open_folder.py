@@ -15,6 +15,7 @@ from pyapp.DONT_CHANGE.scripts.app_data import installed_data
 from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
 from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
+from pyapp.DONT_CHANGE.scripts.standalone.app_logs import documents_folder
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import make_abs_path_relative_to_file
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
 
@@ -27,6 +28,14 @@ FOLDERS = {
 }
 
 
+def open_folder(configured: str) -> str:
+    """The full path of open_folder_path, whose first part may be {documents}."""
+    parts = Path(configured).parts
+    if parts[:1] == ("{documents}",):
+        return str(documents_folder().joinpath(*parts[1:]))
+    return make_abs_path_relative_to_file(configured, DEV_SETTINGS_PATH)
+
+
 def main() -> None:
     """Resolve the configured folder, create it if needed and open it in Explorer."""
     kind = sys.argv[1] if len(sys.argv) > 1 else "logs"
@@ -34,7 +43,7 @@ def main() -> None:
     if kind == "folder":
         if not s.open_folder_path:
             raise SettingsError(f'There is no folder to open: open_folder_path is "" in "{DEV_SETTINGS_PATH}".')
-        folder = make_abs_path_relative_to_file(s.open_folder_path, DEV_SETTINGS_PATH)
+        folder = open_folder(s.open_folder_path)
     else:
         setting, description = FOLDERS[kind]
         try:

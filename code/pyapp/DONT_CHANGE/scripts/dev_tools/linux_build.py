@@ -20,7 +20,6 @@ from pyapp.DONT_CHANGE.scripts.config import (
     project_source,
     requirements_file_path,
     settings,
-    validate,
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_CAUTION,
@@ -35,6 +34,7 @@ from pyapp.DONT_CHANGE.scripts.dev_tools import compilation, compile_presets
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import run_choice_menu
 from pyapp.DONT_CHANGE.scripts.dev_tools.named_modules import OPTIONS, named_modules
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 
 # Everything the Linux tools need, installed together so that Linux asks for the password only once.
 LINUX_PACKAGES = (

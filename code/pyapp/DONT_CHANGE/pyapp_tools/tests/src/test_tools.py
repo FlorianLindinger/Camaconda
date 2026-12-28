@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import types
 import unittest
 import zipfile
@@ -26,6 +27,7 @@ with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *
     import _hidden_desktop
     import _ui
     import check_path_lengths as paths_tool
+    import get_startup_time as startup_tool
     import ignore_local_environment_pins as pins_tool
     import test_all_pythons as python_tool
     import test_clean_windows as windows_tool
@@ -825,6 +827,39 @@ class PathLengthTests(unittest.TestCase):
                 paths_tool, "later_paths", return_value=[]
             ), mock.patch("builtins.print"):
                 self.assertEqual(paths_tool.main([]), expected)
+
+
+class StartupTimeTests(unittest.TestCase):
+    def test_the_copy_has_no_builds_logs_and_runtime_state(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve() / "project"
+            left_out = ("logs/a.txt", "code/pyapp/compilation/output/a.exe", "code/pyapp/DONT_CHANGE/tmp/a.txt")
+            copied = ("code/main.py", "code/output/a.txt", "code/pyapp/compilation/presets.json")
+            for name in (*left_out, *copied):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).touch()
+            with mock.patch.object(startup_tool, "PROJECT_ROOT", root):
+                startup_tool.copy_project(Path(folder, "copy"))
+            files = {path.relative_to(Path(folder, "copy")).as_posix() for path in Path(folder, "copy").rglob("*.*")}
+            self.assertEqual(files, set(copied))
+
+    @unittest.skipUnless(os.name == "nt", "Windows locks the working folder of a process")
+    def test_the_copy_stays_until_its_last_run_has_ended(self):
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder, "copy")
+            copy.mkdir()
+            # Fixed test code in the local interpreter; it ends when it gets a line.
+            code = "open('file.txt', 'w').close(); input()"
+            run = subprocess.Popen([sys.executable, "-c", code], cwd=copy, stdin=subprocess.PIPE)  # noqa: S603
+            self.addCleanup(run.kill)
+            deadline = time.monotonic() + 30
+            while not (copy / "file.txt").exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertFalse(startup_tool.remove_copy(copy, wait_seconds=0.2))
+            self.assertTrue((copy / "file.txt").is_file())
+            run.communicate(b"\n")
+            self.assertTrue(startup_tool.remove_copy(copy))
+            self.assertEqual(list(Path(folder).iterdir()), [])
 
 
 # --- Private helpers ---

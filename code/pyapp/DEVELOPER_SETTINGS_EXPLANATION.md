@@ -102,7 +102,7 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `user_settings_path` | `"..\\settings.py"` | Editable portable settings file (any file type; "" disables the shortcut). The installed copy is in user_data_folder. For the default path below, Setup seeds a missing settings.py from default_settings.py next to this file. The app can use import settings. … |
-| `open_folder_path` | `""` | Folder that the Folder shortcut opens, e.g. where the app saves captures or exports, relative to this file, such as "..\\..\\captures"; created on the first click. "" to disable. The shortcut follows a changed path … |
+| `open_folder_path` | `""` | Folder that the Folder shortcut opens, e.g. where the app saves captures or exports, relative to this file, such as "..\\..\\captures"; created on the first click. "" to disable. … |
 | `help_url_or_path` | `""` | Help that the Help shortcut and the taskbar menu's "help" entry open … |
 
 ## Shortcut locations
@@ -217,6 +217,7 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 | --- | --- | --- |
 | `test_runs` | `{}` | Which app tests run automatically. Leave empty to keep the git_hooks "tests" behavior and the usual CI run. Example: {"commit": None, "push": "smoke", "push_main": "all", "github_actions": "all"}. Optional "commit_main" overrides "commit" on main. … |
 | `app_test_workers` | `1` | How many app tests run at the same time, with pytest only; 1 runs them one after another. This also applies to GitHub Actions, whose slower PCs gain less. … |
+| `test_python_versions` | `[]` | Also run the app tests on these Python versions in the GitHub checks, for example \["3.10"\] if people use the app in their own Python 3.10. They get the newest packages that the "packages" setting allows. Try it first: dev run-tests --python 3.10 |
 | `app_check_exclude_folders` | `[]` | Extra folders to skip for Ruff and Pyrefly in local app checks and GitHub Actions. Paths are relative to the repository root, for example \["code/vendor", "code/tests/fixtures"\]. |
 
 ## Icons

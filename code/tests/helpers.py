@@ -4,19 +4,23 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
+import pyqtgraph as pg
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import (
     StatePaths,
     UserState,
     open_state,
 )
-from PySide6.QtCore import QEventLoop, QTimer
+from pyapp.DONT_CHANGE.toolkit import testing
+from pyapp.DONT_CHANGE.toolkit.saved_profile import encode_value
+from PySide6.QtWidgets import QWidget
 from src.gui.bottom_bar import BarPlacement
-from src.gui.widgets.saved_profile import encode_value
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
 
 T = TypeVar("T")
+
+run_events_for = testing.run_events_for
 
 
 def present(value: T | None) -> T:
@@ -60,11 +64,15 @@ def save_values(folder: Path, values: Mapping[str, object]) -> None:
     profile.save()
 
 
-def run_events_for(seconds: float) -> None:
-    """Let Qt handle its events, timers and signals for this long."""
-    loop = QEventLoop()
-    QTimer.singleShot(int(seconds * 1000), loop.quit)
-    loop.exec()
+def delete_plot_menus(window: QWidget) -> None:
+    """Delete the menus that pyqtgraph keeps outside the window's widget tree."""
+    for plot in window.findChildren(pg.PlotWidget):
+        item = plot.getPlotItem()
+        if item is None:
+            continue
+        for menu in (plot.getViewBox().menu, item.ctrlMenu):
+            if menu is not None:
+                menu.deleteLater()
 
 
 def without_fit_consumers(window: "MainWindow") -> None:

@@ -4,7 +4,7 @@ Everything that makes your Python code a Windows app: its settings, the launcher
 environment it runs in, its icons and tools. Your own code lives one folder up, in `code/`
 (`main.py` and your modules); here you mostly edit `developer_settings.py` and `default_settings.py`.
 
-**New here? Follow the [developer checklist](DEVELOPER_CHECKLIST.md).**
+**New here? Follow the [developer checklist](DEVELOPER_CHECKLIST.md) or read the [manual](MANUAL.md).**
 
 - [What is in this folder](#what-is-in-this-folder)
 - [developer_settings.py](#developer_settingspy)
@@ -25,6 +25,7 @@ environment it runs in, its icons and tools. Your own code lives one folder up, 
 | --- | --- | --- | --- |
 | [developer_settings.py](developer_settings.py) | All settings of the app: name, version, Python, packages, shortcuts, logs, windows | edit | commit |
 | [DEVELOPER_SETTINGS_EXPLANATION.md](DEVELOPER_SETTINGS_EXPLANATION.md) | Every setting with its default, to search; Setup keeps it up to date | read | commit |
+| [MANUAL.md](MANUAL.md) | How to set up, share and update your app, the settings by topic, and troubleshooting | read | commit |
 | [DEVELOPER_CHECKLIST.md](DEVELOPER_CHECKLIST.md) | What to do, from the first start to a release | read | commit |
 | `package_files_seen.json` | Your answers when Setup offered the packages of a `requirements.txt`, `pyproject.toml`, ...: not asked again (on any PC) until such a file changes | leave alone | commit |
 | [Open Developer Tools Menu.cmd](Open%20Developer%20Tools%20Menu.cmd) | Menu of all developer tools | use | commit |
@@ -178,6 +179,9 @@ locks for settings and GUI state in a hidden `.pyapp-locks/` subfolder of each d
 If a profile file is unreadable, keep a copy and recover a snapshot from `backups/` before retrying.
 
 ### PySide6 window state
+
+The optional [toolkit](DONT_CHANGE/toolkit/README.md) saves and restores the window, tabs and named widgets for
+you. Without it, do this:
 
 Give each dock and toolbar a stable, unique `objectName`. Set up the default layout before
 restoring it and use `remember_app_window_placement = False` when the app manages geometry.
@@ -379,7 +383,7 @@ the app running. No timing files are kept.
 | `report-problem` | Opens the app's configured problem report form with version details. |
 | `request-feature` | Opens the app's configured feature request form. |
 | `check-for-updates` | Checks GitHub for a newer release of the app and prints the result. |
-| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release your app](../../README.md#release-your-app). |
+| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. Before it asks to continue, it lists packages with newer versions for the app's Python. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release your app](MANUAL.md#release-your-app). |
 
 **App checks.** The menu asks for the levels on each run; Enter uses `project`. On the command
 line `project` is the default too:
@@ -483,6 +487,9 @@ test_runs = {
   `run-tests --workers 4`, several times. Tests with time limits, often GUI tests, can fail on a busy
   PC. GitHub's PCs are slower, so tests that pass in parallel on yours can still fail there. Use
   `run-tests --workers 4` on your PC and keep the setting at 1 in that case.
+- If people also use your app in their own, older Python, set for example `test_python_versions = ["3.10"]`. The GitHub
+  checks then run the tests on it too, with the newest packages that your `packages` setting allows.
+  `run-tests --python 3.10` does the same on your PC, without changing the app's environment.
 - `run-tests --changed` (pytest and a local PC only) runs the tests affected by changed Python code. The first
   run takes all tests to learn what each one uses. It can miss changes to data files and to
   code run in other processes, so run all tests before a release.
@@ -628,6 +635,7 @@ None of these is needed to run your app (paths from the project folder):
 | `.github/CONTRIBUTING.md` | How to work on the template itself. Setup removes it if unchanged. |
 | `.github/SECURITY.md` | Where to report a security problem in the template. Setup removes it if unchanged. |
 | `AGENTS.md` | Instructions for AI coding agents. Keep it if you use one. |
+| `code/pyapp/MANUAL.md` | The manual of PyApp-Template, which is also [on GitHub](https://github.com/FlorianLindinger/PyApp-Template/blob/main/code/pyapp/MANUAL.md). |
 | `code/pyproject.toml` | Ruff, Pyrefly and pytest settings. Without it, the checks use the tools' defaults. |
 | `code/pyapp_api.py` | Only needed if your code uses `import pyapp_api` and also runs without the launcher. |
 | `code/main.py`, `code/pyapp/default_settings.py` | The example app and shipped settings defaults. Point `main_script_path` at your main file. Set `user_settings_path = ""` to disable the Settings shortcut. |

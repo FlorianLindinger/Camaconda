@@ -1,3 +1,4 @@
+import inspect
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -23,12 +24,7 @@ from src.analysis.processing import (
     log_color_levels,
     orient,
 )
-from src.core.utils import (
-    LockedValue,
-    WatchedValue,
-    com_port_sort_key,
-    suppress_print,
-)
+from src.core.utils import com_port_sort_key
 
 from tests.helpers import present
 
@@ -431,32 +427,12 @@ def test_fit_summary_texts():
     assert "150" in medium and "150" in compact
 
 
-def test_utils():
-    box = LockedValue(1)
-    assert box.swap(2) == 1 and box.get() == 2
-    image, other = object(), object()
-    watched: WatchedValue[object | None] = WatchedValue(None)
-    watched.set(image)
-    assert watched.unread(image) and not watched.unread(other)
-    assert watched.get() is image and not watched.unread(image)
+def test_com_ports_are_sorted_by_number():
     assert sorted(["COM10", "COM2", "/dev/ttyUSB0"], key=com_port_sort_key) == [
         "/dev/ttyUSB0",
         "COM2",
         "COM10",
     ]
-
-
-def test_suppress_print_only_affects_this_thread(capsys: pytest.CaptureFixture[str]):
-    import threading
-
-    with suppress_print():
-        print("hidden")
-        thread = threading.Thread(target=lambda: print("visible"))
-        thread.start()
-        thread.join()
-    print("after")
-    out = capsys.readouterr().out
-    assert "hidden" not in out and "visible" in out and "after" in out
 
 
 def test_gaussian_image_peaks_at_center():
@@ -1076,3 +1052,39 @@ def test_partial_backup_batch_is_rolled_back_before_retry(
     assert path.read_bytes() == before
     stability.append_csv(path, series, {}, 0)
     assert len(path.read_bytes().splitlines()) == 5
+
+
+def test_fit_derivatives_match_numeric_ones():
+    """A wrong derivative only slows the fit down or stops it early: check it directly."""
+    from src.analysis.fitting import _model_and_jacobian
+
+    rows, cols = np.mgrid[0:24, 0:30].astype(np.float64)
+    point = np.array([40.0, 14.2, 11.7, 13.0, 8.0, 0.4, 3.0])
+    # as compiled, and as plain Python: both must agree with the numbers
+    for function in (_model_and_jacobian, inspect.unwrap(_model_and_jacobian)):
+        _model, *derivatives = function(cols, rows, *point)
+        for index, derivative in enumerate(derivatives):
+            step = np.zeros(7)
+            step[index] = 1e-5
+            above, below = (
+                function(cols, rows, *(point + sign * step))[0] for sign in (1, -1)
+            )
+            assert derivative == pytest.approx((above - below) / 2e-5, abs=1e-5)
+
+
+@pytest.mark.parametrize("factor", [1, 3])
+def test_marker_inverts_the_image_so_it_is_visible_on_any_color(factor: int):
+    size = 21 * factor
+    for circle, on, off in (
+        (False, (10, 10), (10, 15)),  # the X: its center, not beside it
+        (True, (10, 15), (10, 10)),  # the circle: its edge, not its center
+    ):
+        image = np.full((size, size, 3), 40, dtype=np.uint8)
+        processing.invert_marker_inplace(
+            image, 10, 10, 5, supersample_factor=factor, circle=circle
+        )
+        center = factor // 2
+        row, column = (value * factor + center for value in on)
+        assert image[row, column].tolist() == [215] * 3
+        row, column = (value * factor + center for value in off)
+        assert image[row, column].tolist() == [40] * 3

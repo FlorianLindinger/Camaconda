@@ -316,8 +316,8 @@ class StatusReports(QObject):
     def _show_tray_message(
         self, title: str, message: str, icon_type: QSystemTrayIcon.MessageIcon
     ) -> None:
-        """A Windows notification: PyApp's when launched by it, else Qt's tray icon."""
-        if pyapp_api.launched():
+        """A Windows notification: PyApp's where it works, else Qt's tray icon."""
+        if config.COMPILED or pyapp_api.launched():
             # a toast takes about a second: not on the GUI thread
             threading.Thread(
                 target=pyapp_api.notify,

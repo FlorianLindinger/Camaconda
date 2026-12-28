@@ -7,13 +7,26 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QDesktopServices, QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    QLabel,
+    QMessageBox,
+)
 from src import config
 from src.gui.bottom_bar import BarPlacement
 
-from tests.helpers import present, returns, run_events_for, save_values, saved_in
+from tests.helpers import (
+    present,
+    records,
+    returns,
+    run_events_for,
+    save_values,
+    saved_in,
+)
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -449,3 +462,47 @@ def test_review_dead_pixel_preview_and_recording_hint(
     assert "GaSe.test_0" in selector.folder_label.text()
     window.metrics_controls.low_rate_button.widget.click()
     assert window.settings.d4s_rate_hz == 2 and window.settings.d80_rate_hz == 1
+
+
+def test_session_buttons_ask_for_a_name_or_a_folder(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    from src.core import session
+
+    opened: list[tuple[object, ...]] = []
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    monkeypatch.setattr(QDesktopServices, "openUrl", records(opened))
+    controls = window.save_controls.session
+    monkeypatch.setattr(QInputDialog, "getText", returns(("GaSe", False)))
+    controls._on_start_or_end()  # cancelled
+    controls._open_notes()
+    assert session.active_session() is None and not opened
+    monkeypatch.setattr(QInputDialog, "getText", returns(("GaSe", True)))
+    controls._on_start_or_end()
+    folder = present(session.active_session())
+    controls._open_notes()
+    assert (folder / session.NOTES_FILE).exists() and len(opened) == 1
+    controls._on_start_or_end()  # the same button ends it
+    assert session.active_session() is None
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", returns(""))
+    controls._on_open()  # cancelled
+    assert session.active_session() is None
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", returns(str(folder)))
+    controls._on_open()
+    assert session.active_session() == folder
+
+
+def test_a_session_that_cannot_be_created_is_reported(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    from src.core import session
+
+    blocked = tmp_path / "a file, not a folder"
+    blocked.touch()
+    monkeypatch.setattr(config, "CAPTURES_DIR", blocked)
+    window.save_controls.session.start("GaSe")
+    assert session.active_session() is None
+    assert "Could not start the session" in capsys.readouterr().out

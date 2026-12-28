@@ -29,6 +29,7 @@ from pyapp.DONT_CHANGE import app_api
 from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
 from pyapp.DONT_CHANGE.scripts.compiled import lifecycle
 from pyapp.DONT_CHANGE.scripts.dev_tools import (
+    build_code,
     build_jump_list,
     build_parts,
     compilation,
@@ -676,6 +677,27 @@ class AddedPackages(unittest.TestCase):
             app_packages._download_uv(self.root)
         self.assertEqual(["--ssl-revoke-best-effort" in command for command, _ in calls], [False, True])
 
+    def test_the_newest_versions_come_first_and_wheels_only_as_a_fallback(self):
+        ok, failed, old = (
+            app_packages.Result(True, "+ a==2"),
+            app_packages.Result(False, "Failed to build b"),
+            app_packages.Result(True, "+ a==1"),
+        )
+        for answers, expected in (
+            ([ok], (True, ["+ a==2"], [False])),
+            ([failed, old], (True, ["Failed to build b", "maybe older", "+ a==1"], [False, True])),
+            ([failed, app_packages.Result(False, "no wheels")], (False, ["Failed to build b"], [False, True])),
+        ):
+            succeeds, texts, only_wheels = expected
+            with self.subTest(texts=texts), mock.patch.object(app_packages, "_run", side_effect=answers) as run:
+                result = app_packages._install_newest(["uv", "pip", "install"], ["a"], {})
+                self.assertEqual(result.ok, succeeds)
+                for text in texts:
+                    self.assertIn(text, result.output)
+                commands = [call[0][0] for call in run.call_args_list]
+                self.assertEqual(["--only-binary" in command for command in commands], only_wheels)
+                self.assertEqual([command[-2:] for command in commands], [["--", "a"]] * len(commands))
+
     def test_without_a_build_nothing_can_be_installed(self):
         self.assertFalse(app_api.can_add_packages())
         self.assertEqual((app_api.added_packages_size(), app_api.delete_added_packages()), (0, ""))
@@ -708,9 +730,9 @@ class BuildParts(unittest.TestCase):
         code = (
             "import sys\nfrom types import SimpleNamespace\n"
             "def start():\n    raise SystemExit(0)\n"
-            f"sys.modules[{build_parts.PACKAGE!r}] = SimpleNamespace(start=start)\n"
+            f"sys.modules[{build_code.PACKAGE!r}] = SimpleNamespace(start=start)\n"
             "try:\n"
-            f"{textwrap.indent(build_parts.NUITKA_START_CODE, '    ')}"
+            f"{textwrap.indent(build_code.NUITKA_START_CODE, '    ')}"
             "except BaseException:\n    pass\n"
             "raise RuntimeError('main ran')\n"
         )
@@ -741,7 +763,7 @@ class BuildParts(unittest.TestCase):
                 picture = Path(options[0].split("=", 1)[1]).read_bytes()
                 self.assertEqual(picture[:8], b"\x89PNG\r\n\x1a\n")
                 self.assertEqual((int.from_bytes(picture[16:20], "big"), int.from_bytes(picture[20:24], "big")), size)
-                hook = Path(folders[backend], "hooks", f"hook-{build_parts.PACKAGE}.py")
+                hook = Path(folders[backend], "hooks", f"hook-{build_code.PACKAGE}.py")
                 self.assertEqual(hook.is_file(), backend == "pyinstaller")
                 if hook.is_file():
                     self.assertIn("pyapp_move_bar", hook.read_text(encoding="utf-8"))
@@ -762,7 +784,7 @@ class BuildParts(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows programs")
     def test_the_package_runs_without_the_launcher(self):
-        entry = ("Logs", "folder", f"{build_parts.DATA_FOLDER}\\logs", "logs")
+        entry = ("Logs", "folder", f"{build_jump_list.DATA_FOLDER}\\logs", "logs")
         settings = ("Open Settings", "editor", build_jump_list.SETTINGS_TARGET, "settings")
         wish = ("Request a feature", "url", f"https://example.com/?version={build_jump_list.SYSTEM}", "")
         licenses = ("Version and licenses", "folder", build_jump_list.LICENSES_TARGET, "")
@@ -796,7 +818,7 @@ class BuildParts(unittest.TestCase):
             "menu.start = lambda entries, icons, program: print(json.dumps(entries))\n"
             "p.start()\nimport settings\nassert settings.answer == 42\nprint(json.dumps(p.INFO))"
         )
-        (self.folder / build_parts.PACKAGE / "licenses.txt").write_text("texts", encoding="utf-8")
+        (self.folder / build_code.PACKAGE / "licenses.txt").write_text("texts", encoding="utf-8")
         # Fixed code in this interpreter.
         shown = subprocess.run(  # noqa: S603
             [sys.executable, "-c", code], env=self.with_launcher(env), capture_output=True, text=True, check=True
@@ -879,14 +901,14 @@ class BuildParts(unittest.TestCase):
         (script,) = build_parts.end_scripts(self.folder, "pyinstaller")
         compile(Path(script).read_text(encoding="utf-8"), script, "exec")
         self.assertEqual(build_parts.end_scripts(self.folder, "nuitka"), [])
-        self.assertIn(repr("\n" + build_parts.END_CODE), build_parts.NUITKA_PLUGIN)
+        self.assertIn(repr("\n" + build_code.END_CODE), build_code.NUITKA_PLUGIN)
 
     def test_license_copy_is_only_needed_for_a_taskbar_entry(self):
         for has_entry in (True, False):
             with self.subTest(has_entry=has_entry), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 data = root / "data"
-                bundled = root / build_parts.PACKAGE / "licenses.txt"
+                bundled = root / build_code.PACKAGE / "licenses.txt"
                 entries = [("Licenses", "folder", build_jump_list.LICENSES_TARGET, "")] if has_entry else []
                 parts = build_parts.Parts(
                     "App", entries=entries, user_state_mode="installed", user_data_folder=str(data)
@@ -963,7 +985,7 @@ class BuildParts(unittest.TestCase):
         self.assertEqual([path.name for path in data], ["sound-success.wav"])
         self.assertIsNone(options["console"])
         self.add(parts._replace(update_repository="me/app", update_hint=True, preset="fast"), "nuitka")
-        code = (self.folder / build_parts.PACKAGE / "__init__.py").read_text(encoding="utf-8")
+        code = (self.folder / build_code.PACKAGE / "__init__.py").read_text(encoding="utf-8")
         self.assertIn("preset='fast'", code)
         compile(code, "package", "exec")
         self.assertIn("'restart_after_crash': 2", code)

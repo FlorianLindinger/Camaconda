@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
+from pyapp.DONT_CHANGE.toolkit.choices import SourceDropdown
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QWidget
@@ -17,8 +19,6 @@ from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BarPlacement
 from src.gui.sidebar.display import RoiMode, StartZoom
-from src.gui.widgets.choices import SourceDropdown
-from src.gui.widgets.sidebar import CollapsibleSection
 
 from tests.helpers import (
     present,
@@ -809,8 +809,8 @@ def test_settings_saved_per_camera_say_so(window: "MainWindow"):
         assert len(setting.findChildren(QLabel, "per_camera_symbol")) == 1
     assert PER_CAMERA_NOTE in window.bars.status_auto_exposure_checkbox.toolTip()
     assert PER_CAMERA_NOTE not in fit.fit_rate_selector.toolTip()
-    window.important_settings.set_names(["fit_max_width_px", "fit_max_rate_hz"])
-    marked, other = window.important_settings.copies
+    window.important.set_names(["fit_max_width_px", "fit_max_rate_hz"])
+    marked, other = window.important.copies
     assert marked.findChildren(QLabel, "per_camera_symbol")
     assert not other.findChildren(QLabel, "per_camera_symbol")
 
@@ -1392,3 +1392,76 @@ def test_switching_the_driver_warns_and_disconnects_the_camera(
     while window.camera_manager._driver_change_running and time.monotonic() < deadline:
         run_events_for(0.05)
     assert changes == [(usb_driver.SWITCH, "X")]
+
+
+def test_averages_stay_within_the_memory_budget(
+    window: "MainWindow",
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    manager = window.camera_manager
+    controls = manager._average_controls()
+    frame = np.zeros((1000, 1000), dtype=np.uint16)
+    monkeypatch.setattr(window.acquisition, "frame_info", frame)
+    monkeypatch.setattr(config, "RECORDING_AVERAGE_BYTES", 200_000_000)
+    manager.set_average("camera_average_frames", 5)
+    assert window.settings.camera_average_frames == 5
+    controls["camera_average_frames"].set(5000)
+    manager.set_average("camera_average_frames", 5000)
+    assert window.settings.camera_average_frames == 5  # refused, and shown so
+    assert controls["camera_average_frames"].get() == 5
+    assert "Limit is" in capsys.readouterr().out
+    # a larger image arrived: only the averages it was computed for are reset
+    manager.reset_large_averages((7, 1, 1))
+    assert window.settings.camera_average_frames == 5
+    manager.reset_large_averages((5, 1, 1))
+    assert window.settings.camera_average_frames == 1
+    assert controls["camera_average_frames"].get() == 1
+
+
+def test_camera_limits_that_cannot_be_saved_are_taken_back(
+    window: "MainWindow",
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    from cameras import Camera
+
+    def full_disk(_camera: Camera) -> None:
+        raise OSError("disk full")
+
+    camera = Camera()
+    window.camera_manager.on_source_changed(camera)
+    limit = camera.max_power_allowed_percent
+    monkeypatch.setattr("src.gui.window.camera.save_camera_limits", full_disk)
+    monkeypatch.setattr("src.gui.window.status.save_camera_limits", full_disk)
+    window.camera_manager.set_camera_limit("max_power_allowed_percent", limit / 2)
+    assert camera.max_power_allowed_percent == limit
+    assert window.advanced_controls.max_power_selector.get() == limit
+    window.status_reports.set_power_messages_disabled(True)
+    assert camera.power_messages_enabled
+    assert not window.advanced_controls.disable_power_messages_checkbox.get()
+    assert capsys.readouterr().out.count("disk full") == 2
+
+
+def test_a_dead_pixel_step_is_kept_when_undoing_cannot_be_saved(
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from cameras import Camera
+
+    def full_disk(*_args: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(config, "CAMERA_DATA_DIR", tmp_path)
+    camera = Camera()
+    window.camera_manager.on_source_changed(camera)
+    controls = window.dead_pixel_controls
+    controls._store([(3, 4)])
+    with monkeypatch.context() as patch:
+        patch.setattr("src.gui.sidebar.dead_pixels.save_dead_pixels", full_disk)
+        controls.undo()
+    assert tuple(camera.dead_pixels) == ((3, 4),)
+    assert controls.undo_dead_button.isEnabled()
+    controls.undo()
+    assert tuple(camera.dead_pixels) == ()

@@ -14,10 +14,10 @@ from collections.abc import Sequence
 def main(argv: Sequence[str] | None = None) -> int:
     # GUI imports only here: the fit worker process imports this module too
     import cv2
+    from pyapp.DONT_CHANGE.toolkit.log import setup_logging
     from PySide6.QtWidgets import QApplication
 
     from src.config import OPENCV_THREADS
-    from src.core.log import setup_logging
     from src.gui.main_window import MainWindow
     from src.gui.performance_test import DEFAULT_FPS, DEFAULT_SIZE, PerformanceTest
 

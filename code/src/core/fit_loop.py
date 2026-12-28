@@ -10,6 +10,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 import cv2
 import numpy as np
+from pyapp.DONT_CHANGE.toolkit.utils import call_by_name, prepare_worker_process
 from src import config
 from src.analysis.processing import (
     FitSummary,
@@ -19,7 +20,6 @@ from src.analysis.processing import (
 )
 from src.core.regions import RoiBounds, roi_bounds, roi_bounds_from_shape
 from src.core.state import FitIntensityBounds, FitJob, FitResult, Settings, SharedData
-from src.core.utils import call_by_name, prepare_worker_process
 
 log = logging.getLogger(__name__)
 

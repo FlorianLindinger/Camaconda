@@ -19,7 +19,7 @@ from project_location import DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config
+from pyapp.DONT_CHANGE.scripts import config, settings_validation
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
 from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
 
@@ -59,7 +59,7 @@ class SyncTests(unittest.TestCase):
         for rule in ({"push": "manual"}, {"unknown": "all"}):
             fixture = support.temporary_settings(lambda text, rule=rule: text + f"test_runs = {rule!r}\n")
             with fixture as (_, load), self.assertRaisesRegex(SettingsError, "test_runs"):
-                config.validate(load())
+                settings_validation.validate(load())
 
     def test_the_template_itself_gets_no_app_workflows(self):
         actions = ["leaks-main", "checks-main"]
@@ -190,6 +190,13 @@ class SettingTests(unittest.TestCase):
             sync_app_workflows(["compile-all"], str(source), str(target))
             self.assertEqual(path.read_bytes(), (source / "compile.yml").read_bytes())
 
+    def test_gitleaks_scans_every_commit_of_a_pull_request(self):
+        # GitHub sets "before" for a later push to a pull request too. It would leave out the earlier commits.
+        workflow = (DONT_CHANGE / "data/workflows/leaks.yml").read_text(encoding="utf-8")
+        (base,) = re.findall(r"BASE_SHA: \$\{\{ (.+) \}\}", workflow)
+        self.assertEqual(base.split(" || ")[0], "github.event.pull_request.base.sha")
+        self.assertEqual(base.split(" || ")[-1], "github.event.before")
+
     def test_the_leak_check_skips_only_existing_launcher_files_with_sample_keys(self):
         # Without this allowlist, the first push of every new app fails on the launcher's own files.
         workflow = (DONT_CHANGE / "data/workflows/leaks.yml").read_text(encoding="utf-8")
@@ -210,7 +217,7 @@ class SettingTests(unittest.TestCase):
 
         with support.temporary_settings(enable_both) as (_, load), tempfile.TemporaryDirectory() as folder:
             settings = load()
-            config.validate(settings)
+            settings_validation.validate(settings)
             source = DONT_CHANGE / "data/workflows"
             target = Path(folder) / ".github/workflows"
             self.assertEqual(
@@ -238,6 +245,15 @@ class SettingTests(unittest.TestCase):
             self.assertIn("--assume-yes-for-downloads", command())
         with mock.patch.dict(os.environ, {"CI": ""}):
             self.assertNotIn("--assume-yes-for-downloads", command())
+
+    def test_only_the_job_without_the_apps_packages_may_sign_and_publish(self):
+        workflow = (DONT_CHANGE / "data/workflows/compile.yml").read_text(encoding="utf-8")
+        build, publish = workflow.split("\n  publish:\n")
+        self.assertIn("run.bat dev sync", build)
+        self.assertIn("contents: read", build)
+        self.assertNotIn(": write", build)
+        self.assertIn("id-token: write", publish)
+        self.assertNotIn("run.bat", publish)
 
     @unittest.skipUnless(shutil.which("powershell"), "needs Windows PowerShell")
     def test_a_release_is_published_only_after_its_files_are_uploaded(self):
@@ -285,7 +301,7 @@ class SettingTests(unittest.TestCase):
         source = DONT_CHANGE / "data/workflows"
         with support.temporary_settings() as (_, load), tempfile.TemporaryDirectory() as folder:
             settings = load()
-            config.validate(settings)
+            settings_validation.validate(settings)
             target = Path(folder)
             self.assertEqual(
                 sync_app_workflows(settings.github_actions, str(source), str(target)),
@@ -308,17 +324,17 @@ class SettingTests(unittest.TestCase):
             return text + 'github_actions = ["nope"]\r\n'
 
         with support.temporary_settings(bad) as (_, load), self.assertRaises(SettingsError) as raised:
-            config.validate(load())
+            settings_validation.validate(load())
         self.assertIn("github_actions", str(raised.exception))
 
     def test_each_workflow_accepts_one_scope(self):
         with support.temporary_settings() as (_, load):
             settings = SimpleNamespace(**vars(load()))
             settings.github_actions = ["leaks-all", "checks-main", "compile-main"]
-            config.validate(settings)
+            settings_validation.validate(settings)
             settings.github_actions.append("leaks-main")
             with self.assertRaisesRegex(SettingsError, "choose one variant per workflow"):
-                config.validate(settings)
+                settings_validation.validate(settings)
 
 
 if __name__ == "__main__":

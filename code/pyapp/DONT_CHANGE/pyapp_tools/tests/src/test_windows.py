@@ -247,7 +247,7 @@ class WindowsProcessTests(unittest.TestCase):
         self.assertEqual(self.registry.records()[0], [])
 
     def test_a_watchdog_error_ends_the_app_it_started(self):
-        from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog
+        from pyapp.DONT_CHANGE.scripts.runtime import run_control
 
         ready = self.folder / "grandchild"
         app_source = (
@@ -261,11 +261,11 @@ class WindowsProcessTests(unittest.TestCase):
         self.addCleanup(lambda: app.kill() if app.poll() is None else None)
         self.assertTrue(wait_for(lambda: ready.exists() and ready.read_text() != ""), "the test app did not start")
         grandchild = int(ready.read_text())
-        bg_watchdog.end_started_app(app)
+        run_control.end_started_app(app)
         self.assertIsNotNone(app.poll())
         self.assertTrue(wait_for(lambda: not running(grandchild)), "a child of the app survived")
-        bg_watchdog.end_started_app(app)  # an ended app is fine
-        bg_watchdog.end_started_app(None)  # so is none
+        run_control.end_started_app(app)  # an ended app is fine
+        run_control.end_started_app(None)  # so is none
 
     def test_stop_refuses_an_endless_timeout(self):
         with self.assertRaises(ValueError):

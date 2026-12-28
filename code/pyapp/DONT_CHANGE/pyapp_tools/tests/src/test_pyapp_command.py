@@ -12,7 +12,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Union
 from unittest import mock
 
 import support  # noqa: F401 - first: makes the template importable
@@ -76,6 +76,28 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(files["code/pyapp/developer_settings.py"], changed)  # line endings kept too
         self.assertEqual(sorted(path.name for path in self.root.iterdir()), ["Größe & Co", "template.zip"])
 
+    def test_new_fills_an_empty_folder_but_keeps_one_with_files(self):
+        project = self.root / "App"
+        project.mkdir()
+        tool.new_app(self.root, "App", self.archive)
+        files = files_in(project)
+        self.assertEqual(set(files), set(TEMPLATE))
+        with self.assertRaisesRegex(tool.UserError, "already exists"):
+            tool.new_app(self.root, "App", self.archive)
+        self.assertEqual(files_in(project), files)
+
+    def test_a_failed_new_keeps_the_empty_folder(self):
+        (self.root / "App").mkdir()
+        broken = self.root / "broken.zip"
+        broken.write_bytes(b"no ZIP")
+        with self.assertRaisesRegex(tool.UserError, "Cannot unpack"):
+            tool.new_app(self.root, "App", broken)
+        self.assertTrue((self.root / "App").is_dir())
+
+    def test_add_without_a_folder_points_to_new(self):
+        with self.assertRaisesRegex(tool.UserError, "pyapp-template new"):
+            tool.add_launcher(self.root / "missing", None, None, self.archive)
+
     def test_smoke_new_without_a_name_uses_the_default(self):
         with mock.patch.object(Path, "cwd", return_value=self.root), mock.patch.object(tool, "run_setup") as setup:
             self.assertEqual(tool.main(["new", "--zip", str(self.archive)]), 0)
@@ -135,6 +157,7 @@ class CommandTests(unittest.TestCase):
 
     def test_new_refuses_an_existing_folder_and_unusable_names(self):
         (self.root / "Taken").mkdir()
+        (self.root / "Taken" / "mine.txt").touch()
         for name in ("Taken", "", " x", "a/b", "..", "a:b", "nul", "CON.txt", "end."):
             with self.subTest(name=name), self.assertRaises(tool.UserError):
                 tool.new_app(self.root, name, self.archive)
@@ -179,6 +202,84 @@ class CommandTests(unittest.TestCase):
                     tool.add_launcher(project, None, main_script, self.archive)
                 self.assertIn(message, str(raised.exception))
                 self.assertEqual(files_in(project), files)
+
+    def add_in_a_terminal(self, project: Path, answer: Union[str, BaseException], *arguments: str) -> int:
+        with mock.patch.object(tool.sys, "stdin", mock.Mock(isatty=lambda: True)), mock.patch(
+            "builtins.input", side_effect=[answer]
+        ), contextlib.redirect_stderr(self.output):
+            return tool.main(["add", str(project), "--zip", str(self.archive), *arguments])
+
+    def test_add_moves_the_app_into_a_code_folder_after_asking(self):
+        stays = {
+            "README.md": b"r",
+            "requirements.txt": b"numpy\n",
+            ".env": b"e",
+            "env/pyvenv.cfg": b"",
+            "docs/a.md": b"",
+        }
+        moves = {"app.py": b"mine", "other.py": b"", "data/x.csv": b"1", "helpers/__init__.py": b""}
+        project = self.project({**stays, **moves})
+        self.assertEqual(self.add_in_a_terminal(project, "y", "--main", "app.py"), 0)
+        files = files_in(project)
+        self.assertEqual({name: files[name] for name in stays}, stays)
+        self.assertEqual({name: files["code/" + name] for name in moves}, moves)
+        self.assertFalse(set(files) & set(moves))
+        self.assertIn(b'main_script_path = "..\\\\app.py"', files[tool.SETTINGS])
+        self.assertIn('1. Double-click "Setup - run first.cmd"', self.output.getvalue())
+
+    def test_add_takes_a_main_file_with_an_absolute_path(self):
+        project = self.project({"src/app.py": b"", "other.py": b""})
+        self.assertEqual(self.add_in_a_terminal(project, "y", "--main", str(project / "src" / "app.py")), 0)
+        self.assertIn(b'main_script_path = "..\\\\src\\\\app.py"', files_in(project)[tool.SETTINGS])
+
+    def test_add_checks_the_paths_before_it_asks(self):
+        files = {"app.py": b"", "docs/conf.py": b"", "downloads/template.zip": self.archive.read_bytes()}
+        project = self.project(files)
+        outside = self.root / "outside.py"
+        outside.touch()
+        for arguments, message in (
+            (("--main", "docs/conf.py"), "would not move"),
+            (("--main", str(outside)), "would not move"),
+            (("--zip", str(project / "downloads" / "template.zip")), "outside the project folder"),
+        ):
+            with self.subTest(arguments), mock.patch.object(tool, "_move_back") as moved_back:
+                self.assertEqual(self.add_in_a_terminal(project, "y", *arguments), 1)
+                self.assertIn(message, self.output.getvalue())
+                moved_back.assert_not_called()
+                self.assertEqual(files_in(project), files)
+
+    def test_the_end_of_the_input_cancels_add(self):
+        project = self.project({"app.py": b""})
+        self.assertEqual(self.add_in_a_terminal(project, EOFError()), 130)
+        self.assertIn("Canceled", self.output.getvalue())
+        self.assertEqual(files_in(project), {"app.py": b""})
+
+    def test_add_leaves_an_app_without_a_code_folder_alone_when_it_should(self):
+        broken = self.root / "broken.zip"
+        broken.write_bytes(b"no ZIP")
+        packaged = {"app.py": b"", "pyproject.toml": b'[build-system]\nrequires = ["x"]\n'}
+        cases = {
+            "answered no": ({"app.py": b""}, "", (), "Nothing was changed"),
+            "broken download": ({"app.py": b"", "x/y.txt": b""}, "y", ("--zip", str(broken)), "Cannot unpack"),
+            "several files": ({"a.py": b"", "b.py": b""}, "y", (), "--main a.py"),
+            "missing main": ({"a.py": b""}, "y", ("--main", "b.py"), "does not exist"),
+            "a package": (packaged, "y", (), 'no folder named "code"'),
+        }
+        for label, (files, answer, arguments, message) in cases.items():
+            with self.subTest(label), tempfile.TemporaryDirectory(dir=str(self.root)) as folder:
+                project = Path(folder)
+                for name, data in files.items():
+                    (project / name).parent.mkdir(exist_ok=True)
+                    (project / name).write_bytes(data)
+                self.assertEqual(self.add_in_a_terminal(project, answer, *arguments), 1)
+                self.assertIn(message, self.output.getvalue())
+                self.assertEqual(files_in(project), files)
+                self.assertFalse((project / "code").exists())
+
+    def test_smoke_without_a_command_it_explains_both(self):
+        self.assertEqual(tool.main([]), 0)
+        self.assertIn('pyapp-template new "My App"', self.output.getvalue())
+        self.assertIn("pyapp-template add", self.output.getvalue())
 
     def test_add_starts_the_named_file_in_a_subfolder(self):
         project = self.project({"code/src/app.py": b"", "code/main.py": b""})

@@ -4,6 +4,11 @@ from __future__ import annotations  # MainWindow only in annotations: see TYPE_C
 
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox, RadioButtons
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtWidgets import QHBoxLayout, QWidget
 from src import config
 from src.analysis import stability
@@ -16,11 +21,6 @@ from src.gui.panels.metrics import (
 )
 from src.gui.panels.stability import LONG_TERM_FOLDER
 from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox, RadioButtons
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

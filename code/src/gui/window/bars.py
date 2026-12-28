@@ -6,6 +6,11 @@ from functools import partial
 from math import isfinite
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.item_order import edit_item_order
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.terminal import message_color
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QStatusBar, QWidget
@@ -21,17 +26,13 @@ from src.gui.bottom_bar import (
     readout_segments,
     readout_values,
 )
+from src.gui.icons import draw_bolt, draw_flag, draw_target, set_symbol
 from src.gui.image_view import distance_text
 from src.gui.label_field import LabelField
 from src.gui.per_camera import camera_icon, with_note
 from src.gui.sidebar.advanced import REPORT_TEXT
 from src.gui.sidebar.display import RoiMode
 from src.gui.sidebar.performance import SHORT_NAMES
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.item_order import edit_item_order
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.terminal import message_color
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -109,7 +110,6 @@ class Bars(QObject):
         # the symbol goes to the right of the text
         self.status_bg_button.widget.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.status_bg_button.widget.setAccessibleName("Take background")
-        self.set_snapshot_icons()
         self.status_snapshot_button.widget.setAccessibleName("Snapshot")
         self.status_bg_checkbox.widget.setText("Sub. BG")
         self.status_bg_checkbox.setToolTip(
@@ -146,23 +146,17 @@ class Bars(QObject):
             tooltip="Start or stop recording (Ctrl+R)",
         )
         self.status_record_button.widget.setAccessibleName("Record")
-        self._record_icons = (
-            _record_icon(self.window.palette().buttonText().color()),
-            _stop_icon(),
-        )
-        self.status_record_button.widget.setIcon(self._record_icons[0])
         self.status_captures_button = Button(
             self.window.captures.open_captures_folder,
             "",
             tooltip="Open the captures folder",
         )
         self.status_captures_button.widget.setAccessibleName("Open captures folder")
-        self.status_captures_button.widget.setIcon(
-            _folder_icon(self.window.palette().buttonText().color())
-        )
+        self.set_icons()
         self.status_report_button = Button(
-            self.window._report_problem, "⚑", tooltip=REPORT_TEXT.removesuffix("…")
+            self.window._report_problem, "", tooltip=REPORT_TEXT.removesuffix("…")
         )
+        set_symbol(self.status_report_button.widget, draw_flag)
         self.status_report_button.widget.setAccessibleName("Report a problem")
         self.status_average_selector = IntSelector(
             self.window.camera_controls.camera_avg_selector.set_and_trigger,
@@ -201,12 +195,14 @@ class Bars(QObject):
             self._zoom_buttons.append(button)
         self.status_center_button = Button(
             self.window.camera_views.center_on_peak,
-            "⌖",
+            "",
             tooltip="Center on the brightest pixel of the whole image: moves the ROI in "
             "ROI mode, the view in Zoomed mode",
         )
+        set_symbol(self.status_center_button.widget, draw_target)
         self.status_center_button.widget.setAccessibleName("Center on peak")
         self.status_performance_button = Button(self._cycle_performance, "")
+        set_symbol(self.status_performance_button.widget, draw_bolt)
         self.status_performance_button.widget.setAccessibleName("Performance preset")
         # widths and icons grow with the font size chosen for their bar
         self._bar_base_point_size = max(1, status_bar.font().pointSize())
@@ -297,7 +293,7 @@ class Bars(QObject):
             auto.set(camera.auto_exposure_checkbox.get())
         performance = self.window.performance
         preset = performance.preset_dropdown.get()
-        self.status_performance_button.widget.setText(f"⚡ {SHORT_NAMES[preset]}")
+        self.status_performance_button.widget.setText(SHORT_NAMES[preset])
         self.status_performance_button.widget.setToolTip(
             f"Performance: {preset}. Click for {performance.next_preset}."
         )
@@ -337,10 +333,16 @@ class Bars(QObject):
         self.window.performance.cycle()
         self.refresh_bottom_bar()
 
-    def set_snapshot_icons(self) -> None:
-        icon = camera_icon(self.window.palette().buttonText().color())
+    def set_icons(self) -> None:
+        """Draw the icons in the text color, also after it changed."""
+        color = self.window.palette().buttonText().color()
+        icon = camera_icon(color)
         self.status_snapshot_button.widget.setIcon(icon)
         self.status_bg_button.widget.setIcon(icon)
+        self.status_captures_button.widget.setIcon(_folder_icon(color))
+        self._record_icons = (_record_icon(color), _stop_icon())
+        recording = self.window.acquisition.recorder.is_recording
+        self.status_record_button.widget.setIcon(self._record_icons[recording])
 
     def _scale_bottom_controls(self) -> None:
         """Size the fixed-width bar controls for the font size of their bar."""
@@ -363,6 +365,9 @@ class Bars(QObject):
             ("snapshot", self.status_snapshot_button),
             ("record", self.status_record_button),
             ("captures", self.status_captures_button),
+            ("report", self.status_report_button),
+            ("center_peak", self.status_center_button),
+            ("performance", self.status_performance_button),
         ):
             icon_size = round(16 * scale(key))
             button.widget.setIconSize(QSize(icon_size, icon_size))
@@ -462,12 +467,10 @@ class Bars(QObject):
     def hide_bar_settings_in_important(self) -> None:
         """The Important section leaves out the settings a bar shows."""
         places = self.window.bar_controls.button_places
-        self.window.important_settings.set_hidden(
-            frozenset(
-                name
-                for key, name in BAR_BUTTON_SETTINGS.items()
-                if places[key].get() != BarPlacement.OFF
-            )
+        self.window.important.leave_out(
+            name
+            for key, name in BAR_BUTTON_SETTINGS.items()
+            if places[key].get() != BarPlacement.OFF
         )
 
     def _place_bar_items(self) -> None:

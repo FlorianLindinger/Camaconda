@@ -19,6 +19,7 @@ or change it. Single topics have their own documents:
 | [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) | How to write the notes of a template or app release, with templates to copy |
 | [browser_terminal/README.md](browser_terminal/README.md) | The browser terminal, a package that also works outside the launcher |
 | [scripts/standalone/README.md](scripts/standalone/README.md) | The modules that can be copied into other projects |
+| [toolkit/README.md](toolkit/README.md) | Optional building blocks for PySide6 apps: sidebar, saved widgets, tabs, threads |
 | [pyapp_tools/tests/README.md](pyapp_tools/tests/README.md) | The launcher's tests: groups and what each file covers |
 | [pyapp_tools/README.md](pyapp_tools/README.md) | Checks, release and maintenance tools for the template itself |
 | [../compilation/README.md](../compilation/README.md) | `.exe` builds of the app with Nuitka or PyInstaller |
@@ -142,7 +143,8 @@ Three Pythons can be involved, but usually they are the same installation:
    `script_wrapper.py --config tmp\runs\<id>\wrapper.json`. When the `.venv` is a CPython venv of
    the launcher's own Python, it starts that base `python.exe` directly with `__PYVENV_LAUNCHER__`
    set, as the venv's `python.exe` would (one process start less; `sys.executable`, `sys.prefix` and
-   `sys.path` are the same). It shows the app's output in the
+   `sys.path` are the same), from a copy named `<program_name>.exe` in `tmp\app-python`, so that Task
+   Manager's Details tab shows the app's name. It shows the app's output in the
    console; the wrapper writes the log. Output that bypasses Python's streams (native code, child
    processes) goes to `output.log` in the run folder (`tmp\runs\<id>`) first, which the wrapper merges into
    the log as it arrives; after a failure with output the watchdog moves it next to the log as
@@ -442,6 +444,7 @@ and prompts from external programs manage their own UI.
 | `.gitignore`, `.gitattributes` | Keep `tmp/`, caches and `__pycache__` out of Git; CRLF for batch files, LF for the Git hooks. |
 | `docs/` | `RUNTIME_SETTINGS.md`, `RUNTIME_OPTIONS.md`, `WINDOW_LIFECYCLE.md`, `RELEASE_CHECKLIST.md` and `RELEASE_NOTES.md` (see the table at the top). |
 | `browser_terminal/` | The browser terminal, self-contained ([its README](browser_terminal/README.md)). |
+| `toolkit/` | Optional PySide6 widgets for apps ([its README](toolkit/README.md)). The launcher never imports it. It has its own Ruff and Pyrefly settings. |
 | `tmp/` | Created at runtime, never committed: `runtime.cmd` (bootstrap cache), `environment.ok`/`.lock`, `bootstrap.lock`, `running/` (registry), `runs/<id>/` (per-run files: `launch.json`, `wrapper.json`, `ready`, `startup.json`, `result.json`, `traceback.json`, `bootstrap.log`, `stop-requested`; deleted by a launch, Stop or Setup when no instance is running and the folder is at least 5 minutes old), `diagnostics.log`. Safe to delete while the app is not running. |
 
 ### `B/`: entry points
@@ -491,6 +494,9 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | File | Purpose |
 | --- | --- |
 | `bg_watchdog.py` | Owns one run: job object, registry, console appearance, log, starts the wrapper, copies output, hands the outcome to `process_exit.py`. |
+| `run_setup.py` | What the watchdog starts the app with: working folder, interpreter, environment variables, the wrapper's configuration. |
+| `run_control.py` | What ends or hides a running app: the tray's Stop, the time limit, "Minimize to tray", a closed window. |
+| `run_outcome.py` | How a run ended (exit mode, the note in the log) and what stays in the log folder. |
 | `script_wrapper.py` | Runs inside the app Python: clean environment, `sys.argv` like `python main.py`, main-script folder first on `sys.path` followed by the code folder, logging and prefixes, runs `main.py`, writes the result and traceback report. |
 | `_pyapp.py` | The protocol shared by wrapper and watchdog (traceback reports, the installed packages for crash logs). Imported in the app process as the top-level module `_pyapp`, a name that cannot shadow the app's modules. |
 | `_pyapp_output.py` | The print, input and log prefixes and the split of printed output into console, log and memory. Compiled apps use it too. |
@@ -505,7 +511,8 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | --- | --- |
 | `startup_profile.py` | Measures one terminal launch from bootstrap to the first observed app window. |
 | `entrypoint.py` | Runs every tool with one error, exit-code and "Press Enter" policy (`fail_message`, `pause_on_success`). |
-| `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings), validates every setting (all problems at once, with allowed values), checks the `[bootstrap]` rules and edits settings in place (keeps comments and CRLF). |
+| `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings) and answers questions about its values. |
+| `settings_validation.py` | Checks every setting (all problems at once, with allowed values) and the `[bootstrap]` rules. |
 | `errors.py` | `SettingsError`, `SetupError`, `LaunchCancelled`, and the message for a missing Git. |
 | `diagnostics.py` | Records deliberately ignored errors in `tmp/diagnostics.log`. |
 | `console_tools.py` | Message styles, prompts, console title/icon/colors/taskbar identity, minimize/foreground, opening files in the editor. |
@@ -517,12 +524,13 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `browser_links.py` | The browser terminal's stable address and its start link (`<name>://start`). |
 | `settings_defaults.py` | Compare template settings in working files, the staged Git index or pushed commit tips without executing or modifying settings. |
 | `app_api_support.py` | The machinery behind `app_api.py`: finding the app's window, the taskbar (ITaskbarList3), the restart helper, forwarded starts. Not part of the public contract. |
+| `app_api_jobs.py` | The longer jobs behind `app_api.py`: notifications, crash logs of caught errors, the places of saved files. Not part of the public contract. |
 | `hidden_caches.py` | Gives `__pycache__`, `.ruff_cache`, `.pytest_cache` and `.mypy_cache` in the project root, `code`, `code/pyapp` and the test folders the hidden attribute; run by Setup, every start and after each run. |
 | `import_finder.py` | `standalone/find_imports.py` with the launcher's defaults: the app's code folder (not `pyapp/`), the project environment, `data/import_to_package.txt`. |
 
 ### `scripts/compiled/`: inside a compiled app
 
-These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes the code that calls them.
+These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes the code that calls them (`build_code.py`).
 
 | File | Purpose |
 | --- | --- |
@@ -610,6 +618,7 @@ wiring lives in the module that uses them.
 | `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
 | `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
 | `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
+| `build_code.py` | The code that `build_parts.py` fills in and adds to the build: the package started before the main script, and compiler hooks. |
 | `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
 | `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |
 | `license_texts.py` | Collects the license texts of Python and the packages for a build; runs in the app's Python. |
@@ -666,7 +675,8 @@ project's own values. The dev tools that change a setting add a missing one to t
 bootstrap's fallbacks in `resolve_runtime.py` are the same values (checked by the tests).
 
 The newest heading in `CHANGELOG.md` names the same version (also checked by the tests);
-releases are tagged `v<version>` on GitHub. Setup and the `status` dev tool show the version.
+releases are tagged `v<version>` on GitHub. The command `pyapp-template` on PyPI has the same version
+([its rules](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi)). Setup and the `status` dev tool show the version.
 
 ## Tests, linting and type checking
 
@@ -675,7 +685,8 @@ releases are tagged `v<version>` on GitHub. Setup and the `status` dev tool show
   runs one group. `pyapp_tools/tests/run_all.bat` and `run_<group>.bat` do the same by
   double-click. `test_windows.py` runs on Windows only. [pyapp_tools/tests/README.md](pyapp_tools/tests/README.md) lists the
   groups and what each file covers. The browser terminal's page has its own tests:
-  `node --test browser_terminal/tests/test_web.cjs`.
+  `node --test browser_terminal/tests/test_web.cjs`. The toolkit's tests need PySide6:
+  `pyapp_tools/checks/single/test_toolkit.bat` gets it through uv.
 - **Lint, format and types:** `python pyapp_tools/src/verify_launcher.py` runs Ruff and Pyrefly
   with this folder's `ruff.toml` and `pyrefly.toml`, which apply here only (the app's own code
   keeps the developer's settings); `--fix` applies Ruff's safe fixes and formatting first.

@@ -207,6 +207,7 @@ class WithoutLauncherTests(unittest.TestCase):
         self.assertFalse(app_api.open_crash_logs())
         self.assertFalse(app_api.set_title("Working"))
         self.assertFalse(app_api.on_settings_changed(lambda: None))
+        self.assertFalse(app_api.reset_settings())
         self.assertIsNone(app_api.report_error(ValueError("x")))
         self.assertIsNone(app_api.restart())  # returns instead of ending the app
         self.assertFalse(app_api.on_new_start(lambda arguments, folder: None))
@@ -536,6 +537,22 @@ class WithoutLauncherTests(unittest.TestCase):
             app_api.highlight("purple")
 
 
+@unittest.skipUnless(os.name == "nt", "Windows power state")
+class BatteryTests(unittest.TestCase):
+    def test_only_a_known_battery_state_counts(self):
+        for answered, ac_line, expected in ((1, 0, True), (1, 1, False), (1, 255, False), (0, 0, False)):
+            kernel = mock.Mock()
+            kernel.GetSystemPowerStatus.return_value = answered
+            status = power._PowerStatus(ac_line)
+            with self.subTest(answered=answered, ac_line=ac_line), mock.patch.object(
+                power.ctypes, "WinDLL", return_value=kernel
+            ), mock.patch.object(power, "_PowerStatus", return_value=status):
+                self.assertIs(app_api.on_battery(), expected)
+
+    def test_windows_answers(self):
+        self.assertIsInstance(app_api.on_battery(), bool)
+
+
 @unittest.skipUnless(os.name == "nt", "Windows power requests")
 @mock.patch.object(app_api, "_launched", True)
 class KeepAwakeTests(unittest.TestCase):
@@ -735,6 +752,64 @@ class StopCallbackTests(unittest.TestCase):
             app_api._run_stop_callbacks()
             app_api._run_stop_callbacks()  # a second trigger (e.g. X after Ctrl+C) runs nothing again
         self.assertEqual(calls, ["first", "failing", "last"])
+
+
+class ResetSettingsTests(unittest.TestCase):
+    def setUp(self):  # pyrefly: ignore[missing-override-decorator]
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.settings, self.defaults = self.root / "settings.py", self.root / "default_settings.py"
+        self.settings.write_bytes(b"value = 5\r\n")
+        self.defaults.write_bytes(b"value = 1\r\n")
+
+    def reset(self, compiled: Any = None) -> bool:
+        def data_folder(name: str) -> Path:
+            (self.root / "data" / name).mkdir(parents=True, exist_ok=True)
+            return self.root / "data" / name
+
+        with mock.patch.object(app_api, "_launched", compiled is None), mock.patch.object(
+            app_api, "_compiled_program", return_value=compiled
+        ), mock.patch.object(app_api, "data_folder", data_folder), mock.patch.dict(
+            app_api._launch, settings_defaults=str(self.defaults)
+        ), mock.patch.dict(os.environ, USER_SETTINGS_PATH=str(self.settings)):
+            return app_api.reset_settings()
+
+    def backups(self) -> List[bytes]:
+        return sorted(file.read_bytes() for file in self.root.glob("data/settings backups/settings *.py"))
+
+    def test_every_reset_keeps_the_users_file_and_restores_the_defaults(self):
+        for content in (b"value = 5\r\n", b"value = 6\r\n"):  # twice within a second: two backups
+            self.settings.write_bytes(content)
+            self.assertTrue(self.reset())
+            self.assertEqual(self.settings.read_bytes(), b"value = 1\r\n")
+        self.assertTrue(self.reset())  # already the defaults: no third backup
+        self.assertEqual(self.backups(), [b"value = 5\r\n", b"value = 6\r\n"])
+        self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_a_deleted_file_comes_back(self):
+        self.settings.unlink()
+        self.assertTrue(self.reset())
+        self.assertEqual(self.settings.read_bytes(), b"value = 1\r\n")
+
+    def test_a_compiled_app_uses_its_built_in_defaults(self):
+        self.assertTrue(self.reset(mock.Mock(SETTINGS_PATH=str(self.settings), SETTINGS_CONTENTS=b"value = 2\n")))
+        self.assertEqual(self.settings.read_bytes(), b"value = 2\n")
+        self.assertEqual(self.backups(), [b"value = 5\r\n"])
+
+    def test_without_separate_defaults_nothing_changes(self):
+        self.defaults.unlink()
+        self.assertFalse(self.reset())
+        self.defaults = self.settings  # an app without default_settings.py
+        self.assertFalse(self.reset())
+        self.assertEqual((self.settings.read_bytes(), self.backups()), (b"value = 5\r\n", []))
+
+    def test_without_a_backup_the_settings_stay(self):
+        (self.root / "data").write_text("a file, so no backup folder can be made", encoding="utf-8")
+        with mock.patch.object(app_api_support, "note_failure") as noted:
+            self.assertFalse(self.reset())
+        noted.assert_called_once_with("reset_settings")
+        self.assertEqual(self.settings.read_bytes(), b"value = 5\r\n")
 
 
 class SettingsWatchTests(unittest.TestCase):

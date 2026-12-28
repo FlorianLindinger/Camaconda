@@ -5,11 +5,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.choices import Dropdown
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from PySide6.QtCore import QObject, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
 from src import config
 from src.core.capture_requests import BackgroundRequest
-from src.core.log import PROBLEM
 from src.core.saving import (
     RecordingFormat,
     SnapshotFormat,
@@ -22,7 +23,6 @@ from src.gui.dead_pixel_preview import DeadPixelPreview
 from src.gui.file_naming import FILE_NAMING, output_target, placeholder_values
 from src.gui.screenshot import annotate, screenshot_lines
 from src.gui.sidebar.saving import SavePathSelector
-from src.gui.widgets.choices import Dropdown
 from src.outputs import Overwrite
 
 if TYPE_CHECKING:

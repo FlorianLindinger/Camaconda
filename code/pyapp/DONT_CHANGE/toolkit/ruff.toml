@@ -1,0 +1,5 @@
+# The toolkit runs in apps that import it, never in the launcher: Python 3.8+ like the launcher, Ruff's own line length.
+target-version = "py38"
+
+[lint]
+extend-select = ["BLE", "I"]

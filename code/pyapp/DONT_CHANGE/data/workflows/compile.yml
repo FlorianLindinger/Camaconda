@@ -14,9 +14,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # the release assets
-  id-token: write # signing the attestation
-  attestations: write
+  contents: read
 
 jobs:
   compile:
@@ -24,6 +22,8 @@ jobs:
     runs-on: windows-latest
     # Presets build in sequence, and Nuitka C compilation can run for over an hour.
     timeout-minutes: 180
+    outputs:
+      built: ${{ steps.package.outputs.built }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,18 +62,34 @@ jobs:
           }
           Get-ChildItem dist | ForEach-Object { "$($_.Name)  $((Get-FileHash $_.FullName).Hash)" }
           "built=true" >> $env:GITHUB_OUTPUT
-      - name: Attest build provenance
-        if: steps.package.outputs.built == 'true'
-        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
-        with:
-          subject-path: dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.package.outputs.built == 'true'
         with:
           name: windows-build
           path: dist/
+
+  # A job of its own: the app's packages, which ran in the one above, get no right to sign or publish.
+  publish:
+    name: PyApp attest and publish
+    needs: compile
+    if: needs.compile.outputs.built == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # the release assets
+      id-token: write # signing the attestation
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-build
+          path: dist/
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
       - name: Publish on the tag's release
-        if: steps.package.outputs.built == 'true' && startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

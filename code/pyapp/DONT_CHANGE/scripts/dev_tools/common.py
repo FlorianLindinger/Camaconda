@@ -7,7 +7,7 @@ from functools import partial
 from types import ModuleType, SimpleNamespace
 from typing import Callable, List, Optional, Union
 
-from pyapp.DONT_CHANGE.scripts.config import settings, validate
+from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     clear_tool_result,
@@ -21,6 +21,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 from pyapp.DONT_CHANGE.scripts.entrypoint import expected_problem, normalize_exit_code, report_unexpected_problem
 from pyapp.DONT_CHANGE.scripts.env.venv import AppPython, ensure_environment
 from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 
 COMMIT_HINT = "Commit developer_settings.py and code/pyapp/generated/uv.lock."
 

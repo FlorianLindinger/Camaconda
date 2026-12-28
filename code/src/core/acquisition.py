@@ -18,6 +18,7 @@ import cv2
 import numpy as np
 from cameras import Camera
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from src import config
 from src.analysis.processing import (
     ColormapMode,
@@ -46,7 +47,6 @@ from src.core.diff_reference import DiffFrame
 from src.core.fit_loop import fit_info, fit_problems, fit_region_bounds, make_fit_job
 from src.core.frame_timing import FrameTiming
 from src.core.live_status import frame_status
-from src.core.log import PROBLEM
 from src.core.message_image import no_camera_image, no_camera_message
 from src.core.overlays import (
     LiveContours,

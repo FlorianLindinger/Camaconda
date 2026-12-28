@@ -41,7 +41,19 @@ PLACEHOLDER = re.compile(
 HOME_FOLDER = re.compile(r"(?i)\b[A-Z]:[\\/]+Users[\\/]+([^\\/\s\"'<>|:*?`(),;]+)|(?<![\w.])/home/([a-z_][\w.-]*)")
 # A whole folder name, which may contain spaces: "C:\Users\First Last\x".
 _HOME_IN_PATH = re.compile(r"(?i)\b[A-Z]:[\\/]+Users[\\/]+[^\\/:*?\"'<>|\r\n]+(?=[\\/])")
-PLACEHOLDER_USERS = {"public", "default", "all users", "name", "user", "username", "you", "yourname", "me", "runner"}
+PLACEHOLDER_USERS = {
+    "public",
+    "default",
+    "all users",
+    "name",
+    "user",
+    "username",
+    "you",
+    "yourname",
+    "me",
+    "runner",
+    "x",
+}
 # Not after ":" or "/" (the password of a URL), and not ending like a file name.
 EMAIL = re.compile(
     r"(?<![:/\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.(?!(?:json|py|txt|toml|lock|md|js|css|png|whl)\b)[A-Za-z]{2,}\b"

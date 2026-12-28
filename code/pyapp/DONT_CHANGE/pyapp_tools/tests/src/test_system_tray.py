@@ -16,7 +16,7 @@ from project_location import CODE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog
+from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog, run_control
 from pyapp.DONT_CHANGE.scripts.standalone import system_tray as tray
 
 
@@ -192,8 +192,8 @@ class TrayLogicTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             child = mock.Mock(pid=123)
             child.poll.return_value = None
-            with mock.patch.object(bg_watchdog, "end_started_app") as end:
-                bg_watchdog.stop_from_tray(child, Path(folder), 0)
+            with mock.patch.object(run_control, "end_started_app") as end:
+                run_control.stop_from_tray(child, Path(folder), 0)
                 end.assert_called_once_with(child)
             self.assertTrue((Path(folder) / bg_watchdog.paths.STOP_REQUEST_FILE_NAME).is_file())
 
@@ -215,13 +215,13 @@ class TrayLogicTests(unittest.TestCase):
 
             with mock.patch.object(runtime_state, "request_close") as close, mock.patch.object(
                 bg_watchdog.time, "sleep", side_effect=complete
-            ), mock.patch.object(bg_watchdog, "end_started_app") as end:
+            ), mock.patch.object(run_control, "end_started_app") as end:
 
                 def exit_child(_record: object) -> None:
                     child.poll.return_value = 0
 
                 close.side_effect = exit_child
-                bg_watchdog.stop_from_tray(child, run, 3)
+                run_control.stop_from_tray(child, run, 3)
                 close.assert_called_once_with({"pid": os.getpid(), "child": {"pid": 123}, "run_dir": folder})
                 end.assert_not_called()
 
@@ -247,16 +247,16 @@ class TrayLogicTests(unittest.TestCase):
         with mock.patch(
             "pyapp.DONT_CHANGE.scripts.desktop.taskbar_status.terminal_window", return_value=77
         ), mock.patch("pyapp.DONT_CHANGE.scripts.standalone.system_tray.MinimizeToTray", return_value=window):
-            created = bg_watchdog.listen_for_tray_requests(s, "conhost", None, mock.Mock())
+            created = run_control.listen_for_tray_requests(s, "conhost", None, mock.Mock())
             self.assertEqual(created, [])
             self.assertEqual(tray_program.signal_instances([{"pid": os.getpid()}]), 1)
             self.assertTrue(requested.wait(5), "the watchdog did not receive the request")
         self.assertEqual(tray_program.signal_instances([{"pid": 999999999}]), 0)  # nobody listens
         # The browser terminal and lists without the entry do not listen at all.
-        self.assertEqual(bg_watchdog.listen_for_tray_requests(s, "browser", None, mock.Mock()), [])
+        self.assertEqual(run_control.listen_for_tray_requests(s, "browser", None, mock.Mock()), [])
         s.taskbar_jump_list["minimize_to_tray"] = "off"
         with mock.patch("ctypes.WinDLL") as win_dll:
-            self.assertEqual(bg_watchdog.listen_for_tray_requests(s, "conhost", None, mock.Mock()), [])
+            self.assertEqual(run_control.listen_for_tray_requests(s, "conhost", None, mock.Mock()), [])
         win_dll.assert_not_called()
 
 

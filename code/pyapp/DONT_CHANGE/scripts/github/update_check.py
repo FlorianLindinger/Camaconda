@@ -10,7 +10,7 @@ in Setup and when the developer menu opens, at most once a day:
    connection, a proxy or any other problem: nothing is shown, and the next day tries again.
 
 Updating stays a deliberate step: the dev tool update-launcher, or replacing code/pyapp/DONT_CHANGE
-by hand (see the README section "Updating the template").
+by hand (see "Update PyApp-Template itself" in code/pyapp/MANUAL.md).
 """
 
 from __future__ import annotations
@@ -202,7 +202,9 @@ def tell_about_update(enabled: bool, interactive: bool = True) -> None:
         print(f"  Installed  {installed}")
         print(f"  Newest     {newest}")
         print(f"  Changes    {styled(update['url'], ANSI_DIM)}")
-        print_info('To update, run the dev tool update-launcher (README: "Updating the template").')
+        print_info(
+            'To update, run the dev tool update-launcher (code/pyapp/MANUAL.md: "Update PyApp-Template itself").'
+        )
         if not interactive:
             return
         try:

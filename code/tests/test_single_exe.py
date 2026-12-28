@@ -1,18 +1,26 @@
-"""What differs in the single .exe: license texts inside, no package installs."""
+"""What differs in the single .exe: license texts inside, packages installed beside it."""
 
 import ast
 import json
 import re
 import runpy
+import subprocess
+import sys
 from pathlib import Path
-from typing import TypedDict
+from typing import TYPE_CHECKING, TypedDict
 
+import pyapp_api
 import pytest
-from PySide6.QtWidgets import QApplication
+from pyapp.DONT_CHANGE.scripts.actions.open_folder import open_folder
+from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.toolkit.testing import run_events_until
 from src import config
 from src.core import licenses, packages
 
-from tests.helpers import present
+from tests.helpers import present, records
+
+if TYPE_CHECKING:
+    from src.gui.main_window import MainWindow
 
 PYAPP = config.CODE_DIR / "pyapp"
 
@@ -84,9 +92,8 @@ def test_the_build_includes_modules_that_are_imported_by_name():
 
 
 def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
-    settings = runpy.run_path(str(PYAPP / "developer_settings.py"))
     captures = Path(runpy.run_path(config.__file__)["CAPTURES_DIR"])
-    assert Path(settings["open_folder_path"]) == captures
+    assert Path(open_folder(settings().open_folder_path)) == captures
 
 
 def test_nuitka_build_uses_persistent_data_folders():
@@ -96,10 +103,20 @@ def test_nuitka_build_uses_persistent_data_folders():
     assert settings["CAPTURES_DIR"].name == config.APP_NAME
 
 
-def test_the_exe_explains_why_it_cannot_install_packages(
-    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+def test_the_exe_installs_packages_and_notifies_with_pyapp(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
+    installed: list[tuple[object, ...]] = []
+    notices: list[tuple[object, ...]] = []
+
+    def add_packages(*names: str, permanent: bool = True) -> bool:
+        installed.append((names, permanent))
+        return True
+
     monkeypatch.setattr(config, "COMPILED", True)
+    monkeypatch.setattr(pyapp_api, "add_packages", add_packages)
+    monkeypatch.setattr(pyapp_api, "notify", records(notices))
+    assert "Camaconda\\packages" in packages.install_description(("pypylon",))
     results: list[tuple[tuple[str, ...], bool, str]] = []
 
     def note(names: tuple[str, ...], success: bool, output: str) -> None:
@@ -108,11 +125,27 @@ def test_the_exe_explains_why_it_cannot_install_packages(
     installer = packages.PackageInstaller()
     installer.finished.connect(note)
     assert installer.install(("pypylon",))
-    for _ in range(100):
-        if results:
-            break
-        qapp.processEvents()
-    assert results == [(("pypylon",), False, packages.COMPILED_INSTALL_TEXT)]
+    window.status_reports.notify_camera_run("Camera 1")
+    run_events_until(lambda: bool(results and notices))
+    assert installed == [(("pypylon",), False)]
+    assert results == [(("pypylon",), True, "")]
+    assert "Camera 1" in str(notices[0][1])
+
+
+def test_the_exe_asks_for_a_pylablib_that_has_only_wheels():
+    code = (
+        "import sys; sys.frozen = True\n"
+        "from cameras.pylablib_scientific import PcoCamera\n"
+        "print(PcoCamera.pip_requirements[0][1])"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=config.CODE_DIR,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert done.stdout.strip() == "pylablib-lightweight"
 
 
 class _BuildSettings(TypedDict):

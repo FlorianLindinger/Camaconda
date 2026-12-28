@@ -309,14 +309,15 @@ and GUI windows show the program's.
 Settings that the user's file does not name come from the `default_settings.py` of the build.
 Windows builds also support `pyapp_api.open_settings()` for an in-app button, including builds
 without a taskbar menu. `on_settings_changed()` watches the active file and reloads an imported
-`settings` module before running the callback. With build logging enabled, `open_log()` and
+`settings` module before running the callback. `reset_settings()` backs up the user's file and
+restores the defaults of the build. With build logging enabled, `open_log()` and
 `open_crash_logs()` open folders in the selected data location. `open_log()` selects this run's
 file when it exists.
 
 A Windows EXE app can call `confirm_close()` or `on_close()` for its GUI window, and
 `minimize_to_tray()` or `close_to_tray()` to keep a running window in the notification area.
-`report_error()`, `report_issue()`, `keep_awake()`, `set_title()` (with a console) and `instance_count()`
-work too. `report_issue()` needs `github_repository`. With
+`report_error()`, `report_issue()`, `keep_awake()`, `on_battery()`, `set_title()` (with a console) and
+`instance_count()` work too. `report_issue()` needs `github_repository`. With
 `instance_policy = "focus"` at build time, another start of the same EXE path restores the
 running window when available.
 `restart()` restarts the EXE with its original command-line arguments and working directory.
@@ -478,7 +479,11 @@ if pyapp_api.can_add_packages():
 They can be imported right away and after every later start. They are in `%LOCALAPPDATA%\<program_name>\packages`,
 together with Python's standard library (about 50 MB), because the program contains only the parts it uses itself.
 Versions fit the packages the program was built with. A build with other versions ignores the folder; the next
-`add_packages` installs everything again. Only packages with ready-made wheels work.
+`add_packages` installs everything again.
+
+Packages without a ready-made wheel are built on the PC, which works for plain Python packages. If one needs a compiler
+that the PC does not have, `add_packages` installs versions that have wheels, and the log says so. These can be much
+older, so give a minimum version if your program needs one: `add_packages("pylablib>=1.4")`.
 
 For a "Delete installed packages" button, `added_packages_size()` gives the bytes and `delete_added_packages()`
 deletes them all. It returns `"next_start"` when some are in use: the next start deletes those.

@@ -7,19 +7,36 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QColor, QImage
+from PySide6.QtGui import QColor, QImage, QPalette
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QSplitter, QTabBar, QWidget
 from src import config
 from src.core.state import Status
 from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.sidebar.display import POWER_BAR_FILLS
-from src.gui.widgets.level_bar import ColoredProgressBar
 
 from tests.helpers import present, returns, run_events_for, without_fit_consumers
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
+
+
+def test_the_bar_icons_follow_the_text_color(window: "MainWindow"):
+    bars = window.bars
+    buttons = (
+        bars.status_snapshot_button,
+        bars.status_bg_button,
+        bars.status_record_button,
+        bars.status_captures_button,
+    )
+    for color in ("#ff0000", "#0000ff"):
+        palette = QPalette(window.palette())
+        palette.setColor(QPalette.ColorRole.ButtonText, QColor(color))
+        window.setPalette(palette)
+        for button in buttons:
+            image = button.widget.icon().pixmap(64).toImage()
+            pixels = [image.pixelColor(x, y) for x in range(64) for y in range(64)]
+            assert {p.name() for p in pixels if p.alpha() == 255} == {color}
 
 
 def test_fit_tracks_visible_and_background_consumers_but_not_fit_fps(
@@ -216,12 +233,6 @@ def test_top_bar_shows_what_is_placed_there_and_hides_when_empty(
     controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
     run_events_for(0.05)
     assert window.bars.top_bar.isHidden()
-
-
-def test_progress_bar_clamps(qapp: QApplication):
-    bar = ColoredProgressBar(min_val=0.0, max_val=100.0)
-    bar.set(130)
-    assert bar.get_fill_percent() == 100.0 and bar.get() == 130.0
 
 
 def test_tabs_messages_and_status_bar(
@@ -812,7 +823,7 @@ def test_bar_readouts_stay_in_place_and_can_be_copied(
         label.grab()  # painting finds out where each readout is
         return [left for left, *_ in label._text_areas]
 
-    now = time.monotonic()
+    now = 1000.0  # whole seconds: adding to the real time can round down
     monkeypatch.setattr(bottom_bar.time, "monotonic", lambda: now)
     places = show("1000", "-10.5")
     assert show("9.5", "7") == places
@@ -875,17 +886,6 @@ def test_long_quality_note_leaves_room_for_the_frame_rates(
     assert [s[0] for s in label.general_segments] == places
     note = label.fit_segments[-1][0]
     assert note.startswith("Quality problems: ") and note.endswith("…")
-
-
-def test_live_label_waits_while_its_text_is_selected(qapp: QApplication):
-    from src.gui.widgets.live_label import LiveLabel
-
-    label = LiveLabel("12.5 %")
-    label.setSelection(0, 4)
-    label.setText("13 %")
-    assert label.selectedText() == "12.5" and label.text() == "12.5 %"
-    label._release_timer.timeout.emit()
-    assert label.text() == "13 %" and not label.hasSelectedText()
 
 
 def test_bottom_bar_hides_help_and_rates_before_message(

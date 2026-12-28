@@ -2,9 +2,9 @@
 
 from collections.abc import Iterable
 
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from src.gui.per_camera import copy_hover_text
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.sidebar import CollapsibleSection
 
 
 class ActiveModes:

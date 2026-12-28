@@ -26,7 +26,7 @@ from project_location import DONT_CHANGE
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
-from pyapp.DONT_CHANGE.scripts import config, console_tools, instance_policy
+from pyapp.DONT_CHANGE.scripts import config, console_tools, instance_policy, settings_validation
 from pyapp.DONT_CHANGE.scripts.compiled import extras
 from pyapp.DONT_CHANGE.scripts.desktop import batch_shortcuts, splash, terminal_window, windows_focus
 from pyapp.DONT_CHANGE.scripts.dev_tools import (
@@ -589,7 +589,7 @@ class RuntimeOptions(unittest.TestCase):
         ):
             self.assertIs(getattr(s, name), False)
             with mock.patch.object(s, name, "yes"), self.assertRaisesRegex(config.SettingsError, name):
-                config.validate(s)
+                settings_validation.validate(s)
 
     def test_power_requests_and_release_use_independent_flags(self):
         with mock.patch.object(power.ctypes, "WinDLL") as dll:

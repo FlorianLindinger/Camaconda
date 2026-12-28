@@ -9,7 +9,8 @@
 Before anything changes, it runs check_all: leaks, changelog, repository, Ruff, Pyrefly, the tests,
 test_all_pythons (Python 3.8, the configured Python and the newest) and test_fresh_clone. With the new version it also saves pyapp_settings' PROTECTED_* lists in
 data/protected_baseline.json: until the next MAJOR version, the tests refuse to take an entry off.
-The notes come from the "## unreleased" section of CHANGELOG.md, which becomes "## <version> - <date>";
+The notes come from the "## unreleased" section of CHANGELOG.md, which becomes "## <version> - <date>"
+(also in toolkit/CHANGELOG.md if the toolkit changed); the command pyapp-template (cli/pyproject.toml) gets the same version;
 a new empty section is added above it. The zip holds the files of DONT_CHANGE that Git tracks, in a
 top-level DONT_CHANGE folder, and is written to DONT_CHANGE/pyapp_tools/maintain/zip_releases (Git keeps only its
 .gitkeep, so the zips stay on this PC). Nothing is committed, tagged or uploaded: review the result, commit it
@@ -39,10 +40,12 @@ from _paths import DONT_CHANGE_DIR, PROJECT_ROOT, RELEASES_FOLDER
 
 SETTINGS_PATH = DONT_CHANGE_DIR / "pyapp_settings.py"
 CHANGELOG_PATH = DONT_CHANGE_DIR / "CHANGELOG.md"
+CLI_PATH = DONT_CHANGE_DIR / "pyapp_tools" / "cli" / "pyproject.toml"  # the command pyapp-template
 BASELINE_PATH = DONT_CHANGE_DIR / "data" / "protected_baseline.json"
 CHECK_ALL = Path(__file__).with_name("check_all.py")
 LAUNCHER_FOLDER = "code/pyapp/DONT_CHANGE/"
 VERSION_LINE = re.compile(r'^LAUNCHER_VERSION = "(\d+\.\d+\.\d+)"', flags=re.MULTILINE)
+CLI_VERSION_LINE = re.compile(r'^version = "\d+\.\d+\.\d+"', flags=re.MULTILINE)
 # "## unreleased", or "## 1.2.3 - unreleased" while LAUNCHER_VERSION already names that coming version.
 UNRELEASED = re.compile(r"^## (?:(\d+\.\d+\.\d+) - )?unreleased[ \t]*$", flags=re.MULTILINE | re.IGNORECASE)
 RELEASED = re.compile(r"^## (\d+\.\d+\.\d+) - (?!unreleased)", flags=re.MULTILINE | re.IGNORECASE)
@@ -86,6 +89,13 @@ def unreleased_notes(changelog: str) -> str:
     return notes
 
 
+def has_unreleased_notes(changelog: str) -> bool:
+    try:
+        return bool(unreleased_notes(changelog))
+    except RuntimeError:
+        return False
+
+
 def check_version_is_new(current: str, new: str, changelog: str) -> None:
     released = RELEASED.findall(changelog)
     if new in released:
@@ -104,6 +114,14 @@ def with_released_changelog(changelog: str, version: str, date: str) -> str:
 
 def with_version(settings_text: str, version: str) -> str:
     return VERSION_LINE.sub(f'LAUNCHER_VERSION = "{version}"', settings_text, count=1)
+
+
+def with_cli_version(pyproject: str, version: str) -> str:
+    """The command's pyproject.toml with the launcher's version: both are published together."""
+    text, count = CLI_VERSION_LINE.subn(f'version = "{version}"', pyproject)
+    if count != 1:
+        raise RuntimeError(f"{CLI_PATH.name} of the command pyapp-template needs exactly one version line.")
+    return text
 
 
 def read_text(path: Path) -> Tuple[str, bool]:
@@ -130,7 +148,10 @@ def archive_name(path: str) -> str:
 
 
 def verify_zip(candidate: Path, version: str, files: List[str]) -> None:
-    """Require one exact copy of every tracked launcher file and the expected version."""
+    """Require one copy of every tracked launcher file and the expected version.
+
+    Git decides the line endings of a checkout, so they count only where Windows or Linux needs one kind.
+    """
     expected = {archive_name(name): PROJECT_ROOT / name for name in files}
     with zipfile.ZipFile(candidate) as archive:
         names = archive.namelist()
@@ -139,11 +160,24 @@ def verify_zip(candidate: Path, version: str, files: List[str]) -> None:
         if missing or extra or len(names) != len(expected):
             raise RuntimeError(f"ZIP manifest mismatch or duplicate entries. Missing {missing}, unexpected {extra}.")
         for member, source in expected.items():
-            if archive.read(member) != source.read_bytes():
+            content = archive.read(member)
+            if _without_cr(content) != _without_cr(source.read_bytes()):
                 raise RuntimeError(f"ZIP differs from the checkout at {member}.")
+            if _wrong_line_endings(member, content):
+                raise RuntimeError(f"ZIP has the wrong line endings in {member}.")
         settings = archive.read("DONT_CHANGE/pyapp_settings.py").decode("utf-8")
         if current_version(settings) != version:
             raise RuntimeError("The zip does not contain the new version.")
+
+
+def _without_cr(content: bytes) -> bytes:
+    return content if b"\0" in content else content.replace(b"\r\n", b"\n")
+
+
+def _wrong_line_endings(name: str, content: bytes) -> bool:
+    if name.endswith((".bat", ".cmd")):
+        return b"\n" in content.replace(b"\r\n", b"")
+    return name.endswith(".sh") and b"\r" in content
 
 
 def build_zip(
@@ -254,7 +288,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     arguments = parser.parse_args(argv)
 
     settings_text, settings_crlf = read_text(SETTINGS_PATH)
-    changelog, changelog_crlf = read_text(CHANGELOG_PATH)
+    changelog, _ = read_text(CHANGELOG_PATH)
     current = current_version(settings_text)
     new = next_version(current, arguments.version) if arguments.version else None
     uncommitted = [line for line in git("status", "--porcelain").splitlines() if line.strip()]
@@ -299,13 +333,22 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     # The zip is built from the edited files, so they are written first and put back if anything
     # fails: a retry then makes the same release instead of skipping a version.
-    originals = {path: path.read_bytes() for path in (SETTINGS_PATH, CHANGELOG_PATH)}
+    changelogs = [CHANGELOG_PATH]
+    # The toolkit's own changelog has the same versions, but only those that changed the toolkit.
+    toolkit_changelog = CHANGELOG_PATH.parent / "toolkit" / "CHANGELOG.md"
+    if toolkit_changelog.is_file() and has_unreleased_notes(read_text(toolkit_changelog)[0]):
+        changelogs.append(toolkit_changelog)
+    originals = {path: path.read_bytes() for path in (SETTINGS_PATH, CLI_PATH, *changelogs)}
     baseline_before = BASELINE_PATH.read_bytes() if BASELINE_PATH.is_file() else None
     started = time.monotonic()
     try:
         write_text(SETTINGS_PATH, with_version(settings_text, new), settings_crlf)
+        cli_text, cli_crlf = read_text(CLI_PATH)
+        write_text(CLI_PATH, with_cli_version(cli_text, new), cli_crlf)
         today = datetime.date.today().isoformat()
-        write_text(CHANGELOG_PATH, with_released_changelog(changelog, new, today), changelog_crlf)
+        for path in changelogs:
+            text, crlf = read_text(path)
+            write_text(path, with_released_changelog(text, new, today), crlf)
         BASELINE_PATH.write_bytes(protected_baseline(new).encode("utf-8"))  # bytes: LF on every Python
         _ui.step("Building the zip ...")
         target = build_zip(
@@ -322,7 +365,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         else:
             BASELINE_PATH.write_bytes(baseline_before)
         _ui.error(
-            f"The release failed; {SETTINGS_PATH.name}, {CHANGELOG_PATH.name} and the protected lists are unchanged."
+            f"The release failed; {SETTINGS_PATH.name}, {CLI_PATH.name}, {CHANGELOG_PATH.name}"
+            " and the protected lists are unchanged."
         )
         if report and (report / "results.json").is_file():
             check_report.finish_candidate(report, "FAILED", time.monotonic() - started, str(error))

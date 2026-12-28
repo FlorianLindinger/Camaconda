@@ -9,6 +9,6 @@ Say which version you use (`LAUNCHER_VERSION` in `code/pyapp/DONT_CHANGE/pyapp_s
 attacker could do and how to reproduce it.
 
 Fixes go into the newest release only. Updating is described in the
-[README](../code/pyapp/README.md), "Updating the template".
+[manual](../code/pyapp/MANUAL.md#update-pyapp-template-itself).
 
 <!-- Only for the template: Setup removes this file from apps made with it. -->

@@ -697,8 +697,8 @@ class HostTest(unittest.TestCase):
         self.assertEqual(page.status, 101)
         page.send({"t": "r", "c": 100, "r": 30})
         self.assertTrue(page.wait_for("name? "), page.output)
-        text = _visible_text(page.output)
-        self.assertIn("tty True True", text)
+        text = " ".join(_visible_text(page.output).split())
+        self.assertIn("tty True True", text, page.output)
         # The program started at the page's size, not at a default one that would be redrawn later.
         self.assertIn("size 100 30", text)
         self.assertIn("äöü €", text)
@@ -847,11 +847,13 @@ class HostTest(unittest.TestCase):
 
 # OSC (ended by BEL or ST) and CSI sequences: ConPTY may put a window title or a cursor
 # change anywhere in the output, even in the middle of a printed line.
+# It may also skip a blank cell with a cursor move instead of printing a space.
+_CURSOR_MOVE = re.compile(r"\x1b\[[0-9;]*[CGH]")
 _ESCAPE_SEQUENCE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]")
 
 
 def _visible_text(output: bytes) -> str:
-    return _ESCAPE_SEQUENCE.sub("", output.decode("utf-8", "replace"))
+    return _ESCAPE_SEQUENCE.sub("", _CURSOR_MOVE.sub(" ", output.decode("utf-8", "replace")))
 
 
 if __name__ == "__main__":

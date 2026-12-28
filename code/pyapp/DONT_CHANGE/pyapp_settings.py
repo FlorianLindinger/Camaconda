@@ -29,7 +29,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "2.2.0"
+LAUNCHER_VERSION = "2.4.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -211,11 +211,13 @@ PROTECTED_APP_API_NAMES = [
     "message_box",
     "ask_yes_no",
     "keep_awake",
+    "on_battery",
     "on_settings_changed",
     "report_error",
     "restart",
     "on_new_start",
     "reset_window_placement",
+    "reset_settings",
     "add_packages",
     "remove_packages",
     "added_packages_size",
@@ -285,6 +287,7 @@ PROTECTED_SETTING_NAMES = [
     "github_actions",
     "github_compilation_preset",
     "test_runs",
+    "test_python_versions",
     "input_postfix",
     "input_prefix",
     "instance_policy",
@@ -356,6 +359,22 @@ PROTECTED_SETTING_NAMES = [
     "uv_prefer",
     "register_python_globally",
     "uv_version",
+    "app_version",
+    "github_repository",
+    "problem_reports",
+    "feature_requests",
+    "check_for_app_updates",
+    "git_hooks",
+    "browser_terminal_shortcut_name",
+    "package_indexes",
+    "execution_timeout_seconds",
+    "crash_report_copy_button",
+    "issue_log_lines",
+    "check_for_launcher_updates",
+    "app_test_workers",
+    "app_check_exclude_folders",
+    "traceback_link_editor",
+    "browser_terminal_address",
 ]
 # All lists by name. pyapp_tools/release saves them with each release; until a new MAJOR version,
 # the test refuses a list that lost an entry since then (adding entries is always fine).
@@ -422,6 +441,8 @@ DIAGNOSTICS_LOG_PATH = os.environ.get("PYAPP_DIAGNOSTICS_LOG") or TEMPORARY_DIR 
 # One identity record (JSON) per running watchdog; see runtime_state.ProcessRegistry.
 PROCESS_REGISTRY_DIR = TEMPORARY_DIR + "\\running"
 RUNS_DIR = TEMPORARY_DIR + "\\runs"
+# The copy of python.exe with the app's name that Task Manager shows (scripts/runtime/run_setup.py).
+APP_PYTHON_DIR = TEMPORARY_DIR + "\\app-python"
 # Written into a run's folder by Stop/"replace"; the watchdog then ends without completion actions.
 STOP_REQUEST_FILE_NAME = "stop-requested"
 SHUTDOWN_CLEANUP_SECONDS = 30

@@ -47,7 +47,7 @@ groups and files you name, `tests/run_<group>.bat` one group (`app`, `setup`, `b
 | `checks/check_quick.bat` | Always runs `check_static` and the launcher tests, in parallel (about a minute). |
 | `checks/check_static.bat` | No tests: the leak check, the changelog check, the repository check and `verify_launcher` (seconds). |
 | `checks/check_all_allow_warnings.bat` | Runs `check_all.bat --allow-warnings`. Pyrefly warnings are shown and allowed. Errors, tool failures and Ruff findings still fail the run. |
-| `checks/check_slow.bat` | The `slow` test group, `test_all_pythons`, `test_fresh_clone`, `check_path_lengths` (fails when the project folder path could grow by fewer than 40 characters), `test_browser_page`, the app's own tests in `code/tests` and `test_linux` (minutes, internet). |
+| `checks/check_slow.bat` | The `slow` test group, `test_all_pythons`, `test_fresh_clone`, `check_path_lengths` (fails when the project folder path could grow by fewer than 40 characters), `test_browser_page`, `test_toolkit`, the app's own tests in `code/tests` and `test_linux` (minutes, internet). |
 | `checks/check_compile.bat` | `test_compilation_presets`: a build of every compilation preset (Nuitka or PyInstaller) (minutes per preset). Then `test_compiled_app`. |
 | `checks/single/check_git_leaks.bat [--no-history]` | Looks for secrets (token formats, private keys, passwords in code, secret files) and personal data (home folder paths, email addresses, machine files) in the files Git would publish and in every commit. Secrets are masked; exits nonzero if any are found. Put `leak-check: ignore` on a line to accept it. It finds common formats and cannot prove that a repository is clean. |
 | `checks/single/check_repository.bat [--max-mb 5] [--why PATH] [--ignored]` | Finds what breaks clones, other PCs or Windows: tracked files that `.gitignore` says to ignore, `!` exceptions in `.gitignore` files that do not take effect, mixed line endings (fix: `git add --renormalize .`), paths that differ only in letter case, names Windows cannot use, paths too long for Windows, large files, tracked caches and environments, nested Git repositories. `--why PATH` shows which `.gitignore` line decides a path (also an exception that keeps it); `--ignored` lists the ignored files and folders by size, i.e. what stays on this PC. Read-only. Secrets are `check_git_leaks.bat`'s job. |
@@ -62,6 +62,7 @@ groups and files you name, `tests/run_<group>.bat` one group (`app`, `setup`, `b
 | `checks/single/check_workflows.bat` | Checks the syntax of the template's GitHub workflows and of the ones for apps (`data/workflows`) with actionlint, which uv downloads the first time. |
 | `checks/single/check_path_lengths.bat [count] [--headroom 40] [--report]` | Checks every path against the Windows limit (files 259 characters, folders 247): the existing ones, also ignored ones such as `.venv`, and the ones that appear later: `__pycache__` files, this PC's log and crash log, a run folder, `update-launcher`'s download and backup of `DONT_CHANGE`, and every compilation preset's build (an estimate from the installed packages). Fails when a path is too long or the project folder path could grow by fewer than `--headroom` characters. With a folder argument it scans that folder only. |
 | `checks/single/test_browser_page.bat` | Runs the browser terminal page's tests (`browser_terminal/tests/test_web.cjs`) with Node.js. The regression tests skip them without Node.js; here a missing Node.js is a failure. |
+| `checks/single/test_toolkit.bat` | Runs the tests of `toolkit/` and `tests/qt` (the launcher's saved state with real windows, the starter app of the toolkit's README) on Python 3.8 and 3.13 and Pyrefly, with PySide6 and pytest from uv for this run only. GitHub runs it too. |
 | `checks/single/test_linux.bat [--distribution Ubuntu] [--no-build]` | Runs the Linux tests of the fallback start, every `pyapp_api` function and the user's data folder in WSL, then runs `sh "Start without launcher --LINUX.sh"` from a copy in Linux's file system with a probe as `main.py` (Linux's Python, the settings' arguments and variables), then builds and runs a probe with the `compile-linux` worker. `--no-build` skips only the build and its probe. On Linux itself, run `python3 test_linux.py --no-build`, as GitHub does. Missing WSL, `python3` or required build tools fail the check. Use `setup-linux` to install them. About a minute; the first build downloads uv, Python and Nuitka into Linux. |
 | `checks/single/test_compilation_presets.bat [presets] [--keep]` | Builds and launches the Tk example for `nuitka-exe` and `pyinstaller-exe` and a probe for the other Windows presets. For browser presets it loads the bundled page assets and sends input over the terminal connection. Builds use a temporary folder. With `--keep`, builds are saved to `code/pyapp/compilation/output/windows/preset-test`. Nuitka may download a C compiler on the first run. |
 | `checks/single/test_compiled_app.bat [pyinstaller] [nuitka]` | Builds a single `.exe` with each compiler and uses everything compiled apps get from the launcher, without Python and uv on PATH: version details, modules loaded by name, worker processes, the log, license texts, installing and deleting a package, the messages after a Python error and after a crash, and uninstalling. Its windows open on a [hidden desktop](#windows-during-the-tests) and are answered there. Its files are removed afterwards, also from the Recycle Bin. Needs the internet. |
@@ -79,7 +80,7 @@ logs, screenshots and `results.json`. To choose another empty directory, pass
 | History | The leak check over every commit on every branch and tag: the quick check reads only outgoing commits, a release publishes all of them. |
 | Latest tools | Fresh isolated Ruff and Pyrefly via uv. The monthly GitHub workflow runs `verify_launcher.py --latest` too. |
 | Candidate | Exact ZIP contents against tracked working files. The real updater extracts and swaps the launcher in a customized fixture, encounters a Windows sharing violation, retries and rolls back. Checks app code, settings, dependencies, lock file, icon and a read-only ZIP destination. |
-| Documentation | Pastes the README's settings examples into `developer_settings.py` and validates the result, as a start does. Checks that the guide names only existing developer commands. |
+| Documentation | Pastes the settings examples of the README and `MANUAL.md` into `developer_settings.py` and validates the result, as a start does. Checks that the guide names only existing developer commands. |
 | Workflows | The syntax of the template's and the apps' GitHub workflow files (actionlint) |
 | App checks | Run `dev check-ruff-pyrefly` with the app's own lint, format and type rules. App Pyrefly warnings remain informational. |
 | Slow | Real downloads, supported Python checks, a fresh clone of HEAD, path lengths, Node.js browser tests, the app's tests and Linux in WSL (shell tests, fallback start and build) |
@@ -404,8 +405,9 @@ Guest Additions, automatic sign-in and the Startup copy.
 4. **More situations** opens the Settings, Edit-Code and Logs shortcuts, crashes the app in seven ways without
    a terminal (syntax error, exception, hard crash and silent exit, with and without a window) and once
    minimized, Ctrl+clicks the links of a crash report in Windows Terminal, clicks the announcement of a
-   newer app release, switches the Python version, and pins the app to the taskbar: a crash must stay
-   on the pinned icon, also after a move. Windows 10 has no Windows Terminal; its links are skipped there.
+   newer app release, changes the screen scaling to 150 % while the app runs and starts it again, turns off
+   the app's notifications (the tray must still work, and the launcher must say what blocks them), switches the
+   Python version, and pins the app to the taskbar: a crash must stay on the pinned icon, also after a move. Windows 10 has no Windows Terminal; its links are skipped there.
 5. **Offline** boots a second fresh clone. Before boot the host disables every virtual
    network adapter and checks the result. The guest runs Setup from the self-contained
    copy with uv offline, verifies local executables and launches via the recreated shortcuts. The
@@ -570,7 +572,8 @@ the result. GitHub's Windows has Visual Studio, so this also tests Microsoft's c
 `test_compiled_app` is not part of it, because it answers windows on a desktop.
 
 `pyapp-template-publish-command.yml` uploads the command `pyapp-template` ([cli](cli/README.md)) to PyPI. It
-only runs when started by hand: raise `version` in `cli/pyproject.toml`, merge to `main`, then Actions >
+only runs when started by hand. The command has the version of the template release, set by `release.bat` in
+`cli/pyproject.toml`. After each release on `main`: Actions >
 "Publish the command pyapp-template on PyPI" > Run workflow. Started on another branch, it builds and tries the
 package but uploads nothing. PyPI trusts this workflow file together with the GitHub environment `pypi`
 (trusted publishing), so there is no token. The environment accepts only the branch `main`; renaming either needs the same change in the project's settings on

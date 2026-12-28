@@ -17,18 +17,17 @@ code/
                        metrics_loop, camera_handler), saving, utilities; the parts of
                        acquisition: control_writer (exposure, gain), background,
                        frame_timing, power_watch, overlays, live_status, saved_image,
-                       message_image; freeze_recorder logs why the window hangs
+                       message_image
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     performance_test.py  command: what limits the frame rate on this computer
     licenses/          license texts that the packages do not include
     gui/               main window, image view, docks, power bar, test dialogs,
                        panels/ (one module per tab, and their plots),
                        window/ (the main window's parts: camera, bars, image, captures, status),
-                       sidebar/ (one module per sidebar section),
-                       widgets/ (reusable Qt widgets by topic)
-  examples/small_gui/  small app to start another GUI from, see its README
+                       sidebar/ (one module per sidebar section)
   tests/               pytest suite and run_all_tests.cmd
-  pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates
+  pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates.
+                       DONT_CHANGE/toolkit has the reusable Qt widgets, docks, threads, log messages
                        TODO.md lists open tasks
   pyapp_api.py         launcher API for installation, notifications and feedback
 ```

@@ -8,11 +8,11 @@ import cv2
 from cameras import discovery_errors
 from cameras.file_source import FileCamera
 from cameras.flir_pointgrey.camera import POINTGREY_PREFIX, flycapture_diagnostics
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QThreadPool, QTimer, Signal, Slot
 from PySide6.QtWidgets import QPlainTextEdit
 from src.core.acquisition import AcquisitionLoop
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.sidebar import CollapsibleSection
 
 #: refresh period of the report (at most 5 Hz)
 REFRESH_MS = 200

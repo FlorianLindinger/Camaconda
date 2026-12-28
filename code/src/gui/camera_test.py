@@ -9,10 +9,10 @@ from typing import TYPE_CHECKING
 
 from cameras.check import CameraTest, Cancelled, Finding, report_header, summary
 from cameras.file_source import FILE_PREFIX
+from pyapp.DONT_CHANGE.toolkit.report_dialog import ReportDialog
 from PySide6.QtCore import QTimer, Signal, Slot
 from PySide6.QtWidgets import QCheckBox, QHBoxLayout, QLabel, QPushButton, QWidget
 from shiboken6 import isValid
-from src.gui.report_dialog import ReportDialog
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

@@ -165,3 +165,14 @@ def test_camera_test_disconnects_asks_and_connects_again(
     _wait_for(lambda: not dialog.running)
     assert answers == [True, False]
     assert window.settings.source == SIMULATED_KEY
+
+
+def test_performance_command_rejects_unusable_sizes(
+    capsys: pytest.CaptureFixture[str],
+):
+    from src.performance_test import main
+
+    for size, message in (("large", "1920x1200"), ("8x8", "too small")):
+        with pytest.raises(SystemExit):
+            main(["--size", size])
+        assert message in capsys.readouterr().err

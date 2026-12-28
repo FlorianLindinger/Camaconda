@@ -3,17 +3,20 @@
 import contextlib
 import datetime
 import io
+import json
+import re
 import shutil
 import subprocess
 import tempfile
 import types
 import unittest
 from pathlib import Path
+from typing import List, Tuple
 from unittest import mock
 
 import project_location  # noqa: F401  # makes this checkout's code importable
 from pyapp.DONT_CHANGE.scripts import config
-from pyapp.DONT_CHANGE.scripts.dev_tools import release_app
+from pyapp.DONT_CHANGE.scripts.dev_tools import package_list, release_app
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 EXAMPLE = "# App changelog\r\n\r\n<!-- Example:\r\n\r\n## 1.2.0 - YYYY-MM-DD\r\n\r\n- Describe.\r\n-->\r\n"
@@ -81,7 +84,7 @@ class ReleaseTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "First feature")
         self.app = types.SimpleNamespace(
-            app_version=None, program_name="App", github_repository="me/app", github_actions=[]
+            app_version=None, program_name="App", github_repository="me/app", github_actions=[], packages=""
         )
         for target, name, value in (
             (release_app.paths, "SHORTCUT_OUTPUT_DIR", str(self.root)),
@@ -106,7 +109,7 @@ class ReleaseTest(unittest.TestCase):
         output = io.StringIO()
         with mock.patch.object(release_app, "confirm", side_effect=answers), contextlib.redirect_stdout(output):
             release_app.cmd_release_app([version])
-        return output.getvalue()
+        return re.sub(r"\x1b\[[0-9;]*m", "", output.getvalue())  # colored with FORCE_COLOR, as on GitHub
 
     def add_entry(self) -> None:
         self.changelog.write_bytes(EXAMPLE.encode() + "\r\n## unreleased\r\n\r\n- Größer\r\n".encode())
@@ -150,6 +153,43 @@ class ReleaseTest(unittest.TestCase):
         self.release(False)
         self.assertEqual(self.changelog.read_bytes(), before)
         self.assertEqual(self.git("tag"), "")
+
+    def test_newer_package_versions_are_shown_before_the_question(self):
+        self.add_entry()
+        self.app.packages = "comtypes\npyopengl<4\nnumpy"
+        newest = {"comtypes": "1.5.1", "PyOpenGL": "4.0.0", "by-hand": "2"}
+        answers = {
+            "pip": (0, json.dumps([{"name": name, "latest_version": new} for name, new in newest.items()]), ""),
+            "lock": (0, "", "Update comtypes v1.5.0 -> v1.5.1\nUpdate pillow v13.0.0 -> v13.1.0\n"),
+            "export": (0, "comtypes==1.5.0\nnumpy==2.5.5\npillow==13.0.0\npyopengl==3.1.10\n", ""),
+        }
+
+        def uv(arguments: List[str], *, check: bool = True) -> Tuple[int, str, str]:
+            return answers[arguments[0]]
+
+        with mock.patch.object(package_list, "run_uv_captured", uv):
+            output = self.release(False)
+            self.assertRegex(output, r"comtypes +1\.5\.0 +-> 1\.5\.1")
+            self.assertRegex(output, r"pyopengl +3\.1\.10 +-> 4\.0\.0 +excluded by version limits")
+            self.assertRegex(output, r"pillow +13\.0\.0 +-> 13\.1\.0 +dependency")
+            self.assertIn('run "upgrade"', output)
+            self.assertNotIn("numpy", output)
+            self.assertNotIn("by-hand", output)
+            answers["pip"], answers["lock"] = (0, "[]", ""), (0, "", "")
+            self.assertIn("Every package is at its newest version", self.release(False))
+            answers["export"] = (2, "", "no uv.lock")
+            self.assertIn("could not be checked", self.release(False))
+
+    def test_a_failed_package_check_does_not_stop_the_release(self):
+        self.add_entry()
+        self.app.packages = "numpy"
+        offline = mock.Mock(return_value=(2, "", "offline"))
+        for uv in (offline, mock.Mock(side_effect=SetupError("no uv"))):
+            with self.subTest(uv=uv), mock.patch.object(package_list, "run_uv_captured", uv):
+                self.assertIn("could not be checked", self.release(False))
+        with mock.patch.object(package_list, "run_uv_captured", offline):
+            self.release(True, False)
+        self.assertEqual(self.git("tag"), "v1.0.0")
 
     def test_a_refused_commit_restores_the_files(self):
         self.add_entry()

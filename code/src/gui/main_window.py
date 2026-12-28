@@ -9,6 +9,14 @@ from pathlib import Path
 
 from cameras import Camera, Source
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.docks import DockWorkspace
+from pyapp.DONT_CHANGE.toolkit.image_window import ImageWindow
+from pyapp.DONT_CHANGE.toolkit.item_order import complete_order, edit_item_order
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
+from pyapp.DONT_CHANGE.toolkit.recent_settings import ImportantSettings, RecentSettings
+from pyapp.DONT_CHANGE.toolkit.saved_profile import SavedProfile
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
+from pyapp.DONT_CHANGE.toolkit.threads import LoopThread
 from PySide6.QtCore import QEvent, QLocale, QObject, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
@@ -36,15 +44,12 @@ from src.analysis.processing import COLORMAPS
 from src.core.acquisition import AcquisitionLoop
 from src.core.capture_requests import BackgroundRequest
 from src.core.fit_loop import FitLoop
-from src.core.licenses import write_license_file
-from src.core.log import PROBLEM
 from src.core.metrics_loop import MetricsLoop
 from src.core.packages import PackageInstaller
 from src.core.state import AppSignals, Settings, SharedData, Status
 from src.gui.bottom_bar import BOTTOM_READOUTS
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.camera_test import CameraTestDialog
-from src.gui.docks import DockWorkspace
 from src.gui.feedback import open_issue_page
 from src.gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView
 from src.gui.panels.alignment import AlignmentPanel
@@ -56,11 +61,11 @@ from src.gui.panels.metrics import MetricsTimePlots
 from src.gui.panels.profile import ProfilePanel
 from src.gui.panels.roi_view import RoiView
 from src.gui.panels.stability import StabilityPanel
+from src.gui.per_camera import copy_hover_text
 from src.gui.performance_test import PerformanceTestDialog
 from src.gui.plot_menus import PlotMenus
 from src.gui.power_column import PowerColumn
 from src.gui.readiness import ReadinessDialog
-from src.gui.recent_settings import ImportantSettings, RecentSettings
 from src.gui.saved_state import CamacondaStateStore, open_saved_profile
 from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import AdvancedControls
@@ -72,11 +77,6 @@ from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.performance import PerformanceControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
-from src.gui.widgets.image_window import ImageWindow
-from src.gui.widgets.item_order import complete_order, edit_item_order
-from src.gui.widgets.saved_profile import SavedProfile
-from src.gui.widgets.sidebar import CollapsibleSection
-from src.gui.widgets.threads import LoopThread
 from src.gui.window.bars import Bars
 from src.gui.window.camera import CameraManager
 from src.gui.window.camera_view import FULL_IMAGE_TITLE, CameraViews
@@ -438,14 +438,17 @@ class MainWindow(ImageWindow):
             self.advanced_controls.section(),
         ]
         self.camera_preferences = CameraPreferences(self.gui_state)
-        self.important_settings = ImportantSettings(
-            self.gui_state, list(IMPORTANT_SETTINGS)
+        self.important = ImportantSettings(self.gui_state, IMPORTANT_SETTINGS)
+        self.important.choose_button.hide()  # it is under Advanced instead
+        self.important.section.toggle.setToolTip(
+            "Settings you need often, copied from the sections below. "
+            "Choose them under Advanced → Interface → Important settings."
         )
-        self.recent_settings = RecentSettings(
-            self.gui_state,
-            self.advanced_controls.recent_settings_count.get(),
-            config.RECENT_SETTINGS_MAX,
+        self.recently_used = RecentSettings(
+            self.gui_state, self.advanced_controls.recent_settings_count.get()
         )
+        self.important.on_copy = copy_hover_text
+        self.recently_used.on_copy = copy_hover_text
         # copies of the modes that change what the image shows, on top while on
         self.active_modes = ActiveModes(
             (
@@ -455,19 +458,19 @@ class MainWindow(ImageWindow):
         )
         self.sidebar.add(
             self.active_modes.section,
-            self.important_settings.section,
-            self.recent_settings.section,
+            self.important.section,
+            self.recently_used.section,
             *sections,
         )
         self._sidebar_sections = {
             section.title: section
             for section in (
-                self.important_settings.section,
-                self.recent_settings.section,
+                self.important.section,
+                self.recently_used.section,
                 *sections,
             )
         }
-        self.sidebar.set_unsearched(self.recent_settings.section)  # only copies
+        self.sidebar.set_unsearched(self.recently_used.section)  # only copies
         self._apply_sidebar_order(
             self.gui_state.string_list("sidebar/section_order", [])
         )
@@ -491,18 +494,6 @@ class MainWindow(ImageWindow):
                 *(self._sidebar_sections[key] for key in self._sidebar_order),
             ]
         )
-
-    def _edit_important_settings(self) -> None:
-        """Choose and order the settings of the sidebar's Important section."""
-        important = self.important_settings
-        labels = important.labels()
-        chosen = [name for name in important.names if name in labels]
-        rest = sorted(set(labels) - set(chosen), key=labels.__getitem__)
-        names = edit_item_order(
-            self, "Important settings", labels, [*chosen, *rest], checked=chosen
-        )
-        if names is not None:
-            important.set_names(names)
 
     def _edit_sidebar_order(self):
         labels = {name: name for name in self._sidebar_sections}
@@ -620,6 +611,7 @@ class MainWindow(ImageWindow):
         layout.addWidget(title, 1)
         if dock.objectName() == "view_roi":
             layout.addWidget(self.display_controls.roi_same_cmap_checkbox)
+            self.workspace.keeps_title_bar.add(dock)
         return_button = QToolButton(title_bar)
         return_button.setObjectName("return_to_tabs")
         return_button.setIcon(
@@ -743,8 +735,8 @@ class MainWindow(ImageWindow):
         self._ui_built = True
         content = self.sidebar.widget()
         assert content is not None  # the sidebar's settings column
-        self.recent_settings.watch(content)
-        self.important_settings.watch(content)
+        self.recently_used.watch(content)
+        self.important.watch(content)
         self.bars.hide_bar_settings_in_important()
         self.stability_panel.set_quantities(self.settings.stability_quantities)
         self.roi_metrics_plot_widget.set_history_window(self.settings.metrics_history_s)
@@ -775,6 +767,8 @@ class MainWindow(ImageWindow):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
     def _show_licenses(self) -> None:
+        from src.core.licenses import write_license_file  # rarely needed
+
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(write_license_file())))
 
     # --- Qt events ---
@@ -821,7 +815,7 @@ class MainWindow(ImageWindow):
             self.drawing.show_metrics_fps()
         if event.type() in THEME_REFRESH_EVENT_TYPES:
             if self._ui_built:
-                self.bars.set_snapshot_icons()
+                self.bars.set_icons()
             for plot in self.findChildren(LivePlot):
                 plot.apply_theme()
             if self._ui_built:

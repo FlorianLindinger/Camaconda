@@ -7,15 +7,17 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pyqtgraph as pg
 import pytest
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
 from PySide6.QtCore import QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QImage, QPalette, QPen, QWheelEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDockWidget
+from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QDockWidget
 from src import config
 from src.core.state import Status
 from src.gui.sidebar.display import RoiMode
 
 from tests.helpers import (
+    delete_plot_menus,
     present,
     records,
     returns,
@@ -1576,3 +1578,52 @@ def test_metric_curve_is_as_wide_as_a_two_pixel_line(qapp: QApplication):
         assert fast_pixels[:, columns].sum() == pytest.approx(
             plain_pixels[:, columns].sum(), rel=0.3
         )
+
+
+def test_metrics_x_range_dialog_accepts_only_a_valid_range(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    window.docks["metrics"].raise_()
+    run_events_for(0.1)
+    plots = window.roi_metrics_plot_widget
+
+    def enter(low: float, high: float) -> bool:
+        """Whether the dialog closes with OK after these values."""
+        closed: list[bool] = []
+
+        def run(dialog: QDialog) -> int:
+            dialog.accepted.connect(lambda: closed.append(True))
+            for field, value in zip(dialog.findChildren(FloatSelector), (low, high)):
+                field.set(value)
+            box = dialog.findChildren(QDialogButtonBox)[0]
+            box.button(QDialogButtonBox.StandardButton.Ok).click()
+            return 0
+
+        monkeypatch.setattr(QDialog, "exec", run)
+        plots.edit_x_range()
+        return bool(closed)
+
+    assert enter(-4, -1) and plots._custom_x_range == (-4, -1)
+    assert not enter(-1, -4) and plots._custom_x_range == (-4, -1)
+
+
+def test_reference_profiles_are_named_only_while_shown(qapp: QApplication):
+    from src.gui.panels.profile_plot import ProfilePlot
+
+    plot = ProfilePlot()
+    plot.update_plot([1, 5, 1], [2, 4, 2])
+    names = len(plot.legend.items)
+    plot.set_reference([0, 9, 0], [0, 8, 0])
+    plot.set_reference([0, 20, 0])  # again, without a vertical one
+    assert len(plot.legend.items) == names + 2
+    assert present(plot.reference_curves[0].getData()[1]).tolist() == [0, 20, 0]
+    plot.update_plot([1, 5, 1], [2, 4, 2])  # the next frame
+    plot.fix_y()
+    low, high = plot.getViewBox().viewRange()[1]
+    assert low == pytest.approx(-1) and high == pytest.approx(21)  # 5 % margin
+    plot.set_reference()
+    assert len(plot.legend.items) == names
+    plot.update_plot([1, 5, 1], [2, 4, 2])
+    plot.fix_y()
+    assert plot.getViewBox().viewRange()[1][1] < 6  # without the hidden reference
+    delete_plot_menus(plot)

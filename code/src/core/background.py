@@ -9,9 +9,9 @@ from concurrent.futures import Executor
 import numpy as np
 from cameras import Camera
 from cameras.file_source import FileCamera
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from src.core.camera_handler import CameraHandler
 from src.core.capture_requests import BackgroundRequest, FrameConditions
-from src.core.log import PROBLEM
 from src.core.saving import read_background, save_background_image
 from src.core.state import AppSignals, Settings
 

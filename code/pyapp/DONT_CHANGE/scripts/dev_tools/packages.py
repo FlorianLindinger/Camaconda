@@ -16,7 +16,6 @@ from pyapp.DONT_CHANGE.scripts.config import (
     requirements_file_entries,
     requirements_file_path,
     settings,
-    validate,
 )
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
@@ -49,6 +48,7 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
 )
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 from pyapp.DONT_CHANGE.scripts.settings_edit import set_list_setting
+from pyapp.DONT_CHANGE.scripts.settings_validation import validate
 
 
 def cmd_add(arguments: List[str]) -> None:

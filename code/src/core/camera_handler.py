@@ -7,8 +7,8 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 import numpy as np
 from cameras import Camera, create_camera
 from cameras.file_source import FILE_PREFIX, FileCamera
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from src import config
-from src.core.log import PROBLEM
 from src.core.saving import load_camera_limits, load_dead_pixels
 from src.core.state import AppSignals
 

@@ -361,6 +361,7 @@ def register_app_api(config: Dict[str, Any], script_path: str, app_root: str, co
         project_dir=os.environ.get("PROJECT_DIR"),
         start_directory=os.environ.get("START_DIR"),
         log_path=os.environ.get("LOG_PATH"),
+        settings_defaults=config.get("settings_defaults"),
         crash_log_dir=os.environ.get("CRASH_LOG_DIR"),
         instance_id=config.get("instance_id"),
         started_at=datetime.now(timezone.utc).isoformat(),
@@ -437,6 +438,21 @@ def finish_requested_stop(config: Dict[str, Any]) -> None:
         run_stop_callbacks()
 
 
+def use_python_home(home: str) -> None:
+    """Make up for running as a copy of python.exe (run_setup.start_app_python); "" does nothing.
+
+    home: the folder of the real python.exe and its DLLs.
+    """
+    if not home or sys.platform != "win32":
+        return
+    import ctypes
+
+    ctypes.WinDLL("kernel32").SetDllDirectoryW(None)  # programs that the app starts would take it over
+    os.add_dll_directory(home)  # packages find e.g. vcruntime140_1.dll there, as next to python.exe
+    # Not public, so type checkers do not know it.
+    vars(sys)["_base_executable"] = str(Path(home, "python.exe"))  # multiprocessing and venv start this one
+
+
 def run_stop_callbacks() -> None:
     app_stop.run_stop_callbacks()
 
@@ -465,6 +481,7 @@ def main() -> None:
         for name in ("print_postfix", "log_print_postfix", "input_postfix", "log_input_postfix")
     }
     log_path = config.get("log_path") or ""
+    use_python_home(os.environ.get("PYAPP_PYTHON_HOME", ""))
     for key in list(os.environ):  # launcher protocol is not an application API
         if key.startswith("PYAPP_"):
             os.environ.pop(key, None)

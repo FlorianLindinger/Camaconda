@@ -8,6 +8,12 @@ from pathlib import Path
 
 import numpy as np
 import pyqtgraph as pg
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.toolbar import ScrollingRow
 from PySide6.QtCore import Qt, QTimer, Slot
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
@@ -23,15 +29,9 @@ from src.analysis import m2
 from src.analysis.second_moments import second_moment_widths
 from src.core.acquisition import AcquisitionLoop
 from src.core.capture_requests import FrameCapture, FrameCaptureResult
-from src.core.log import PROBLEM
 from src.core.session import captures_folder
 from src.core.state import Settings
 from src.gui.panels.live_plot import LivePlot
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.live_label import LiveLabel
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.toolbar import ScrollingRow
 
 log = logging.getLogger(__name__)
 

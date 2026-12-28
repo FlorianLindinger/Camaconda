@@ -4,6 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/FlorianLindinger/Camaconda)](https://github.com/FlorianLindinger/Camaconda/releases)
 [![Python 3.12](https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white)](#vendor-sdks-and-drivers)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25640732-blue)](https://doi.org/10.5281/zenodo.25640732)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Pyrefly](https://img.shields.io/endpoint?url=https://pyrefly.org/badge.json)](https://github.com/facebook/pyrefly)
@@ -102,7 +103,9 @@ because it is not signed yet; see the [code signing policy](#code-signing-policy
 `Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
-Grey cameras. Cameras that need an extra Python package work only with the launcher version above.
+Grey cameras. For cameras that need an extra Python package, choose **Install support** in the camera
+dropdown: it downloads the package once (needs internet access). Cameras that need a wheel file from
+the manufacturer (Spinnaker) work only with the launcher version above.
 
 #### Uninstall the single .exe
 
@@ -111,7 +114,7 @@ Close Camaconda and delete:
 1. the `.exe`
 2. `Documents\Camaconda` (**Advanced → Open Data Folder**): settings (`gui-state.json`), camera
    calibrations (`cameras`), captures and logs. Keep what you still need
-3. `%LOCALAPPDATA%\Camaconda`: icons and the unpacked Aravis camera driver
+3. `%LOCALAPPDATA%\Camaconda`: icons, installed camera packages and the unpacked Aravis camera driver
 
 ### Existing Python environment
 
@@ -660,7 +663,8 @@ packages and tests. To add a camera, follow [Adding a camera type](#adding-a-cam
 ## Citing Camaconda
 
 Cite the release used to produce your measurements and include its version number.
-See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
+DOI for all versions: [10.5281/zenodo.25640732](https://doi.org/10.5281/zenodo.25640732). Its page lists the DOI of each release; cite the
+one that you used. See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
 
 ## Code signing policy
 

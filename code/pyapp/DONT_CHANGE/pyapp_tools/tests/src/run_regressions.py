@@ -8,7 +8,8 @@ Usage: run_regressions.py [group | file pattern ...] [-q] [-j N] [--list]
 "run_all.bat" in pyapp_tools/tests runs this with the launcher's Python, "run_<group>.bat" one group.
 
 -j N runs the test files in N processes at once (-j 0: one per CPU). Each file gets its own
-process, so tests that patch modules or start processes cannot affect each other; only the output
+process, so tests that patch modules or start processes cannot affect each other. The slowest files
+(PARTS) start first, and their tests are shared among several processes. Only the output
 of failing files is shown, followed by the usual "Ran N tests" summary.
 """
 
@@ -21,11 +22,19 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Tuple, Union
 
 TESTS = Path(__file__).parent
 # Their real consoles only behave as for a user on a desktop with a taskbar. The others run on a hidden one.
 NEED_EXPLORER = ("test_system_tray.py", "test_terminal_window.py")
+# With -j: the slowest files (see --timings) and among how many processes to share their tests, the slowest first.
+PARTS = {
+    "test_build_parts.py": 4,
+    "test_git_snapshots.py": 4,
+    "test_app_gate_settings.py": 3,
+    "test_app_gate.py": 2,
+    "test_host.py": 1,
+}
 parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
 parser.add_argument("names", nargs="*", metavar="group|pattern", help="groups or test file patterns (default: all)")
 parser.add_argument("-q", "--quiet", action="store_true", help="one dot per test instead of one line")
@@ -34,6 +43,7 @@ parser.add_argument("--timings", action="store_true", help="show elapsed time pe
 parser.add_argument("--smoke", action="store_true", help="run a short list of startup, wrapper and settings checks")
 parser.add_argument("--list", action="store_true", help="show the groups and their files, then stop")
 parser.add_argument("--folder", help=argparse.SUPPRESS)  # the folder of one file, for -j
+parser.add_argument("--part", nargs=2, type=int, default=(0, 1), help=argparse.SUPPRESS)  # number, of how many
 args = parser.parse_args()
 sys.path.insert(0, str(TESTS))
 from groups import FOLDERS, GROUPS, all_test_files, group_files
@@ -58,12 +68,15 @@ def selected_files() -> List[Path]:
     return list(chosen)
 
 
-def run_file(path: Path) -> Tuple[Path, int, str, float]:
-    """One test file in its own process: (file, exit code, output, seconds)."""
+def run_file(path: Path, part: int, parts: int) -> Tuple[int, str, float]:
+    """One test file, or a part of its tests, in its own process: (exit code, output, seconds)."""
     started = time.monotonic()
     # The test runner itself, with the same interpreter, on one of its own test files.
     completed = subprocess.run(  # noqa: S603
-        [sys.executable, "-B", str(Path(__file__)), path.name, "-q", "--folder", str(path.parent)],
+        [
+            *(sys.executable, "-B", str(Path(__file__)), path.name, "-q", "--folder", str(path.parent)),
+            *("--part", str(part), str(parts)),
+        ],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -72,22 +85,26 @@ def run_file(path: Path) -> Tuple[Path, int, str, float]:
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         check=False,
     )
-    return path, completed.returncode, completed.stdout + completed.stderr, time.monotonic() - started
+    return completed.returncode, completed.stdout + completed.stderr, time.monotonic() - started
 
 
 def run_in_parallel(files: List[Path], jobs: int) -> bool:
     start = time.monotonic()
+    slowest_first = list(PARTS)
+    files = sorted(files, key=lambda file: slowest_first.index(file.name) if file.name in PARTS else len(PARTS))
+    runs = [(path, part, PARTS.get(path.name, 1)) for path in files for part in range(PARTS.get(path.name, 1))]
     with ThreadPoolExecutor(jobs) as pool:
-        results = list(pool.map(run_file, files))
+        results = list(pool.map(run_file, *zip(*runs)))
     tests = 0
     failed: List[Path] = []
-    for path, code, output, elapsed in results:
+    for (path, part, parts), (code, output, elapsed) in zip(runs, results):
         if args.timings:
-            print(f"{elapsed:6.2f}s  {path.name}")
+            print(f"{elapsed:6.2f}s  {path.name}" + (f" ({part + 1} of {parts})" if parts > 1 else ""))
         counted = re.search(r"^Ran (\d+) tests?", output, re.MULTILINE)
         tests += int(counted.group(1)) if counted else 0
         if code:
-            failed.append(path)
+            if path not in failed:
+                failed.append(path)
             print(_ui.styled(f"\n=== {path.name} ===", _ui.ERROR) + f"\n{output.rstrip()}")
     # The same summary as unittest's, which other tools (test_all_pythons) read.
     print("-" * 70)
@@ -95,6 +112,21 @@ def run_in_parallel(files: List[Path], jobs: int) -> bool:
     summary = f"FAILED ({len(failed)} of {len(files)} files: {', '.join(p.name for p in failed)})" if failed else "OK"
     print(_ui.styled(summary, _ui.ERROR if failed else _ui.GOOD))
     return not failed
+
+
+def every_nth_test(suite: unittest.TestSuite, first: int, step: int) -> unittest.TestSuite:
+    """The tests number first, first + step, ... of a suite of suites."""
+    tests: List[unittest.TestCase] = []
+
+    def collect(entry: Union[unittest.TestCase, unittest.TestSuite]) -> None:
+        if isinstance(entry, unittest.TestSuite):
+            for inner in entry:
+                collect(inner)
+        else:
+            tests.append(entry)
+
+    collect(suite)
+    return unittest.TestSuite(tests[first::step])
 
 
 if args.list:
@@ -145,5 +177,7 @@ if args.smoke:
     )
 else:
     suite = unittest.TestSuite(unittest.TestLoader().discover(str(path.parent), pattern=path.name) for path in files)
+    if args.part[1] > 1:
+        suite = every_nth_test(suite, *args.part)
 result = unittest.TextTestRunner(verbosity=1 if args.quiet and not args.smoke else 2, buffer=args.smoke).run(suite)
 raise SystemExit(not result.wasSuccessful())

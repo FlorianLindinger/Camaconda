@@ -26,6 +26,9 @@ from cameras.file_source import FILE_PREFIX, FileCamera
 from cameras.flir_pointgrey.camera import PointGreyCamera
 from cameras.simulated import SIMULATED_KEY
 from cameras.simulated.benchmark import BENCHMARK_PREFIX
+from pyapp.DONT_CHANGE.toolkit.choices import SourceDropdown
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
 from PySide6.QtCore import QObject, QSignalBlocker, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import QNetworkInterface
@@ -33,14 +36,11 @@ from PySide6.QtWidgets import QMessageBox
 from shiboken6 import isValid
 from src import config
 from src.core.capture_requests import averaging_bytes
-from src.core.log import PROBLEM
 from src.core.packages import install_description
 from src.core.saving import camera_data_path, save_camera_limits
 from src.core.state import Settings, Status
 from src.gui.per_camera import with_note
 from src.gui.sidebar.advanced import SIMULATED_LABEL, UNDO_USB_DRIVER_TEXT
-from src.gui.widgets.choices import SourceDropdown
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
 from src.gui.window.camera_view import METRICS_LINES_PREFERENCE, remembers_view
 
 if TYPE_CHECKING:

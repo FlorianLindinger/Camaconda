@@ -6,13 +6,13 @@ from collections.abc import Iterable
 from functools import partial
 from typing import TYPE_CHECKING
 
+from pyapp.DONT_CHANGE.toolkit.choices import RadioButtons
+from pyapp.DONT_CHANGE.toolkit.toolbar import add_control_to_menu
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 from src.gui.panels.live_plot import LivePlot
 from src.gui.panels.metrics import METRIC_LABELS
 from src.gui.sidebar.display import ROI_MODE_LABELS
-from src.gui.widgets.choices import RadioButtons
-from src.gui.widgets.toolbar import add_control_to_menu
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

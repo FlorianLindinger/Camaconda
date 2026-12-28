@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING
 
 import pyapp_api
 from cameras import Camera
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtWidgets import QFileDialog, QMessageBox
 from src import config
 from src.gui.sidebar.diagnostics import Diagnostics
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.number_fields import FloatSelector, IntSelector
-from src.gui.widgets.sidebar import CollapsibleSection
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -142,6 +142,7 @@ class AdvancedControls:
             lambda _v: window.status_reports.update_warning_banner(),
             "Simulate High Power Warning",
         )
+        self.simulate_warning_checkbox.restore_closed_state = False
         self.simulate_warning_checkbox.setToolTip(
             "Show the high power warning banner for testing"
         )
@@ -155,7 +156,7 @@ class AdvancedControls:
         )
         # the section is built later than this control: look it up when it changes
         self.recent_settings_count = IntSelector(
-            lambda count: window.recent_settings.set_count(count),
+            lambda count: window.recently_used.set_count(count),
             start_value=config.RECENT_SETTINGS,
             min_int=1,
             max_int=config.RECENT_SETTINGS_MAX,
@@ -208,7 +209,7 @@ class AdvancedControls:
                 "Interface",
                 self.always_awake_checkbox,
                 self.recent_settings_count,
-                Button(window._edit_important_settings, "Important settings…"),
+                Button(lambda: window.important.choose(), "Important settings…"),
                 Button(window._edit_sidebar_order, "Sidebar section order…"),
                 Button(self.save_gui_profile, "Save GUI Settings…"),
                 Button(self.load_gui_profile, "Load GUI Settings…"),

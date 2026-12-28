@@ -36,6 +36,10 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import normalized, prepare
 from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv_captured
+from pyapp.DONT_CHANGE.scripts.errors import SetupError
+
+NOT_CHECKED = "Newer versions could not be checked (no internet?)."
+_EXPORT = ["export", "--frozen", "--format", "requirements-txt", "--no-hashes", "--no-emit-project"]
 
 # "requests==2.32.3 ; sys_platform == 'win32'" or "pkg @ https://..." (a direct reference).
 _REQUIREMENT = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*(?:==\s*([^\s;\\]+)|@\s*([^\s;\\]+))")
@@ -270,14 +274,44 @@ def read_extras(main: Set[str], outdated: bool) -> Tuple[Extras, str]:
     unused = frozenset(unused_packages(main, installed_providers(), set(imported)))
     if not outdated:
         return Extras(unused, None, {}), ""
-    code, listed, _ = run_uv_captured(
-        ["pip", "list", "--outdated", "--format", "json", "--python", paths.VENV_PYTHON_EXE], check=False
-    )
+    code, listed, _ = _outdated()
     if code:
-        return Extras(unused, None, {}), "Newer versions could not be checked (no internet?)."
-    # What upgrade_packages would install: a resolution within the limits that writes nothing.
-    _, out, err = run_uv_captured(["lock", "--upgrade", "--dry-run"], check=False)
+        return Extras(unused, None, {}), NOT_CHECKED
+    _, out, err = _upgrade_preview()
     return Extras(unused, parse_outdated(listed), parse_upgrades(out + "\n" + err)), ""
+
+
+def show_newer_versions(main: Set[str]) -> None:
+    """For release-app: which packages have newer versions for the app's Python. Changes no files.
+
+    Lists every package that "upgrade" would raise, and the main packages (normalized names)
+    whose newest version the limits exclude.
+    """
+    print_heading("Newer package versions")
+    try:
+        code, listed, _ = _outdated()
+        upgrade_code, out, err = (code, "", "") if code else _upgrade_preview()
+        export_code, exported, _ = run_uv_captured(_EXPORT, check=False)
+    except SetupError:  # e.g. uv cannot be downloaded: no reason to stop a release
+        code = upgrade_code = export_code = 1
+        listed = out = err = exported = ""
+    if code or upgrade_code or export_code:
+        print_warn(NOT_CHECKED)
+        return
+    locked, newest, allowed = parse_export(exported), parse_outdated(listed), parse_upgrades(out + "\n" + err)
+    rows: List[List[str]] = []
+    for name in sorted(locked, key=lambda name: (name not in main, name)):
+        if name in allowed:
+            rows.append([name, locked[name].version, "-> " + allowed[name], "" if name in main else "dependency"])
+        latest = newest.get(name)
+        if name in main and latest and latest not in (allowed.get(name), locked[name].version):
+            rows.append([name, locked[name].version, "-> " + latest, "excluded by version limits"])
+    if not rows:
+        print_success("Every package is at its newest version for the app's Python.")
+        return
+    _table(rows, ["", ANSI_DIM, ANSI_GOOD, ANSI_DIM])
+    if allowed:
+        print_info('To update first: cancel, run "upgrade", test the app, commit uv.lock and start release-app again.')
 
 
 def cmd_list_packages(arguments: List[str]) -> None:
@@ -291,9 +325,7 @@ def cmd_list_packages(arguments: List[str]) -> None:
     source = project_source(s)
     label = display_path(str(source)) if source else "requirements_path"
     declared += [(requirement, label) for requirement in requirements_file_entries(s)]
-    _, exported, _ = run_uv_captured(
-        ["export", "--frozen", "--format", "requirements-txt", "--no-hashes", "--no-emit-project"]
-    )
+    _, exported, _ = run_uv_captured(_EXPORT)
     locked = parse_export(exported)
     code, listed, _ = run_uv_captured(
         ["pip", "list", "--format", "json", "--python", paths.VENV_PYTHON_EXE], check=False
@@ -339,3 +371,18 @@ def cmd_list_packages(arguments: List[str]) -> None:
         )
     else:
         print_success(f"{len(locked)} package(s) installed, exactly as uv.lock says.")
+
+
+# --- Private helpers ---
+
+
+def _outdated() -> Tuple[int, str, str]:
+    """Installed packages with a newer version that supports the environment's Python."""
+    return run_uv_captured(
+        ["pip", "list", "--outdated", "--format", "json", "--python", paths.VENV_PYTHON_EXE], check=False
+    )
+
+
+def _upgrade_preview() -> Tuple[int, str, str]:
+    """What "upgrade" would install: a resolution within the limits that writes nothing."""
+    return run_uv_captured(["lock", "--upgrade", "--dry-run"], check=False)

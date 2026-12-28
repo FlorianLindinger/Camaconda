@@ -11,12 +11,17 @@ See [startup](README.md#what-happens-when-you-start-the-app) and [file map](READ
 ## Before editing
 
 - Keep launcher code Python 3.8 compatible and standard-library only. It runs before package
-  installation. `scripts/app_api_support.py` also runs under the app's Python.
+  installation. `scripts/app_api_support.py` and `scripts/app_api_jobs.py`
+  also run under the app's Python.
 - Limit `scripts/config.py` top-level imports to modules available in the snapshot fixture
   (`copy_app_checker` in `pyapp_tools/tests/src/snapshot_fixture.py`).
 - Keep `browser_terminal/` self-contained: copied into another project, the folder must still work. Use only the
   standard library and imports within the folder, and pass launcher values in as arguments or environment
   variables. The same applies to `scripts/standalone/` (rules in its README). `test_files.py` checks both.
+- `toolkit/` is for apps, not for the launcher, which must never import it: Python 3.8+, PySide6 and NumPy, with its
+  own `ruff.toml` and `pyrefly.toml`. Import siblings relatively and nothing else. After changes run
+  `& "$tools\checks\single\test_toolkit.bat"`. Record changes in `toolkit/CHANGELOG.md`,
+  renamed or removed parts first, and mention breaking ones in the launcher changelog too.
 - Put private helpers below `# --- Private helpers ---` unless needed at import. Use NumPy docstrings.
 - Preserve line endings per file (`.bat` and `.cmd` require CRLF). Prefer byte edits.
   Windows files hidden by `hide_root_items` can reject `"w"`. Use `"r+b"` and truncate.
@@ -53,9 +58,9 @@ Removing or renaming any `PROTECTED_*` entry in `pyapp_settings.py` requires a M
 
 1. Match names, values and comments in `../developer_settings.py` and `data/developer_settings_default.py`.
    Only defaults have annotations. Sync project files as above.
-2. Update `scripts/config.py` (`validate`, shared name tuples and loops), consumers and
+2. Update `scripts/config.py` (shared name tuples), `scripts/settings_validation.py` (`validate`), consumers and
    `PROTECTED_SETTING_NAMES`. Search for the old name or a sibling setting in `SimpleNamespace` fixtures.
-3. Update tests. Document user-facing settings in the root README. For renames or removals
+3. Update tests. Document user-facing settings in `../MANUAL.md`. For renames or removals
    also update `../README.md` and give migration steps in the changelog. Unknown settings are ignored.
 
 **Entry batches, shortcuts and icons**
@@ -75,13 +80,13 @@ Removing or renaming any `PROTECTED_*` entry in `pyapp_settings.py` requires a M
 
 Follow the [release checklist](docs/RELEASE_CHECKLIST.md) for evidence, reruns and full checks
 on a clean commit. Follow [release notes](docs/RELEASE_NOTES.md) when writing them.
-The [PyPI CLI](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi) has a separate version
-and publication step. Publish only when authorized.
+The [PyPI CLI](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi) has the same
+version as the launcher, but its own publication step. Publish only when authorized.
 
 ### Publishing the CLI
 
-The PyPI CLI has its own version. If publishing it alongside a launcher release,
-match the GitHub tag without the v prefix in
-[the CLI's pyproject.toml](pyapp_tools/cli/pyproject.toml). Follow the
+The PyPI CLI has the version of the template release and is published after every one, even if the
+CLI did not change. `release.bat` sets it in [the CLI's pyproject.toml](pyapp_tools/cli/pyproject.toml):
+never raise it on its own. A fix of the CLI alone is a PATCH release of the template. Follow the
 [PyPI section of the release checklist](docs/RELEASE_CHECKLIST.md#publishing-the-cli-on-pypi)
 to publish on `main` and smoke-test the exact package version.

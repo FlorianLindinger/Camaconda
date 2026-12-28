@@ -7,6 +7,9 @@ from typing import TYPE_CHECKING, Any
 from cameras import Camera
 from cameras.file_source import FileCamera
 from cameras.simulated import BenchmarkCamera
+from pyapp.DONT_CHANGE.toolkit.base import ValueWidget
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.toolbar import ScrollingRow
 from PySide6.QtCore import QObject, QPointF
 from PySide6.QtWidgets import QLabel
 from src.analysis.processing import ColormapMode, find_peak
@@ -14,9 +17,6 @@ from src.gui.image_view import XMarkerItem
 from src.gui.panels.alignment import Position
 from src.gui.per_camera import mark_per_camera
 from src.gui.sidebar.display import START_ZOOM_CHOICES, RoiMode, StartZoom
-from src.gui.widgets.base import ValueWidget
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.toolbar import ScrollingRow
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow

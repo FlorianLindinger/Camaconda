@@ -14,7 +14,7 @@ from project_location import DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config
+from pyapp.DONT_CHANGE.scripts import config, settings_validation
 from pyapp.DONT_CHANGE.scripts.env import pyproject, pythons, uv, venv
 
 
@@ -56,7 +56,7 @@ def temporary_settings(transform: Optional[Callable[[str], str]] = None):
         }
         patches = [
             mock.patch.object(module, name, value)
-            for module in (config, uv, pythons, pyproject, venv)
+            for module in (config, settings_validation, uv, pythons, pyproject, venv)
             for name, value in replacements.items()
             if hasattr(module, name)
         ]

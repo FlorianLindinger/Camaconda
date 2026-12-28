@@ -11,7 +11,7 @@ import tempfile
 import types
 import unittest
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from unittest import mock
 
 import project_location  # also makes this checkout's code importable
@@ -1154,6 +1154,29 @@ class AppTestsTests(unittest.TestCase):
             run.return_value.returncode = 5  # nothing affected is fine here, unlike an empty suite
             app_tests.cmd_run_tests(["--suite", "all", "--changed"])
             changed, changed_options = run.call_args
+            with self.assertRaisesRegex(SetupError, "app's own Python"):
+                app_tests.cmd_run_tests(["--changed", "--python", "3.10"])
+            with self.assertRaisesRegex(SetupError, "such as --python 3.10"):
+                app_tests.cmd_run_tests(["--python", "newest"])
+            settings.packages, settings.test_python_versions = "numpy>=2\n", ["3.10", "3.11"]
+            seen: List[Tuple[str, str]] = []
+
+            def run_version(command: List[str], **_options: object) -> types.SimpleNamespace:
+                python = command[command.index("--python") + 1]
+                if "--with-requirements" in command:
+                    listed = Path(command[command.index("--with-requirements") + 1])
+                    seen.append((python, listed.read_text(encoding="utf-8")))
+                return types.SimpleNamespace(returncode=int(python == "3.10"))
+
+            run.side_effect = run_version
+            stack.enter_context(mock.patch.object(app_tests, "requirements_file_path", return_value=None))
+            stack.enter_context(mock.patch.object(app_tests, "print_error"))
+            app_tests.cmd_run_tests(["--python", "3.11"])
+            self.assertEqual(seen, [("3.11", "numpy>=2\n")])
+            with self.assertRaisesRegex(SetupError, r"failed on Python 3\.10 \("):
+                app_tests.cmd_run_tests(["--event", "github_actions"])
+            self.assertEqual([python for python, _ in seen], ["3.11", "3.10", "3.11"], "a failure stops no other")
+            run.side_effect = None
             os.environ["CI"] = "true"
             with self.assertRaisesRegex(SetupError, "--changed"):
                 app_tests.cmd_run_tests(["--changed"])
@@ -1285,6 +1308,7 @@ class AppTestsTests(unittest.TestCase):
             github_actions=["checks-all"],
             git_hooks=["tests"],
             test_runs={"push_main": "standard", "scheduled": "slow", "github_actions": None},
+            test_python_versions=["3.10"],
         )
         with mock.patch.object(app_tests, "print_fields") as show, contextlib.redirect_stdout(io.StringIO()):
             app_tests._show_rules(settings)
@@ -1292,6 +1316,7 @@ class AppTestsTests(unittest.TestCase):
         self.assertEqual(fields["Push / other branches (submitted commit)"], "all")
         self.assertEqual(fields["Push / main and tags (submitted commit)"], "standard")
         self.assertTrue(fields["GitHub checks"].startswith("off"))
+        self.assertTrue(fields["GitHub checks"].endswith("also on Python 3.10"))
         self.assertEqual(fields["Weekly / Monday 03:17 UTC"], "slow")
 
     def test_startup_profile_reports_only_observed_stages(self):

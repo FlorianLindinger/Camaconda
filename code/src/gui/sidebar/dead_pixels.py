@@ -4,6 +4,11 @@ import logging
 from collections.abc import Callable, Iterable
 
 from cameras import Camera
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
+from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
+from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
+from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
+from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtWidgets import QLabel, QMessageBox
 from src import config
 from src.analysis.dead_pixels import (
@@ -11,14 +16,9 @@ from src.analysis.dead_pixels import (
     find_outlier_pixels,
     raw_to_displayed_pixels,
 )
-from src.core.log import PROBLEM
 from src.core.saving import load_background, save_dead_pixels
 from src.core.state import Settings, SharedData
 from src.gui.image_view import ImageView
-from src.gui.widgets.buttons import Button
-from src.gui.widgets.choices import Checkbox
-from src.gui.widgets.number_fields import FloatSelector
-from src.gui.widgets.sidebar import CollapsibleSection
 
 log = logging.getLogger(__name__)
 

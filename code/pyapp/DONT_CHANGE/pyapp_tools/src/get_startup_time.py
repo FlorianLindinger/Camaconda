@@ -1,6 +1,6 @@
 """Measure how long the launcher takes until main.py runs (Windows only).
 
-The project is copied into a temporary folder (logs, shortcuts and DONT_CHANGE/tmp left out);
+The project is copied into a temporary folder (logs, shortcuts, builds and DONT_CHANGE/tmp left out);
 main.py in the copy is replaced by a probe that only writes a marker file. The time until the
 marker appears is measured for each target:
 
@@ -49,19 +49,41 @@ with open({marker!r}, "w") as marker:
 
 
 def copy_project(destination: Path) -> None:
-    """Copy the project without logs, shortcuts, caches and the launcher's runtime state."""
-    dont_change = PROJECT_ROOT / "code" / "pyapp" / "DONT_CHANGE"
+    """Copy the project without logs, shortcuts, caches, builds and the launcher's runtime state."""
+    pyapp = PROJECT_ROOT / "code" / "pyapp"
 
     def ignore(folder: str, names: List[str]) -> Set[str]:
         here = Path(folder).resolve()
         left_out = {name for name in names if name == "__pycache__" or name.lower().endswith(".lnk")}
         if here == PROJECT_ROOT:
             left_out |= LEFT_OUT_IN_PROJECT_ROOT & set(names)
-        if here == dont_change and "tmp" in names:
-            left_out.add("tmp")
+        if here == pyapp / "DONT_CHANGE":
+            left_out |= {"tmp"} & set(names)
+        if here == pyapp / "compilation":
+            left_out |= {"output"} & set(names)  # large, and some of Nuitka's files cannot be read
         return left_out
 
     shutil.copytree(PROJECT_ROOT, destination, ignore=ignore)
+
+
+def remove_copy(copy_root: Path, wait_seconds: float = 15) -> bool:
+    """Delete the copy once its last run has ended; False if something still uses it.
+
+    A run handles its end after main.py is done. Without its files that fails and leaves a window
+    open. Its processes work in the copy, and Windows renames no folder that a process works in.
+    """
+    unused = copy_root.with_name(copy_root.name + "_unused")
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        try:
+            copy_root.rename(unused)
+            break
+        except OSError:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.1)
+    shutil.rmtree(unused, ignore_errors=True)
+    return not unused.exists()
 
 
 def app_id_for(copy_root: Path) -> str:
@@ -159,7 +181,11 @@ def main() -> int:
     _ui.heading("Launcher start-up time")
     _ui.fields([("Project", PROJECT_ROOT), ("Temporary copy", copy_root), ("Runs", f"{arguments.runs} per target")])
     _ui.step("Copying the project ...")
-    copy_project(copy_root)
+    try:
+        copy_project(copy_root)
+    except OSError:
+        shutil.rmtree(copy_root, ignore_errors=True)
+        raise
     script = main_script_in(copy_root)
     script.write_text(PROBE.format(marker=str(marker)), encoding="utf-8")
     all_commands = commands(copy_root, app_id_for(copy_root), script)
@@ -187,8 +213,8 @@ def main() -> int:
     finally:
         if marker.exists():
             marker.unlink()
-        if not arguments.keep:
-            shutil.rmtree(copy_root, ignore_errors=True)
+        if not arguments.keep and not remove_copy(copy_root):
+            _ui.warn(f"The copy is still in use. Close its windows and delete it: {copy_root}")
 
     if not results:
         return 1

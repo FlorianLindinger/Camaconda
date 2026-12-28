@@ -4,9 +4,9 @@ Turns a Python script or GUI into a Windows app that others can start with a dou
 downloads the newest release of [PyApp-Template](https://github.com/FlorianLindinger/PyApp-Template).
 It needs [uv](https://docs.astral.sh/uv/). Run Setup on Windows when you're ready.
 
-These examples use CLI 1.2.0 or later. If you previously used 0.1.0, use
-`uvx --from "pyapp-template==1.2.0" pyapp-template` in place of `uvx pyapp-template`
-to avoid running Setup automatically.
+`uvx pyapp-template` shows both commands, `uvx pyapp-template --version` the version. uv can reuse an
+older copy it has stored: `uvx pyapp-template@latest` gets the newest one.
+It has the same version as the PyApp-Template release it was published with, but always downloads the newest release.
 
 To run the CLI from the GitHub repository, install Git and replace `pyapp-template` below with:
 
@@ -40,7 +40,11 @@ uvx pyapp-template add
 ```
 
 Adds the launcher to the project in the current folder. Run the generated Setup file when ready.
-Your existing files are preserved. Your Python files must be in a folder named `code`.
+Your existing files are preserved.
+
+The launcher needs your app in a folder named `code`. If the project has none, `add` lists the files it would
+move there and asks first. The README, license, package lists, `docs`, virtual environments and names starting
+with `.` stay where they are. It doesn't offer this for projects built as a package.
 
 It uses the packages of your `pyproject.toml` (`[project]` `dependencies`) or else your `requirements.txt`, from the
 project folder or `code`. Keep changing them in that file. If a file has something the launcher cannot read
@@ -48,7 +52,7 @@ directly, such as `-r other.txt` or uv's `[tool.uv.sources]`, Setup asks what to
 
 | Option | What it does |
 | --- | --- |
-| `--main code/app.py` | `add`: the file that starts the app. Needed if `code` has several Python files and no `main.py`. |
+| `--main code/app.py` | `add`: the file that starts the app. Needed if there are several Python files and no `main.py`. |
 | `--name "My App"` | `add`: the app's name. Default: the name of the project folder. |
 | `--python 3.13` | The app's Python version, 3.8 or newer. Default: the one of the template. |
 | `--packages pandas "numpy>=2"` | Packages to install. Put a package with a version limit in quotes. |
