@@ -93,8 +93,7 @@ sets the default for **Wrap lines to the window width** in the gear menu. The br
 a user's override and applies it immediately, including on reconnect. Off uses horizontal
 scrolling with a 1,000-column terminal; longer lines still wrap at that limit. Switching or
 resizing changes the terminal dimensions seen by the running program, which may redraw its
-output. The launcher passes `wrap_terminal_output` as the initial default. This changes the
-terminal display, without inserting line breaks into the app's saved log.
+output. This changes the terminal display, without inserting line breaks into the app's saved log.
 
 By default, closing the tab ends the program (after 5 seconds, so a reload does not),
 and the tab closes when the program ends. The page is served on 127.0.0.1 only, behind a secret

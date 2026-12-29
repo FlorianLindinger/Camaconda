@@ -7,8 +7,16 @@ from typing import Callable
 import pytest
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QIcon, QPixmap
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTabWidget, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QTabWidget,
+    QWidget,
+)
 
+from .. import testing
 from ..choices import Checkbox
 from ..docks import DockWorkspace
 from ..number_fields import FloatSelector
@@ -121,6 +129,18 @@ def test_small_screen_finds_what_is_too_large_and_cut_off():
     assert 'The widest part is QLabel "Wide" with 1500 px' in found
     assert 'QPushButton "Start the measurement"' in found
     assert "cut off (40 of" in found
+
+
+def test_a_text_that_just_got_longer_is_not_cut_off():
+    window = QWidget()
+    label = QLabel("Level 33 %")
+    row = QHBoxLayout(window)
+    row.addWidget(label)
+    row.addStretch()
+    window.show()
+    run_events_for(0.02)
+    label.setText("Level 33.01 %")  # e.g. from a thread, right before the check
+    assert list(testing._cut_off(window)) == []
 
 
 def test_saved_finds_settings_that_do_not_come_back():

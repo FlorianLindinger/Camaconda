@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Dict, Generator, List, Mapping, Optional,
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.app_data import installed_data, settings_defaults, settings_file
-from pyapp.DONT_CHANGE.scripts.config import app_version_text, main_script_path
+from pyapp.DONT_CHANGE.scripts.config import SHORTCUT_START_FOLDER, app_version_text, main_script_path
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
 from pyapp.DONT_CHANGE.scripts.runtime_state import clean_python_environment
@@ -27,15 +27,15 @@ else:
 
 
 def app_working_folder(settings: Union[ModuleType, SimpleNamespace], script: str) -> str:
-    """An explicit directory wins; otherwise retain the existing shortcut/script-folder choice."""
+    """The folder of working_directory: the shortcut's start folder, a chosen one or the main script's."""
     configured = getattr(settings, "working_directory", "")
+    if configured == SHORTCUT_START_FOLDER:
+        return os.environ.get("PYAPP_START_DIR", str(Path.cwd()))
     if configured:
         folder = make_abs_path_relative_to_file(configured, paths.DEV_SETTINGS_PATH)
         if not Path(folder).is_dir():
             raise FileNotFoundError(f'working_directory does not exist or is not a folder: "{folder}"')
         return folder
-    if settings.use_shortcut_start_folder:
-        return os.environ.get("PYAPP_START_DIR", str(Path.cwd()))
     return str(Path(script).parent)
 
 
@@ -119,8 +119,9 @@ def app_environment(
     env.update(settings.main_environment)
     if os.environ.get("CRASH_RECOVERY") == "1":
         env["CRASH_RECOVERY"] = "1"
-    script_directory = not settings.use_shortcut_start_folder
-    if getattr(settings, "working_directory", ""):
+    configured = getattr(settings, "working_directory", "")
+    script_directory = not configured
+    if configured and configured != SHORTCUT_START_FOLDER:
         main_script = main_script_path(settings)
         script_directory = os.path.normcase(app_working_folder(settings, main_script)) == os.path.normcase(
             str(Path(main_script).parent)
@@ -136,8 +137,8 @@ def app_environment(
         LOG_ICON_PATH=paths.LOG_ICON_PATH,
         CRASH_LOG_ICON_PATH=paths.CRASH_LOG_ICON_PATH,
         OPEN_CODE_ICON_PATH=paths.OPEN_CODE_ICON_PATH,
-        TITLE_AFTER_SUCCESS=settings.title_after_success,
-        TITLE_AFTER_FAILURE=settings.title_after_failure,
+        TITLE_AFTER_SUCCESS=settings.terminal_title_after_success,
+        TITLE_AFTER_FAILURE=settings.terminal_title_after_failure,
         USER_SETTINGS_PATH=settings_file(
             settings.user_settings_path, installed, developer_file=paths.DEV_SETTINGS_PATH
         ),

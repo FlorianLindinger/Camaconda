@@ -26,9 +26,7 @@ def settings(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(
         **{
             "terminal_opacity": None,
-            "always_on_top": False,
-            "hide_minimize_button": False,
-            "hide_maximize_button": False,
+            "terminal_always_on_top": False,
             "confirm_on_close": "close",
             "program_name": "Test",
             **overrides,
@@ -53,12 +51,12 @@ class HostCapabilities(unittest.TestCase):
         with mock.patch.object(window.ctypes, "WinDLL") as api:
             for host in ("conhost", "wt", "browser", "no_terminal"):
                 window.configure(settings(), host)
-            window.configure(settings(terminal_opacity=0.8, always_on_top=True), "browser")
+            window.configure(settings(terminal_opacity=0.8, terminal_always_on_top=True), "browser")
         api.assert_not_called()
 
     def test_native_customization_uses_a_dedicated_wt_window(self):
         self.assertFalse(window.needs_window(settings()))
-        for options in ({"terminal_opacity": 1}, {"terminal_opacity": 0.8}, {"always_on_top": True}):
+        for options in ({"terminal_opacity": 1}, {"terminal_opacity": 0.8}, {"terminal_always_on_top": True}):
             self.assertTrue(window.needs_window(settings(**options)))
         command = wt_command("A; B", "", ["python.exe", "C:\\R;D\\run.py"], dedicated_window=True)
         self.assertEqual(command[:5], ["wt.exe", "--window", "new", "new-tab", "--useApplicationTitle"])
@@ -77,8 +75,8 @@ class NativeWindow(unittest.TestCase):
                 # Not this PC's remembered jump list choice, which would win over the setting.
                 "import pyapp.DONT_CHANGE.pyapp_settings as app_settings; "
                 f"app_settings.ALWAYS_ON_TOP_STATE_PATH = {str(Path(folder) / 'always_on_top.json')!r}; "
-                "s = SimpleNamespace(terminal_opacity=0.8, always_on_top=True, "
-                "hide_minimize_button=True, hide_maximize_button=True, allow_minimize=False, allow_maximize=False, confirm_on_close='block'); "
+                "s = SimpleNamespace(terminal_opacity=0.8, terminal_always_on_top=True, "
+                "terminal_allow_minimize=False, terminal_allow_maximize=False, confirm_on_close='block'); "
                 "configure(s, 'conhost'); "
                 "from pyapp.DONT_CHANGE.scripts.desktop.taskbar_status import terminal_window, set_progress, flash; "
                 "hwnd = terminal_window(include_hidden=True); assert hwnd; "
@@ -87,16 +85,6 @@ class NativeWindow(unittest.TestCase):
                 "user = ctypes.WinDLL('user32'); "
                 "user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]; "
                 "assert user.GetWindowLongW(hwnd, -20) & 8, 'conhost is not topmost'; "
-                "from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_wrap; "
-                "kernel = ctypes.WinDLL('kernel32'); kernel.GetStdHandle.restype = wintypes.HANDLE; "
-                "handle = kernel.GetStdHandle(-11); before = wintypes.DWORD(); "
-                "kernel.GetConsoleMode.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]; "
-                "assert kernel.GetConsoleMode(handle, ctypes.byref(before)); "
-                "set_terminal_wrap(False); after = wintypes.DWORD(); "
-                "assert kernel.GetConsoleMode(handle, ctypes.byref(after)); "
-                "assert not after.value & 2 and after.value & ~2 == before.value & ~2; "
-                "set_terminal_wrap(True); assert kernel.GetConsoleMode(handle, ctypes.byref(after)); "
-                "assert after.value & 2 and after.value & ~2 == before.value & ~2; "
                 f"Path({str(result)!r}).write_text('configured', encoding='utf-8')"
             )
             startup = subprocess.STARTUPINFO()
@@ -170,9 +158,9 @@ class NativeWindow(unittest.TestCase):
                 hwnd,
                 settings(
                     terminal_opacity=alpha,
-                    always_on_top=True,
-                    hide_minimize_button=True,
-                    hide_maximize_button=True,
+                    terminal_always_on_top=True,
+                    terminal_allow_minimize=False,
+                    terminal_allow_maximize=False,
                     confirm_on_close="block",
                 ),
                 classic=True,
@@ -191,7 +179,9 @@ class NativeWindow(unittest.TestCase):
             # & 0xFF: wintypes.BYTE is signed on older Pythons (3.8), where 204 reads as -52.
             self.assertEqual(actual_alpha.value & 0xFF, max(1, round(alpha * 255)))
             self.assertEqual(flags.value, window.LWA_ALPHA)
-        window.apply_window_settings(hwnd, settings(allow_minimize=False, allow_maximize=False), classic=True)
+        window.apply_window_settings(
+            hwnd, settings(terminal_allow_minimize=False, terminal_allow_maximize=False), classic=True
+        )
         window.enable_close(hwnd)
         menu = user.GetSystemMenu(hwnd, False)
         self.assertFalse(user.GetMenuState(menu, window.SC_CLOSE, 0) & window.MF_GRAYED)

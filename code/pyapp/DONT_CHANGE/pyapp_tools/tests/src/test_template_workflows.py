@@ -18,7 +18,7 @@ from pyapp.DONT_CHANGE.scripts.github import template_workflows as tool
 GITHUB = PROJECT_ROOT / ".github"
 WORKFLOWS = GITHUB / "workflows"
 GUARD = re.compile(
-    r"(?m)^    if: endsWith\(github\.repository, '/PyApp-Template'\)( && github\.ref == 'refs/heads/main')?\s*$"
+    r"(?m)^    if: (?:always\(\) && )?endsWith\(github\.repository, '/PyApp-Template'\)( && github\.ref == 'refs/heads/main')?\s*$"
 )
 
 

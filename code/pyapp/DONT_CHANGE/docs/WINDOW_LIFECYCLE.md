@@ -11,16 +11,12 @@ WT uses a dedicated window for window-wide options; other WT tabs/windows must r
 Browser close/prompt/hide behavior belongs to the browser terminal; native tray, taskbar,
 alpha and topmost controls do not manage the browser or an application's own GUI.
 
-`wrap_terminal_output` defaults to True. For conhost/WT the watchdog sets the native
-`ENABLE_WRAP_AT_EOL_OUTPUT` mode before starting the app, preserving other console flags.
-False can overwrite the rightmost buffer cell; it does not create horizontal scrolling.
-The browser instead resizes its xterm/ConPTY pair together: wrapping fits the viewport,
-while off uses a horizontally scrollable 1,000-column terminal. The live gear-menu switch
-is remembered and overrides the developer default. Longer lines still wrap at 1,000 columns.
-Redirected files/pipes and the full text saved in logs are not reformatted by this setting.
+Long lines wrap in every terminal. The browser terminal has a live **Wrap lines** switch, which is remembered:
+wrapping fits the viewport, while off uses a horizontally scrollable 1,000-column terminal (xterm and ConPTY are
+resized together). Longer lines still wrap at 1,000 columns.
+Redirected files/pipes and the full text saved in logs are not reformatted.
 
-`allow_minimize=False` disables the normal conhost minimize route. Hiding its minimize button
-removes that route too. Tray replacement observes an actual minimized window; it does not
+`terminal_allow_minimize=False` disables the normal conhost minimize route and removes its button. Tray replacement observes an actual minimized window; it does not
 override those restrictions or turn browser hide into native minimize-to-tray.
 
 ## Native transitions

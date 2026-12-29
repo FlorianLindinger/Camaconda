@@ -25,9 +25,13 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
 - **Release:** before the developer tool `release-app`, set `version` and `date-released` in
-  `CITATION.cff`. A test compares them with `app_version` and the changelog.
-- **Python 3.10:** `.github/workflows/python-3.10.yml` runs all tests with the newest packages from
-  the README's `pip install` line, because users may run the app in their own environment.
+  `CITATION.cff`. A test compares them with `app_version` and the changelog. Build the `.exe` by hand on `main`
+  (**Compile app** on GitHub), test it with a camera and attach that file: a tag starts no build.
+- **Python 3.10:** the GitHub checks also run all tests on it, with the newest packages that `packages`
+  allows (`test_python_versions`), because users may run the app in their own environment. Keep the
+  README's `pip install` line in step with `packages`. On your PC: `run-tests --python 3.10`.
+- **Launcher, checked 2026-12-29:** the build from PyApp-Template commit `c67960f` differed from the released 2.5.0 in
+  85 files, so the released files were installed. `code/pyapp/DONT_CHANGE` is identical to tag `v2.5.0`.
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
   display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
@@ -100,7 +104,8 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 - Report only checks that ran. Separate existing failures from new ones.
 - Append pytest or unittest selectors to `& $run dev run-tests -v` for focused checks.
   For bug fixes add or extend `test_*.py` in `code/tests/` or the configured pytest location.
-  Test GUI logic without opening a blocking window.
+  Test GUI logic without opening a blocking window. For a window made with the toolkit, start with its
+  [ready-made tests](code/pyapp/DONT_CHANGE/toolkit/README.md#test-your-window).
 - For quick checks use `& $run dev run-tests --suite smoke`. Mark fast unattended tests
   `test_smoke_...` or `@pytest.mark.smoke`. `standard` adds unmarked tests, `all` adds slow ones.
   Use `--suite manual` for interactive tests. With empty `test_runs`, plain discovery can
@@ -123,6 +128,9 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 - Prefer `import pyapp_api` for Windows integration, shutdown (`on_stop`), dialogs, tray,
   progress, feedback, updates and the folder for saved files (`data_folder()`). [Helpers](code/pyapp/DONT_CHANGE/app_api.py) are safe
   without the launcher. In GUIs run `notify` and package operations on a background thread.
+- For PySide6 GUIs, check [what the optional toolkit offers](code/pyapp/DONT_CHANGE/toolkit/README.md#what-it-offers) before writing windows,
+  sidebars, value fields or worker threads; its `demo.py` has an example of each. Import it as `pyapp.DONT_CHANGE.toolkit.<module>`. Change its widgets by
+  subclassing them in the app, never in its folder.
 - Print or log to stdout/stderr. Avoid duplicate log files. Never hide exceptions to avoid crash reports.
 - For missing build data or dynamic imports set `include_data_files` or `include_packages`
   under `all-windows-builds` in `code/pyapp/compilation/modifiable_presets.json`.

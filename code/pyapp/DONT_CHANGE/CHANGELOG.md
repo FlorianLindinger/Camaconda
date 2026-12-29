@@ -4,6 +4,63 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 ## unreleased
 
+## 2.5.0 - 2026-12-29
+
+- **New: a monthly GitHub issue with newer package versions.** Add `"updates-monthly"` to `github_actions`, run Setup
+  and commit the new workflow file. GitHub then lists newer versions of your main packages in one issue, updates it
+  every month and closes it when there is nothing left to do. Versions that another package does not allow yet are
+  marked as waiting and open no issue. It is off by default and changes no packages.
+  [Details](../README.md#monthly-issue-with-newer-package-versions).
+- **New: `compile-app` shows what makes your `.exe` large:** the largest packages, and a warning if a tool that only
+  developers need, such as pytest, got into it, with the option that leaves it out.
+- **New: help if a compiled app misses a module or file.** If the `.exe` fails in the start test (`compile-app --release`
+  and GitHub builds), the message names the line to add to the build settings, e.g. `"include_packages": ["my_plugins"]`.
+- **New developer tool `import-times`** lists the slowest imports at the start of your app and which of your modules
+  imports them first. The app itself does not start. [Details](../README.md#startup-timing).
+- **New: copy `status` for a bug report**, without your name, the app's name and folders: enter `c` after it in the menu,
+  or run `status --copy`.
+- **New overview of all main features:** [What you get](../MANUAL.md#what-you-get) in the manual.
+- `release-app` says why a newer package version is excluded: by your own limit, or by which other package.
+- **`developer_settings.py` is easier to read:** Quick start has only the most important settings, the rest is sorted by
+  topic, and the comments are shorter. The details are now in the [manual](../MANUAL.md#setting-details). Your own file
+  stays as it is.
+- **Fewer settings and clearer names.** The old names still work in your file, so you don't need to change anything:
+
+  | Old | New |
+  | --- | --- |
+  | `start_minimized`, `start_maximized` | `start_window = "normal"`, `"minimized"` or `"maximized"` |
+  | `use_shortcut_start_folder = True` | `working_directory = "<shortcut>"` |
+  | `hide_minimize_button`, `hide_maximize_button` | `terminal_allow_minimize = False`, `terminal_allow_maximize = False` |
+  | `allow_minimize`, `allow_maximize` | `terminal_allow_minimize`, `terminal_allow_maximize` |
+  | `always_on_top` | `terminal_always_on_top` (`app_window_always_on_top` is for the app's own windows) |
+  | `title_after_success`, `title_after_failure`, `title_after_keyboard_interrupt` | `terminal_title_after_...` |
+  | `start_with_windows = True`, `windows_startup_launch_mode` | `start_with_windows = "no_terminal"`, `"terminal"` or `"browser"` (`""`: off) |
+
+  If you hide a button of the classic console, the command in the window's menu is now blocked too. If you add
+  `start_window`, delete `start_minimized` and `start_maximized`.
+- **The terminal's title can say what happened:** `{message}`, `{exit_code}`, `{outcome}` and `{log_path}` are filled in
+  when the app ends, e.g. `terminal_title_after_failure = f"[Failure] {program_name}: {{message}}"`. Notification texts
+  have `{exit_code}` too.
+- **The crash window always offers to copy the report.** `crash_report_copy_button` has no effect and can be deleted.
+  The copied report has no variable values. Home folders, e-mail addresses, the names of the PC and the user, and
+  recognized passwords and keys are replaced.
+- **Shared reports hide more:** also IP addresses and passwords without quotes, such as `password=...`. For what only your
+  app knows, such as customer names, call `pyapp_api.hide_in_reports("Example GmbH")`. This applies to the copied crash
+  report, the issue form and `report_issue()`. Logs and crash logs on the PC stay complete.
+- **Terminals always wrap long lines.** `wrap_terminal_output` has no effect and can be deleted. With `False`, the end of
+  a long line was not readable in Windows Terminal and the classic console. For wide tables, use the browser terminal and
+  turn off its **Wrap lines** switch.
+- **The leak check on GitHub is faster for apps with many commits:** it checks the current files and only the new
+  commits. It still checks the whole history on its first run, after its rules change and when you start it by hand. A
+  leak that is only in old commits is therefore reported once, not on every push. Run Setup and commit the changed
+  workflow.
+- **Fixed: app updates no longer treat other line endings as your users' changes.** This happened if you shared your app
+  as a ZIP of your own folder: its text files can have other line endings than the ZIP from GitHub. The update then
+  listed files nobody had changed and kept files that the new version had removed.
+- **Fixed: the start test of a build missed crashes** if the app has its own `user_data_folder` or keeps its data beside
+  the `.exe`. A broken `.exe` could then be released by the GitHub build. If a crash was found, the message showed the
+  file with the variables instead of the error.
+
 ## 2.4.0 - 2026-12-28
 
 **What to do:** run `update-launcher`, then Setup.

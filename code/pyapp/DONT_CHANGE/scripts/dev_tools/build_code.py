@@ -180,7 +180,7 @@ def _console():
 
     if has_own_window(program_file()):
         _window = ConsoleWindow(options, Path(__file__).parent)
-        _window.prepare(remembered_on_top(FOLDER / "always_on_top.json", options["always_on_top"]))
+        _window.prepare(remembered_on_top(FOLDER / "always_on_top.json", options["terminal_always_on_top"]))
 
 
 def _end_actions():

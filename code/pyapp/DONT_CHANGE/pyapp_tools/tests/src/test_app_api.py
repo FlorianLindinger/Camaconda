@@ -412,6 +412,55 @@ class WithoutLauncherTests(unittest.TestCase):
             if os.name == "nt":
                 self.assertEqual(clean_text(repr(home).upper()), "'%USERPROFILE%'")
 
+    def test_unquoted_passwords_and_ip_addresses_are_replaced_in_shared_text(self):
+        from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
+
+        value = "hunter" + "2"
+        for text, expected in (
+            (f"DB_PASSWORD={value} next", "DB_PASSWORD=**** next"),
+            (f"{{'password': '{value}', 'x': 1}}", "{'password': ****, 'x': 1}"),
+            (f"tool --password {value} --fast", "tool --password **** --fast"),
+            (f"Authorization: Bearer {value}", "Authorization: Bearer ****"),
+            (f"https://example.org/?api_key={value}&x=1", "https://example.org/?api_key=****&x=1"),
+            ("connection to 192.168.0.7:80 and 8.8.8.8.", "connection to <ip>:80 and <ip>."),
+            ("Address:  10.0.0.5", "Address:  <ip>"),
+            ("[2001:db8::5]:80", "[<ip>]:80"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(clean_text(text), expected)
+        for text in (
+            "connect(password=password, x=1)",
+            "def login(password: str, token=None)",
+            "hide_password=True, password_length: 12",
+            "unexpected token: foo",
+            "http://127.0.0.1:8765 and ::1",
+            "numpy==1.2.3.4, version 1.2.3.4, Windows-11-10.0.26300-SP0",
+            "data[1::2] at 12:30:45",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(clean_text(text), text)
+
+    def test_an_app_can_hide_its_own_texts_in_shared_reports(self):
+        from pyapp.DONT_CHANGE.scripts.standalone import leak_patterns
+
+        home = "C:\\Users\\" + "bob"
+        with mock.patch.object(leak_patterns, "HIDDEN", set()), mock.patch.dict(
+            os.environ, {"USERPROFILE": home, "USERNAME": "bob"}
+        ):
+            app_api.hide_in_reports("Example GmbH", "Li", " ")
+            app_api.hide_in_reports(home + "\\Clinic")
+            for text, expected in (
+                ("D:\\EXAMPLE gmbh\\x.csv", "D:\\<hidden>\\x.csv"),
+                ("Li opened a Line", "<hidden> opened a Line"),
+                (home + "\\Clinic\\x", "<hidden>\\x"),
+                (repr(home + "\\Clinic\\x"), "'<hidden>\\\\x'"),
+            ):
+                with self.subTest(text=text):
+                    self.assertEqual(leak_patterns.clean_text(text), expected)
+            self.assertEqual(
+                leak_patterns.without_hidden("I use 10.0.0.1 at Example GmbH"), "I use 10.0.0.1 at <hidden>"
+            )
+
     def test_report_issue_opens_the_prefilled_form_and_copies_the_full_report(self):
         from pyapp.DONT_CHANGE.scripts import app_api_support as api_support
 
@@ -643,7 +692,7 @@ class PackageTests(unittest.TestCase):
             local_packages, "read", return_value={"camera": "private/camera-1-py3-none-any.whl"}
         ), mock.patch("importlib.metadata.version", return_value="1"):
             report = app_api_support._package_versions(types.SimpleNamespace())
-        self.assertIn("camera (local) 1", report)
+        self.assertIn("camera==1 (local)", report)
         self.assertNotIn("private", report)
 
     def test_project_source_blocks_project_changes_but_allows_temporary_installs(self):

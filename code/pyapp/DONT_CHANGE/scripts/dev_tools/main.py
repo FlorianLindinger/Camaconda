@@ -53,6 +53,7 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
     cmd_status,
     cmd_test,
 )
+from pyapp.DONT_CHANGE.scripts.dev_tools.import_times import cmd_import_times
 from pyapp.DONT_CHANGE.scripts.dev_tools.linux_build import (
     cmd_compile_linux,
     cmd_run_linux_build,
@@ -265,6 +266,7 @@ COMMANDS = {
     "remove-shortcuts": cmd_remove_shortcuts,
     "status": cmd_status,
     "startup-profile": cmd_startup_profile,
+    "import-times": cmd_import_times,
     "settings-diff": cmd_settings_diff,
     "check-ruff": cmd_check_ruff,
     "check-pyrefly": cmd_check_pyrefly,
@@ -317,6 +319,7 @@ MENU_GROUPS = (
             "check-migration",
             "status",
             "startup-profile",
+            "import-times",
             "settings-diff",
             "clean",
             "remove-shortcuts",
@@ -355,7 +358,7 @@ COMMAND_LINE_ONLY = (
     "validate-syntax",  # every build does it first
 )
 # Menus, and commands that wait for Enter themselves: no pause after them.
-NO_RETURN_PAUSE = ("compilation", "compilation-linux", "compilation-edit", "compilation-rebuild")
+NO_RETURN_PAUSE = ("compilation", "compilation-linux", "compilation-edit", "compilation-rebuild", "status")
 # Arguments a command gets when it is chosen in the menu (on the command line it gets none).
 MENU_ARGUMENTS = {
     "run-tests": ["--choose"],
@@ -363,6 +366,7 @@ MENU_ARGUMENTS = {
     "check-pyrefly": ["--choose"],
     "check-ruff-pyrefly": ["--choose"],
     "update-app": ["--choose"],
+    "status": ["--choose"],
 }
 MENU_LABELS = {
     "list-packages": "Show packages",
@@ -387,6 +391,7 @@ MENU_LABELS = {
     "check-migration": "Check migration",
     "status": "Show status",
     "startup-profile": "Measure startup",
+    "import-times": "Find slow imports",
     "settings-diff": "Show changed settings",
     "clean": "Clean up",
     "remove-shortcuts": "Remove shortcuts",
@@ -434,6 +439,7 @@ PROGRESS_LABELS = {
     "update-app": "Update app",
     "release-app": "Prepare release",
     "startup-profile": "Startup profile",
+    "import-times": "Import times",
     "check-ruff": "Ruff",
     "check-pyrefly": "Pyrefly",
     "check-ruff-pyrefly": "App checks",

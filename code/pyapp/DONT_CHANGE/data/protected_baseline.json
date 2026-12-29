@@ -1,5 +1,5 @@
 {
-  "launcher_version": "2.4.0",
+  "launcher_version": "2.5.0",
   "note": "Written by pyapp_tools/release: what was protected at that release. Do not edit by hand.",
   "PROTECTED_PATHS": [
     "B\\run.bat",
@@ -88,6 +88,7 @@
     "remove-shortcuts",
     "settings-diff",
     "startup-profile",
+    "import-times",
     "status"
   ],
   "PROTECTED_SETTING_NAMES": [
@@ -98,6 +99,9 @@
     "generate_batch_shortcuts_for_args_launch",
     "sound_after_success",
     "sound_after_failure",
+    "terminal_title_after_success",
+    "terminal_title_after_failure",
+    "terminal_title_after_keyboard_interrupt",
     "title_after_success",
     "title_after_failure",
     "title_after_keyboard_interrupt",
@@ -112,6 +116,9 @@
     "windows_notification_message_on_success",
     "windows_notification_message_on_failure",
     "allow_minimize",
+    "terminal_allow_minimize",
+    "terminal_allow_maximize",
+    "terminal_always_on_top",
     "allow_maximize",
     "terminal_opacity",
     "confirm_on_close",
@@ -183,6 +190,7 @@
     "use_shortcut_start_folder",
     "start_menu_shortcuts",
     "start_minimized",
+    "start_window",
     "show_splash_screen_for_no_terminal_start",
     "show_program_name_banner",
     "set_app_window_icon",
@@ -268,6 +276,7 @@
     "open_log",
     "open_settings",
     "report_issue",
+    "hide_in_reports",
     "set_title",
     "message_box",
     "ask_yes_no",

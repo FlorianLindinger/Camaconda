@@ -18,12 +18,15 @@ $releaseTools = '.\code\pyapp\DONT_CHANGE\pyapp_tools\src'
 
 ## Evidence and reruns
 
+- Run the full checks once, on the final version. Until then run `check_quick` and the checks of the parts that a
+  change affects, for example `test_compilation_presets` for the compiler or `test_clean_windows` for Setup.
 - Run focused checks while fixing issues. Keep full logs in the report directory or CI.
   Group the report, job links, VM evidence and artifact hashes by candidate.
 - Read the summary first, then the relevant part of a failed check's log. Expand as needed.
   Report meaningful progress with links to the evidence.
 - Prefer job watchers or completion events. Otherwise check long CI, compiler and VM jobs
   about once a minute, sooner if input or intervention is likely. Work independently or wait.
+- `check_all --failed` repeats only what did not pass and takes the other results over if the code is the same.
 - Repeat failed checks, checks whose inputs changed and all reruns required below.
   Record which results you reuse and why. A merge with the same Git tree can reuse source
   checks if the environment and test conditions still match. Verify the release archive by
@@ -33,6 +36,7 @@ $releaseTools = '.\code\pyapp\DONT_CHANGE\pyapp_tools\src'
 
 - [ ] Review the diff, intentional default changes in both developer-settings files, and
   `CHANGELOG.md`. Check compatibility registrations and the protected baseline.
+- [ ] Add new main features to "What you get" in `code/pyapp/MANUAL.md` and remove what is gone.
 - [ ] Commit the intended files. Record `git rev-parse HEAD` and `git status --short`.
   Run the release checks from a clean checkout of that commit, so local preferences cannot
   affect the evidence. Keep experimental settings changes in a disposable copy.
@@ -113,8 +117,8 @@ open another Windows Terminal window with two tabs: nothing below may change it.
 | The same with `dx`. | The window comes back by itself (`"to_front"` in `on_failure`). Windows may refuse the foreground, above all for Windows Terminal; then the tray icon or taskbar must still reach it. |
 | Minimize to the tray. In Task Manager, right-click **Windows Explorer**, **Restart**. | The window comes back by itself, without a leftover tray icon. |
 | Put `import not_installed_xyz` at the top of `main.py` and start. Remove it afterwards. | The launcher names the missing package and offers what to do. |
-| Set `start_minimized = True` and start. | The window starts minimized and opens normally from the taskbar. |
-| Set `terminal_opacity = 0.8` and `always_on_top = True` and start. | The window is slightly transparent and stays above other windows. |
+| Set `start_window = "minimized"` and start. | The window starts minimized and opens normally from the taskbar. |
+| Set `terminal_opacity = 0.8` and `terminal_always_on_top = True` and start. | The window is slightly transparent and stays above other windows. |
 | Add `"close"` to `on_success`, start and type `e`. | The window closes by itself; the notification still appears. |
 
 Remove the settings of the last three rows before going on.

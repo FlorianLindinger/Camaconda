@@ -229,9 +229,11 @@ keep_on_update = []
 #   "compile-main" / "compile-all" are opt-in: build and attest the Windows app on pushed v* tags,
 #     publish it on the tag's release, or run the build by hand. With -main, tagged commits
 #     must be in main's history, and manual branch runs are allowed only on main.
+#   "updates-monthly" is opt-in: once a month, list newer versions of the app's packages in one
+#     GitHub issue. It changes no packages.
 # Choose one option per workflow. "leaks", "checks" and "compile" keep their original behavior
 # (equivalent to "leaks-main", "checks-main" and "compile-all").
-github_actions = ["leaks-all", "checks-all"]
+github_actions = ["leaks-all", "checks-all", "updates-monthly"]
 
 # Windows presets used by the Camaconda GitHub build workflow.
 github_compilation_preset = ["custom-nuitka-exe-console"]
@@ -265,6 +267,10 @@ test_runs = {
 # applies to GitHub Actions, whose slower PCs gain less. Tests that share files, hardware or exact
 # timing (often GUI tests) can fail in parallel, so try it first: dev run-tests --workers 4
 app_test_workers = 1
+# Also run the app tests on these Python versions in the GitHub checks, with the newest packages that
+# "packages" allows: people use Camaconda in their own Python 3.10 too (README "Existing Python
+# environment"). Try it first: dev run-tests --python 3.10
+test_python_versions = ["3.10"]
 
 # --- App checks ---
 # Extra folders to skip for Ruff and Pyrefly in local app checks and GitHub Actions.

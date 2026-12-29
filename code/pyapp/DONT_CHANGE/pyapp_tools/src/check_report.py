@@ -2,21 +2,81 @@
 
 from __future__ import annotations
 
+import contextlib
+import hashlib
 import json
 import platform
 import re
+import shutil
 import tempfile
 from html import escape
 from pathlib import Path
-from typing import List
+from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 import _ui
-from _paths import check_temp_dir
+from _paths import DONT_CHANGE_DIR, PROJECT_ROOT, check_temp_dir
+from check_repository import git
+
+PREFIX = "pyapp-checks-"
+CONDITIONS = "conditions.json"  # what the results are valid for, see save_conditions
 
 
 def new_report() -> Path:
-    return Path(tempfile.mkdtemp(prefix="pyapp-checks-", dir=check_temp_dir()))
+    return Path(tempfile.mkdtemp(prefix=PREFIX, dir=check_temp_dir()))
+
+
+def latest_report() -> Optional[Path]:
+    """The newest report in the folders new_report uses that --failed can continue."""
+    found = [
+        path.parent
+        for folder in (Path(tempfile.gettempdir()), DONT_CHANGE_DIR / "tmp")
+        for path in folder.glob(f"{PREFIX}*/{CONDITIONS}")
+        if (path.parent / "results.json").is_file()
+    ]
+    return max(found, key=lambda folder: (folder / "results.json").stat().st_mtime, default=None)
+
+
+def code_state() -> str:
+    """A checksum of the current commit and of every uncommitted change; "" if Git cannot tell."""
+    commit = git("rev-parse", "HEAD").strip()
+    if not commit:
+        return ""
+    digest = hashlib.sha256(commit.encode())
+    digest.update(git("diff", "HEAD", "--binary").encode("utf-8", "surrogateescape"))
+    for name in sorted(git("ls-files", "-z", "--others", "--exclude-standard").split("\0")):
+        file = PROJECT_ROOT / name
+        if name and file.is_file():
+            digest.update(name.encode("utf-8", "surrogateescape") + b"\0")
+            digest.update(hashlib.sha256(file.read_bytes()).digest())
+    return digest.hexdigest()
+
+
+def save_conditions(folder: Path, conditions: Dict[str, str]) -> None:
+    """Record what the results of this report are valid for, e.g. {"code": code_state()}."""
+    (folder / CONDITIONS).write_text(json.dumps(conditions), encoding="utf-8")
+
+
+def read_report(folder: Path) -> Dict[str, Any]:
+    """An earlier report as {"conditions": ..., "results": {label: (number, status, duration)}}."""
+    try:
+        _, rows = json.loads((folder / "results.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"{folder} is not a report of check_all: {error}") from error
+    conditions: Dict[str, str] = {}  # from an older version, or the code changed during that run
+    with contextlib.suppress(OSError, ValueError):
+        conditions = json.loads((folder / CONDITIONS).read_text(encoding="utf-8"))
+    results = {label: (number, status, duration) for number, (label, status, duration) in enumerate(rows, 1)}
+    return {"conditions": conditions, "results": results}
+
+
+def copy_evidence(old: Path, number: int, new: Path, new_number: int, *, windows: bool = False) -> None:
+    """Take the log of a check, and with ``windows`` the guests' files, over from an earlier report."""
+    log = old / f"{number:02}.log"
+    if log.is_file():
+        shutil.copyfile(log, new / f"{new_number:02}.log")
+    if windows and (old / "windows").is_dir():
+        shutil.copytree(old / "windows", new / "windows")
 
 
 def render(folder: Path, results: List[List[str]], revision: str) -> None:

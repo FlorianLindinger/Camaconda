@@ -8,12 +8,14 @@
                               the browser page tests (Node.js), the toolkit's tests, the app's
                               tests and Linux in WSL (minutes)
     check_all.py compile      a build of every compilation preset (Nuitka: minutes each)
+    check_all.py --failed     repeats what did not pass in the last report of "full" or "slow" (--failed FOLDER:
+                              in that one) and takes the passed results over if the code is still the same
     check_all.py --pushing    development pushes use smoke tests by default, with the refs Git gives the hook on
                               stdin, stopping at the first failure
 
 The leak and changelog checks look at the commits this branch has that its remote does not.
 test_fresh_clone sees only committed files. A missing checker blocks a full run. Exit code 1 means failure,
-2 means the full run explicitly omitted Windows. "full" and "slow" run the long checks side by side,
+2 means that checks were left out: Windows by request, or with --failed those that passed with other code. "full" and "slow" run the long checks side by side,
 as many as the free memory and the processors allow (--one-at-a-time: one after the other).
 """
 
@@ -41,6 +43,8 @@ TEST_RUNNER = DONT_CHANGE_DIR / "pyapp_tools" / "tests" / "src" / "run_regressio
 NO_COMMIT = "0" * 40
 FAILED_LINES = 15  # shown of a failed long step; its log has everything
 SKIPPED = 2  # verify_launcher's exit code when Ruff is missing
+EARLIER = "earlier run"  # beside the time of a result that --failed took over
+NOT_REPEATED = "not repeated"  # passed earlier, but with other code
 
 
 class Step(NamedTuple):
@@ -447,22 +451,44 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--skip-clean-windows", action="store_true", help="omit the VirtualBox check from full")
     parser.add_argument("--one-at-a-time", action="store_true", help="never run long checks side by side (full, slow)")
     parser.add_argument("--report-dir", type=Path, help="empty folder for full check results")
+    parser.add_argument(
+        "--failed",
+        nargs="?",
+        type=Path,
+        const=Path(),
+        metavar="REPORT",
+        help="only what did not pass in this report folder (default: the last one)",
+    )
     arguments = parser.parse_args(argv)
     group = "quick" if arguments.pushing or arguments.quick else arguments.group
+    if arguments.failed is not None and group not in ("full", "slow"):
+        parser.error("--failed needs a run with a report: full or slow")
     steps = GROUPS[group]
     refs = sys.stdin.read() if arguments.pushing else refs_of_current_branch()
     results: List[List[str]] = []
     failed = False
     full = group == "full"
     report = (arguments.report_dir or check_report.new_report()) if group in ("full", "slow") else None
+    conditions: Dict[str, str] = {}
+    earlier: Dict[str, Tuple[int, str]] = {}  # with --failed: (number, time) of the checks that passed
+    earlier_report: Optional[Path] = None
+    same_code = True
     if report:
+        conditions = _conditions(allow_warnings=arguments.allow_warnings)
+        if arguments.failed is not None:
+            earlier_report, earlier, same_code = _earlier_results(arguments.failed, conditions)
         report = report.resolve()
         report.mkdir(parents=True, exist_ok=True)
         if any(report.iterdir()):
             raise RuntimeError(f"Choose an empty report directory: {report}")
         _ui.info(f"Report: {report / 'index.html'}")
+        check_report.save_conditions(report, conditions)
     revision = refs.strip()
-    chosen = [step for step in steps if not (step is WINDOWS_STEP and arguments.skip_clean_windows)]
+    chosen = [
+        step
+        for step in steps
+        if not (step is WINDOWS_STEP and arguments.skip_clean_windows) and step.label not in earlier
+    ]
     if not arguments.pushing:
         together = _durations.describe(_durations.total(_durations.usual(step.command) for step in chosen))
         _ui.info(f"{len(chosen)} checks, usually {together} in total.")
@@ -491,6 +517,14 @@ def main(argv: Optional[List[str]] = None) -> int:
         if step is WINDOWS_STEP and arguments.skip_clean_windows:
             results.append([step.label, "omitted by request", ""])
             continue
+        if report and earlier_report and step.label in earlier:
+            number, duration = earlier[step.label]
+            if same_code:
+                check_report.copy_evidence(
+                    earlier_report, number, report, len(results) + 1, windows=step is WINDOWS_STEP
+                )
+            results.append([step.label, "passed" if same_code else NOT_REPEATED, duration])
+            continue
         if text_only and step.label in NOT_FOR_TEXT_ONLY_PUSHES:
             results.append([step.label, "skipped (only .md files changed)", ""])
             if live:
@@ -504,7 +538,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         if report:
             selected = selected._replace(log=report / f"{len(results) + 1:02}.log")
             if step is WINDOWS_STEP:
-                selected = selected._replace(command=[*selected.command, "--evidence", str(report / "windows")])
+                command = [*selected.command, "--evidence", str(report / "windows")]
+                if earlier_report and same_code and (earlier_report / "windows").is_dir():
+                    command += ["--repeat-failed", str(earlier_report / "windows")]
+                selected = selected._replace(command=command)
             if step.beside:
                 long_steps[len(results)] = selected
                 results += _not_run([step])
@@ -541,6 +578,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     _ui.blank_line()
     if report:
         _ui.info(f"Report: {report / 'index.html'}")
+        if conditions["code"] != check_report.code_state():
+            check_report.save_conditions(report, {})
+            _ui.warn("The code changed during the run, so --failed cannot take over these results.")
+        if not same_code and not failed:
+            _ui.warn(
+                "Incomplete. The checks that passed before the code changed were not repeated: use --failed again."
+            )
+            return 2
         if arguments.skip_clean_windows and not failed:
             _ui.warn("Incomplete. Windows checks were omitted.")
             return 2
@@ -555,6 +600,41 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 # --- Private helpers ---
+
+
+def _conditions(*, allow_warnings: bool) -> Dict[str, str]:
+    """What a passed check of this run depends on, for a later --failed."""
+    return {
+        "code": check_report.code_state(),
+        "allow_warnings": str(allow_warnings),
+        "startup_baseline": os.environ.get("PYAPP_STARTUP_BASELINE", ""),
+    }
+
+
+def _earlier_results(folder: Path, conditions: Dict[str, str]) -> Tuple[Path, Dict[str, Tuple[int, str]], bool]:
+    """The report to continue, its passed checks as {label: (number, time)}, and whether the code is the same."""
+    found = check_report.latest_report() if folder == Path() else folder.resolve()
+    if found is None:
+        raise RuntimeError("There is no earlier report to continue. Name its folder: --failed FOLDER")
+    report = check_report.read_report(found)
+    before = report["conditions"]
+    same_code = bool(conditions["code"]) and before.get("code") == conditions["code"]
+    strict = conditions["allow_warnings"] == before.get("allow_warnings") or conditions["allow_warnings"] == "True"
+    passed = {}
+    for label, (number, status, duration) in report["results"].items():
+        if status not in ("passed", NOT_REPEATED) or (status == NOT_REPEATED and same_code):
+            continue
+        if label in (VERIFY_LAUNCHER.label, LATEST.label) and not strict:
+            continue  # it may have passed with warnings
+        if label == WINDOWS_STEP.label and before.get("startup_baseline", "") != conditions["startup_baseline"]:
+            continue
+        passed[label] = (number, duration if EARLIER in duration else f"{duration} ({EARLIER})")
+    _ui.info(f"Continues: {found}")
+    if same_code:
+        _ui.info(f"{len(passed)} passed results are taken over: the code is the same.")
+    else:
+        _ui.warn("The code is not the one of that report: its passed checks count as not repeated.")
+    return found, passed, same_code
 
 
 def _status(step: Step, code: int) -> str:

@@ -383,14 +383,15 @@ def create_windows_startup_shortcut(s: Union[ModuleType, SimpleNamespace], app_i
     A project-specific suffix keeps copies with the same display name from overwriting each
     other. The existing shortcut record removes stale names/locations or a disabled entry.
     """
-    if not getattr(s, "start_with_windows", False):
+    mode = getattr(s, "start_with_windows", "")
+    if not mode:
         return None
     launchers = {
         "terminal": (LAUNCHER_TERMINAL, app_id),
         "no_terminal": (LAUNCHER_NO_TERMINAL, app_id + NO_TERMINAL_APP_ID_SUFFIX),
         "browser": (LAUNCHER_BROWSER_TERMINAL, app_id + BROWSER_APP_ID_SUFFIX),
     }
-    launcher, identity = launchers[s.windows_startup_launch_mode]
+    launcher, identity = launchers[mode]
     name = f"{s.program_name} ({app_id.rsplit('.', 1)[-1]})"
     folder = special_folder(CSIDL_STARTUP)
     destination = Path(folder) / shortcut_filename(name)
@@ -405,7 +406,7 @@ def create_windows_startup_shortcut(s: Union[ModuleType, SimpleNamespace], app_i
         output_dir=folder,
         description=f"Start {s.program_name} when signing in to Windows",
         start_minimized=True,
-        headless=s.windows_startup_launch_mode in HEADLESS_KINDS,
+        headless=mode in HEADLESS_KINDS,
     )
 
 

@@ -5,6 +5,11 @@ updates both. Renamed and removed parts come first, with what to write instead.
 
 ## unreleased
 
+## 2.5.0 - 2026-12-29
+
+- `check_window` no longer reports a text as cut off by chance if it changed right before the check, for example a live
+  value.
+
 ## 2.4.0 - 2026-12-28
 
 - New: `SidebarWindow(recent_settings=5, important_settings=["gain"])` shows copies of settings on top of the sidebar.

@@ -366,7 +366,7 @@ def _copyright() -> str:
 
 def _options(s: Union[ModuleType, SimpleNamespace], logs: bool, variant: str = "no_terminal") -> Dict[str, Any]:
     """The developer settings that the program applies itself, with sound files as they are configured."""
-    from pyapp.DONT_CHANGE.scripts.config import EVENT_ACTIONS
+    from pyapp.DONT_CHANGE.scripts.config import EVENT_ACTIONS, SHORTCUT_START_FOLDER
 
     def name(setting: str, default: str) -> str:
         return PureWindowsPath(str(getattr(s, setting, "") or default)).name
@@ -383,15 +383,17 @@ def _options(s: Union[ModuleType, SimpleNamespace], logs: bool, variant: str = "
         end["texts"][outcome] = getattr(s, "windows_notification_message_on_" + outcome, "{message}")
     names = EVENT_ACTIONS["on_ctrl_c"]
     end["keyboard_interrupt"] = [each for each in possible if each in names and getattr(s, names[each], False)]
+    working_directory = getattr(s, "working_directory", "")
     output = ("print_prefix", "input_prefix", "print_postfix", "input_postfix", "log_print_prefix", "log_print_postfix")
     return {
         "restart_after_crash": getattr(s, "restart_after_crash", 0),
         "prevent_sleep": getattr(s, "prevent_sleep", False),
         "keep_display_awake": getattr(s, "keep_display_awake", False),
-        "start_with_windows": getattr(s, "start_with_windows", False),
+        "start_with_windows": bool(getattr(s, "start_with_windows", "")),
         "tray_notification": getattr(s, "notify_when_hidden_in_tray", True),
         "execution_timeout_seconds": getattr(s, "execution_timeout_seconds", None),
-        "working_directory": getattr(s, "working_directory", ""),
+        # A compiled app always starts in the folder Windows chose.
+        "working_directory": "" if working_directory == SHORTCUT_START_FOLDER else working_directory,
         "output": {
             **{each: getattr(s, each, "") or "" for each in output},
             "bring_to_front_on_first_print": getattr(s, "bring_to_front_on_first_print", False),
@@ -411,17 +413,14 @@ def _console_options(s: Union[ModuleType, SimpleNamespace], variant: str) -> Dic
 
     defaults: Dict[str, Any] = {
         "terminal_title": s.program_name,
-        "wrap_terminal_output": True,
         "terminal_opacity": None,
-        "always_on_top": False,
-        "hide_minimize_button": False,
-        "hide_maximize_button": False,
-        "allow_minimize": True,
-        "allow_maximize": True,
+        "terminal_always_on_top": False,
+        "terminal_allow_minimize": True,
+        "terminal_allow_maximize": True,
         "start_maximized": False,
         "have_running_animation_in_taskbar": False,
         "confirm_on_close": "close",
-        **{f"title_after_{outcome}": None for outcome in OUTCOMES},
+        **{f"terminal_title_after_{outcome}": None for outcome in OUTCOMES},
     }
     options = {name: getattr(s, name, default) for name, default in defaults.items()}
     try:

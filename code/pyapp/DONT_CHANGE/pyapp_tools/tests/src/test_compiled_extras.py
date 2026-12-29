@@ -160,6 +160,7 @@ class CompiledExtrasTests(unittest.TestCase):
             with self.subTest(code=code), mock.patch.object(second, "_notify") as notify:
                 second.finish_with(code, False)
                 self.assertEqual(notify.call_args.args[0], expected)
+                self.assertEqual(second.exit_code, code)
         caught = self.end(failure=["sound"])
         self.assertRaises(SystemExit, caught._watched_exit, 1)
         caught.main_finished()  # the app caught it and went on to its end
@@ -242,6 +243,8 @@ class CompiledExtrasTests(unittest.TestCase):
                     end.main_finished()
                 end.finish()
                 self.assertEqual(window.show_end.call_args.args[0], outcome)
+                codes = {"success": 0, "failure": 1, "keyboard_interrupt": None}
+                self.assertEqual(window.show_end.call_args.args[4], codes[outcome])
                 self.assertEqual(window.wait.call_count, int(stays))
 
     def test_prefixes_reach_the_log_and_the_console(self):

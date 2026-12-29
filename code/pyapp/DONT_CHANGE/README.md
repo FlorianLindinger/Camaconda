@@ -203,7 +203,7 @@ strings in `os.environ`, not Python variables.
 | `CRASH_LOG_DIR` | The crash-log folder, with date placeholders and relative paths resolved; empty when crash logs are off |
 | `WDIR_IS_SCRIPT_DIR` | `1` when the working folder is the main script's folder, otherwise `0` |
 | `CLOSE_AFTER_SUCCESS`, `CLOSE_AFTER_FAILURE` | `1` when the window closes right after that outcome |
-| `TITLE_AFTER_SUCCESS`, `TITLE_AFTER_FAILURE` | The completion titles, with the program name filled in |
+| `TITLE_AFTER_SUCCESS`, `TITLE_AFTER_FAILURE` | The completion titles, with the program name filled in. Fields such as `{message}` are still in them. |
 | `SUCCESS_ICON_PATH`, `FAILURE_ICON_PATH` | The completion icons, for a GUI |
 | `SETTINGS_ICON_PATH`, `LOG_ICON_PATH`, `CRASH_LOG_ICON_PATH`, `OPEN_CODE_ICON_PATH` | Icons for matching GUI buttons |
 | `JUMP_LIST_*_ICON_PATH` | The bundled standalone ICOs, also when the app has its own pictures in `icons/`. Replace `*` with `CHECK_FOR_UPDATES`, `CRASH_LOGS`, `FOLDER`, `LOGS`, `MINIMIZE_TO_TRAY`, `OPEN_CODE`, `REPORT_PROBLEM`, `REQUEST_FEATURE`, `RESTART`, `SETTINGS` or `STOP`. |
@@ -265,9 +265,9 @@ threads absent from the traceback cannot provide their variables.
 ## The other shortcuts
 
 Setup leaves each generated shortcut's **Start in** property empty, so it does not retain an
-old folder after the link is moved. With `use_shortcut_start_folder = True`, the app keeps
+old folder after the link is moved. With `working_directory = "<shortcut>"`, the app keeps
 the starting folder Windows supplies. This uses the shortcut's position when Windows starts
-it there; the launcher does not determine the `.lnk` file's physical location. With `False`,
+it there; the launcher does not determine the `.lnk` file's physical location. With `""`,
 the app switches to the main script's folder. Direct batch starts keep the caller's starting
 folder when enabled. Import paths are independent of this setting.
 Run Setup to clear **Start in** on existing generated shortcuts. Explicit `wdir` overrides
@@ -402,7 +402,7 @@ move, so a copied folder works offline on another PC.
   `keyboard_interrupt`. The lists `on_success`, `on_failure` and `on_ctrl_c` say what happens then.
   `config.py` turns them into one True/False attribute per action (`EVENT_ACTIONS`), which the launcher reads
   and which apps from before the lists still set directly. Window titles are
-  `title_after_*` f-strings evaluated directly in `developer_settings.py`; no later title formatting.
+  `terminal_title_after_*` f-strings evaluated in `developer_settings.py`; `render_title` then fills in the fields.
   `sound_after_success` / `sound_after_failure`
   select the WAV files (empty disables playback). Failures turn the window black. Every non-success
   writes a crash log unless `enable_crash_log = False`.
@@ -545,7 +545,7 @@ These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes t
 | --- | --- |
 | `terminal_window.py` | Native terminal alpha, caption buttons, always-on-top and supported close policies; identifies a dedicated WT window by a temporary random title. |
 | `taskbar_status.py` | When the native terminal shows taskbar activity, green/red completion and attention flashing (from the settings), and the validated window-handle handoff. |
-| `app_window_settings.py` | The app's own windows, whatever GUI framework made them: the project icon and name instead of a default icon and title, the last window placement (applied when Windows creates the window), the title bar color; without a terminal also `start_minimized`/`start_maximized` on the first window and the taskbar animation. |
+| `app_window_settings.py` | The app's own windows, whatever GUI framework made them: the project icon and name instead of a default icon and title, the last window placement (applied when Windows creates the window), the title bar color; without a terminal also `start_window` on the first window and the taskbar animation. |
 | `windows_focus.py` | Finds and activates the windows of a running instance, also one that is hidden in the system tray. |
 | `win_notifications.py` | Silent Windows toasts through a fixed PowerShell WinRT script, escaped plain-text XML, per-outcome switches/templates and blocked-notification diagnostics. Clicking opens the crash log or log; one tag, so a new toast replaces the last. |
 | `download_mark.py` | Setup: removes the download mark (Zone.Identifier stream) from the project's scripts and programs, so Windows does not warn before them. |
@@ -559,6 +559,7 @@ These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes t
 | --- | --- |
 | `app_hooks.py` | Points the app's Git repository at `data/git_hooks/` (`git_hooks` in the settings); `pyapp_tools/src/run_app_hooks.py` runs the chosen checks. |
 | `app_workflows.py` | The GitHub Actions an app can switch on (`github_actions` in the settings); Setup copies them from `data/workflows/`. |
+| `package_updates_issue.py` | Runs only in the workflow `updates.yml` (`"updates-monthly"`): opens, updates or closes the one issue with newer package versions from `list-packages --updates-report`. |
 | `issues.py` | `github_repository`: the app's GitHub repository (found in the git remote `origin` when empty) or issue form; the address of a prefilled problem report or feature request (none when `problem_reports` / `feature_requests` is off); the repository for update checks. |
 | `template_workflows.py` | Removes the template's own `.github/workflows/pyapp-template-*.yml`, `.github/CONTRIBUTING.md` and `.github/SECURITY.md` from an app, each only when unchanged; the workflows also only while the app has added none. |
 | `app_update.py` | `check_for_app_updates`: in the app's process, on a background thread, asks GitHub at most once a day for a release newer than `app_version` and shows one Windows notification per version (a click opens the release page); state in `tmp/app_update_check.json`. |
@@ -618,6 +619,9 @@ wiring lives in the module that uses them.
 | `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
 | `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
 | `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
+| `build_size.py` | The largest packages in a finished build, from the compilers' own reports. |
+| `build_hints.py` | The line for the build settings if a compiled app misses a module or file. |
+| `import_times.py` | import-times: the slowest imports at the app's start. |
 | `build_code.py` | The code that `build_parts.py` fills in and adds to the build: the package started before the main script, and compiler hooks. |
 | `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
 | `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |

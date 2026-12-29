@@ -27,49 +27,39 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).parent))
     print("Bootstrap Python", sys.version, sys.executable)
     check_account()
+    from windows_steps import Steps, quiet_account
+
     log = output / "launcher.log"
     package = Path(__file__).with_name("launcher.zip")
+    chosen = package.with_name("steps.txt")
+    steps = Steps(output, set(chosen.read_text(encoding="ascii").split()) if chosen.is_file() else set())
+    steps.run("quiet-account", quiet_account, needed=True)
     if package.with_name("offline.txt").exists():
         generated = project / "code/pyapp/generated"
         for key in ("PYAPP_PYTHON", "PYAPP_UV"):
             if generated.resolve() not in Path(os.environ[key]).resolve().parents:
                 raise RuntimeError(f"Expected bundled {key}")
-        if not fresh.run_quietly(
-            fresh.batch_command(project / fresh.SETUP_FILE), fresh.clean_environment(), project, log, 600
-        ):
-            raise RuntimeError("Offline Setup failed.")
-        clear_bootstrap()
-        launch(project, marker)
-        print("PASS Offline Setup and launch with bundled Python, uv and idna")
+
+        def offline_setup() -> None:
+            if not fresh.run_quietly(
+                fresh.batch_command(project / fresh.SETUP_FILE), fresh.clean_environment(), project, log, 600
+            ):
+                raise RuntimeError("Offline Setup failed.")
+            clear_bootstrap()
+            launch(project, marker)
+            print("PASS Offline Setup and launch with bundled Python, uv and idna")
+
+        steps.run("offline-setup", offline_setup, needed=True)
         sys.path.insert(0, str(project / "code"))
         import windows_desktop
 
-        windows_desktop.exercise_browser(project, output, stop=True)
+        steps.use(project)
+        steps.run("offline-browser", lambda: windows_desktop.exercise_browser(project, output, stop=True))
     else:
-        fresh.prepare_clone(project, marker)
-        settings = project / "code/pyapp/developer_settings.py"
-        with settings.open("a", encoding="utf-8") as stream:
-            stream.write('packages = "idna==3.10"\n')
-            # prepare_clone turns it off for the user's PC; this guest has no other copies.
-            stream.write('browser_terminal_shortcut_name = f"{program_name} (Browser)"\n')
-        script = project / "code/main.py"
-        script.write_text(
-            'import idna\nif idna.__version__ != "3.10":\n    raise RuntimeError("Wrong package version")\n'
-            + script.read_text(encoding="utf-8"),
-            encoding="utf-8",
-        )
-        checks = fresh.run_checks(project, marker, log, 900, moved)
-        for name, ok in checks:
-            print("PASS" if ok else "FAIL", name)
-        if not checks or not all(ok for _, ok in checks):
-            return 1
-        for name in ("PyApp-Template.lnk", "PyApp-Template (No-Terminal).lnk", "code/pyapp/icons/icon.ico"):
-            if not (moved / name).stat().st_size:
-                raise RuntimeError(f"Empty shortcut or icon: {name}")
-        clear_bootstrap()
-        launch(moved, marker, "PyApp-Template.lnk")
-        interrupted_install(moved, marker)
-        package_recovery(moved, marker, output)
+        steps.run("setup-and-move", lambda: setup_and_move(project, marker, log, moved), needed=True)
+        steps.use(moved)
+        steps.run("interrupted-install", lambda: interrupted_install(moved, marker))
+        steps.run("package-recovery", lambda: package_recovery(moved, marker, output))
         # The offline copy must work even when its temporary folder differs.
         (moved / "code/main.py").write_text(
             'from pathlib import Path\nimport idna\nif idna.__version__ != "3.10":\n'
@@ -77,19 +67,53 @@ def main() -> int:
             'Path(__file__).resolve().parents[2].joinpath("started.txt").write_text("ok", encoding="ascii")\n',
             encoding="utf-8",
         )
-        make_portable(moved, output)
-        # Bind the finished portable copy to the input before the independent desktop checks.
-        source = hashlib.sha256(package.read_bytes()).hexdigest()
-        portable = hashlib.sha256((output / "offline.zip").read_bytes()).hexdigest()
-        (output / "portable.txt").write_text(f"{source} {portable}", encoding="ascii")
+        steps.use(moved)
+
+        def portable_copy() -> None:
+            make_portable(moved, output)
+            # Bind the finished portable copy to the input before the independent desktop checks.
+            source = hashlib.sha256(package.read_bytes()).hexdigest()
+            portable = hashlib.sha256((output / "offline.zip").read_bytes()).hexdigest()
+            (output / "portable.txt").write_text(f"{source} {portable}", encoding="ascii")
+
+        steps.run("portable-copy", portable_copy)
+        steps.use(moved)  # make-self-contained changed the settings
         sys.path.insert(0, str(moved / "code"))
         import windows_desktop
         import windows_situations
 
-        windows_desktop.exercise(moved, output)
-        windows_situations.exercise(moved, output)
+        windows_desktop.exercise(moved, output, steps)
+        windows_situations.exercise(moved, output, steps)
+    steps.finish()
     (output / "passed.txt").write_text(hashlib.sha256(package.read_bytes()).hexdigest(), encoding="ascii")
     return 0
+
+
+def setup_and_move(project: Path, marker: Path, log: Path, moved: Path) -> None:
+    """Make the project, run Setup and the first starts, and move the folder: every other check needs it."""
+    fresh.prepare_clone(project, marker)
+    settings = project / "code/pyapp/developer_settings.py"
+    with settings.open("a", encoding="utf-8") as stream:
+        stream.write('packages = "idna==3.10"\n')
+        # prepare_clone turns it off for the user's PC; this guest has no other copies.
+        stream.write('browser_terminal_shortcut_name = f"{program_name} (Browser)"\n')
+    script = project / "code/main.py"
+    script.write_text(
+        'import idna\nif idna.__version__ != "3.10":\n    raise RuntimeError("Wrong package version")\n'
+        + script.read_text(encoding="utf-8"),
+        encoding="utf-8",
+    )
+    checks = fresh.run_checks(project, marker, log, 900, moved)
+    for name, ok in checks:
+        print("PASS" if ok else "FAIL", name)
+    failed = [name for name, ok in checks if not ok]
+    if not checks or failed:
+        raise RuntimeError(f"Failed: {', '.join(failed) or 'no checks ran'}. See launcher.log.")
+    for name in ("PyApp-Template.lnk", "PyApp-Template (No-Terminal).lnk", "code/pyapp/icons/icon.ico"):
+        if not (moved / name).stat().st_size:
+            raise RuntimeError(f"Empty shortcut or icon: {name}")
+    clear_bootstrap()
+    launch(moved, marker, "PyApp-Template.lnk")
 
 
 def check_account() -> None:
@@ -165,7 +189,8 @@ def package_recovery(project: Path, marker: Path, output: Path) -> None:
     marker.unlink(missing_ok=True)
     script.write_bytes(b"import colorama\n" + original_script)
     settings.write_bytes(
-        original_settings + b'\nuse_classic_terminal = True\ntitle_after_failure = "PyApp missing package probe"\n'
+        original_settings
+        + b'\nuse_classic_terminal = True\nterminal_title_after_failure = "PyApp missing package probe"\n'
     )
     try:
         # The first run fails on import and cannot write the existing probe's marker.

@@ -273,6 +273,7 @@ class EndActions:
         self.stop_request, self.log_file, self.program = stop_request, log_file, program
         self.outcome: Optional[str] = "success"  # None: nothing (more) to do
         self.message = f"{name} finished successfully."
+        self.exit_code: Optional[int] = 0  # None: unknown
         self._certain = False  # whether something told how the main script ended
         self._timed_out = False
         self._keep_open = False
@@ -287,7 +288,7 @@ class EndActions:
     def main_finished(self) -> None:
         """The main script reached its end; the build runs this after its last line."""
         if self.outcome is not None and not self._timed_out:
-            self._certain, self.outcome = True, "success"
+            self._certain, self.outcome, self.exit_code = True, "success", 0
             self.message = f"{self.name} finished successfully."
 
     def crashed(self, crash_log: Optional[Path], message: str) -> bool:
@@ -296,7 +297,7 @@ class EndActions:
 
         if self.outcome is not None:
             if not self._timed_out:
-                self._certain, self.outcome, self.message = True, "failure", message
+                self._certain, self.outcome, self.message, self.exit_code = True, "failure", message, 1
             self._run(crash_log)
         return will_restart()
 
@@ -307,7 +308,7 @@ class EndActions:
         if self.outcome is None:
             return False
         self._timed_out = self._certain = True
-        self.outcome = "failure"
+        self.outcome, self.exit_code = "failure", None
         self.message = f"{self.name} was stopped because it ran longer than execution_timeout_seconds ({seconds:g} s)."
         no_restart()  # it would likely hang again
         if self.window is None and sys.stderr is not None:  # an own window shows it at the end
@@ -335,6 +336,7 @@ class EndActions:
         self._certain = True
         if code:
             self.outcome, self.message = "failure", f"{self.name} ended with exit code {code}."
+        self.exit_code = code
         self._run(None, restarts)
         self.finish()
 
@@ -360,7 +362,7 @@ class EndActions:
             restarts = will_restart() if restarts is None else restarts
             self._keep_open = "close" not in actions and not (outcome == "failure" and restarts)
             with contextlib.suppress(Exception):
-                self.window.show_end(outcome, self.message, self._keep_open, actions)
+                self.window.show_end(outcome, self.message, self._keep_open, actions, self.exit_code, log)
         if "notify" in actions:
             with contextlib.suppress(Exception):
                 self._notify(outcome, log, str(crash_log or ""))
@@ -389,7 +391,7 @@ class EndActions:
         if issubclass(kind, KeyboardInterrupt):
             no_restart()
             if self.outcome is not None and not self._timed_out:
-                self._certain, self.outcome = True, "keyboard_interrupt"
+                self._certain, self.outcome, self.exit_code = True, "keyboard_interrupt", None
                 self.message = f"{self.name} was stopped with Ctrl+C."
             return
         if issubclass(kind, ModuleNotFoundError):
@@ -402,15 +404,22 @@ class EndActions:
         if main and self.outcome is not None and not self._timed_out:
             failed = status not in (None, 0)
             self._certain, self.outcome = True, "failure" if failed else "success"
-            code = status if isinstance(status, int) else 1
+            code = status if isinstance(status, int) else int(failed)
+            self.exit_code = code
             text = status if isinstance(status, str) else f"{self.name} ended with exit code {code}."
             self.message = text if failed else f"{self.name} finished successfully."
         self._exit(status)
 
     def _notify(self, outcome: str, log: str, crash_log: str) -> None:
-        from ..desktop.win_notifications import render_text, show
+        from ..desktop.win_notifications import exit_code_text, render_text, show
 
-        values = {"outcome": outcome, "message": self.message, "log_path": log, "crash_log_path": crash_log}
+        values = {
+            "outcome": outcome,
+            "message": self.message,
+            "exit_code": exit_code_text(self.exit_code),
+            "log_path": log,
+            "crash_log_path": crash_log,
+        }
         texts = self.options["texts"]
         show(
             render_text(texts["title"], values),

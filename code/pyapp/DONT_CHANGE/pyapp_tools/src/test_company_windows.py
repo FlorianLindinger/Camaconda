@@ -25,6 +25,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import _background
 import _ui
 import test_clean_windows as windows
 from _company_proxy import CompanyProxy
@@ -135,14 +136,58 @@ def evaluate(output: Path, hosts: List[str]) -> List[Tuple[str, str]]:
     return results
 
 
-def password_file(binary: Path) -> Optional[Path]:
-    """The administrator password that the unattended setup saved beside the Windows 10 VM."""
-    if not windows.vm_exists(windows.WINDOWS_10_VM):
+def password_file(binary: Path, vm: str = windows.WINDOWS_10_VM) -> Optional[Path]:
+    """The administrator password that the unattended setup saved beside the VM."""
+    if not windows.vm_exists(vm):
         return None
-    details = windows.vbox_runner(binary, "")("showvminfo", windows.WINDOWS_10_VM, "--machinereadable")
+    details = windows.vbox_runner(binary, "")("showvminfo", vm, "--machinereadable")
     found = re.search(r'(?m)^CfgFile="(.+)"', details)
     file = Path(found.group(1).replace("\\\\", "\\")).with_name(PASSWORD_FILE) if found else None
     return file if file is not None and file.is_file() else None
+
+
+def run_as_administrator(
+    run: Callable[..., str],
+    clone: str,
+    password: Path,
+    script: str,
+    started: Path,
+    pauses: Tuple[int, ...] = (10, 20, 30),
+) -> None:
+    """Start a script the way a person does: Run window, then the password in Windows' question.
+
+    Parameters
+    ----------
+    run, clone
+        VBoxManage and the disposable VM.
+    password
+        The file with the administrator's password.
+    script
+        The PowerShell script in the guest's input folder, with its arguments.
+    started
+        The file that the script creates first.
+    pauses
+        Seconds to wait before each attempt and for Windows' question: both take longer while Windows starts.
+    """
+    command = rf"powershell -ExecutionPolicy Bypass -File \\VBOXSVR\PyAppInput\{script}"
+    for pause in pauses:
+        time.sleep(pause)
+        _press(run, clone, WINDOWS_R)
+        time.sleep(3)
+        run("controlvm", clone, "keyboardputstring", command)
+        _press(run, clone, CTRL_SHIFT_ENTER)
+        time.sleep(pause)
+        run("controlvm", clone, "keyboardputfile", str(password))
+        _press(run, clone, ENTER)
+        end = time.monotonic() + 45
+        while time.monotonic() < end:
+            if started.is_file():
+                return
+            time.sleep(1)
+        _press(run, clone, ESCAPE)
+        time.sleep(2)
+        _press(run, clone, ESCAPE)
+    raise RuntimeError(f"The administrator's script did not start in the guest. See desktop.png in {started.parent}.")
 
 
 def main() -> int:
@@ -218,7 +263,7 @@ def _use_guest(
     _ui.step("Waiting for the guest's desktop ...")
     _wait(lambda: windows.signed_in_user(run, clone) != "", 600, "Nobody signed in")
     _ui.step("Setting the company policies ...")
-    _become_administrator(run, clone, password, port, output)
+    run_as_administrator(run, clone, password, f"{SCRIPTS[0]} {HOST}:{port}", output / "admin.started")
     done = output / "managed.done"
     _wait(lambda: done.is_file() or (output / "managed-failed.done").is_file(), 300, "The policies were not set")
     if not done.is_file():
@@ -241,30 +286,6 @@ def _use_guest(
     windows._wait_for_guest(output, digest, timeout, lambda: windows.signed_in_user(run, clone), screen)
 
 
-def _become_administrator(run: Callable[..., str], clone: str, password: Path, port: int, output: Path) -> None:
-    """Start the administrator's script the way a person does: Run window, then the password in Windows' question."""
-    command = rf"powershell -ExecutionPolicy Bypass -File \\VBOXSVR\PyAppInput\{SCRIPTS[0]} {HOST}:{port}"
-    started = output / "admin.started"
-    for pause in (10, 20, 30):  # the desktop and the question take longer while Windows is still starting
-        time.sleep(pause)
-        _press(run, clone, WINDOWS_R)
-        time.sleep(3)
-        run("controlvm", clone, "keyboardputstring", command)
-        _press(run, clone, CTRL_SHIFT_ENTER)
-        time.sleep(pause)
-        run("controlvm", clone, "keyboardputfile", str(password))
-        _press(run, clone, ENTER)
-        end = time.monotonic() + 45
-        while time.monotonic() < end:
-            if started.is_file():
-                return
-            time.sleep(1)
-        _press(run, clone, ESCAPE)
-        time.sleep(2)
-        _press(run, clone, ESCAPE)
-    raise RuntimeError(f"The administrator's script did not start in the guest. See desktop.png in {output}.")
-
-
 def _press(run: Callable[..., str], clone: str, codes: Tuple[str, ...]) -> None:
     run("controlvm", clone, "keyboardputscancode", *codes)
 
@@ -278,4 +299,5 @@ def _wait(finished: Callable[[], bool], seconds: int, problem: str) -> None:
 
 
 if __name__ == "__main__":
+    _background.keep_running()
     raise SystemExit(_ui.run(main))

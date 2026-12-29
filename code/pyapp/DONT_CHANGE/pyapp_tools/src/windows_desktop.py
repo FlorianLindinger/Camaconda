@@ -14,9 +14,15 @@ import time
 import zipfile
 from ctypes import wintypes
 from pathlib import Path
-from typing import List, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Set, Tuple
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
+from xml.etree import ElementTree as ET
 
 import test_fresh_clone as fresh
+
+if TYPE_CHECKING:
+    from windows_steps import Steps
 
 TITLE = "PyApp-Template"
 FAILED = f"[Failure] {TITLE}"
@@ -64,7 +70,7 @@ CONTROLS = """
 """
 
 
-def exercise(project: Path, output: Path) -> None:
+def exercise(project: Path, output: Path, steps: Steps) -> None:
     """Drive the example window, real shortcuts, instance dialogs and browser input."""
     if output != Path(r"\\VBOXSVR\PyAppOutput") or not Path(r"\\VBOXSVR\PyAppInput\launcher.zip").is_file():
         raise RuntimeError("The desktop check requires a disposable VirtualBox guest.")
@@ -72,10 +78,9 @@ def exercise(project: Path, output: Path) -> None:
     settings = code / "pyapp/developer_settings.py"
     original = settings.read_text(encoding="utf-8")
     script = code / "main.py"
-    script.write_text(controlled_example(project), encoding="utf-8")
-    samples: List[float] = []
 
     def policy(name: str) -> None:
+        script.write_text(controlled_example(project), encoding="utf-8")
         settings.write_text(
             original + f'\napp_window_always_on_top = True\ninstance_policy = "{name}"\n', encoding="utf-8"
         )
@@ -100,107 +105,130 @@ def exercise(project: Path, output: Path) -> None:
         if not fresh.wait_until(lambda: fresh.no_instance_left(project) and not _tray_window(), 30):
             raise RuntimeError("Orphan launcher registration or tray window.")
 
-    policy("allow")
-    for run in range(4):
-        started = time.monotonic()
+    def window_and_tray() -> None:
+        samples: List[float] = []
+        policy("allow")
+        for run in range(4):
+            started = time.monotonic()
+            start()
+            wait_for_count(1)
+            pid = int(tickets()[0].stem)
+            window = _wait_for_window(pid)
+            if run:
+                samples.append(time.monotonic() - started)
+                if not fresh.wait_until(lambda window=window: _at_position(window, 100, 120), 5):
+                    rect = _bounds(window)
+                    saved = project / "code/pyapp/generated/app_window_placement.json"
+                    placement = saved.read_text(encoding="utf-8") if saved.is_file() else "(missing)"
+                    raise RuntimeError(f"Window placement was not restored: {rect.left}, {rect.top}; saved {placement}")
+            if not USER.SendMessageW(window, 0x7F, 1, 0) or not USER.GetWindowLongW(window, -20) & 8:
+                raise RuntimeError("Expected a window icon and WS_EX_TOPMOST.")
+            USER.MoveWindow(window, 100, 120, 420, 300, True)
+            if run == 0:
+                _check_process_name(pid)
+                _check_icon(project, window)
+                _capture(project, output, "example", window)
+                for topmost in (0, 8):  # off and on again, as the choice outlasts this run
+                    _capture(project, output, "jump-list", window)
+                    if not fresh.wait_until(
+                        lambda window=window, topmost=topmost: USER.GetWindowLongW(window, -20) & 8 == topmost, 20
+                    ):
+                        raise RuntimeError("The jump list entry did not switch Always on top.")
+                print("PASS Jump list entry clicked in the taskbar menu")
+                USER.ShowWindow(window, 6)
+                if not fresh.wait_until(lambda window=window: bool(USER.IsIconic(window)), 5):
+                    raise RuntimeError("Minimize failed.")
+                USER.ShowWindow(window, 9)
+                if not fresh.wait_until(lambda window=window: not USER.IsIconic(window), 5):
+                    raise RuntimeError("Restore failed.")
+                _tray_cycles(project, output, window, pid)
+                _restart_explorer(code, window)
+                _request(code, "notify")
+                response = code / "notification"
+                if not fresh.wait_until(response.exists, 10) or response.read_text(encoding="ascii") != "True":
+                    raise RuntimeError("Windows rejected the notification.")
+                _capture(project, output, "notification", window)
+            stop()
+        metrics = {"median": statistics.median(samples), "seconds": samples}
+        print("PASS Window title, icon, placement, topmost, tray, Stop and child cleanup", metrics)
+        (output / "startup.json").write_text(json.dumps(metrics), encoding="utf-8")
+
+    def instances() -> None:
+        policy("allow")
+        start()
+        start()
+        wait_for_count(2)
+        stop()
         start()
         wait_for_count(1)
-        pid = int(tickets()[0].stem)
-        window = _wait_for_window(pid)
-        if run:
-            samples.append(time.monotonic() - started)
-            if not fresh.wait_until(lambda window=window: _at_position(window, 100, 120), 5):
-                rect = _bounds(window)
-                saved = project / "code/pyapp/generated/app_window_placement.json"
-                placement = saved.read_text(encoding="utf-8") if saved.is_file() else "(missing)"
-                raise RuntimeError(f"Window placement was not restored: {rect.left}, {rect.top}; saved {placement}")
-        if not USER.SendMessageW(window, 0x7F, 1, 0) or not USER.GetWindowLongW(window, -20) & 8:
-            raise RuntimeError("Expected a window icon and WS_EX_TOPMOST.")
-        USER.MoveWindow(window, 100, 120, 420, 300, True)
-        if run == 0:
-            _check_process_name(pid)
-            _check_icon(project, window)
-            _capture(project, output, "example", window)
-            for topmost in (0, 8):  # off and on again, as the choice outlasts this run
-                _capture(project, output, "jump-list", window)
-                if not fresh.wait_until(
-                    lambda window=window, topmost=topmost: USER.GetWindowLongW(window, -20) & 8 == topmost, 20
-                ):
-                    raise RuntimeError("The jump list entry did not switch Always on top.")
-            print("PASS Jump list entry clicked in the taskbar menu")
-            USER.ShowWindow(window, 6)
-            if not fresh.wait_until(lambda window=window: bool(USER.IsIconic(window)), 5):
-                raise RuntimeError("Minimize failed.")
-            USER.ShowWindow(window, 9)
-            if not fresh.wait_until(lambda window=window: not USER.IsIconic(window), 5):
-                raise RuntimeError("Restore failed.")
-            _tray_cycles(project, output, window, pid)
-            _restart_explorer(code, window)
-            _request(code, "notify")
-            response = code / "notification"
-            if not fresh.wait_until(response.exists, 10) or response.read_text(encoding="ascii") != "True":
-                raise RuntimeError("Windows rejected the notification.")
-            _capture(project, output, "notification", window)
+        first = tickets()[0]
+        hwnd = _wait_for_window(int(first.stem))
+        for mode in ("prevent", "ask"):
+            policy(mode)
+            start()
+            dialog, buttons = _wait_for_dialog_buttons(mode)
+            _capture(project, output, mode, dialog)
+            if mode == "prevent":
+                _click_dialog_button(buttons[-1])  # one real click, on Close
+            else:
+                _press_dialog_button(buttons[-1])  # Cancel
+            if not fresh.wait_until(lambda dialog=dialog: not USER.IsWindow(dialog), 10):
+                raise RuntimeError(f"The {mode} dialog did not close.")
+            if len(tickets()) != 1 or not USER.IsWindow(hwnd):
+                raise RuntimeError(f"{mode} did not keep the original instance.")
+            _request(code, "tray")
+            if not fresh.wait_until(lambda: not USER.IsWindowVisible(hwnd), 10):
+                raise RuntimeError("The tray did not hide the window.")
+            start()
+            _, buttons = _wait_for_dialog_buttons(mode)
+            _press_dialog_button(buttons[0])  # Show the running app
+            if not fresh.wait_until(lambda: bool(USER.IsWindowVisible(hwnd)), 10) or len(tickets()) != 1:
+                raise RuntimeError(f"{mode} did not bring the window back from the system tray.")
+        policy("focus")
+        USER.ShowWindow(hwnd, 6)
+        start()
+        if not fresh.wait_until(lambda: not USER.IsIconic(hwnd), 30) or len(tickets()) != 1:
+            raise RuntimeError("Focus did not restore the running instance.")
+        policy("replace")
+        start()
+        wait_for_count(2)
+        _wait_for_exit(int(first.stem))
+        _wait_for_exit(int(first.read_text(encoding="ascii")))
+        first.unlink()
         stop()
-    metrics = {"median": statistics.median(samples), "seconds": samples}
-    print("PASS Window title, icon, placement, topmost, tray, Stop and child cleanup", metrics)
-    (output / "startup.json").write_text(json.dumps(metrics), encoding="utf-8")
-    start()
-    start()
-    wait_for_count(2)
-    stop()
-    start()
-    wait_for_count(1)
-    first = tickets()[0]
-    hwnd = _wait_for_window(int(first.stem))
-    for mode in ("prevent", "ask"):
-        policy(mode)
-        start()
-        dialog, buttons = _wait_for_dialog_buttons(mode)
-        _capture(project, output, mode, dialog)
-        _click_dialog_button(buttons[-1])  # Close or Cancel
-        if not fresh.wait_until(lambda dialog=dialog: not USER.IsWindow(dialog), 10):
-            raise RuntimeError(f"The {mode} dialog did not close.")
-        if len(tickets()) != 1 or not USER.IsWindow(hwnd):
-            raise RuntimeError(f"{mode} did not keep the original instance.")
-        _request(code, "tray")
-        if not fresh.wait_until(lambda: not USER.IsWindowVisible(hwnd), 10):
-            raise RuntimeError("The tray did not hide the window.")
-        start()
-        _, buttons = _wait_for_dialog_buttons(mode)
-        _click_dialog_button(buttons[0])  # Show the running app
-        if not fresh.wait_until(lambda: bool(USER.IsWindowVisible(hwnd)), 10) or len(tickets()) != 1:
-            raise RuntimeError(f"{mode} did not bring the window back from the system tray.")
-    policy("focus")
-    USER.ShowWindow(hwnd, 6)
-    start()
-    if not fresh.wait_until(lambda: not USER.IsIconic(hwnd), 30) or len(tickets()) != 1:
-        raise RuntimeError("Focus did not restore the running instance.")
-    policy("replace")
-    start()
-    wait_for_count(2)
-    _wait_for_exit(int(first.stem))
-    _wait_for_exit(int(first.read_text(encoding="ascii")))
-    first.unlink()
-    stop()
-    print("PASS Concurrent starts and allow, prevent, ask, focus, replace")
-    # Before the browser terminal, whose start has a time limit: Edge's first start on a PC can be slow.
-    _downloaded_template(project.parent.resolve(), output)
-    policy("allow")
-    exercise_browser(project, output)
-    script.write_text('print("probe log")\nraise RuntimeError("probe crash")\n', encoding="utf-8")
-    settings.write_text(original + '\non_failure = ["sound", "to_front", "notify"]\n', encoding="utf-8")
-    # SPI_SETMESSAGEDURATION: finding a notification can take longer than the 5 s it usually stays.
-    if not USER.SystemParametersInfoW(0x2017, 0, ctypes.c_void_p(30), 3):
-        raise ctypes.WinError()
-    for action, folder in (("crash-log-button", "crash logs"), ("log-button", "logs")):
-        _capture(project, output, action)  # starts the app and clicks the button of its notification
-        logs = [path for path in (project / folder).glob("*.txt") if not path.stem.endswith("_variables")]
-        log = max(logs, key=lambda path: path.stat().st_mtime)
-        if not fresh.wait_until(lambda log=log: any(log.stem in title for title in _window_titles()), 30):
-            raise RuntimeError(f"The notification button did not open {log.name!a}; windows: {_window_titles()}")
+        print("PASS Concurrent starts and allow, prevent, ask, focus, replace")
+
+    def browser() -> None:
+        policy("allow")
+        exercise_browser(project, output)
+
+    def notification_buttons() -> None:
+        script.write_text('print("probe log")\nraise RuntimeError("probe crash")\n', encoding="utf-8")
+        settings.write_text(original + '\non_failure = ["sound", "to_front", "notify"]\n', encoding="utf-8")
+        # Starts the app, saves what Windows got from it and clicks "Open log" in its notification.
+        toasts = capture_notification(project, output, "log-button")
+        links = {
+            action.get("content"): action.get("arguments", "") for toast in toasts for action in toast.iter("action")
+        }
+        newest: Dict[str, Path] = {}
+        for label, folder in (("Open crash log", "crash logs"), ("Open log", "logs")):
+            logs = [path for path in (project / folder).glob("*.txt") if not path.stem.endswith("_variables")]
+            newest[label] = max(logs, key=lambda path: path.stat().st_mtime)
+            target = Path(url2pathname(urlsplit(links.get(label, "")).path))
+            if not target.is_file() or not target.samefile(newest[label]):
+                raise RuntimeError(f"{label} links to {links.get(label)!a}, expected {newest[label].name!a}.")
+        name = newest["Open log"].stem
+        if not fresh.wait_until(lambda: any(name in title for title in _window_titles()), 30):
+            raise RuntimeError(f"The click did not open {name!a}, but its link is right; windows: {_window_titles()!a}")
         _close_reports()
-    print("PASS Notification buttons open the crash log and the log")
+        print("PASS Notification buttons link to the crash log and the log; a click opens the log")
+
+    steps.run("window-and-tray", window_and_tray)
+    steps.run("instances", instances)
+    # Before the browser terminal, whose start has a time limit: Edge's first start on a PC can be slow.
+    steps.run("download", lambda: _downloaded_template(project.parent.resolve(), output))
+    steps.run("browser", browser)
+    steps.run("notification-buttons", notification_buttons)
 
 
 def _check_process_name(pid: int) -> None:
@@ -339,6 +367,33 @@ def browser_waiting(runs: Path, previous: Set[Path], filename: str) -> bool:
     return False
 
 
+def capture_notification(project: Path, output: Path, action: str, text: str = "") -> List[ET.Element]:
+    """Save a screenshot of the app's notification and what Windows got for it, then click it; returns the latter."""
+    # SPI_SETMESSAGEDURATION: finding a notification can take longer than the 5 s it usually stays.
+    if not USER.SystemParametersInfoW(0x2017, 0, ctypes.c_void_p(30), 3):
+        raise ctypes.WinError()
+    app_ids = json.loads((project / "code/pyapp/generated/registered_app_ids.json").read_text(encoding="utf-8"))
+    saved = output / f"{action}.xml"
+    values = {"PROBE_NOTIFICATIONS": str(saved), "PROBE_APP_IDS": "|".join(app_ids), "PROBE_TEXT": text}
+    _capture(project, output, action, 0, image_name="", **values)
+    return list(ET.fromstring(saved.read_text(encoding="utf-8")))  # noqa: S314 - the launcher's own notification
+
+
+def restart_explorer() -> None:
+    """End Windows Explorer and wait for the new taskbar."""
+    taskbar = USER.FindWindowW("Shell_TrayWnd", None)
+    system = Path(os.environ["SYSTEMROOT"])
+    subprocess.run([str(system / "System32/taskkill.exe"), "/f", "/im", "explorer.exe"], check=False)  # noqa: S603
+
+    def restarted() -> bool:
+        return USER.FindWindowW("Shell_TrayWnd", None) not in (None, taskbar)
+
+    if not fresh.wait_until(restarted, 10):  # Windows often starts it again by itself
+        subprocess.Popen([str(system / "explorer.exe")])  # noqa: S603
+    if not fresh.wait_until(restarted, 60):
+        raise RuntimeError("Explorer did not restart.")
+
+
 def answer_package_recovery(project: Path, output: Path) -> None:
     """Answer the failure console in the disposable guest and capture the recovery menu."""
     _capture(project, output, "package-recovery")
@@ -440,7 +495,6 @@ def _downloaded_template(work: Path, output: Path) -> None:
 
 def _restart_explorer(code: Path, window: int) -> None:
     """End Explorer while the app is only in the tray: the window must come back, as its icon is lost."""
-    import winreg
 
     def hide() -> None:
         _request(code, "tray")
@@ -450,24 +504,7 @@ def _restart_explorer(code: Path, window: int) -> None:
             raise RuntimeError("The tray did not hide the window.")
 
     hide()
-    # OneDrive asks to back up folders whenever Explorer starts; its notification would cover the next checks.
-    settings = r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\Microsoft.SkyDrive.Desktop"
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, settings) as key:
-        winreg.SetValueEx(key, "Enabled", 0, winreg.REG_DWORD, 0)
-    # Without the wide search box of Windows 10 every taskbar button fits into one row.
-    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Search") as key:
-        winreg.SetValueEx(key, "SearchboxTaskbarMode", 0, winreg.REG_DWORD, 0)
-    taskbar = USER.FindWindowW("Shell_TrayWnd", None)
-    system = Path(os.environ["SYSTEMROOT"])
-    subprocess.run([str(system / "System32/taskkill.exe"), "/f", "/im", "explorer.exe"], check=True)  # noqa: S603
-
-    def restarted() -> bool:
-        return USER.FindWindowW("Shell_TrayWnd", None) not in (None, taskbar)
-
-    if not fresh.wait_until(restarted, 10):  # Windows often starts it again by itself
-        subprocess.Popen([str(system / "explorer.exe")])  # noqa: S603
-    if not fresh.wait_until(restarted, 60):
-        raise RuntimeError("Explorer did not restart.")
+    restart_explorer()
     if not fresh.wait_until(lambda: bool(USER.IsWindowVisible(window)), 30):
         raise RuntimeError("The window stayed hidden after Explorer restarted.")
     if _tray_window() and _registered(_tray_window()):
@@ -554,7 +591,7 @@ def _capture(project: Path, output: Path, action: str, window: int = 0, *, image
     )
     script = Path(__file__).with_name("windows_ui.ps1").read_text(encoding="utf-8")
     # The recovery menu and browser can each take 90 s to appear, plus PowerShell startup and capture.
-    slow = ("package-recovery", "browser", "extract", "crash-log-button", "log-button", "update-notification")
+    slow = ("package-recovery", "browser", "extract", "log-button", "update-notification")
     timeout = 150 if action in slow else 60
     print(f"Waiting for {image_name or action} in the guest (up to {timeout} s)")
     try:
@@ -650,6 +687,11 @@ def _click_dialog_button(button: int) -> None:
     time.sleep(0.5)  # a dialog that is just opening can ignore the click
     USER.mouse_event(0x0002, 0, 0, 0, 0)  # left button down
     USER.mouse_event(0x0004, 0, 0, 0, 0)  # left button up
+
+
+def _press_dialog_button(button: int) -> None:
+    """Press it with a message instead of the mouse, so that nothing on the screen can be in the way."""
+    USER.PostMessageW(button, 0xF5, 0, 0)  # BM_CLICK
 
 
 def _at_position(window: int, left: int, top: int) -> bool:

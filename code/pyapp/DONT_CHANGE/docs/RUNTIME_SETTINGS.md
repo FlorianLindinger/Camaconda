@@ -25,16 +25,16 @@ preview shows the next start's line without moving on). Long app names first get
 font, then two lines, then an ellipsis.
 No Pillow, NumPy or Qt packages are needed. The shipped
 placeholder icon selects the bundled default, just like notifications.
-Minimized starts suppress it unless `start_maximized` takes precedence. Setup, developer
+Minimized starts suppress it. Setup, developer
 tools, the direct fallback start and starts that focus an existing instance do not show it.
 It closes on startup errors as well as success, and its pipe lifetime also handles an
 abrupt launcher exit.
 
 ## Working folder
 
-`working_directory = ""` preserves `use_shortcut_start_folder`. A nonempty value takes
-precedence: use an absolute path or a path relative to `code/pyapp/developer_settings.py`,
-such as `".."` for the code folder. The folder must exist. This changes the app's working
+`working_directory = ""` is the main script's folder and `"<shortcut>"` the folder Windows starts
+the shortcut in. Any other value is an absolute path or a path relative to
+`code/pyapp/developer_settings.py`, such as `".."` for the code folder. The folder must exist. This changes the app's working
 directory, not its import paths. The Windows/Linux fallback start also honors this setting.
 `WDIR_IS_SCRIPT_DIR` reflects an explicit directory correctly.
 
@@ -89,8 +89,8 @@ recovery. See [runtime options](RUNTIME_OPTIONS.md#one-recovery-attempt).
 
 ## Start when signing in to Windows
 
-Set `start_with_windows = True` and run Setup. `windows_startup_launch_mode` selects
-`"no_terminal"` (default), `"terminal"` (configured conhost/WT), or `"browser"`.
+Set `start_with_windows` to `"no_terminal"`, `"terminal"` (configured conhost/WT) or `"browser"` and run Setup.
+`""` (default) does not start the app.
 Setup creates a shortcut in this user's Startup folder, using the existing launchers and
 app identity. A project-specific filename suffix distinguishes copies with the same app name.
 No administrator rights, scheduled tasks or machine-wide registry entries are needed.

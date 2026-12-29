@@ -153,7 +153,7 @@ These go into `all-windows-builds` or `all-linux-builds`:
 | `include_data_dirs` | Whole data directories, e.g. `["assets=assets"]` |
 | `jump_list` | `true` (default) gives the program a right-click menu in the taskbar, see [below](#taskbar-menu); `false` leaves it out |
 | `logs` | `true` (default) lets the program write logs and crash reports, see [below](#logs-and-crash-reports); `false` leaves them out |
-| `start_test` | For GitHub builds and local `--release` builds: `true` (default) starts the finished program once for up to 30 seconds. The build fails when it crashes or ends with an error. Use `false` if your app cannot start there, e.g. without its hardware. |
+| `start_test` | For GitHub builds and local `--release` builds: `true` (default) starts the finished program once for up to 30 seconds. The build fails when it crashes or ends with an error. If a module or file is missing in the `.exe`, the message names the line to add here. Use `false` if your app cannot start there, e.g. without its hardware. |
 | `extra_args` | Additional arguments for the preset's compiler; leave empty until a specific need appears |
 
 Resource source paths start at `code`; destinations are inside the distribution. With
@@ -224,6 +224,9 @@ additive: preset, structured options, then the settings' extra arguments.
    or console is added to the folder name, e.g. `nuitka-exe-optimized-terminal`).
    Remove temporary compiler packages on completion or failure. The app is **not launched**
    automatically; test it on a clean target machine.
+6. List the largest packages in the `.exe`. The sizes are those of the unpacked files, because the `.exe` is compressed.
+   Nuitka compiles all modules into one file; it is divided among the packages by the size of their compiled parts. If a tool
+   such as pytest got in, the message names the entry for `extra_args` that leaves it out.
 
 This builds the **app entry script**, not the complete PyApp launcher. From the launcher, a Windows build gets
 [logs and crash reports](#logs-and-crash-reports), the [splash screen](#splash-screen), the
@@ -253,9 +256,9 @@ These settings also apply to compiled Windows apps:
 | --- | --- |
 | `restart_after_crash` | A second process watches the program and starts it again after 3 seconds. The crash message appears only after the last attempt. |
 | `prevent_sleep`, `keep_display_awake` | As in folder launches |
-| `start_with_windows` | Registered at each start of the program, so it follows a moved `.exe`; removed by a build without the setting and by `pyapp_api.uninstall()`. `windows_startup_launch_mode` does not apply. |
+| `start_with_windows` | Registered at each start of the program, so it follows a moved `.exe`; removed by a build without the setting and by `pyapp_api.uninstall()`. Every value except `""` starts the program the same way. |
 | `execution_timeout_seconds` | The program is asked to close, ended after `stop_timeout_seconds` if necessary, and counts as failed. It is not started again. |
-| `working_directory` | Relative to the folder of the `.exe`. An absolute folder must exist on every PC, otherwise the program shows a message and ends. |
+| `working_directory` | Relative to the folder of the `.exe`. With `""` or `"<shortcut>"`, the program starts in the folder Windows chooses. An absolute folder must exist on every PC, otherwise the program shows a message and ends. |
 | `on_success`, `on_failure`, `on_ctrl_c` | `sound`, `notify`, `open_log` and `open_crash_log`; in console and browser builds also `close`, `flash`, `highlight` and `to_front` for the [program's own window](#console-window) |
 | `print_prefix`, `input_prefix` and their `postfix` settings | In console and browser builds |
 | `log_print_prefix`, `log_print_postfix` | In the log, so only in builds without a console |
@@ -268,8 +271,8 @@ After `os._exit()` or a crash of the interpreter no actions run.
 ### Console window
 
 A console build that opens its own window (a double-click, a shortcut or the taskbar menu) looks and ends like a normal
-start in the terminal: colors, title, banner, `wrap_terminal_output`, `confirm_on_close`, the caption buttons,
-`always_on_top`, `terminal_opacity` and the taskbar animation. At the end it shows the result and stays open until
+start in the terminal: colors, title, banner, `confirm_on_close`, the caption buttons,
+`terminal_always_on_top`, `terminal_opacity` and the taskbar animation. At the end it shows the result and stays open until
 Enter, unless `on_success`, `on_failure` or `on_ctrl_c` contains `close`.
 
 - Started from a script, a pipe or a terminal that is already open, the program changes nothing about the window and
@@ -316,8 +319,8 @@ file when it exists.
 
 A Windows EXE app can call `confirm_close()` or `on_close()` for its GUI window, and
 `minimize_to_tray()` or `close_to_tray()` to keep a running window in the notification area.
-`report_error()`, `report_issue()`, `keep_awake()`, `on_battery()`, `set_title()` (with a console) and
-`instance_count()` work too. `report_issue()` needs `github_repository`. With
+`report_error()`, `report_issue()`, `hide_in_reports()`, `keep_awake()`, `on_battery()`, `set_title()`
+(with a console) and `instance_count()` work too. `report_issue()` needs `github_repository`. With
 `instance_policy = "focus"` at build time, another start of the same EXE path restores the
 running window when available.
 `restart()` restarts the EXE with its original command-line arguments and working directory.

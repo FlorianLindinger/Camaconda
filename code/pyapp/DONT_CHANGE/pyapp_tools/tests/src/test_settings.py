@@ -51,6 +51,7 @@ class ValidationTests(unittest.TestCase):
             ("after_interpreter_crash_script", None),
             ("keyboard_interrupt_action", "block"),
             ("start_with_windows", 1),
+            ("start_with_windows", "gui"),
             ("show_splash_screen_for_no_terminal_start", "yes"),
             ("show_program_name_banner", "yes"),
             ("splash_screen_messages", "Loading"),
@@ -134,13 +135,13 @@ class ValidationTests(unittest.TestCase):
         with support.temporary_settings(renamed) as (_, load):
             s = load()
             settings_validation.validate(s)
-            self.assertEqual(s.title_after_success, "[Finished] Example {app}")
+            self.assertEqual(s.terminal_title_after_success, "[Finished] Example {app}")
             self.assertEqual(s.windows_notification_title, "Example {app}")
             self.assertEqual(s.windows_notification_message_on_success, "Example {app} finished successfully.")
         old = types.SimpleNamespace(program_name="Older {app}")
         config.fill_missing_settings(old)
         self.assertIsNone(old.terminal_opacity)
-        self.assertEqual(old.title_after_failure, "[Failure] Older {app}")
+        self.assertEqual(old.terminal_title_after_failure, "[Failure] Older {app}")
 
     def test_terminal_alpha_range_and_types(self):
         for value in (None, 0.001, 0.8, 1):
@@ -156,7 +157,7 @@ class ValidationTests(unittest.TestCase):
                 settings_validation.validate(load())
 
     def test_window_switches_and_close_choices(self):
-        for name in ("always_on_top", "hide_minimize_button", "hide_maximize_button", "wrap_terminal_output"):
+        for name in ("terminal_always_on_top", "always_on_top", "terminal_allow_minimize", "hide_maximize_button"):
             with self.subTest(name=name), support.temporary_settings(append([f'{name} = "yes"'])) as (
                 _,
                 load,
@@ -602,7 +603,7 @@ class DefaultsTests(unittest.TestCase):
 
     def test_missing_settings_get_their_defaults(self):
         def drop(text: str):
-            text = re.sub(r"(?m)^start_minimized\b.*\n", "", text)
+            text = re.sub(r"(?m)^start_window\b.*\n", "", text)
             text = re.sub(r"(?m)^bring_to_front_on_first_print\b.*\n", "", text)
             text = re.sub(r"(?m)^terminal_shortcut_name\b.*\n", "", text)
             return text.replace('program_name = "PyApp-Template"', 'program_name = "Other App"')
@@ -611,9 +612,9 @@ class DefaultsTests(unittest.TestCase):
             module = load()
             filled = config.fill_missing_settings(module)
             self.assertEqual(
-                sorted(filled), ["bring_to_front_on_first_print", "start_minimized", "terminal_shortcut_name"]
+                sorted(filled), ["bring_to_front_on_first_print", "start_window", "terminal_shortcut_name"]
             )
-            self.assertIs(module.start_minimized, False)
+            self.assertEqual(module.start_window, "normal")
             self.assertIs(module.bring_to_front_on_first_print, False)
             self.assertEqual(module.terminal_shortcut_name, "Other App")  # f"{program_name}" of the project
             settings_validation.validate(module)
@@ -667,6 +668,78 @@ class DefaultsTests(unittest.TestCase):
             module = load()
             self.assertEqual(config.fill_missing_settings(module), [])
             self.assertEqual(module.log_path, "own.txt")
+
+    def test_settings_that_others_replaced_still_work(self):
+        def older(text: str) -> str:
+            return re.sub(r"(?m)^start_window\b.*\n", "", text) + "\n"
+
+        cases = (
+            ("start_minimized = True", "start_window", "minimized"),
+            ("start_minimized = True\nstart_maximized = True", "start_window", "maximized"),
+            ("start_minimized = False\nstart_maximized = False", "start_window", "normal"),
+            ("use_shortcut_start_folder = True", "working_directory", "<shortcut>"),
+            ('use_shortcut_start_folder = True\nworking_directory = ".."', "working_directory", ".."),
+            ("use_shortcut_start_folder = False", "working_directory", ""),
+            ("hide_minimize_button = True", "terminal_allow_minimize", False),
+            ("hide_maximize_button = True", "terminal_allow_maximize", False),
+            ("hide_minimize_button = False", "terminal_allow_minimize", True),
+            ("allow_minimize = False", "terminal_allow_minimize", False),
+            ("allow_maximize = False", "terminal_allow_maximize", False),
+            ("allow_maximize = True", "terminal_allow_maximize", True),
+            ("always_on_top = True", "terminal_always_on_top", True),
+            ("always_on_top = False", "terminal_always_on_top", False),
+            ('title_after_failure = "Oh no"', "terminal_title_after_failure", "[Failure] PyApp-Template"),
+            ("start_with_windows = False", "start_with_windows", ""),
+            ('start_with_windows = False\nwindows_startup_launch_mode = "browser"', "start_with_windows", ""),
+            ("start_with_windows = True", "start_with_windows", "terminal"),
+            ('start_with_windows = True\nwindows_startup_launch_mode = "browser"', "start_with_windows", "browser"),
+            ('start_with_windows = "no_terminal"', "start_with_windows", "no_terminal"),
+        )
+        for lines, name, expected in cases:
+            with self.subTest(lines=lines), support.temporary_settings(lambda text, own=lines: older(text) + own) as (
+                _,
+                load,
+            ):
+                module = load()
+                filled = config.fill_missing_settings(module)
+                settings_validation.validate(module)
+                self.assertEqual(getattr(module, name), expected)
+                self.assertEqual(filled, [] if "start_m" in lines else ["start_window"])
+
+    def test_a_file_with_only_the_older_names_gets_no_note_about_the_new_ones(self):
+        def older(text: str) -> str:
+            text = re.sub(r"(?m)^terminal_(allow|always|title_after)_\w+ = .*\n", "", text)
+            text += '\ntitle_after_success = "A"\ntitle_after_failure = "B"\ntitle_after_keyboard_interrupt = "C"'
+            return text + "\nallow_minimize = False\nallow_maximize = True\nalways_on_top = True\n"
+
+        with support.temporary_settings(older) as (_, load):
+            module = load()
+            self.assertEqual(config.fill_missing_settings(module), [])
+            settings_validation.validate(module)
+        names = ("terminal_allow_minimize", "terminal_allow_maximize", "terminal_always_on_top")
+        self.assertEqual([getattr(module, name) for name in names], [False, True, True])
+        titles = [getattr(module, "terminal_title_after_" + outcome) for outcome in config.OUTCOMES]
+        self.assertEqual(titles, ["A", "B", "C"])
+
+    def test_start_window_sets_the_state_the_launcher_reads(self):
+        for value, minimized, maximized in (
+            ("normal", False, False),
+            ("minimized", True, False),
+            ("maximized", False, True),
+        ):
+            with self.subTest(value=value), support.temporary_settings(append([f'start_window = "{value}"'])) as (
+                _,
+                load,
+            ):
+                module = load()
+                settings_validation.validate(module)
+                self.assertEqual((module.start_minimized, module.start_maximized), (minimized, maximized))
+        for line in ('start_window = "big"', "start_minimized = True"):  # unknown, and both the new and an older one
+            with self.subTest(line=line), support.temporary_settings(append([line])) as (_, load):
+                module = load()
+                config.fill_missing_settings(module)
+                with self.assertRaisesRegex(SettingsError, "start_window"):
+                    settings_validation.validate(module)
 
     def test_event_lists_become_one_switch_per_action(self):
         with support.temporary_settings(append(['on_failure = ["notify", "open_crash_log"]'])) as (_, load):

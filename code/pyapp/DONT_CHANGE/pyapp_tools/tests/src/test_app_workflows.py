@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -11,7 +12,7 @@ import textwrap
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from typing import List
+from typing import Any, Dict, List, Tuple
 from unittest import mock
 
 import support
@@ -21,6 +22,7 @@ from project_location import DONT_CHANGE
 
 from pyapp.DONT_CHANGE.scripts import config, settings_validation
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
+from pyapp.DONT_CHANGE.scripts.github import package_updates_issue
 from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
 
 
@@ -196,6 +198,7 @@ class SettingTests(unittest.TestCase):
         (base,) = re.findall(r"BASE_SHA: \$\{\{ (.+) \}\}", workflow)
         self.assertEqual(base.split(" || ")[0], "github.event.pull_request.base.sha")
         self.assertEqual(base.split(" || ")[-1], "github.event.before")
+        self.assertIn('check_git_leaks.py --since "$BASE_SHA"', workflow)
 
     def test_the_leak_check_skips_only_existing_launcher_files_with_sample_keys(self):
         # Without this allowlist, the first push of every new app fails on the launcher's own files.
@@ -330,11 +333,69 @@ class SettingTests(unittest.TestCase):
     def test_each_workflow_accepts_one_scope(self):
         with support.temporary_settings() as (_, load):
             settings = SimpleNamespace(**vars(load()))
-            settings.github_actions = ["leaks-all", "checks-main", "compile-main"]
+            settings.github_actions = ["leaks-all", "checks-main", "compile-main", "updates-monthly"]
             settings_validation.validate(settings)
             settings.github_actions.append("leaks-main")
             with self.assertRaisesRegex(SettingsError, "choose one variant per workflow"):
                 settings_validation.validate(settings)
+
+
+class UpdatesIssueTests(unittest.TestCase):
+    """updates-monthly: one issue that is opened, updated and closed, but never opened again against its owner."""
+
+    REPORT = "<!-- pyapp-package-updates: numpy 1 to 2 -->\ntable\n"
+
+    def run_with(self, report: str, *issues: Dict[str, Any]):
+        """Returns the answer and the gh commands after the list, each with its input."""
+        calls: List[Tuple[List[str], str]] = []
+
+        def gh(arguments: List[str], text: str) -> str:
+            calls.append((arguments, text))
+            if arguments[1] != "list":
+                return "https://github.com/me/app/issues/9\n"
+            # GitHub returns no issues for other spellings, such as --app github-actions.
+            found = arguments[2:4] == ["--author", "github-actions[bot]"]
+            return json.dumps(issues if found else [])
+
+        answer = package_updates_issue.update_issue(report, gh)
+        return answer, [(arguments[1:3], text) for arguments, text in calls[1:]]
+
+    @staticmethod
+    def issue(number: int, state: str, body: str) -> Dict[str, Any]:
+        return {"number": number, "state": state, "body": body}
+
+    def test_a_first_issue_is_opened_and_other_issues_are_ignored(self):
+        answer, calls = self.run_with(self.REPORT, self.issue(3, "OPEN", "Something else"))
+        self.assertIn("issues/9", answer)
+        self.assertEqual(calls, [(["create", "--title"], self.REPORT.strip())])
+
+    def test_an_open_issue_is_updated_only_when_its_text_changed(self):
+        same = self.issue(4, "OPEN", self.REPORT.replace("\n", "\r\n"))  # GitHub may change the line endings
+        self.assertEqual(self.run_with(self.REPORT, same)[1], [])
+        changed = self.REPORT.replace("table", "new table")
+        self.assertEqual(self.run_with(changed, same)[1], [(["edit", "4"], changed.strip())])
+
+    def test_the_issue_closes_when_nothing_is_newer(self):
+        self.assertEqual(self.run_with("", self.issue(4, "OPEN", self.REPORT))[1], [(["close", "4"], "")])
+        self.assertEqual(self.run_with("", self.issue(4, "CLOSED", self.REPORT))[1], [])
+        self.assertEqual(self.run_with("")[1], [])
+
+    def test_an_issue_closed_by_hand_returns_only_for_other_versions(self):
+        older = self.issue(2, "CLOSED", self.REPORT.replace("to 2", "to 1.5"))
+        closed = self.issue(4, "CLOSED", self.REPORT)
+        self.assertEqual(self.run_with(self.REPORT.replace("table", "other dependencies"), older, closed)[1], [])
+        newer = self.REPORT.replace("to 2", "to 3")
+        self.assertEqual(self.run_with(newer, older, closed)[1], [(["create", "--title"], newer.strip())])
+
+    def test_only_the_job_without_the_apps_packages_may_write_issues(self):
+        workflow = (DONT_CHANGE / "data/workflows/updates.yml").read_text(encoding="utf-8")
+        check, issue = workflow.split("\n  issue:\n")
+        self.assertIn("dev list-packages --updates-report", check)
+        self.assertNotIn(": write", check)
+        self.assertIn("issues: write", issue)
+        self.assertNotIn("run.bat", issue)
+        (script,) = re.findall(r"python3 (\S+)", issue)
+        self.assertTrue((DONT_CHANGE.parents[2] / script).is_file(), script)
 
 
 if __name__ == "__main__":

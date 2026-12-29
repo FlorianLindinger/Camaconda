@@ -334,7 +334,7 @@ def on_top_at_start(setting: bool, part: str = "windows") -> bool:
     Parameters
     ----------
     setting
-        app_window_always_on_top for "windows", always_on_top for "terminal".
+        app_window_always_on_top for "windows", terminal_always_on_top for "terminal".
     part
         "windows" (the app's own windows) or "terminal".
     """

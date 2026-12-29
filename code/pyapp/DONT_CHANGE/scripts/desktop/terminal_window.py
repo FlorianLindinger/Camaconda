@@ -59,7 +59,7 @@ def needs_window(s: Union[ModuleType, SimpleNamespace]) -> bool:
     """Whether WT needs a dedicated window to avoid changing unrelated tabs."""
     return (
         s.terminal_opacity is not None
-        or s.always_on_top
+        or s.terminal_always_on_top
         or getattr(s, "start_maximized", False)
         or any(
             getattr(s, name, False)
@@ -110,9 +110,9 @@ def apply_window_settings(
 ) -> None:
     """Apply native styles with pointer-safe handles, without activating or moving the window.
 
-    on_top replaces always_on_top (None: the setting).
+    on_top replaces terminal_always_on_top (None: the setting).
     """
-    on_top = s.always_on_top if on_top is None else on_top
+    on_top = s.terminal_always_on_top if on_top is None else on_top
     user = ctypes.WinDLL("user32", use_last_error=True)
     user.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
     user.GetWindowLongW.restype = wintypes.LONG
@@ -144,13 +144,13 @@ def apply_window_settings(
         set_style(GWL_EXSTYLE, extended | WS_EX_LAYERED)
         if not user.SetLayeredWindowAttributes(hwnd, 0, max(1, round(s.terminal_opacity * 255)), LWA_ALPHA):
             raise ctypes.WinError(ctypes.get_last_error())
-    allow_minimize = getattr(s, "allow_minimize", True)
-    allow_maximize = getattr(s, "allow_maximize", True)
-    if classic and (s.hide_minimize_button or s.hide_maximize_button or not allow_minimize or not allow_maximize):
+    allow_minimize = getattr(s, "terminal_allow_minimize", True)
+    allow_maximize = getattr(s, "terminal_allow_maximize", True)
+    if classic and (not allow_minimize or not allow_maximize):
         style = user.GetWindowLongW(hwnd, GWL_STYLE)
-        if s.hide_minimize_button or not allow_minimize:
+        if not allow_minimize:
             style &= ~WS_MINIMIZEBOX
-        if s.hide_maximize_button or not allow_maximize:
+        if not allow_maximize:
             style &= ~WS_MAXIMIZEBOX
         set_style(GWL_STYLE, style)
     if classic and s.confirm_on_close == "block":
@@ -179,7 +179,7 @@ def configure(s: Union[ModuleType, SimpleNamespace], mode: str) -> None:
         return
     if mode == "wt" and not needs_window(s):
         return
-    on_top = s.always_on_top
+    on_top = s.terminal_always_on_top
     if mode == "conhost":  # the jump list's toggle reaches the classic terminal only
         from pyapp.DONT_CHANGE.scripts.desktop.app_window_settings import on_top_at_start
 
@@ -187,11 +187,9 @@ def configure(s: Union[ModuleType, SimpleNamespace], mode: str) -> None:
     if mode == "conhost" and not (
         needs_window(s)
         or on_top
-        or s.hide_minimize_button
-        or s.hide_maximize_button
         or s.confirm_on_close == "block"
-        or not getattr(s, "allow_minimize", True)
-        or not getattr(s, "allow_maximize", True)
+        or not getattr(s, "terminal_allow_minimize", True)
+        or not getattr(s, "terminal_allow_maximize", True)
     ):
         return
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)

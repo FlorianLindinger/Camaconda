@@ -228,7 +228,6 @@ def browser_command(
     config = {
         "start_maximized": getattr(s, "start_maximized", False),
         "confirm_on_close": s.confirm_on_close,
-        "wrap_output": s.wrap_terminal_output,
         "prefix_controls": True,
         "title": s.terminal_title,
         "info": info,
@@ -287,11 +286,9 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
     from pyapp.DONT_CHANGE.scripts.desktop.terminal_window import needs_window, validate_close_mode
 
     validate_close_mode(s, mode)
-    if mode == "wt" and (
-        s.hide_minimize_button or s.hide_maximize_button or not s.allow_minimize or not s.allow_maximize
-    ):
+    if mode == "wt" and (not s.terminal_allow_minimize or not s.terminal_allow_maximize):
         print_warn(
-            "Windows Terminal owns its caption actions; hide/allow minimize/maximize settings apply only to conhost."
+            "Windows Terminal has its own window buttons: terminal_allow_minimize and terminal_allow_maximize need the classic console."
         )
     # This (minimized) window shows progress while the environment is prepared: give it the
     # app's title, icon and taskbar group.

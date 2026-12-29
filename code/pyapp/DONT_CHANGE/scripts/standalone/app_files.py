@@ -2,8 +2,9 @@
 
 plan_update compares three sets: the files the installed release shipped, the files of the new release
 and the folder itself. Only shipped files are replaced or removed, so data, logs and added files stay
-without being declared. apply_update first saves every file it will touch in one ZIP; a failure puts
-them back, and after a power cut ``restore`` does the same.
+without being declared. Text files that differ only in their line endings (LF or CRLF, for example after
+Git's autocrlf) count as unchanged. apply_update first saves every file it will touch in one ZIP; a failure
+puts them back, and after a power cut ``restore`` does the same.
 
 Standalone: standard library only. A copy in each backup folder restores without the launcher:
 
@@ -97,11 +98,14 @@ def plan_update(root: Path, shipped: Optional[Dict[str, str]], new: Dict[str, st
         local = file_hash(root / name)
         if local == after:
             continue
+        # Nothing of the user's is lost if the text is the one of the installed or of the new release.
+        unchanged = not local or _same_text(root / name, local, (before.get(name, ""), after))
         if local and _matches(name, keep):
-            kept.append(name)
+            if not _same_text(root / name, local, (after,)):
+                kept.append(name)
             continue
         steps.append(Step(name, "replace" if local else "add", local, after))
-        if local and local != before.get(name):
+        if not unchanged:
             modified.append(name)
     # On Windows, a file renamed only in upper and lower case is still the same file.
     current = {name.casefold() for name in new}
@@ -109,7 +113,7 @@ def plan_update(root: Path, shipped: Optional[Dict[str, str]], new: Dict[str, st
         if name.casefold() in current:
             continue
         local = file_hash(root / name)
-        if local and (local != digest or _matches(name, keep)):
+        if local and (_matches(name, keep) or not _same_text(root / name, local, (digest,))):
             kept.append(name)
         elif local:
             steps.append(Step(name, "remove", local, ""))
@@ -246,6 +250,17 @@ def _require_safe(name: str) -> None:
     parts = PurePosixPath(name).parts
     if not parts or name.startswith("/") or "\\" in name or ":" in name or ".." in parts or parts[0].lower() == ".git":
         raise OSError(f"Unsafe path in the release: {name}")
+
+
+def _same_text(path: Path, local: str, digests: Sequence[str]) -> bool:
+    """Whether the file with the SHA-256 ``local`` has one of ``digests``, also with LF or CRLF line endings."""
+    if local in digests:
+        return True
+    content = path.read_bytes()
+    if b"\0" in content:  # not a text file
+        return False
+    unix = content.replace(b"\r\n", b"\n")
+    return any(hashlib.sha256(text).hexdigest() in digests for text in (unix, unix.replace(b"\n", b"\r\n")))
 
 
 def _matches(name: str, patterns: Sequence[str]) -> bool:

@@ -560,10 +560,6 @@ def _prepare_window(settings: Union[ModuleType, SimpleNamespace], launch_mode: s
     configure(settings, launch_mode)
     if has_terminal:
         set_settings_colors()
-        if launch_mode in ("conhost", "wt"):
-            from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_wrap
-
-            set_terminal_wrap(settings.wrap_terminal_output)
         set_terminal_title(settings.terminal_title)
         set_terminal_app_id(app_id)
         from pyapp.DONT_CHANGE.scripts.banner import print_banner

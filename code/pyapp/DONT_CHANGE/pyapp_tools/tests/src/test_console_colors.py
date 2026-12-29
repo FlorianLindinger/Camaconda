@@ -1,7 +1,5 @@
 """The console window: only hexadecimal color codes reach the color command, outcome colors, the wt.exe command line."""
 
-import ctypes
-import os
 import unittest
 from typing import List
 from unittest import mock
@@ -9,24 +7,7 @@ from unittest import mock
 import project_location  # noqa: F401 - make this checkout's code importable
 from pyapp.DONT_CHANGE.pyapp_settings import CMD_EXE
 from pyapp.DONT_CHANGE.scripts.config import fill_missing_settings
-from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_colors, set_terminal_wrap
-
-
-class WrappingTests(unittest.TestCase):
-    @unittest.skipUnless(os.name == "nt", "Windows console modes")
-    def test_redirected_output_is_untouched_and_denied_mode_changes_are_diagnostic(self):
-        kernel = mock.Mock()
-        kernel.GetConsoleMode.return_value = False
-        with mock.patch.object(ctypes, "WinDLL", return_value=kernel):
-            set_terminal_wrap(False)
-            kernel.SetConsoleMode.assert_not_called()
-        kernel.GetConsoleMode.return_value = True
-        kernel.SetConsoleMode.return_value = False
-        with mock.patch.object(ctypes, "WinDLL", return_value=kernel), mock.patch(
-            "pyapp.DONT_CHANGE.scripts.console_tools.note_ignored"
-        ) as ignored:
-            set_terminal_wrap(True)
-            ignored.assert_called_once_with("set terminal output wrapping")
+from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_colors
 
 
 class ConsoleColorTests(unittest.TestCase):
@@ -110,7 +91,7 @@ class OutcomeColorTests(unittest.TestCase):
                 wait_for_report=mock.DEFAULT,
             ) as patched:
                 process_exit.complete(outcome, None)
-                patched["set_terminal_title"].assert_called_once_with(getattr(s, "title_after_" + outcome))
+                patched["set_terminal_title"].assert_called_once_with(getattr(s, "terminal_title_after_" + outcome))
                 patched["set_terminal_icon"].assert_called_once_with(process_exit.OUTCOMES[outcome]["icon"])
                 patched["set_terminal_colors"].assert_not_called()
                 patched["wait_for_report"].assert_not_called()

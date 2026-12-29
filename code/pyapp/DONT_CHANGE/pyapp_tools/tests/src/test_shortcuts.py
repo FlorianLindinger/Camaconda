@@ -555,11 +555,11 @@ class ShortcutTests(unittest.TestCase):
             self.assertIn("set app_version", check_for_updates.update_message(s)[1])
 
     def test_windows_startup_is_opt_in_and_each_mode_uses_the_existing_launcher(self):
-        s = SimpleNamespace(start_with_windows=False)
+        s = SimpleNamespace(start_with_windows="")
         with mock.patch.object(shortcuts, "special_folder") as folder:
             self.assertIsNone(shortcuts.create_windows_startup_shortcut(s, "app.copy"))
             folder.assert_not_called()
-        s = SimpleNamespace(program_name="Example", start_with_windows=True)
+        s = SimpleNamespace(program_name="Example")
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
             shortcuts, "special_folder", return_value=folder
         ), mock.patch.object(shortcuts, "generate_shortcut", return_value="created.lnk") as create:
@@ -568,7 +568,7 @@ class ShortcutTests(unittest.TestCase):
                 ("no_terminal", shortcuts.LAUNCHER_NO_TERMINAL, shortcuts.NO_TERMINAL_APP_ID_SUFFIX),
                 ("browser", shortcuts.LAUNCHER_BROWSER_TERMINAL, shortcuts.BROWSER_APP_ID_SUFFIX),
             ):
-                s.windows_startup_launch_mode = mode
+                s.start_with_windows = mode
                 self.assertEqual(shortcuts.create_windows_startup_shortcut(s, "app.copy"), "created.lnk")
                 self.assertEqual(create.call_args.args[2], launcher)
                 self.assertEqual(create.call_args.kwargs["app_id"], "app.copy" + suffix)
@@ -577,7 +577,7 @@ class ShortcutTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows shell links")
     def test_startup_link_is_owned_recorded_and_removed_without_touching_an_unrelated_file(self):
-        s = SimpleNamespace(program_name="Example", start_with_windows=True, windows_startup_launch_mode="no_terminal")
+        s = SimpleNamespace(program_name="Example", start_with_windows="no_terminal")
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
             shortcuts, "special_folder", return_value=folder
         ), mock.patch.object(shortcuts, "CREATED_SHORTCUTS_LIST_PATH", str(Path(folder) / "created.json")):
@@ -586,11 +586,11 @@ class ShortcutTests(unittest.TestCase):
             self.assertTrue(Path(created).is_file())
             self.assertTrue(shortcuts.is_generated_shortcut(created))
             shortcuts.write_created_shortcuts([created])
-            s.start_with_windows = False
+            s.start_with_windows = ""
             self.assertIsNone(shortcuts.create_windows_startup_shortcut(s, "app.copy"))
             self.assertEqual(shortcuts.remove_shortcuts(shortcuts.read_created_shortcuts()), [created])
             Path(created).write_text("handmade", encoding="utf-8")
-            s.start_with_windows = True
+            s.start_with_windows = "no_terminal"
             with self.assertRaisesRegex(FileExistsError, "unrelated"):
                 shortcuts.create_windows_startup_shortcut(s, "app.copy")
             self.assertEqual(Path(created).read_text(encoding="utf-8"), "handmade")

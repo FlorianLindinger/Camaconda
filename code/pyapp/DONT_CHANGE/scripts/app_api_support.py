@@ -611,6 +611,7 @@ def report_issue(
     import webbrowser
 
     from pyapp.DONT_CHANGE.scripts.github import issues
+    from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import without_hidden
 
     if compiled is None:
         from pyapp.DONT_CHANGE.scripts.config import settings
@@ -625,7 +626,7 @@ def report_issue(
     system = {"App": standard["App"], **extra, **{k: v for k, v in standard.items() if k != "App"}}
     output = recent_output() if include_log else []
     short = issues.problem_report(kind, system=system, output=output, lines=issues.ISSUE_OUTPUT_LINES)
-    fields = {issues.DESCRIPTION_FIELDS[kind]: description} if description else {}
+    fields = {issues.DESCRIPTION_FIELDS[kind]: without_hidden(description)} if description else {}
     if kind != "either":  # its form has one field for everything
         fields[issues.VERSION_FIELD] = issues.version_line(standard)
     if kind != "feature":
@@ -792,11 +793,12 @@ def _package_versions(s: Any) -> str:
         local = {}
         found.append("local packages unreadable")
     for key in dict.fromkeys([*keys, *local]):
-        label = f"{key} (local)" if key in local else key
+        label = " (local)" if key in local else ""
         try:
-            found.append(f"{label} {metadata.version(key)}")
+            # With "==": clean_text would take a version such as 4.10.0.84 for an IP address.
+            found.append(f"{key}=={metadata.version(key)}{label}")
         except metadata.PackageNotFoundError:
-            found.append(f"{label} (not installed)")
+            found.append(f"{key}{label} (not installed)")
     return ", ".join(found) or "none"
 
 

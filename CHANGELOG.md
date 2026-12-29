@@ -1,6 +1,6 @@
 # App changelog
 
-## 1.3.0 - 2026-12-28
+## 1.3.0 - 2026-12-29
 
 - **Camaconda opens about 0.4 s faster.**
 - The single `.exe` can install the Python packages that some cameras need, and shows Windows
@@ -11,7 +11,7 @@
 - **Important** and **Recently used** can also show the camera choice, the folders for saved files and
   where bar items are placed.
 - Task Manager shows `Camaconda.exe` instead of `python.exe` on its **Details** tab.
-- Update the bundled PyApp-Template launcher to 2.4.0. Run Setup once after updating.
+- Update the bundled PyApp-Template launcher to 2.5.0. Run Setup once after updating.
 
 ## 1.2.0 - 2026-12-25
 

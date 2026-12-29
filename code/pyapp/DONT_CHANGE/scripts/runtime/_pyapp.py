@@ -343,7 +343,14 @@ def build_report(
         "has_group": any(entry["group"] for entry in chain),
         "variables": variables,
         "packages": packages,
+        "hidden": _hidden_texts(),
     }
+
+
+def _hidden_texts() -> List[str]:
+    """What the app passed to pyapp_api.hide_in_reports, for the launcher's process that shares the report."""
+    patterns = sys.modules.get("pyapp.DONT_CHANGE.scripts.standalone.leak_patterns")  # loaded by that call
+    return sorted(getattr(patterns, "HIDDEN", ()))
 
 
 def save_report(

@@ -158,6 +158,7 @@ class ReleaseTest(unittest.TestCase):
         self.add_entry()
         self.app.packages = "comtypes\npyopengl<4\nnumpy"
         newest = {"comtypes": "1.5.1", "PyOpenGL": "4.0.0", "by-hand": "2"}
+        tree = "pyopengl v3.1.10\n"
         answers = {
             "pip": (0, json.dumps([{"name": name, "latest_version": new} for name, new in newest.items()]), ""),
             "lock": (0, "", "Update comtypes v1.5.0 -> v1.5.1\nUpdate pillow v13.0.0 -> v13.1.0\n"),
@@ -165,12 +166,12 @@ class ReleaseTest(unittest.TestCase):
         }
 
         def uv(arguments: List[str], *, check: bool = True) -> Tuple[int, str, str]:
-            return answers[arguments[0]]
+            return (0, tree, "") if arguments[1] == "tree" else answers[arguments[0]]
 
         with mock.patch.object(package_list, "run_uv_captured", uv):
             output = self.release(False)
             self.assertRegex(output, r"comtypes +1\.5\.0 +-> 1\.5\.1")
-            self.assertRegex(output, r"pyopengl +3\.1\.10 +-> 4\.0\.0 +excluded by version limits")
+            self.assertRegex(output, r"pyopengl +3\.1\.10 +-> 4\.0\.0 +excluded by your limit <4")
             self.assertRegex(output, r"pillow +13\.0\.0 +-> 13\.1\.0 +dependency")
             self.assertIn('run "upgrade"', output)
             self.assertNotIn("numpy", output)

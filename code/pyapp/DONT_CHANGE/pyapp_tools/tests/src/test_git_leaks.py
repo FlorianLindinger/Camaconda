@@ -5,7 +5,9 @@ from __future__ import annotations
 import io
 import os
 import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from project_location import DONT_CHANGE
@@ -338,6 +340,91 @@ diff --git a/app.py b/app.py
         current = tool.line_findings(f'key = "{AWS_KEY}"', "app.py", "app.py:1")
         self.assertEqual(tool.only_new_history(current, history), [])
         self.assertEqual(len(tool.only_new_history([], history + history)), 1)
+
+
+@mock.patch.dict(os.environ, {"NO_COLOR": "1"})
+class SinceTests(unittest.TestCase):
+    """--since in a real repository: old commits are skipped only if the same check already read them."""
+
+    def setUp(self):  # pyrefly: ignore[missing-override-decorator]
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        patcher = mock.patch.object(tool, "PROJECT_ROOT", self.root)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.git("init", "-q")
+        self.write(".github/workflows/leaks.yml", "run: python3 check_git_leaks.py")
+        self.write(tool.RULE_FILES[1], "rules = 1")
+        self.write("old.py", f'key = "{AWS_KEY}"')
+        self.commit()
+        (self.root / "old.py").unlink()
+        self.base = self.commit()
+
+    def git(self, *arguments: str) -> str:
+        identity = ("-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false")
+        hooks = ("-c", f"core.hooksPath={self.root / 'no-hooks'}")
+        return tool._git.output(self.root, *identity, *hooks, *arguments).decode()
+
+    def write(self, name: str, text: str) -> None:
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+
+    def commit(self) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "change")
+        return self.git("rev-parse", "HEAD").strip()
+
+    def check(self, *arguments: str):
+        output = io.StringIO()
+        with mock.patch("sys.stdout", output):
+            code = tool.main(list(arguments))
+        return code, output.getvalue()
+
+    def test_commits_checked_before_are_skipped(self):
+        self.write("app.py", "print(1)")
+        self.commit()
+        code, output = self.check("--since", self.base)
+        self.assertEqual(code, 0, output)
+        self.assertIn("only the commits after " + self.base[:7], output)
+
+    def test_a_leak_added_and_deleted_in_the_new_commits_is_found(self):
+        self.write("new.py", f'token = "{GITHUB_TOKEN}"')
+        self.commit()
+        (self.root / "new.py").unlink()
+        self.commit()
+        code, output = self.check("--since", self.base)
+        self.assertEqual(code, 1, output)
+        self.assertIn("Secrets only in new commits (1)", output)
+        self.assertNotIn("old.py", output)
+
+    def test_the_whole_history_is_checked_without_a_usable_base(self):
+        for base in ("", "0" * 40, "a" * 40):
+            with self.subTest(base=base):
+                code, output = self.check("--since", base)
+                self.assertEqual(code, 1, output)
+                self.assertIn("old.py", output)
+
+    def test_changed_rules_check_the_whole_history_again(self):
+        self.write(tool.RULE_FILES[1], "rules = 2")
+        self.commit()
+        code, output = self.check("--since", self.base)
+        self.assertEqual(code, 1, output)
+        self.assertIn("because the rules of the leak check changed", output)
+
+    def test_the_first_run_checks_the_whole_history(self):
+        (self.root / ".github/workflows/leaks.yml").unlink()
+        base = self.commit()
+        self.write(".github/workflows/leaks.yml", "run: python3 check_git_leaks.py")
+        self.commit()
+        code, output = self.check("--since", base)
+        self.assertEqual(code, 1, output)
+        self.assertIn("because the leak check was not set up yet", output)
+
+    def test_the_rule_files_exist(self):
+        for name in tool.RULE_FILES:
+            self.assertTrue((DONT_CHANGE.parents[2] / name).is_file(), name)
 
 
 if __name__ == "__main__":

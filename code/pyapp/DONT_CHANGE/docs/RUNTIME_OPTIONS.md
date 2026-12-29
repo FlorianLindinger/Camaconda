@@ -1,8 +1,8 @@
 # Runtime options and host support
 
-`start_maximized = False` maximizes the managed native terminal or browser window when enabled.
-It takes precedence over `start_minimized`. Without a terminal, both act on the app's first window instead
-(any GUI framework); later windows open as the app wants.
+`start_window = "maximized"` maximizes the managed native terminal or browser window, and `"minimized"` starts it
+minimized. Without a terminal, both act on the app's first window instead (any GUI framework); later windows open as
+the app wants.
 Windows Terminal gets a dedicated window for this setting. A browser may reuse an existing
 window, so maximizing it can affect other tabs in that window.
 
@@ -66,8 +66,7 @@ entry points can show their calling console briefly and return after startup ack
 | Python, packages, script/arguments, working folder, app environment, instance policy | Same managed backend |
 | Logs, crash reports, recovery, Ctrl+C policy, Stop timeout | Same managed wrapper/watchdog |
 | Print/input prefixes | Configured formats; separate remembered live on/off controls affect future console output; log prefixes stay unchanged |
-| `wrap_terminal_output` | Initial Wrap lines value; remembered toolbar button/gear switch overrides it |
-| `start_maximized` | Maximize browser window after locating it |
+| `start_window = "maximized"` | Maximize browser window after locating it |
 | `prevent_sleep`, `keep_display_awake` | Watchdog requests, independent of browser visibility |
 | Colors, titles, icons, foreground on input/first output/completion | Page UI requests and host window activation, subject to browser/Windows restrictions |
 | Close-after/completion actions, sounds, log opening, Windows notifications | Backend completion rules; tab closing can be refused by the browser |

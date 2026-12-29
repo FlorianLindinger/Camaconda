@@ -275,8 +275,10 @@ class FailedReleaseTests(unittest.TestCase):
                 git=mock.Mock(return_value=""),
                 tracked_launcher_files=mock.Mock(return_value=[release.LAUNCHER_FOLDER + "pyapp_settings.py"]),
                 checks_pass=mock.Mock(return_value=True),
-            ), mock.patch.object(release.check_report, "new_report", return_value=root), mock.patch.object(
-                release.test_clean_windows, "vboxmanage"
+            ), mock.patch.object(release.check_report, "new_report", return_value=root), mock.patch.multiple(
+                release.test_clean_windows,
+                vboxmanage=mock.Mock(return_value=Path("VBoxManage.exe")),  # not installed on GitHub
+                vm_exists=mock.Mock(return_value=False),
             ), mock.patch.object(release.test_clean_windows, "check_zip", side_effect=reject), mock.patch(
                 "builtins.print"
             ), self.assertRaisesRegex(RuntimeError, "guest failed"):

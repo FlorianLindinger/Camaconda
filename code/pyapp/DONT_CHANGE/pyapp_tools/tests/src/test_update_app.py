@@ -112,6 +112,27 @@ class AppFilesTests(_Project):
         app_files.restore(self.backup)
         self.assertEqual((self.root / "code/main.py").read_text(), "mine\n")
 
+    def test_other_line_endings_are_not_changes_of_the_user(self):
+        for local, shipped in (("\r\n", "\n"), ("\n", "\r\n")):
+            with self.subTest(local=local):
+                old = self.release("old.zip", {name: text.replace("\n", shipped) for name, text in VERSION_1.items()})
+                new = self.release("new.zip", {name: text.replace("\n", shipped) for name, text in VERSION_2.items()})
+                self.write({name: text.replace("\n", local) for name, text in VERSION_1.items()})
+                plan = app_files.plan_update(self.root, old.files, new.files, ["code/notes.txt"])
+                self.assertEqual((plan.modified, plan.kept), ([], []))
+                self.assertIn(("code/old/module.py", "remove"), [step[:2] for step in plan.steps])
+                # Without the installed release, only the files with another text count as changed.
+                self.assertNotIn("code/notes.txt", app_files.plan_update(self.root, None, new.files).modified)
+                self.write({"code/main.py": f"mine{local}", "code/old/module.py": f"mine{local}"})
+                plan = app_files.plan_update(self.root, old.files, new.files)
+                self.assertEqual((plan.modified, plan.kept), (["code/main.py"], ["code/old/module.py"]))
+
+    def test_a_binary_file_with_other_line_end_bytes_is_a_change(self):
+        old = self.release("old.zip", {**VERSION_1, "code/data.bin": "\0a\nb"})
+        self.write({"code/data.bin": "\0a\r\nb"})
+        plan = app_files.plan_update(self.root, old.files, self.new.files)
+        self.assertEqual(plan.kept, ["code/data.bin"])
+
     def test_a_new_shipped_file_replaces_the_users_file_of_that_name_with_a_backup(self):
         self.write({"code/new/module.py": "the user's own\n"})
         plan = app_files.plan_update(self.root, self.old.files, self.new.files)

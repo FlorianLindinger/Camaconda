@@ -44,7 +44,7 @@ class SettingsSnapshotTests(unittest.TestCase):
         path = self.root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(
-            f'program_name = "PyApp-Template"\n# IMPORTANT:\nstart_maximized = {value!r}\n',
+            f'program_name = "PyApp-Template"\n# region Quick start\nstart_maximized = {value!r}\n',
             encoding="utf-8",
         )
 
