@@ -1,4 +1,3 @@
-import inspect
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -1056,20 +1055,29 @@ def test_partial_backup_batch_is_rolled_back_before_retry(
 
 def test_fit_derivatives_match_numeric_ones():
     """A wrong derivative only slows the fit down or stops it early: check it directly."""
-    from src.analysis.fitting import _model_and_jacobian
+    from src.analysis.fitting import _derivatives, _model
 
     rows, cols = np.mgrid[0:24, 0:30].astype(np.float64)
     point = np.array([40.0, 14.2, 11.7, 13.0, 8.0, 0.4, 3.0])
-    # as compiled, and as plain Python: both must agree with the numbers
-    for function in (_model_and_jacobian, inspect.unwrap(_model_and_jacobian)):
-        _model, *derivatives = function(cols, rows, *point)
-        for index, derivative in enumerate(derivatives):
-            step = np.zeros(7)
-            step[index] = 1e-5
-            above, below = (
-                function(cols, rows, *(point + sign * step))[0] for sign in (1, -1)
-            )
-            assert derivative == pytest.approx((above - below) / 2e-5, abs=1e-5)
+    for index, derivative in enumerate(_derivatives(cols, rows, *point[:6])):
+        step = np.zeros(7)
+        step[index] = 1e-5
+        above, below = (_model(cols, rows, *(point + sign * step)) for sign in (1, -1))
+        assert derivative == pytest.approx((above - below) / 2e-5, abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        (0, 640, [0, 150, 300, 450, 600]),
+        (0, 512, [0, 150, 300, 450]),
+        (-0.3, 0.31, [-0.3, -0.15, 0, 0.15, 0.3]),
+        (99.2, 103.9, [100, 101, 102, 103]),
+        (7, 7, [7]),
+    ],
+)
+def test_round_ticks(low: float, high: float, expected: list[float]):
+    assert processing.round_ticks(low, high) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("factor", [1, 3])

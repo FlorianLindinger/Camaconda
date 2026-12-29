@@ -718,15 +718,21 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
     assert roi_dock in window.workspace.tabifiedDockWidgets(window.docks["full"])
 
 
-def test_color_names_match_matplotlib():
-    from matplotlib.colors import CSS4_COLORS, to_rgb
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("gray", (128, 128, 128)),
+        ("green", (0, 128, 0)),
+        ("#12ab9f", (18, 171, 159)),
+        ("no color", (128, 128, 128)),  # the fallback
+    ],
+)
+def test_colors_by_name_and_hex(color: str, expected: tuple[int, int, int]):
     from src.analysis.processing import parse_color_to_rgb
     from src.gui.image_view import qcolor
 
-    for name in (*CSS4_COLORS, "g", "tab:blue", "0.25", "#12ab9f"):
-        expected = tuple(round(value * 255) for value in to_rgb(name))
-        assert parse_color_to_rgb(name) == expected
-        assert qcolor(name).getRgb() == (*expected, 255)
+    assert parse_color_to_rgb(color) == expected
+    assert qcolor(color).getRgb() == (*expected, 255)
 
 
 # --- Private helpers ---

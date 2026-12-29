@@ -66,8 +66,10 @@ class PowerColumn(QWidget):
         # left-aligned where the bar starts; the column is only as wide as it needs
         bar_layout = self.bar.layout()
         assert isinstance(bar_layout, QBoxLayout)  # made by ColoredProgressBar
-        bar_margin = (
-            self.bar.contentsMargins().left() + bar_layout.contentsMargins().left()
+        bar_margin = 4  # beside the bar: more would only take width from the image
+        margins = bar_layout.contentsMargins()
+        bar_layout.setContentsMargins(
+            bar_margin, margins.top(), bar_margin, margins.bottom()
         )
         # in the bar's own layout: exactly as high as the bar
         self.histogram = _LevelHistogram(
@@ -83,7 +85,7 @@ class PowerColumn(QWidget):
             )
             label.setIndent(bar_margin)
         value_width = bar_margin + self.value_label.fontMetrics().horizontalAdvance(
-            "100.0"
+            "99.9"
         )
         self._minimum_width = value_width + 2
         self._fit_width()
@@ -102,7 +104,11 @@ class PowerColumn(QWidget):
     def show_value(self, percent: float | None) -> None:
         """The brightest pixel's signal [%]; None clears the bar and shows "--"."""
         self.bar.set(0.0 if percent is None else percent)
-        self.value_label.setText("--" if percent is None else f"{percent:.1f}")
+        if percent is None:
+            text = "--"
+        else:  # no decimal from 100 on: it would make the column wider
+            text = f"{percent:.1f}" if percent < 99.95 else f"{percent:.0f}"
+        self.value_label.setText(text)
 
     def show_statistics(self, status: Status, notes: list[str]) -> None:
         """Marks for the ROI statistics and the peak hold, and the tooltip.

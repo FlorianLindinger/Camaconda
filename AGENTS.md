@@ -98,7 +98,8 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 
 ### Verify app changes
 
-- Do not revert, stage or commit changes you did not make.
+- Do not revert, stage or commit changes you did not make. Exception: include the owner's edits of
+  `code/pyapp/TODO.md` in your next commit, unchanged, without asking.
 - Fix type and lint findings properly. Do not add `Any`, casts, ignores or `noqa` only to silence them.
 - Tests write files to `tmp_path` or `tempfile`, never into the repository.
 - Report only checks that ran. Separate existing failures from new ones.

@@ -23,5 +23,5 @@ def test_the_window(check: str):
 
 
 def test_the_window_opens_without_loading_slow_packages():
-    slow = ["scipy", "numba", "matplotlib", "OpenGL", "comtypes"]
+    slow = ["scipy", "OpenGL", "comtypes"]
     check_lazy_imports("src.gui.main_window", slow)

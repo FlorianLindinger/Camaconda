@@ -12,7 +12,6 @@ from collections.abc import Sequence
 from functools import lru_cache
 
 import numpy as np
-from numba import njit
 from numpy.typing import ArrayLike, NDArray
 
 #: errors of an ill-conditioned fit: try the fallback, then give up
@@ -114,7 +113,7 @@ def fit_2d_gaussian(
         return fit
     amplitude, x, y, d_x, d_y, angle, offset, _ = near
     parameters = (amplitude, x + x0, y + y0, d_x, d_y, angle, offset)
-    model, *_ = _model_and_jacobian(*_grids(*image.shape), *parameters)
+    model = _model(*_grids(*image.shape), *parameters)
     error = _relative_error(
         image - offset,
         model.reshape(image.shape) - image,
@@ -280,12 +279,11 @@ def _fit_from_guess(
         return expanded
 
     def residuals(p: _FloatArray) -> _FloatArray:
-        model, *_ = _model_and_jacobian(x2d, y2d, *parameters(p))
-        return model - target
+        return _model(x2d, y2d, *parameters(p)) - target
 
     def jacobian(p: _FloatArray) -> _FloatArray:
         full_params = parameters(p)
-        _, *columns = _model_and_jacobian(x2d, y2d, *full_params)
+        columns = _derivatives(x2d, y2d, *full_params[:6])
         if limits is not None:
             fraction = p[-1] if free[-1] else p0[-1]
             _, scale, slope = _peak_offset(full_params[0], fraction, limits)
@@ -424,12 +422,7 @@ def _estimate_axis_diameters(image: ArrayLike) -> tuple[float, float]:
     return widths[0], widths[1]
 
 
-@njit(
-    "(float64[:,::1], float64[:,::1], float64, float64, float64, float64, float64, float64, float64)",
-    fastmath=True,
-    cache=True,
-)
-def _model_and_jacobian(
+def _model(
     x: _FloatArray,
     y: _FloatArray,
     A: float,
@@ -439,38 +432,64 @@ def _model_and_jacobian(
     Dy: float,
     phi: float,
     offset: float,
-) -> tuple[_FloatArray, ...]:
-    x_shift = x - x0
-    y_shift = y - y0
-    c = np.cos(phi)
-    s = np.sin(phi)
-    xp = c * x_shift + s * y_shift
-    yp = -s * x_shift + c * y_shift
-    t = xp / Dx
-    u = yp / Dy
-    g = np.exp(-8.0 * (t * t + u * u))
-    inv_dx2 = 1.0 / (Dx * Dx)
-    inv_dy2 = 1.0 / (Dy * Dy)
-    # derivatives of E = -8 * (t^2 + u^2)
-    de_dx0 = 16.0 * (c * xp * inv_dx2 - s * yp * inv_dy2)
-    de_dy0 = 16.0 * (s * xp * inv_dx2 + c * yp * inv_dy2)
-    de_ddx = 16.0 * ((xp * xp) / (Dx * Dx * Dx))
-    de_ddy = 16.0 * ((yp * yp) / (Dy * Dy * Dy))
-    dxp_dphi = -s * x_shift + c * y_shift
-    dyp_dphi = -c * x_shift - s * y_shift
-    de_dphi = -16.0 * (xp * dxp_dphi * inv_dx2 + yp * dyp_dphi * inv_dy2)
+) -> _FloatArray:
+    """The Gaussian at the pixels of ``_grids``, flattened."""
+    _t, _u, gaussian = _exponential(x, y, x0, y0, Dx, Dy, phi)
+    gaussian *= A
+    gaussian += offset
+    return gaussian.ravel()
 
-    ag = A * g
-    return (
-        (ag + offset).ravel(),
-        g.ravel(),
-        (ag * de_dx0).ravel(),
-        (ag * de_dy0).ravel(),
-        (ag * de_ddx).ravel(),
-        (ag * de_ddy).ravel(),
-        (ag * de_dphi).ravel(),
-        np.ones_like(g).ravel(),
-    )
+
+def _derivatives(
+    x: _FloatArray,
+    y: _FloatArray,
+    A: float,
+    x0: float,
+    y0: float,
+    Dx: float,
+    Dy: float,
+    phi: float,
+) -> list[_FloatArray]:
+    """The derivatives of ``_model`` by its seven parameters, each flattened.
+
+    The offset is no argument, because none of them depends on it.
+    """
+    c, s = np.cos(phi), np.sin(phi)
+    t, u, gaussian = _exponential(x, y, x0, y0, Dx, Dy, phi)
+    by_t = (16.0 * A) * gaussian
+    by_u = by_t * u
+    by_t *= t
+    return [
+        gaussian.ravel(),
+        ((c / Dx) * by_t - (s / Dy) * by_u).ravel(),
+        ((s / Dx) * by_t + (c / Dy) * by_u).ravel(),
+        (by_t * t / Dx).ravel(),
+        (by_u * u / Dy).ravel(),
+        ((Dx / Dy - Dy / Dx) * by_t * u).ravel(),
+        np.ones(gaussian.size),
+    ]
+
+
+def _exponential(
+    x: _FloatArray,
+    y: _FloatArray,
+    x0: float,
+    y0: float,
+    Dx: float,
+    Dy: float,
+    phi: float,
+) -> tuple[_FloatArray, _FloatArray, _FloatArray]:
+    """``t = x'/D_x``, ``u = y'/D_y`` and ``exp(-8 * (t^2 + u^2))``."""
+    # one row and one column are enough: NumPy combines them faster than two full grids
+    dx = x[:1] - x0
+    dy = y[:, :1] - y0
+    c, s = np.cos(phi), np.sin(phi)
+    t = (c / Dx) * dx + (s / Dx) * dy
+    u = (-s / Dy) * dx + (c / Dy) * dy
+    exponent = t * t
+    exponent += u * u
+    exponent *= -8.0
+    return t, u, np.exp(exponent, out=exponent)
 
 
 def _relative_error(

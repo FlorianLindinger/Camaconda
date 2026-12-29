@@ -63,13 +63,8 @@ THEME_REFRESH_EVENT_TYPES = {
 
 
 def qcolor(color_value: str) -> QColor:
-    """Named/hex/matplotlib color -> QColor."""
-    if color_value.isalpha() and QColor.isValidColorName(color_value):
-        return QColor(color_value)  # the same CSS names as in matplotlib
-    from matplotlib.colors import to_rgba  # slow import: not while starting
-
-    r, g, b, a = to_rgba(color_value)
-    return QColor(round(r * 255), round(g * 255), round(b * 255), round(a * 255))
+    """CSS color name or "#rrggbb" -> QColor."""
+    return QColor(*parse_color_to_rgb(color_value))
 
 
 class _DragMode(IntEnum):

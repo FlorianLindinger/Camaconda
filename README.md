@@ -121,7 +121,7 @@ Close Camaconda and delete:
 Python 3.10 or newer with:
 
 ```
-pip install PySide6 pyqtgraph PyOpenGL numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
+pip install PySide6 pyqtgraph PyOpenGL numpy scipy opencv-python tifffile pyserial comtypes
 # optional, Seek Thermal: pip install pyusb libusb
 ```
 

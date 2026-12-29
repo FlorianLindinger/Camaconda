@@ -1,5 +1,13 @@
 # App changelog
 
+## unreleased
+
+- Camaconda is smaller: it no longer needs the packages Numba and Matplotlib. Fits are as fast as before.
+- A first fit reports the angle of the beam axis closest to horizontal more often. Diameters stay the same,
+  apart from a few hard cases that now fit better.
+- The comparison report draws its plots with Qt and looks slightly different.
+- The power bar takes less width. Its number has no decimal from 100 % on.
+
 ## 1.3.0 - 2026-12-29
 
 - **Camaconda opens about 0.4 s faster.**

@@ -67,7 +67,7 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     assert window.sidebar.column.mapTo(window, QPoint()) == sidebar_before
     banner_left = window.top_banner.mapTo(window, QPoint()).x()
     assert banner_left >= sidebar_before.x() + window.sidebar.column.width()
-    assert window.power_label.text() == "120.0"  # real value, bar stops at 100 %
+    assert window.power_label.text() == "120"  # real value, bar stops at 100 %
     assert window.power_bar.get_fill_percent() == 100.0
     window.status_reports.on_status(Status(max_percent=50.0))
     assert not present(window.centralWidget()).autoFillBackground()
@@ -108,7 +108,7 @@ def test_power_warning_toggle_confirms_and_restores_per_camera(
     assert not present(window.centralWidget()).autoFillBackground()
     assert window.mode_banner.isVisible()
     assert "HIGH POWER BANNER DISABLED" in window.mode_banner.text()
-    assert window.power_label.text() == "110.0"
+    assert window.power_label.text() == "110"
     window.settings.source = "first"
     window.camera_manager.on_connection_lost("first")
     assert window.get_banner_showing_state()

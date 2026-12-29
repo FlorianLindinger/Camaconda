@@ -62,9 +62,7 @@ pyqtgraph
 PyOpenGL<4  # 3D height map. The release build (Nuitka 4.4.4) stops with an error at PyOpenGL 4
 numpy
 scipy
-numba
 opencv-python
-matplotlib
 tifffile
 pyserial
 comtypes

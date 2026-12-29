@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from src import config
-from src.analysis.processing import colormap_indices, colormap_lut
+from src.analysis.processing import colormap_indices, colormap_lut, round_ticks
 from src.core.state import FitResult
 
 if TYPE_CHECKING:
@@ -612,9 +612,9 @@ class HeightMapPanel(QWidget):
             self._update_axis_visibility()
             return
         self._axes_key = key
-        x_ticks = _ticks(0, width)
-        y_ticks = _ticks(0, height)
-        z_ticks = _ticks(low, high)
+        x_ticks = round_ticks(0, width)
+        y_ticks = round_ticks(0, height)
+        z_ticks = round_ticks(low, high)
         x0, y0, _ = self._to_world(0, height, low)  # front left floor corner
         x1, y1, _ = self._to_world(width, 0, low)  # back right
         _, _, z1 = self._to_world(0, 0, high)
@@ -849,15 +849,6 @@ def _hillshade(
     length = np.sqrt(dz_dx * dz_dx + dz_dy * dz_dy + 1.0)
     diffuse = (light_z - light_x * dz_dx - light_y * dz_dy) / length
     return _AMBIENT + (1.0 - _AMBIENT) * np.clip(diffuse, 0.0, 1.0)
-
-
-def _ticks(low: float, high: float) -> list[float]:
-    """About five round tick values within ``low``..``high``."""
-    from matplotlib.ticker import MaxNLocator  # slow import: not while starting
-
-    values = MaxNLocator(nbins=5).tick_values(low, high)
-    span = max(high - low, 1e-12)
-    return [v for v in values if low - 1e-9 * span <= v <= high + 1e-9 * span]
 
 
 def _format_tick(value: float) -> str:

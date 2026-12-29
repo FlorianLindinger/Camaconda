@@ -50,9 +50,7 @@
       "--recursive-copy-metadata=PyOpenGL",
       "--recursive-copy-metadata=numpy",
       "--recursive-copy-metadata=scipy",
-      "--recursive-copy-metadata=numba",
       "--recursive-copy-metadata=opencv-python",
-      "--recursive-copy-metadata=matplotlib",
       "--recursive-copy-metadata=tifffile",
       "--recursive-copy-metadata=pyserial",
       "--recursive-copy-metadata=comtypes"
@@ -93,9 +91,7 @@
       "--include-distribution-metadata=PyOpenGL",
       "--include-distribution-metadata=numpy",
       "--include-distribution-metadata=scipy",
-      "--include-distribution-metadata=numba",
       "--include-distribution-metadata=opencv-python",
-      "--include-distribution-metadata=matplotlib",
       "--include-distribution-metadata=tifffile",
       "--include-distribution-metadata=pyserial",
       "--include-distribution-metadata=comtypes"
