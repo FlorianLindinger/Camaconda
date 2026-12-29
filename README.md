@@ -37,7 +37,8 @@ fit.*
 - [Saved data](#saved-data)
 - [Development](#development)
 - [Citing Camaconda](#citing-camaconda)
-- [Code signing policy](#code-signing-policy)
+- [Unsigned .exe](#unsigned-exe)
+- [Privacy](#privacy)
 - [License](#license)
 
 ## Features
@@ -99,7 +100,7 @@ When available as a release asset, `Camaconda-<version>-windows.exe` is an optio
 that runs without Setup. We attach it after testing that build with a real camera. The ZIP above
 is the recommended download. The executable takes about 10 seconds to start because it unpacks
 itself each time. Windows may warn about it
-because it is not signed yet; see the [code signing policy](#code-signing-policy). Captures, settings and camera calibration go to
+because it is [not signed](#unsigned-exe). Captures, settings and camera calibration go to
 `Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
@@ -675,20 +676,21 @@ Cite the release used to produce your measurements and include its version numbe
 DOI for all versions: [10.5281/zenodo.25640732](https://doi.org/10.5281/zenodo.25640732). Its page lists the DOI of each release; cite the
 one that you used. See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
 
-## Code signing policy
+## Unsigned .exe
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+The single `.exe` has no code signing certificate. Windows may therefore show "Windows protected your PC" at
+the first start. Download it only from the
+[releases of this repository](https://github.com/FlorianLindinger/Camaconda/releases), then choose
+**More info → Run anyway**.
 
-This applies to releases once SignPath Foundation has accepted Camaconda. Until then, the `.exe` is
-not signed.
+GitHub builds the `.exe` from the source code here and records where it came from. To check your
+download with the [GitHub CLI](https://cli.github.com):
 
-- Committers and reviewers: [Florian Lindinger](https://github.com/FlorianLindinger)
-- Approvers: [Florian Lindinger](https://github.com/FlorianLindinger)
+```
+gh attestation verify Camaconda-<version>-windows.exe --repo FlorianLindinger/Camaconda
+```
 
-Only an approver can release a signed version, and each release is approved by hand.
-
-### Privacy
+## Privacy
 
 Camaconda does not collect or send usage data, images or measurements. It connects to other
 systems only for:
