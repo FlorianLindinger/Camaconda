@@ -74,7 +74,13 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
         assert read_diff_tiff(cache).source == source
         assert panel.plain_corrected.isChecked()
         second.shared.diff_frame.set(DiffFrame(None, frame + [[1, -1], [1, -1]]))
-        QTest.qWait(150)
+        # A timer draws the comparison every 100 ms, but later on a busy PC.
+        deadline = time.monotonic() + 10
+        while (
+            "Mean absolute 1" not in panel.summary.text()
+            and time.monotonic() < deadline
+        ):
+            QTest.qWait(50)
         signed = panel.image.img_item.pixmap().toImage()
         assert signed.pixelColor(0, 0).name() == "#ff0000"
         assert signed.pixelColor(1, 0).name() == "#0000ff"
