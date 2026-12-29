@@ -137,8 +137,8 @@ def app_environment(
         LOG_ICON_PATH=paths.LOG_ICON_PATH,
         CRASH_LOG_ICON_PATH=paths.CRASH_LOG_ICON_PATH,
         OPEN_CODE_ICON_PATH=paths.OPEN_CODE_ICON_PATH,
-        TITLE_AFTER_SUCCESS=settings.title_after_success,
-        TITLE_AFTER_FAILURE=settings.title_after_failure,
+        TITLE_AFTER_SUCCESS=settings.terminal_title_after_success,
+        TITLE_AFTER_FAILURE=settings.terminal_title_after_failure,
         USER_SETTINGS_PATH=settings_file(
             settings.user_settings_path, installed, developer_file=paths.DEV_SETTINGS_PATH
         ),

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import argparse
 import os
+import platform
 import re
 import sys
 from pathlib import Path
@@ -27,6 +29,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_info,
     print_success,
     print_warn,
+    wait_for_enter,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm, show_tool_result
 from pyapp.DONT_CHANGE.scripts.diagnostics import diagnostics_summary, note_ignored
@@ -43,6 +46,19 @@ from pyapp.DONT_CHANGE.scripts.env.venv import read_venv_config, venv_home_valid
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
 from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.standalone.clipboard import copy_to_clipboard
+from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
+
+_Sections = Dict[str, List[Union[Tuple[str, object], Tuple[str, object, bool]]]]
+# The folders of an absolute path, as clean_text leaves it. The last name stays: it says which file it is.
+_FOLDERS = re.compile(r"(?:(?<![A-Za-z])[A-Za-z]:[\\/](?![\\/])|\\\\|%USERPROFILE%[\\/])(?:[^\\/:*?\"<>|\r\n]+[\\/])*")
+
+
+def _copy_status(sections: _Sections) -> None:
+    if copy_to_clipboard(status_text(sections)):
+        print_success("Copied without names and folders. Read it once before you share it.")
+    else:
+        raise SetupError("The clipboard is not available.")
 
 
 def _size_text(files: List[Path]) -> str:
@@ -206,7 +222,6 @@ def setting_action(name: str) -> str:
         "start_menu_shortcuts",
         "desktop_shortcuts",
         "generate_batch_shortcuts_for_args_launch",
-        "windows_startup_launch_mode",
         "start_with_windows",
         "user_settings_path",
         "open_folder_path",
@@ -264,8 +279,12 @@ def cmd_settings_diff(_arguments: List[str]) -> None:
         print_success("All developer settings match their defaults.")
 
 
-def cmd_status(_arguments: List[str]) -> None:
-    """Show uv, Python, environment and shortcut state."""
+def cmd_status(arguments: List[str]) -> None:
+    """Show uv, Python, environment and shortcut state; --copy puts it on the clipboard for a bug report."""
+    parser = argparse.ArgumentParser(prog="status", description=cmd_status.__doc__)
+    parser.add_argument("--copy", action="store_true", help="copy it without names and folders, for a bug report")
+    parser.add_argument("--choose", action="store_true", help=argparse.SUPPRESS)  # the menu asks
+    options = parser.parse_args(arguments)
     s = settings()
     try:
         validate(s)
@@ -312,7 +331,7 @@ def cmd_status(_arguments: List[str]) -> None:
         file_problem = ""
     except SettingsError as error:
         from_file, in_sync, file_problem = None, False, str(error)
-    sections: Dict[str, List[Union[Tuple[str, object], Tuple[str, object, bool]]]] = {
+    sections: _Sections = {
         "Project": [
             ("Program", s.program_name),
             ("Launcher version", paths.LAUNCHER_VERSION),
@@ -381,6 +400,31 @@ def cmd_status(_arguments: List[str]) -> None:
         print_warn("Needs attention: " + ", ".join(problems))
     else:
         print_success("Everything looks fine.")
+    if options.copy:
+        _copy_status(sections)
+    elif options.choose:
+        try:
+            answer = ask("c = copy this for a bug report, Enter = back:").strip().lower()
+        except EOFError:
+            return
+        if answer == "c":
+            _copy_status(sections)
+            wait_for_enter("Press Enter to return to the menu.")
+    else:
+        print_info("status --copy copies this for a bug report, without names and folders.")
+
+
+def status_text(sections: _Sections) -> str:
+    """The rows of cmd_status to share with others, without the app's name, personal data and folders."""
+    lines = [f"Windows: {platform.platform()}"]
+    for title, rows in sections.items():
+        lines += ["", f"**{title}**"]
+        for row in rows:
+            if row[0] != "Program":
+                attention = "  <- needs attention" if len(row) == 3 and not row[2] else ""
+                value = _FOLDERS.sub("<folder>/", clean_text(str(row[1])))
+                lines.append(f"- {row[0]}: {value}{attention}")
+    return "\n".join(lines) + "\n"
 
 
 def cmd_test(arguments: List[str]) -> None:

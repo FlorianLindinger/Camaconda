@@ -986,7 +986,7 @@ def _build_console(app: _App, source: Path) -> None:
         show_program_name_banner=True,
         print_prefix="[P] ",
         close_after_keyboard_interrupt=True,
-        title_after_failure="It failed",
+        terminal_title_after_failure="It failed with {exit_code}",
         taskbar_jump_list={"check_for_updates": "on"},
     )
     parts = build_parts.parts_for(settings, "terminal", jump_list=True, compiler=app.backend)
@@ -1064,7 +1064,7 @@ def _check_console_ends(app: _App) -> None:
         with contextlib.closing(_Console(app, task)) as run:
             shown = run.wait_for(CLOSE_PROMPT)
             _expect(f"message after {task}", f"ended with exit code {code}." in shown, True)
-            _expect(f"title after {task}", "It failed" in shown, True)
+            _expect(f"title after {task}", f"It failed with {code}" in shown, True)
             run.console.write(b"\r")
             _expect(f"exit code of {task}", run.exit_code(), code)
     with contextlib.closing(_Console(app, "hang")) as run:

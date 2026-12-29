@@ -85,10 +85,9 @@ show_splash_screen_for_no_terminal_start = True
 splash_screen_messages = [
     "Built with PyApp-Template launcher",
 ]
-# Start automatically when this Windows user signs in. Run Setup to apply.
-start_with_windows = False
-# How to start at sign-in: "no_terminal", "terminal" or "browser".
-windows_startup_launch_mode = "terminal"
+# Start automatically when this Windows user signs in: "no_terminal", "terminal" or "browser". "" to not start.
+# Run Setup to apply.
+start_with_windows = ""
 # How the window starts: "normal", "minimized" or "maximized". Without a terminal, this is for the app's first window.
 start_window = "normal"
 
@@ -223,7 +222,7 @@ on_ctrl_c: List[str] = []
 # The X of the app's first window (and Alt+F4) hides it in the system tray instead of closing the app.
 # Its tray icon restores it; Stop still ends the app.
 close_app_window_to_tray = False
-# Keep the app's windows above other windows; always_on_top does the same for the terminal. The jump list's
+# Keep the app's windows above other windows; terminal_always_on_top does the same for the terminal. The jump list's
 # "always_on_top" switches it too, and its last choice on this PC wins over these settings.
 app_window_always_on_top = False
 # Title bar of the app's windows: "dark", "light", "windows" (follows Windows' app mode), or "" to leave it.
@@ -336,8 +335,6 @@ test_python_versions: List[str] = []
 app_check_exclude_folders: List[str] = []
 
 # --- Problem reports and launcher updates ---
-# The crash window offers to copy the report. It has paths and the error message, but no variable values.
-crash_report_copy_button = True
 # How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and
 # personal data. Kept in memory only, also when logs are off. 0: none.
 issue_log_lines = 300
@@ -456,7 +453,7 @@ sound_after_failure = r"%WINDIR%\Media\Windows Critical Stop.wav"
 
 # --- Windows notification texts ---
 # Plain text. Use f-strings for program_name. These are filled in when the app ends:
-# {outcome}, {message}, {log_path}, {crash_log_path}. Other braces stay as they are.
+# {outcome}, {message}, {exit_code}, {log_path}, {crash_log_path}. Other braces stay as they are.
 windows_notification_title = f"{program_name}"
 windows_notification_message_on_success = f"{program_name} finished successfully."
 windows_notification_message_on_failure = "{message}"
@@ -464,10 +461,11 @@ windows_notification_message_on_failure = "{message}"
 # --- Terminal titles ---
 # Title of the app's terminal, e.g. f"{program_name} (Terminal)" to tell it apart from the app's own windows:
 terminal_title = f"{program_name}"
-# Its titles after the app ended:
-title_after_success = f"[Finished] {program_name}"
-title_after_failure = f"[Failure] {program_name}"
-title_after_keyboard_interrupt = f"[KeyboardInterrupt] {program_name}"
+# Its titles after the app ended. {outcome}, {message}, {exit_code} and {log_path} are filled in then; in an f-string
+# with double braces, e.g. f"[Failure] {program_name}: {{message}}".
+terminal_title_after_success = f"[Finished] {program_name}"
+terminal_title_after_failure = f"[Failure] {program_name}"
+terminal_title_after_keyboard_interrupt = f"[KeyboardInterrupt] {program_name}"
 
 # endregion
 
@@ -490,20 +488,17 @@ bring_to_front_on_first_print = False
 # Show a moving bar on the taskbar button while the program runs (activity, not a percentage).
 # Without a terminal it goes on the app's own windows.
 have_running_animation_in_taskbar = False
-# Wrap long output lines. False: characters at the right edge may be overwritten; the browser terminal scrolls
-# instead and has its own switch. Log files keep the full output.
-wrap_terminal_output = True
 # Windows Terminal only: tab bar color, e.g. "#3B78FF". "" for Windows default.
 windows_terminal_tab_color = "#3B78FF"
 # Opacity of the native terminal window, text included: 1 = opaque, 0.8 = 80%; more than 0 and at most 1.
 # None keeps the terminal's default.
 terminal_opacity = None
 # Keep the native terminal above other windows; app_window_always_on_top does the same for the app's own windows.
-always_on_top = False
+terminal_always_on_top = False
 # Classic console only. False removes the button and blocks the command in the window's menu.
 # Windows may gray out a single button instead of removing it.
-allow_minimize = True
-allow_maximize = True
+terminal_allow_minimize = True
+terminal_allow_maximize = True
 
 # --- Closing a running terminal or tab ---
 #   "close"   end the program (all terminals)

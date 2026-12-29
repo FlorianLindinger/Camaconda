@@ -14,8 +14,9 @@ import time
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, List, Optional, Sequence, Tuple
 
+import _background
 import _ui
 from _paths import PROJECT_ROOT, check_temp_dir
 
@@ -28,6 +29,35 @@ SCRIPT_REPORT_SECONDS = 300
 # for three minutes means the whole VM stopped (seen with VirtualBox on Hyper-V), not the launcher.
 FREEZE_CHECK_SECONDS = 60
 FREEZE_SECONDS = 180
+GUEST_SCRIPTS = (
+    "windows_probe.py",
+    "windows_steps.py",
+    "windows_desktop.py",
+    "windows_situations.py",
+    "windows_ui.ps1",
+    "windows_quiet.ps1",
+)
+# The checks of the online guest that --steps can select; the ones they need always run.
+STEPS = (
+    "interrupted-install",
+    "package-recovery",
+    "portable-copy",
+    "window-and-tray",
+    "instances",
+    "download",
+    "browser",
+    "notification-buttons",
+    "opening-shortcuts",
+    "crashes",
+    "minimized-crash",
+    "terminal-links",
+    "update-notification",
+    "scaling",
+    "notifications-off",
+    "change-python",
+    "pinned-icon",
+)
+PASSED_FILE = "guest-passed.txt"  # in the evidence of a VM whose checks all passed
 
 
 class GuestFailure(RuntimeError):
@@ -57,24 +87,52 @@ def vboxmanage() -> Path:
     return default
 
 
-def check_zip_on_every_windows(archive: Path, *, timeout: int = 1800, evidence: Optional[Path] = None) -> None:
+def check_zip_on_every_windows(
+    archive: Path, *, timeout: int = 1800, evidence: Optional[Path] = None, earlier: Optional[Path] = None
+) -> None:
     """check_zip on Windows 11, then on Windows 10 and a PC with company policies if their VM exists.
 
-    Their evidence goes to `evidence`/windows10 and `evidence`/company.
+    A failure does not stop the others. Their evidence goes to `evidence`/windows10 and `evidence`/company.
+    With `earlier`, the evidence of a run with the same launcher files, a VM that passed there is not repeated.
     """
     import test_company_windows  # it uses this module
 
-    check_zip(archive, DEFAULT_VM, timeout=timeout, evidence=evidence)
-    if not vm_exists(WINDOWS_10_VM):
+    problems: List[str] = []
+
+    def check(name: str, folder: str, start: Callable[[Optional[Path]], None]) -> None:
+        target = evidence / folder if evidence else None
+        if earlier and target and (earlier / folder / PASSED_FILE).is_file():
+            _take_over(earlier / folder, target)
+            _ui.info(f"{name} passed in the earlier run.")
+            return
+        try:
+            start(target)
+        except RuntimeError as error:
+            _ui.error(f"{name}: {error}")
+            problems.append(f"{name}: {error}")
+        else:
+            if target and target.is_dir():  # not for a test that was left out, e.g. without the password file
+                (target / PASSED_FILE).write_text(name, encoding="utf-8")
+
+    check("Windows 11", "", lambda target: check_zip(archive, DEFAULT_VM, timeout=timeout, evidence=target))
+    if vm_exists(WINDOWS_10_VM):
+        check(
+            "Windows 10",
+            "windows10",
+            lambda target: check_zip(archive, WINDOWS_10_VM, timeout=timeout, evidence=target),
+        )
+        check("Company policies", "company", lambda target: test_company_windows.check_zip(archive, evidence=target))
+    else:
         _ui.warn(
             f"Windows 10 and company policies were not tested: no VM {WINDOWS_10_VM}. See pyapp_tools/README.md, Windows 10."
         )
-        return
-    check_zip(archive, WINDOWS_10_VM, timeout=timeout, evidence=evidence / "windows10" if evidence else None)
-    test_company_windows.check_zip(archive, evidence=evidence / "company" if evidence else None)
+    if problems:
+        raise RuntimeError("Failed: " + "\n".join(problems))
 
 
-def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional[Path] = None) -> None:
+def check_zip(
+    archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional[Path] = None, steps: Sequence[str] = ()
+) -> None:
     """Boot a linked clone and require a successful report for this ZIP.
 
     Parameters
@@ -87,6 +145,8 @@ def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional
         Seconds allowed per boot.
     evidence
         New or empty output folder for the two guests.
+    steps
+        Only these checks (STEPS) of the online guest, for looking into a failure. Not a complete test.
     """
     if not vm.strip() or vm.startswith("-") or timeout <= 0:
         raise RuntimeError("Give a VirtualBox VM name and a positive timeout.")
@@ -105,7 +165,7 @@ def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     (folder / "sha256.txt").write_text(digest, encoding="ascii")
     desktop_failure = None
-    for mode in ("online", "offline"):
+    for mode in ("online",) if steps else ("online", "offline"):
         output = folder / mode
         output.mkdir()
         package = archive if mode == "online" else folder / "online/offline.zip"
@@ -113,11 +173,12 @@ def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional
             raise RuntimeError(f"Missing guest input: {package}")
         started = time.monotonic()
         try:
-            _boot_again_after_freeze(binary, vm, package, output, timeout)
+            _boot_again_after_freeze(binary, vm, package, output, timeout, steps)
         except GuestFailure as error:
+            _show_results(output, vm)
             portable = output / "offline.zip"
             receipt = output / "portable.txt"
-            if mode != "online" or not receipt.is_file() or not portable.is_file():
+            if steps or mode != "online" or not receipt.is_file() or not portable.is_file():
                 raise
             expected = f"{digest} {hashlib.sha256(portable.read_bytes()).hexdigest()}"
             if receipt.read_text(encoding="ascii") != expected:
@@ -132,6 +193,9 @@ def check_zip(archive: Path, vm: str, *, timeout: int = 1800, evidence: Optional
         raise RuntimeError("The ZIP changed during the Windows test.")
     if desktop_failure is not None:
         raise desktop_failure
+    if steps:
+        _ui.success(f"Passed, but only these checks ran: {', '.join(steps)}")
+        return
     # The baseline is a time measured on the Windows 11 VM.
     baseline = None if vm == WINDOWS_10_VM else os.environ.get("PYAPP_STARTUP_BASELINE")
     compare_startup(folder / "online/startup.json", baseline)
@@ -224,13 +288,23 @@ def main() -> int:
     )
     parser.add_argument("--timeout", type=int, default=1800, help="guest timeout in seconds")
     parser.add_argument("--evidence", type=Path, help="empty evidence folder")
+    parser.add_argument(
+        "--steps", nargs="+", choices=STEPS, default=[], metavar="CHECK", help=f"only these: {', '.join(STEPS)}"
+    )
+    parser.add_argument(
+        "--repeat-failed", type=Path, metavar="EVIDENCE", help="skip the VMs that passed there with the same files"
+    )
     args = parser.parse_args()
+    if args.steps and not args.vm:
+        parser.error(f"--steps needs --vm, e.g. --vm {WINDOWS_10_VM}")
 
     def check(archive: Path) -> None:
         if args.vm is None:
-            check_zip_on_every_windows(archive, timeout=args.timeout, evidence=args.evidence)
+            check_zip_on_every_windows(
+                archive, timeout=args.timeout, evidence=args.evidence, earlier=args.repeat_failed
+            )
         else:
-            check_zip(archive, args.vm, timeout=args.timeout, evidence=args.evidence)
+            check_zip(archive, args.vm, timeout=args.timeout, evidence=args.evidence, steps=args.steps)
 
     if args.zip:
         check(args.zip)
@@ -275,7 +349,68 @@ def _registered_virtualbox_folder() -> str:
         return ""
 
 
-def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> None:
+def _take_over(earlier: Path, target: Path) -> None:
+    """Copy the evidence of one VM; the folders of the other VMs can be inside the one of Windows 11."""
+    target.mkdir(parents=True, exist_ok=True)
+    for path in earlier.iterdir():
+        if path.is_file():
+            shutil.copyfile(path, target / path.name)
+        elif path.name not in ("windows10", "company"):
+            shutil.copytree(path, target / path.name)
+
+
+def _results(output: Path) -> List[Tuple[str, str, str]]:
+    """(check, result, problem) of each check that ended in the guest (windows_steps.py)."""
+    file = output / "results.txt"
+    lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
+    return [(name, result, detail) for name, result, detail in (line.split("\t") for line in lines)]
+
+
+def _show_results(output: Path, vm: str) -> None:
+    """The checks of a failed guest, and how to repeat only the failed ones."""
+    results = _results(output)
+    if not results:
+        return
+    _ui.table(("result", "check"), [(_ui.check_result(_verdict(result)), name) for name, result, _ in results])
+    failed = [row for row in results if row[1] != "passed"]
+    for name, result, detail in failed:
+        cause = "The guest was not ready (not the launcher)" if result == "not ready" else "Failed"
+        _ui.error(f"{name}: {cause}. {detail}\n  Evidence: {output / ('failed-' + name)}.png, -later.png and .txt")
+    names = [name for name, _, _ in failed if name in STEPS]
+    if names:
+        _ui.info(f"Repeat only these: test_clean_windows.bat --vm {vm} --steps {' '.join(names)}")
+
+
+def _verdict(result: str) -> str:
+    return "FAILED" if result == "failed" else result
+
+
+def _quiet_guest(run: Callable[..., str], vm: str, clone: str, output: Path) -> None:
+    """Switch off Edge's and OneDrive's background work in the clone, which needs its administrator.
+
+    Without the password file (a VM installed by hand) or if it fails, the guest's own account does what it can.
+    """
+    import test_company_windows  # it uses this module
+
+    password = test_company_windows.password_file(vboxmanage(), vm)
+    if password is None:
+        _ui.info(f"Edge can update itself during the test: no {test_company_windows.PASSWORD_FILE} beside {vm}.")
+        return
+    done = output / "quiet.txt"
+    try:
+        test_company_windows.run_as_administrator(
+            run, clone, password, "windows_quiet.ps1", output / "quiet.started", (15, 20)
+        )
+        deadline = time.monotonic() + 60
+        while not done.is_file() and time.monotonic() < deadline:
+            time.sleep(1)
+    except RuntimeError as error:
+        _ui.warn(f"Edge and OneDrive stay active in the guest: {error}")
+        return
+    _ui.info(done.read_text(encoding="utf-8-sig").strip() if done.is_file() else "The guest did not get quiet.")
+
+
+def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int, steps: Sequence[str] = ()) -> None:
     clone = str(uuid.uuid4())
     _ui.fields([("Mode", output.name), ("Disposable VM", clone)])
 
@@ -284,16 +419,19 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
     _ui.info(f"Clone storage: {base} ({shutil.disk_usage(base).free / 1024**3:.1f} GiB free)")
     with tempfile.TemporaryDirectory(prefix="pyapp-input-", dir=base) as folder:
         source = Path(folder)
-        package = source / "launcher.zip"
-        shutil.copyfile(archive, package)
+        # The guest starts its checks when launcher.zip appears, so it gets that name once the guest is quiet.
+        package, waiting = source / "launcher.zip", source / "launcher.tmp"
+        shutil.copyfile(archive, waiting)
         # Keep the harness on the read-only share so a standalone test can also probe older ZIPs.
-        for name in ("windows_probe.py", "windows_desktop.py", "windows_situations.py", "windows_ui.ps1"):
+        for name in GUEST_SCRIPTS:
             shutil.copyfile(Path(__file__).with_name(name), source / name)
-        digest = hashlib.sha256(package.read_bytes()).hexdigest()
+        if steps:
+            (source / "steps.txt").write_text(" ".join(steps), encoding="ascii")
+        digest = hashlib.sha256(waiting.read_bytes()).hexdigest()
         if output.name == "offline":
             (source / "offline.txt").write_text(digest, encoding="ascii")
         else:
-            _write_template_zip(package, source / "template.zip")
+            _write_template_zip(waiting, source / "template.zip")
         clone_vm(run, vm, clone, base)
         try:
             details = run("showvminfo", clone, "--machinereadable")
@@ -329,6 +467,13 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
                 except (OSError, RuntimeError):
                     return b""  # a VM that cannot even take a screenshot counts as unchanged
 
+            def signed_in() -> str:
+                users = signed_in_user(run, clone)
+                if users and not package.exists():
+                    _quiet_guest(run, vm, clone, output)
+                    waiting.rename(package)
+                return users
+
             run("modifyvm", clone, "--vm-process-priority", "low")  # whoever uses this PC goes first
             try:
                 run("startvm", clone, "--type", "headless")
@@ -339,7 +484,7 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
                 _ui.step("Waiting for guest sign-in, project setup and launch tests ...")
 
                 try:
-                    _wait_for_guest(output, digest, timeout, lambda: signed_in_user(run, clone), screen)
+                    _wait_for_guest(output, digest, timeout, signed_in, screen)
                 except GuestFrozen:
                     save_log()
                     raise
@@ -354,15 +499,17 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int) -> N
             raise RuntimeError("The ZIP changed during the Windows test.")
 
 
-def _boot_again_after_freeze(binary: Path, vm: str, package: Path, output: Path, timeout: int) -> None:
+def _boot_again_after_freeze(
+    binary: Path, vm: str, package: Path, output: Path, timeout: int, steps: Sequence[str] = ()
+) -> None:
     """_boot, and once more in a new clone when the first guest froze; its evidence moves to <mode>-froze."""
     try:
-        _boot(binary, vm, package, output, timeout)
+        _boot(binary, vm, package, output, timeout, steps)
     except GuestFrozen as error:
         _ui.warn(f"{error} Starting a new guest once more.")
         output.rename(output.with_name(output.name + "-froze"))
         output.mkdir()
-        _boot(binary, vm, package, output, timeout)
+        _boot(binary, vm, package, output, timeout, steps)
 
 
 def _wait_for_guest(
@@ -415,4 +562,5 @@ def _wait_for_guest(
 
 
 if __name__ == "__main__":
+    _background.keep_running()
     raise SystemExit(_ui.run(main))

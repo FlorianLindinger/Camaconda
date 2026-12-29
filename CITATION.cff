@@ -3,7 +3,7 @@ title: Camaconda
 message: "If you use Camaconda in research, cite the release used for your measurements."
 type: software
 version: "1.3.0"
-date-released: "2026-12-28"
+date-released: "2026-12-29"
 authors:
   - given-names: Florian
     family-names: Lindinger

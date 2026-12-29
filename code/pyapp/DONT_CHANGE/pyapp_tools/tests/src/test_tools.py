@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import functools
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,6 +23,7 @@ from typing import List, Set, Tuple
 from unittest import mock
 
 from project_location import DONT_CHANGE
+from pyapp.DONT_CHANGE.scripts import config
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
     import _git
@@ -206,12 +209,125 @@ class CleanWindowsTests(unittest.TestCase):
                 windows_tool.subprocess, "run", return_value=mock.Mock(stdout=listed)
             ), mock.patch.object(windows_tool, "check_zip") as checked, mock.patch.object(
                 company_tool, "check_zip"
-            ) as company, mock.patch("builtins.print"):
-                windows_tool.check_zip_on_every_windows(Path("a.zip"), evidence=Path("evidence"))
+            ) as company, mock.patch("builtins.print"), tempfile.TemporaryDirectory() as folder:
+                evidence = Path(folder)
+                windows_tool.check_zip_on_every_windows(Path("a.zip"), evidence=evidence)
                 self.assertEqual(company.call_count, len(expected) - 1)
                 self.assertEqual([call[0][1] for call in checked.call_args_list], expected)
                 folders = [call[1]["evidence"] for call in checked.call_args_list]
-                self.assertEqual(folders, [Path("evidence"), Path("evidence/windows10")][: len(expected)])
+                self.assertEqual(folders, [evidence, evidence / "windows10"][: len(expected)])
+
+    def test_a_failed_windows_does_not_stop_the_others_and_only_it_is_repeated(self):
+        def check(archive: Path, vm: str, *, timeout: int, evidence: Path) -> None:
+            evidence.mkdir(parents=True, exist_ok=True)
+            (evidence / "online").mkdir()
+            (evidence / "online/startup.json").write_text(vm, encoding="ascii")
+            if vm in failing:
+                raise RuntimeError("failed")
+
+        def check_company(archive: Path, *, evidence: Path) -> None:
+            if not left_out:
+                evidence.mkdir()
+
+        failing, left_out = {windows_tool.WINDOWS_10_VM}, [True]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            windows_tool, "vm_exists", return_value=True
+        ), mock.patch.object(windows_tool, "check_zip", side_effect=check) as checked, mock.patch.object(
+            company_tool, "check_zip", side_effect=check_company
+        ) as company, mock.patch("builtins.print"):
+            first, second = Path(folder, "first"), Path(folder, "second")
+            with self.assertRaisesRegex(RuntimeError, "Failed: Windows 10"):
+                windows_tool.check_zip_on_every_windows(Path("a.zip"), evidence=first)
+            self.assertEqual((checked.call_count, company.call_count), (2, 1))
+            failing.clear()
+            left_out.clear()
+            windows_tool.check_zip_on_every_windows(Path("a.zip"), evidence=second, earlier=first)
+            self.assertEqual([call[0][1] for call in checked.call_args_list[2:]], [windows_tool.WINDOWS_10_VM])
+            self.assertEqual(company.call_count, 2)  # left out before, so it has not passed
+            startup = second / "online/startup.json"
+            self.assertEqual(startup.read_text(encoding="ascii"), windows_tool.DEFAULT_VM)
+            for name in ("", "windows10", "company"):
+                self.assertTrue((second / name / windows_tool.PASSED_FILE).is_file(), name)
+
+    def test_the_selectable_steps_are_the_ones_of_the_guest(self):
+        source = Path(windows_tool.__file__).parent
+        names: List[str] = []
+        for script in ("windows_probe.py", "windows_desktop.py", "windows_situations.py"):
+            text = (source / script).read_text(encoding="utf-8")
+            text = text[text.index("    else:\n        steps.run(") :] if script == "windows_probe.py" else text
+            names += re.findall(r'^ +(?:steps\.)?run\(\s*"([\w-]+)", (?!.*needed=True)', text, re.MULTILINE)
+            names += re.findall(r'^ +run\(\n +"([\w-]+)",$', text, re.MULTILINE)
+        self.assertCountEqual(set(names), windows_tool.STEPS)
+
+    def test_the_guest_checks_append_no_settings_by_an_older_name(self):
+        # The project's file already sets the new name, which wins: the appended older one would do nothing.
+        older = "|".join([*config.RENAMED_SETTINGS, *config.RENAMED_SWITCHES])
+        for script in Path(windows_tool.__file__).parent.glob("windows_*"):
+            found = re.findall(rf"(?:\\n|'|\"|echo )({older}) *=", script.read_text(encoding="utf-8"))
+            self.assertEqual(found, [], script.name)
+
+    def test_a_failed_guest_names_the_checks_their_evidence_and_the_command_to_repeat_them(self):
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as printed:
+            Path(folder, "results.txt").write_text(
+                "setup-and-move\tpassed\t\nscaling\tfailed\tToo small\nupdate-notification\tnot ready\tEdge\n",
+                encoding="utf-8",
+            )
+            with contextlib.redirect_stderr(printed):
+                windows_tool._show_results(Path(folder), "VM")
+        text = " ".join(printed.getvalue().split())
+        self.assertIn("--vm VM --steps scaling update-notification", text)
+        self.assertIn("update-notification: The guest was not ready (not the launcher). Edge", text)
+        self.assertIn("failed-scaling", text)
+
+    @unittest.skipUnless(sys.platform == "win32", "Guest desktop needs Windows")
+    def test_guest_checks_continue_after_a_failure_with_the_original_files_and_evidence(self):
+        with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools/src"), *sys.path]):
+            import windows_steps
+
+        def fail(error: Exception) -> None:
+            script.write_text("changed", encoding="ascii")
+            raise error
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.multiple(
+            windows_steps,
+            _capture=mock.DEFAULT,
+            _visible_windows=mock.Mock(return_value=[(1, "A window")]),
+            _programs=mock.Mock(
+                side_effect=[{1: "python.exe"}, {1: "python.exe", 2: "msedge.exe", 3: "svchost.exe"}] * 9
+            ),
+            _run=mock.DEFAULT,
+        ) as mocks, mock.patch.object(windows_steps.fresh, "no_instance_left", return_value=True), mock.patch.object(
+            windows_steps.USER, "FindWindowW", return_value=1
+        ), mock.patch("builtins.print"), mock.patch.object(windows_steps.traceback, "print_exc"):
+            mocks["_run"].return_value = "PROGRAMS"
+            output, project = Path(folder), Path(folder, "project")
+            script = project / "code/main.py"
+            (project / "code/pyapp").mkdir(parents=True)
+            (project / "code/pyapp/developer_settings.py").touch()
+            script.write_text("original", encoding="ascii")
+            steps = windows_steps.Steps(output, set())
+            steps.use(project)
+            steps.run("broken", lambda: fail(RuntimeError("two\nlines")))
+            steps.run("busy", lambda: fail(windows_steps.NotReady("Edge")))
+            seen: List[str] = []
+            steps.run("next", lambda: seen.append(script.read_text(encoding="ascii")))
+            self.assertEqual(seen, ["original"])
+            self.assertEqual(
+                (output / "results.txt").read_text(encoding="utf-8").splitlines(),
+                ["broken\tfailed\ttwo lines", "busy\tnot ready\tEdge", "next\tpassed\t"],
+            )
+            pictures = [call[0][2] for call in mocks["_capture"].call_args_list]
+            self.assertEqual(pictures[:2], ["failed-broken", "failed-broken-later"])
+            self.assertIn("A window", (output / "failed-broken.txt").read_text(encoding="utf-8"))
+            ended = [call[0][-1] for call in mocks["_run"].call_args_list if call[0][0] == "taskkill.exe"]
+            self.assertEqual(set(ended), {"2"})
+            with self.assertRaisesRegex(RuntimeError, r"2 of 3 checks: broken \(failed\), busy \(not ready\)"):
+                steps.finish()
+            chosen = windows_steps.Steps(output, {"next", "misspelled"})
+            chosen.run("other", lambda: self.fail("not chosen"))
+            chosen.run("next", lambda: None)
+            with self.assertRaisesRegex(RuntimeError, "did not run: misspelled"):
+                chosen.finish()
 
     def test_the_company_check_needs_every_step_its_texts_and_the_proxy(self):
         script = Path(company_tool.__file__).with_name("windows_company_user.cmd").read_text(encoding="utf-8")
@@ -315,11 +431,12 @@ class CleanWindowsTests(unittest.TestCase):
             if op == "sharedfolder" and "PyAppInput" in args:
                 share = Path(args[args.index("--hostpath") + 1])
                 self.assertEqual(args[-4:], ["--readonly", "--automount", "--auto-mount-point", "Y:"])
-                for script in ("windows_desktop.py", "windows_situations.py", "windows_ui.ps1", "windows_probe.py"):
+                for script in windows_tool.GUEST_SCRIPTS:
                     self.assertTrue((share / script).is_file())
                 offline = (share / "offline.txt").exists()
                 self.assertEqual((share / "template.zip").exists(), not offline)
-                self.assertEqual((share / "launcher.zip").read_bytes(), b"offline" if offline else package.read_bytes())
+                self.assertFalse((share / "launcher.zip").exists())  # the guest would start too early
+                self.assertEqual((share / "launcher.tmp").read_bytes(), b"offline" if offline else package.read_bytes())
             if op == "startvm" and case == "boot failed":
                 return mock.Mock(returncode=1, stderr="host platform error")
             if op == "showvminfo" and "--log" in args:
@@ -734,6 +851,15 @@ class AllPythonsTests(unittest.TestCase):
         ) as resolve, mock.patch("builtins.print"):
             self.assertEqual(python_tool.main(), 0)
         resolve.assert_called_once_with("uv", ["3.8", "3.13", "newest"])
+
+    def test_the_configured_python_can_be_named_for_a_job_of_its_own(self):
+        with mock.patch.object(sys, "argv", ["test_all_pythons.py", "configured"]), mock.patch.object(
+            python_tool, "configured_python_request", return_value="3.13"
+        ), mock.patch.object(python_tool, "find_uv", return_value="uv"), mock.patch.object(
+            python_tool, "resolve_requests", return_value=[]
+        ) as resolve, mock.patch("builtins.print"):
+            self.assertEqual(python_tool.main(), 0)
+        resolve.assert_called_once_with("uv", ["3.13"])
 
     def test_configured_python_uses_the_setting_and_can_fall_back_to_the_default(self):
         with tempfile.TemporaryDirectory() as folder:

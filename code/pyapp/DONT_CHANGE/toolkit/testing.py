@@ -580,6 +580,8 @@ _TEXT_BUTTONS = (QPushButton, QToolButton, QCheckBox, QRadioButton)
 
 def _cut_off(window: QWidget) -> Iterator[tuple[QWidget, int, int]]:
     """Widgets that are narrower than their text, with both widths."""
+    # A text that just changed, e.g. a live value, gets its room only with this event.
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
     for widget in _shown_texts(window):
         text = widget.text()
         if isinstance(widget, QLabel):

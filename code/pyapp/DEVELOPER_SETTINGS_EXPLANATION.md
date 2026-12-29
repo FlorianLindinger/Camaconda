@@ -44,8 +44,7 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 | --- | --- | --- |
 | `show_splash_screen_for_no_terminal_start` | `True` | Show an animated splash until the app's first window appears. Only for starts without a terminal that are not minimized; it does not delay the app. More: MANUAL.md. |
 | `splash_screen_messages` | `[ "Built with PyApp-Template launcher", ]` | A line under the app name on the splash; each start shows the next one, wrapped to at most three lines (roughly 110 characters). \[\] for none. |
-| `start_with_windows` | `False` | Start automatically when this Windows user signs in. Run Setup to apply. |
-| `windows_startup_launch_mode` | `"terminal"` | How to start at sign-in: "no_terminal", "terminal" or "browser". |
+| `start_with_windows` | `""` | Start automatically when this Windows user signs in: "no_terminal", "terminal" or "browser". "" to not start. Run Setup to apply. |
 | `start_window` | `"normal"` | How the window starts: "normal", "minimized" or "maximized". Without a terminal, this is for the app's first window. |
 
 ## Sleep
@@ -136,7 +135,7 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `close_app_window_to_tray` | `False` | The X of the app's first window (and Alt+F4) hides it in the system tray instead of closing the app. Its tray icon restores it; Stop still ends the app. |
-| `app_window_always_on_top` | `False` | Keep the app's windows above other windows; always_on_top does the same for the terminal. The jump list's "always_on_top" switches it too, and its last choice on this PC wins over these settings. |
+| `app_window_always_on_top` | `False` | Keep the app's windows above other windows; terminal_always_on_top does the same for the terminal. The jump list's "always_on_top" switches it too, and its last choice on this PC wins over these settings. |
 | `app_window_title_bar` | `"dark"` | Title bar of the app's windows: "dark", "light", "windows" (follows Windows' app mode), or "" to leave it. |
 
 ## Terminal host
@@ -219,7 +218,6 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `crash_report_copy_button` | `True` | The crash window offers to copy the report. It has paths and the error message, but no variable values. |
 | `issue_log_lines` | `300` | How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and personal data. Kept in memory only, also when logs are off. 0: none. |
 | `check_for_launcher_updates` | `False` | Tell you in Setup and the developer menu when a newer PyApp-Template release exists. Asks GitHub at most once a day and never updates anything by itself. |
 
@@ -271,7 +269,7 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `windows_notification_title` | `f"{program_name}"` | Plain text. Use f-strings for program_name. These are filled in when the app ends: {outcome}, {message}, {log_path}, {crash_log_path}. Other braces stay as they are. |
+| `windows_notification_title` | `f"{program_name}"` | Plain text. Use f-strings for program_name. These are filled in when the app ends: {outcome}, {message}, {exit_code}, {log_path}, {crash_log_path}. Other braces stay as they are. |
 | `windows_notification_message_on_success` | `f"{program_name} finished successfully."` | See `windows_notification_title`. |
 | `windows_notification_message_on_failure` | `"{message}"` | See `windows_notification_title`. |
 
@@ -280,9 +278,9 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `terminal_title` | `f"{program_name}"` | Title of the app's terminal, e.g. f"{program_name} (Terminal)" to tell it apart from the app's own windows |
-| `title_after_success` | `f"[Finished] {program_name}"` | Its titles after the app ended |
-| `title_after_failure` | `f"[Failure] {program_name}"` | See `title_after_success`. |
-| `title_after_keyboard_interrupt` | `f"[KeyboardInterrupt] {program_name}"` | See `title_after_success`. |
+| `terminal_title_after_success` | `f"[Finished] {program_name}"` | Its titles after the app ended. {outcome}, {message}, {exit_code} and {log_path} are filled in then; in an f-string with double braces, e.g. f"\[Failure\] {program_name}: {{message}}". |
+| `terminal_title_after_failure` | `f"[Failure] {program_name}"` | See `terminal_title_after_success`. |
+| `terminal_title_after_keyboard_interrupt` | `f"[KeyboardInterrupt] {program_name}"` | See `terminal_title_after_success`. |
 
 ## App window details
 
@@ -299,12 +297,11 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 | --- | --- | --- |
 | `bring_to_front_on_first_print` | `False` | Bring the classic console/browser terminal forward on the app's first output (once). Hidden starts stay hidden. |
 | `have_running_animation_in_taskbar` | `False` | Show a moving bar on the taskbar button while the program runs (activity, not a percentage). Without a terminal it goes on the app's own windows. |
-| `wrap_terminal_output` | `True` | Wrap long output lines. False: characters at the right edge may be overwritten; the browser terminal scrolls instead and has its own switch. Log files keep the full output. |
 | `windows_terminal_tab_color` | `"#3B78FF"` | Windows Terminal only: tab bar color, e.g. "#3B78FF". "" for Windows default. |
 | `terminal_opacity` | `None` | Opacity of the native terminal window, text included: 1 = opaque, 0.8 = 80%; more than 0 and at most 1. None keeps the terminal's default. |
-| `always_on_top` | `False` | Keep the native terminal above other windows; app_window_always_on_top does the same for the app's own windows. |
-| `allow_minimize` | `True` | Classic console only. False removes the button and blocks the command in the window's menu. Windows may gray out a single button instead of removing it. |
-| `allow_maximize` | `True` | See `allow_minimize`. |
+| `terminal_always_on_top` | `False` | Keep the native terminal above other windows; app_window_always_on_top does the same for the app's own windows. |
+| `terminal_allow_minimize` | `True` | Classic console only. False removes the button and blocks the command in the window's menu. Windows may gray out a single button instead of removing it. |
+| `terminal_allow_maximize` | `True` | See `terminal_allow_minimize`. |
 
 ## Closing a running terminal or tab
 

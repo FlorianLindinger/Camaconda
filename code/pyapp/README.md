@@ -348,7 +348,8 @@ install that expires at the next exact sync, choose `scope="temporary"`.
 | `check-migration` | Lists what an app moved onto the launcher may still need to change (pip installs, `os._exit()`, tests run-tests misses, checker settings) and offers to add the launcher to Ruff/Pyrefly settings. Setup runs it once. |
 | `settings-diff` | Show which developer settings differ from their defaults. |
 | `startup-profile` | Starts the app once in terminal mode and reports stage and cumulative times through the first observed window. |
-| `status` | Settings, uv, Python, environment, lock file, shortcuts and errors the launcher ignored on purpose. Works without uv. |
+| `import-times` | Lists the slowest imports at the start of the app, without starting it. See [Startup timing](#startup-timing). |
+| `status [--copy]` | Settings, uv, Python, environment, lock file, shortcuts and errors the launcher ignored on purpose. Works without uv. |
 | `clean` | Deletes logs, crash logs or per-run diagnostics. |
 | `remove-shortcuts` | Removes every shortcut Setup created. Run Setup to create them again. |
 | `make-self-contained` | Copies uv and Python into `generated/` and switches the settings to them, so the folder runs on other PCs without internet. Shows what it changes and asks first. |
@@ -392,6 +393,11 @@ bootstrap (including approximate uv/Python lookup), environment cache status, wa
 wrapper readiness and window detection. The last interval includes app imports, initialization
 and detection delay. It waits up to ten seconds after startup for a window. A timeout leaves
 the app running. No timing files are kept.
+
+`import-times` shows which imports take long. It runs only the import statements that the main script reaches at its
+start, three times, and shows the fastest run: the time per package, and for your own code per module. "First imported
+by" names the module of yours that loads the package. If the package isn't needed at the start, move its import into the
+function that uses it. Modules that open a device or a window while they are imported do so here too.
 
 ### GitHub
 

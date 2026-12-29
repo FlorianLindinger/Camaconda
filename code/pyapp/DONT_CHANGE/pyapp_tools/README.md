@@ -54,7 +54,7 @@ groups and files you name, `tests/run_<group>.bat` one group (`app`, `setup`, `b
 | `checks/single/verify_launcher.bat [--fix] [--allow-warnings] [--latest]` | Runs Ruff lint (including pathlib `PTH` and security `S` checks), Ruff format, strict Pyrefly and a search for functions that Python 3.8 does not have (an older mypy, through uv) on `DONT_CHANGE`, targeting Python 3.8 with its own `ruff.toml` and `pyrefly.toml`. Pyrefly warnings are shown and fail by default. Pass `--allow-warnings` to allow a warnings-only run, including through `check_all.bat`, `check_quick.bat`, and `check_static.bat`. `--fix` applies safe Ruff fixes and formatting first; `--unsafe-fixes` also applies Ruff's unsafe ones. Needs Ruff and Pyrefly (at least 1.5.0) on PATH, or `uvx`. Use `--latest` with uv for a fresh isolated resolution. |
 | `checks/single/coverage_report.bat [groups or files]` | Shows which lines of `scripts/` the regression tests run, lowest first. For information only: no check depends on it. uv adds coverage for the run. |
 | `checks/single/test_all_pythons.bat [versions] [--pattern]` | Runs the regression tests on Python 3.8, the template's configured Python and the newest stable Python, or on the versions you name. `check_all` runs it with colored output (`FORCE_COLOR=1`), as GitHub does. The Pythons are kept in your temporary folder. |
-| `checks/single/test_clean_windows.bat [ZIP] [--vm NAME] [--timeout SECONDS]` | Test a trusted launcher ZIP or a temporary build of the tracked launcher files in a disposable Windows 11 VM, and a Windows 10 one if it is set up. [Setup and evidence](#clean-windows-11). |
+| `checks/single/test_clean_windows.bat [ZIP] [--vm NAME] [--steps CHECKS] [--timeout SECONDS]` | Test a trusted launcher ZIP or a temporary build of the tracked launcher files in a disposable Windows 11 VM, and a Windows 10 one if it is set up. [Setup and evidence](#clean-windows-11). |
 | `checks/single/test_company_windows.bat [ZIP] [--timeout SECONDS] [--evidence FOLDER]` | Uses the launcher in a disposable Windows 10 VM set up like a company's PC: downloads only through a proxy with the company's certificate, restricted PowerShell, blocked programs. [Details](#company-policies). |
 | `checks/single/test_fresh_clone.bat [--timeout] [--keep]` | Clones the current commit into a temporary folder with spaces in its path, runs Setup, starts the launcher without a terminal and runs a dev tool, which finds files missing from Git. Then smoke tests: the log without a terminal (prints and native output), a Python error (crash log), a hard interpreter crash (crash log, last output kept), a start without internet, a start after moving the folder, a start from a network path (`\\localhost\C$`, when this account may open it), and Setup updating the shortcuts for the new place. Only committed files are tested, and it lists what isn't committed. `main.py` in the clone is replaced by a probe, and Setup there leaves your Start Menu and Desktop alone. Not covered: a missing package, whose recovery menu waits for an answer. |
 | `checks/single/test_new_app.bat [--keep] [--linux]` | Does what the first push of a new app does on GitHub: makes an app from the current commit in a temporary folder, runs Setup, commits with the app's Git hooks and runs the commands of the app checks workflow in a fresh checkout (environment, Ruff, Pyrefly, example tests). On Linux, and with `--linux` in WSL, it runs the leak check workflow instead. GitHub and `check_all` run both for the template. Only committed files are tested. |
@@ -89,7 +89,7 @@ logs, screenshots and `results.json`. To choose another empty directory, pass
 | Compilation | Builds and launches each preset, including the example GUI and its buttons with both compilers; then uses what compiled apps get from the launcher (logs, crash messages, packages, uninstalling) |
 
 Full runs require every step. Exit 0 means success, 1 means a failure, and 2 means
-`--skip-clean-windows` omitted the VM and the other steps passed. Quick runs and Git hooks
+that checks were left out and the others passed (`--skip-clean-windows`, or `--failed` after a change of the code). Quick runs and Git hooks
 keep their existing behavior if the checkers are missing. Run the full suite from a clean
 commit for release evidence. Untracked files are absent from both the ZIP and fresh clone.
 
@@ -115,12 +115,29 @@ its startup time stays comparable.
 On GitHub, the run's summary page shows the result on each Python, the failed tests with their
 reasons and which other check failed (`src/_github_summary.py`).
 
+### Repeat only what failed
+
+`checks\check_all.bat --failed` continues the last report, `--failed "D:\Reports\Candidate"` another one. It writes a
+new report and works for `check_slow.bat`, too.
+
+| Since that report | What runs | Result |
+| --- | --- | --- |
+| Nothing changed: same commit, same uncommitted changes | The checks that failed or did not run. Passed results and their logs are taken over and marked "earlier run". Of the Windows VMs only the failed ones run. | A complete run |
+| The code changed | The same checks. The others are listed as "not repeated". | Exit code 2, incomplete. `--failed` again then runs the others. |
+
+Results are not taken over if the code changed while the checks ran, if Pyrefly warnings were allowed then and are not
+now, or, for Windows, if `PYAPP_STARTUP_BASELINE` is another one.
+
 ### Using the PC during the checks
 
 The tests, `check_all`, `test_compilation_presets` and `test_compiled_app` run with low priority on half of
 the processors (`src/_background.py`), and so does everything they start. The virtual machines get a low priority, too.
 Your other programs therefore go first. The checks take longer that way; set `PYAPP_CHECKS_FULL_SPEED=1` to use the
 whole PC when nobody needs it. This does not limit the virus scanner, which reads every file that the checks create.
+
+The PC stays awake during these checks and the tests in virtual machines; the display may turn off. Closing the lid
+can still put a notebook to sleep. A click into their console window does not pause them. To select text there, use
+**Edit > Mark** in the menu of its title bar.
 
 ### Windows during the tests
 
@@ -393,7 +410,7 @@ Guest Additions, automatic sign-in and the Startup copy.
    minimize and restore, topmost state, tray registration and cleanup, concurrent starts,
    all five instance policies, Stop and a child process. It opens the taskbar button's jump
    list and switches "Always on top" off and on there, restarts Explorer while the app is only
-   in the tray, and clicks "Open crash log" and "Open log" on a crash notification. It samples
+   in the tray, checks both links of a crash notification and clicks "Open log". It samples
    handles and working set across tray cycles and sends input after the browser terminal
    reports its input prompt. With Edge as the default, the shortcut uses a disposable Edge app
    window to avoid first-run prompts. Other default browsers and explicit `BROWSER` choices are
@@ -416,6 +433,31 @@ Guest Additions, automatic sign-in and the Startup copy.
    after success. If a later desktop check fails, the offline check can still run when
    both SHA-256 hashes in `online/portable.txt` match the source and portable ZIPs.
    The desktop failure still fails the Windows stage.
+
+### When a check fails in the VM
+
+The checks in the online guest are independent: each starts with the original settings and script, and the next one runs
+even if one fails. Only Setup and the move of the folder at the start are needed by all. The result
+still is a failure, and nothing is repeated on its own. The printed table shows every check, and the evidence
+folder has for each failed one:
+
+| File | Contents |
+| --- | --- |
+| `failed-<check>.png`, `failed-<check>-later.png` | The screen right after the failure and some seconds later |
+| `failed-<check>.txt` | Open windows, running programs with their start time and command, errors in Windows' event log |
+| `results.txt` | Every check with `passed`, `failed` or `not ready`, and the reason |
+| `log-button.xml`, `update-notification.xml` | The notifications as Windows got them, with their links |
+
+`not ready` means that the guest was not in the state the check needs, for example because Edge did not end. That says
+nothing about the launcher, but it has to be repeated. Repeat single checks with the command below the table, for example
+`test_clean_windows.bat --vm PyApp-Windows10 --steps update-notification`. That is for looking into a failure and is no
+complete test.
+
+Before the checks start, the host switches off the background work of Edge and OneDrive in the clone
+(`src/windows_quiet.ps1`): their updaters, hidden starts and notifications disturbed the checks. It needs the
+administrator's password in `tester-password.txt` beside the VM, which the unattended setup saves. Without it, the test
+account switches off what it can. The account also switches off warnings about a low battery: a VM shows the
+battery of your PC.
 
 ### Company policies
 
@@ -561,7 +603,8 @@ run locally. Merges on GitHub use the repository's own checks.
 
 The template's own workflows (`.github/workflows/pyapp-template-launcher-tests.yml` and
 `pyapp-template-fresh-clone.yml`) run only for pushes and pull requests to `main`, on purpose: work on
-`dev` is checked by the pre-push hook and reaches CI through a pull request into `main`. Their actions
+`dev` is checked by the pre-push hook and reaches CI through a pull request into `main`. The launcher tests run in one
+job per Python. The job `tests` collects their results, because the ruleset of `main` requires a check of that name. Their actions
 are pinned by commit SHA, with the release in a comment; change both together. Changing a workflow
 also needs its new digest in
 `KNOWN_TEMPLATE_WORKFLOWS` (`scripts/github/template_workflows.py`), and changing

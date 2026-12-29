@@ -5,6 +5,8 @@ because something deleted later is still readable in the history. Secrets are ma
 
     check_git_leaks.bat                current files and the whole history
     check_git_leaks.bat --no-history   current files only
+    check_git_leaks.py --since COMMIT  used on GitHub: current files and the commits after COMMIT,
+                                       or the whole history if COMMIT was not checked with the same rules
     check_git_leaks.py --committing    used by git_hooks/pre-commit: only the staged changes
     check_git_leaks.py --pushing       used by git_hooks/pre-push: only the commits being pushed
 
@@ -62,6 +64,11 @@ SKIPPED_FILES = {
     "code/pyapp/DONT_CHANGE/tests/src/test_git_leaks.py",
     "code/pyapp/DONT_CHANGE/tests/test_git_leaks.py",
 }
+# What decides whether a line is a leak: after a change here, commits checked earlier are checked again.
+RULE_FILES = (
+    "code/pyapp/DONT_CHANGE/pyapp_tools/src/check_git_leaks.py",
+    "code/pyapp/DONT_CHANGE/scripts/standalone/leak_patterns.py",
+)
 NO_PERSONAL_CHECK = ("*LICENSE*", "*/LICENSES/*", "*.lock")
 # Other people's published code, also in old commits: its examples, CA bundles and author addresses are not leaks.
 THIRD_PARTY = (
@@ -204,11 +211,11 @@ def parse_history(log: Union[str, Iterable[str]], place: str = "") -> List[Findi
     return found
 
 
-def scan_history() -> List[Finding]:
-    """Every commit on every branch and tag, including what was deleted later."""
+def scan_history(selection: str = "--all") -> List[Finding]:
+    """The selected commits, by default on every branch and tag, including what was deleted later."""
     # Read line by line: the whole history of a large repository can be gigabytes as one string.
     command = [
-        *("git", "-C", str(PROJECT_ROOT), "-c", "core.quotepath=off", "log", "--all", "-p", "--unified=0"),
+        *("git", "-C", str(PROJECT_ROOT), "-c", "core.quotepath=off", "log", selection, "-p", "--unified=0"),
         *("--no-color", "--no-ext-diff", "--format=commit %h"),
     ]
     # A fixed Git command; its output is only read. stderr is discarded: an unread second pipe
@@ -219,7 +226,7 @@ def scan_history() -> List[Finding]:
         found = parse_history(process.stdout) if process.stdout is not None else []
     if process.returncode:
         raise RuntimeError(f"git log failed (exit code {process.returncode})")
-    for name in set(git("log", "--all", "--format=", "--name-only").splitlines()):
+    for name in set(git("log", selection, "--format=", "--name-only").splitlines()):
         if name:
             found += file_name_findings(name, f"{name} (in history)")
     return found
@@ -296,6 +303,24 @@ def pushed_revisions(hook_input: str) -> List[List[str]]:
         else:
             revisions.append([local, "--not", "--remotes"])
     return revisions
+
+
+def whole_history_reason(base: str) -> str:
+    """Why the commits up to base must be checked again; "" if an earlier run covered them.
+
+    Nothing is stored between runs: base itself shows whether the check already existed there, with the same rules.
+    """
+    if not base.strip("0"):
+        return "there is no earlier commit to compare with"
+    if not commit_exists(base):
+        return "the earlier commit is no longer available"
+    try:
+        git("grep", "-q", "check_git_leaks.py", base, "--", ".github/workflows")
+    except RuntimeError:  # Git's exit code for "not found"
+        return "the leak check was not set up yet at the earlier commit"
+    if git("diff", "--name-only", base, "HEAD", "--", *RULE_FILES).strip():
+        return "the rules of the leak check changed"
+    return ""
 
 
 def commit_exists(name: str) -> bool:
@@ -402,6 +427,7 @@ def check_commit() -> int:
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--no-history", action="store_true", help="check the current files only")
+    parser.add_argument("--since", metavar="COMMIT", help="skip the commits up to this one if they were checked before")
     parser.add_argument("--committing", action="store_true", help="for the pre-commit hook: the staged changes")
     parser.add_argument("--pushing", action="store_true", help="for the pre-push hook: reads its input")
     arguments = parser.parse_args(argv)
@@ -420,19 +446,25 @@ def main(argv: Optional[List[str]] = None) -> int:
         current = scan_current_files()
         history: List[Finding] = []
         authors: Set[str] = set()
+        selection, commits = "--all", "old commits"
         if not arguments.no_history:
-            _ui.step("Checking every commit ...")
-            history = only_new_history(current, scan_history())
-            authors = set(filter(None, git("log", "--all", "--format=%ae").splitlines()))
+            reason = "" if arguments.since is None else whole_history_reason(arguments.since)
+            if arguments.since is None or reason:
+                _ui.step("Checking every commit" + (f", because {reason}" if reason else "") + " ...")
+            else:
+                selection, commits = f"{arguments.since}..HEAD", "new commits"
+                _ui.step(f"Checking only the commits after {arguments.since[:7]}; earlier runs checked the others ...")
+            history = only_new_history(current, scan_history(selection))
+            authors = set(filter(None, git("log", selection, "--format=%ae").splitlines()))
     except (OSError, RuntimeError) as error:
         _ui.error(f"Git could not be used: {error}")
         return 2
 
     everything = current + history
     show("Secrets in the current files", [f for f in current if f.level == SECRET])
-    show("Secrets only in old commits", [f for f in history if f.level == SECRET])
+    show(f"Secrets only in {commits}", [f for f in history if f.level == SECRET])
     show("Personal data in the current files", [f for f in current if f.level == PERSONAL])
-    show("Personal data only in old commits", [f for f in history if f.level == PERSONAL])
+    show(f"Personal data only in {commits}", [f for f in history if f.level == PERSONAL])
     if authors:
         _ui.heading("Author emails, public once the commits are")
         for author in sorted(authors):

@@ -69,6 +69,7 @@ try {
 
 # How long the end of a run waits for the helper's answer (usually well under a second).
 WAIT_SECONDS = 3
+TITLE_LIMIT = 200  # characters of a terminal title (render_title); an error message can be long
 
 
 def notification_image() -> Optional[str]:
@@ -273,6 +274,7 @@ def complete(
     message: Optional[str],
     log_path: Optional[str],
     crash_log_path: Optional[str],
+    exit_code: Optional[int] = None,
 ) -> None:
     """Apply per-outcome notification switches/templates even when the terminal closes immediately."""
     if not getattr(s, "windows_notification_on_" + outcome, False):
@@ -280,6 +282,7 @@ def complete(
     values = {
         "outcome": outcome,
         "message": message or outcome.replace("_", " "),
+        "exit_code": exit_code_text(exit_code),
         "log_path": log_path or "",
         "crash_log_path": crash_log_path or "",
     }
@@ -309,8 +312,30 @@ def render_text(text: str, values: Dict[str, str]) -> str:
 
     program_name and other static expressions are already evaluated by the settings file's
     f-strings. A general str.format() here would reinterpret literal braces in those values.
+    A field without a value stays as it is.
     """
-    return re.sub(r"(?<!\{)\{(outcome|message|log_path|crash_log_path)\}(?!\})", lambda match: values[match[1]], text)
+    fields = r"(?<!\{)\{(outcome|message|exit_code|log_path|crash_log_path)\}(?!\})"
+    return re.sub(fields, lambda match: values.get(match[1], match[0]), text)
+
+
+def exit_code_text(exit_code: Optional[int]) -> str:
+    """What {exit_code} becomes: the number (sys.exit(True) ends with 1), "" if unknown."""
+    return "" if exit_code is None else f"{exit_code:d}"
+
+
+def render_title(text: str, outcome: str, message: Optional[str], exit_code: Optional[int], log_path: str) -> str:
+    """A terminal title for after the end, as one line of at most TITLE_LIMIT characters.
+
+    Without crash_log_path: the title is set before the crash log is written.
+    """
+    values = {
+        "outcome": outcome,
+        "message": message or outcome.replace("_", " "),
+        "exit_code": exit_code_text(exit_code),
+        "log_path": log_path,
+    }
+    title = " ".join(render_text(text, values).split())
+    return title if len(title) <= TITLE_LIMIT else title[: TITLE_LIMIT - 3] + "..."
 
 
 def _is_registered(app_id: str) -> bool:

@@ -344,7 +344,7 @@ def _show_message(app: _App, text: str, path: Optional[Path], details: str, vari
         text += f"\n\nThe values of its variables, which can contain passwords or personal data, are in\n{variables}"
     if app.report_url:
         choices.append(("Report the problem ...", lambda: webbrowser.open(_issue_address(app, details))))
-    choices.append(("Copy traceback", lambda: copy_to_clipboard(details)))
+    choices.append(("Copy traceback", lambda: copy_to_clipboard(_cleaned(details))))
     while True:
         answer = _ask(app.name, text, [label for label, _ in choices])
         if answer is None:
@@ -363,10 +363,8 @@ def _ask(title: str, text: str, labels: List[str]) -> Optional[int]:
 
 def _issue_address(app: _App, details: str) -> str:
     """The report page with the error filled in; the person sees and can change it before sending."""
-    from .leak_patterns import clean_text
-
     system = system_line(app.name, app.version, app.build)
-    log = clean_text(details.strip())
+    log = _cleaned(details.strip())
     title = f"Crash: {log.splitlines()[-1][:120]}" if log.startswith("Traceback") else "Crash of the Python interpreter"
     while True:
         # The fields of the template's bug form; another address gets them as the text.
@@ -377,6 +375,13 @@ def _issue_address(app: _App, details: str) -> str:
         if len(address) <= _URL_LIMIT or len(log) < 200:
             return address
         log = "... (shortened)\n" + log[len(log) // 4 :]  # the error is at the end
+
+
+def _cleaned(text: str) -> str:
+    """The text without secrets, personal data and what the app hides, to share it."""
+    from .leak_patterns import clean_text
+
+    return clean_text(text)
 
 
 def _free_path(folder: Path, pattern: str) -> Path:

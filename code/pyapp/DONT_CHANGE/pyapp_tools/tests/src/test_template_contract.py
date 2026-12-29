@@ -170,7 +170,7 @@ class ExistingProjectTests(unittest.TestCase):
     def test_protected_setting_names_still_exist(self):
         defaults = config.default_setting_expressions(pyapp_settings.DEFAULT_SETTINGS_PATH)
         older = {name for actions in config.EVENT_ACTIONS.values() for name in actions.values()}  # still accepted
-        older |= set(config.OLDER_SETTINGS)
+        older |= {*config.OLDER_SETTINGS, *config.RENAMED_SETTINGS}
         self.assertEqual(sorted(set(pyapp_settings.PROTECTED_SETTING_NAMES) - set(defaults) - older), [])
 
     def test_scripts_outside_use_only_protected_paths(self):

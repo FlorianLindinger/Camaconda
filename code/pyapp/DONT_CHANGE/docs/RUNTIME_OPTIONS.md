@@ -66,7 +66,6 @@ entry points can show their calling console briefly and return after startup ack
 | Python, packages, script/arguments, working folder, app environment, instance policy | Same managed backend |
 | Logs, crash reports, recovery, Ctrl+C policy, Stop timeout | Same managed wrapper/watchdog |
 | Print/input prefixes | Configured formats; separate remembered live on/off controls affect future console output; log prefixes stay unchanged |
-| `wrap_terminal_output` | Initial Wrap lines value; remembered toolbar button/gear switch overrides it |
 | `start_window = "maximized"` | Maximize browser window after locating it |
 | `prevent_sleep`, `keep_display_awake` | Watchdog requests, independent of browser visibility |
 | Colors, titles, icons, foreground on input/first output/completion | Page UI requests and host window activation, subject to browser/Windows restrictions |

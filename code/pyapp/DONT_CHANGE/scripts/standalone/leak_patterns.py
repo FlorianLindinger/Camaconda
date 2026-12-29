@@ -8,9 +8,10 @@ Standalone: copy this file anywhere. Standard library only.
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
-from typing import Iterable, List, Tuple
+from typing import Iterable, List, Match, Set, Tuple
 
 SECRET_PATTERNS = (
     ("Private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
@@ -61,6 +62,27 @@ EMAIL = re.compile(
 HARMLESS_EMAIL = re.compile(
     r"(?i)@(?:[\w-]+\.)*(?:example\.\w+|noreply\.\w+|users\.noreply\.github\.com)$|^git@|^WIP@|noreply@"
 )
+# Only for shared text, not for the leak check, where source code such as password=get_password() would match.
+_CREDENTIAL_NAME = (
+    r"(?:pass(?:word|wd|phrase|wort)|kennwort|pwd|secret|api[_-]?key|access[_-]?key|[_-]token|authorization)"
+)
+_CREDENTIAL = re.compile(
+    r"(?i)((?<![\w-])(?:--[\w-]*" + _CREDENTIAL_NAME + r"\s+|[\w-]*" + _CREDENTIAL_NAME + r"[\"']?\s*(?:={1,2}|:)\s*)"
+    r"(?:(?:bearer|basic)\s+)?)"
+    r"([bfru]{0,2}\"[^\"\r\n]*\"|[bfru]{0,2}'[^'\r\n]*'|[^\s\"',;)\]}&]+)"
+)
+# Values that say nothing: password=None, password: str, connect(password=password).
+_HARMLESS_VALUE = re.compile(r"(?i)none|null|true|false|str|bytes|\*+|[bfru]{0,2}(?:\"\"|'')|" + _CREDENTIAL_NAME)
+# Not a package version: numpy==1.2.3.4, v1.2.3.4, "version 1.2.3.4".
+_IPV4 = re.compile(r"(?i)(?<![\w.=<>~-])(?<!version )\d{1,3}(?:\.\d{1,3}){3}(?![\w-]|\.\w)")
+_IPV6 = re.compile(r"(?i)(?<![\w:.])(?=[0-9a-f:]*[0-9a-f]{3})[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}(?:%\w+)?(?![\w:])")
+# What hide_in_reports was told in this process.
+HIDDEN: Set[str] = set()
+
+
+def hide_in_reports(*texts: str) -> None:
+    """Replace these texts by <hidden> in everything clean_text returns from now on."""
+    HIDDEN.update(text.strip() for text in texts if text.strip())
 
 
 def mask(value: str) -> str:
@@ -89,22 +111,63 @@ def clean_text(text: str, private: Iterable[str] = ()) -> str:
     """The text with secrets masked and personal data replaced, to share it with someone else.
 
     Home folders become %USERPROFILE% (C:\\Users\\bob\\x -> %USERPROFILE%\\x), e-mail addresses
-    <email>, this PC's and user's names <computer> and <user>, and every value of ``private``
-    (e.g. settings the user typed in) <hidden>.
+    <email>, IP addresses <ip>, this PC's and user's names <computer> and <user>, and every value of
+    ``private`` (e.g. settings the user typed in) and of hide_in_reports <hidden>.
     """
-    text = "\n".join(redacted_source(line) for line in text.split("\n"))
-    text = _HOME_IN_PATH.sub("%USERPROFILE%", _without_own_home(text))
-    text = HOME_FOLDER.sub(lambda match: "%USERPROFILE%" if match.group(1) else "~", text)
-    text = EMAIL.sub(lambda match: match.group(0) if HARMLESS_EMAIL.search(match.group(0)) else "<email>", text)
+    text = _without_personal_data(text)
     names = [(os.environ.get("COMPUTERNAME", ""), "<computer>"), (os.environ.get("USERNAME", ""), "<user>")]
-    names += [(value, "<hidden>") for value in private]
-    for value, replacement in sorted(names, key=lambda item: -len(item[0])):  # longest first
-        if len(value) >= 3:  # "a" or "pc" would also match inside ordinary words
-            text = re.sub(re.escape(value), replacement, text, flags=re.IGNORECASE)
-    return text
+    names = [(name, replacement) for name, replacement in names if len(name) >= 3]  # "pc" is also in ordinary words
+    return _replace(text, [*names, *_hidden_forms([*private, *HIDDEN])])
+
+
+def without_hidden(text: str) -> str:
+    """The text without what hide_in_reports was told, otherwise unchanged: for what the user wrote."""
+    return _replace(text, _hidden_forms(HIDDEN))
 
 
 # --- Private helpers ---
+
+
+def _without_personal_data(text: str) -> str:
+    """Secrets, home folders, e-mail and IP addresses replaced: what is recognized by its form."""
+    text = "\n".join(redacted_source(line) for line in text.split("\n"))
+    text = _CREDENTIAL.sub(
+        lambda match: match[0] if _HARMLESS_VALUE.fullmatch(match[2]) else match[1] + "****",
+        text,
+    )
+    text = _HOME_IN_PATH.sub("%USERPROFILE%", _without_own_home(text))
+    text = HOME_FOLDER.sub(lambda match: "%USERPROFILE%" if match.group(1) else "~", text)
+    text = EMAIL.sub(lambda match: match.group(0) if HARMLESS_EMAIL.search(match.group(0)) else "<email>", text)
+    return _IPV6.sub(_ip_replacement, _IPV4.sub(_ip_replacement, text))
+
+
+def _ip_replacement(match: Match[str]) -> str:
+    """<ip>, or the text itself if it is no address or one that every PC has, such as 127.0.0.1."""
+    try:
+        address = ipaddress.ip_address(match[0].partition("%")[0])
+    except ValueError:
+        return match[0]
+    return match[0] if address.is_loopback or address.is_unspecified else "<ip>"
+
+
+def _hidden_forms(values: Iterable[str]) -> List[Tuple[str, str]]:
+    """(value, "<hidden>") for each value, also as it looks after the home folder in it was replaced."""
+    forms = set()
+    for value in filter(None, values):
+        cleaned = _without_personal_data(value)
+        # A value that is only an address or a home folder is replaced already.
+        forms.update((value,) if re.fullmatch(r"<\w+>|%USERPROFILE%|~", cleaned) else (value, cleaned))
+    return [(form, "<hidden>") for form in forms]
+
+
+def _replace(text: str, replacements: Iterable[Tuple[str, str]]) -> str:
+    """Replace each value, longest first, in any case and also with the doubled backslashes of a repr()."""
+    for value, replacement in sorted(replacements, key=lambda item: (-len(item[0]), item[0])):
+        pattern = r"[\\/]+".join(map(re.escape, re.split(r"[\\/]+", value)))
+        if len(value) < 3:  # a short name such as "Li" only as a whole word
+            pattern = rf"(?<!\w){pattern}(?!\w)"
+        text = re.sub(pattern, lambda _match, new=replacement: new, text, flags=re.IGNORECASE)
+    return text
 
 
 def _without_own_home(text: str) -> str:

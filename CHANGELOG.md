@@ -1,6 +1,6 @@
 # App changelog
 
-## 1.3.0 - 2026-12-28
+## 1.3.0 - 2026-12-29
 
 - **Camaconda opens about 0.4 s faster.**
 - The single `.exe` can install the Python packages that some cameras need, and shows Windows

@@ -2,6 +2,7 @@
 
     test_all_pythons.bat                     Python 3.8, the configured Python and newest stable
     test_all_pythons.bat 3.10 3.12           these versions instead
+    test_all_pythons.bat configured newest   the same by name; GitHub runs one job for each
     test_all_pythons.bat --pattern test_wrapper.py
     test_all_pythons.bat --pattern browser       one group of pyapp_tools/tests/src/groups.py
 
@@ -36,6 +37,7 @@ PYTHONS_DIR = Path(tempfile.gettempdir()) / "pyapp_test_pythons"
 RUNNER = DONT_CHANGE_DIR / "pyapp_tools" / "tests" / "src" / "run_regressions.py"
 OLDEST_SUPPORTED = "3.8"
 NEWEST = "newest"
+CONFIGURED = "configured"
 TIMEOUT_SECONDS = 600
 SHOWN_FAILURE_LINES = 60
 # Each Python runs the suite at the same time as the others when there is room.
@@ -217,14 +219,15 @@ def run_tests(python: str, pattern: Optional[str]) -> Tuple[bool, str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
-        "versions", nargs="*", help='Python versions, or "newest" (default: oldest, configured, newest)'
+        "versions", nargs="*", help='Python versions, "configured" or "newest" (default: oldest, configured, newest)'
     )
     parser.add_argument("--pattern", help="test file pattern or group, e.g. test_wrapper.py or browser")
     arguments = parser.parse_args()
 
     _ui.heading("Launcher tests on several Pythons")
     uv = find_uv()
-    versions = arguments.versions or [OLDEST_SUPPORTED, configured_python_request(), NEWEST]
+    chosen = arguments.versions or [OLDEST_SUPPORTED, CONFIGURED, NEWEST]
+    versions = [configured_python_request() if version == CONFIGURED else version for version in chosen]
     rows: List[Tuple[str, str, str, str]] = []
     failures: List[Tuple[str, str]] = []
     try:

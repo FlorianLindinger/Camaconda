@@ -49,6 +49,17 @@ The next launch runs the fix.
   <img src="https://raw.githubusercontent.com/FlorianLindinger/PyApp-Template/media/pyapp-comparison.webp" width="880" alt="The same Tkinter demo starts without a console on both sides. Clicking Crash closes the pythonw.exe window silently. PyApp-Template shows the failing line and saves a crash report.">
 </p>
 
+## What you get
+
+- **Setup without Python knowledge:** one double-click installs Python, the packages and the shortcuts.
+- **Crash reports and logs,** even when the app has no console window.
+- **A real Windows app:** your icon, notifications, a tray icon, taskbar progress and a right-click menu.
+- **Settings that survive updates,** and a way back to the previous version.
+- **Sharing as you like:** a ZIP, a GitHub release, an offline folder or an `.exe`.
+- **Checks for you as the developer:** leaked passwords, code issues and tests, on your PC and on GitHub.
+
+[See all features](code/pyapp/MANUAL.md#what-you-get)
+
 ## Try the demo
 
 Start here if this is your first Windows app. You need **Windows 10 or 11 (x64)** and

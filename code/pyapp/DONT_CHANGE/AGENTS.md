@@ -37,6 +37,8 @@ From the repository root in PowerShell, set `$env:PYAPP_ENTRYPOINT_NO_PAUSE='1'`
   targeting 3.8. `--fix` applies Ruff fixes and formatting.
 - `& "$tools\checks\check_quick.bat"` runs static checks and regular tests.
   Development pushes default to smoke.
+- Add only the checks in `checks\single` that the change can affect. `check_all` (VMs, compilers) is for the final
+  version of a release, unless the user asks for it.
 - For direct runs use `PYAPP_PYTHON` from `tmp\runtime.cmd` after Setup or first launch,
   e.g. `& $python -B -X utf8 "$tools\tests\src\run_regressions.py" -q -j 0 test_settings.py`
   with `$python` set to that path.

@@ -146,6 +146,18 @@ function Find-InNotifications($Condition) {
     }
 }
 
+function Save-Notifications {
+    # What Windows got from the app: texts, links and buttons. A clicked notification is no longer listed.
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType=WindowsRuntime] > $null
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType=WindowsRuntime] > $null
+    $found = foreach ($id in $env:PROBE_APP_IDS.Split('|')) {
+        foreach ($toast in [Windows.UI.Notifications.ToastNotificationManager]::History.GetHistory($id)) {
+            $toast.Content.GetXml()
+        }
+    }
+    [IO.File]::WriteAllText($env:PROBE_NOTIFICATIONS, "<notifications>$found</notifications>")
+}
+
 if ($window -ne [IntPtr]::Zero) {
     $target = $element::FromHandle($window)
     if ($target.Current.Name -ne 'PyApp-Template') { throw 'Unexpected UI Automation window' }
@@ -191,7 +203,7 @@ if ($action -eq 'terminal-link') {
     $area = $found.GetBoundingRectangles()[0]
     $control.SetFocus()
 }
-$toastButton = @{ 'crash-log-button' = 'Open crash log'; 'log-button' = 'Open log' }[$action]
+$toastButton = @{ 'log-button' = 'Open log' }[$action]
 if ($toastButton) {
     $condition = [System.Windows.Automation.AndCondition]::new(
         [System.Windows.Automation.PropertyCondition]::new($element::NameProperty, $toastButton),
@@ -257,7 +269,10 @@ if ($action -eq 'package-recovery') {
 }
 if ($task) { $task.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() }
 # Windows 10 refuses InvokePattern on notifications, so click like a person.
-if ($toastButton -or $action -eq 'update-notification') { Invoke-Click ($area.X + $area.Width / 2) ($area.Y + $area.Height / 2) }
+if ($toastButton -or $action -eq 'update-notification') {
+    Save-Notifications
+    Invoke-Click ($area.X + $area.Width / 2) ($area.Y + $area.Height / 2)
+}
 if ($action -eq 'terminal-link') {
     # The terminal only knows a link after the mouse has moved over it.
     [void][Probe.Native]::SetCursorPos([int]($area.X + 2), [int]($area.Y + $area.Height / 2))

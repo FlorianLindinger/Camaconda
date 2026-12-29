@@ -32,6 +32,7 @@ BOOTSTRAP_SETTINGS = (
 
 CHOICES = {
     "keyboard_interrupt_action": ("interrupt", "ignore", "confirm"),
+    "start_with_windows": ("", "no_terminal", "terminal", "browser"),
     "windows_startup_launch_mode": ("no_terminal", "terminal", "browser"),
     "confirm_on_close": ("prompt", "block", "close", "hide"),
     "traceback_link_editor": ("vscode", "cursor", "pycharm", ""),
@@ -97,8 +98,9 @@ BOOLEANS = (
     "keep_display_awake",
     "icon_symbol_tile",
     "generate_batch_shortcuts_for_args_launch",
-    "start_with_windows",
-    "wrap_terminal_output",
+    "terminal_always_on_top",
+    "terminal_allow_minimize",
+    "terminal_allow_maximize",
     "allow_minimize",
     "allow_maximize",
     "highlight_on_success",
@@ -123,7 +125,6 @@ BOOLEANS = (
     "enable_log_for_no_terminal_start",
     "enable_crash_log",
     "open_crash_log_after_failure",
-    "crash_report_copy_button",
     "check_for_launcher_updates",
     "check_for_app_updates",
     "problem_reports",
@@ -135,6 +136,7 @@ BOOLEANS = (
 )
 
 
+OUTCOMES = ("success", "failure", "keyboard_interrupt")
 # Older settings that the settings file no longer lists, with their values. An app made with an older launcher can
 # still set them, e.g. to keep its own log folder in portable mode.
 OLDER_SETTINGS: Dict[str, object] = {
@@ -142,18 +144,35 @@ OLDER_SETTINGS: Dict[str, object] = {
     "crash_log_path": "..\\..\\crash logs\\crash_log_%Y-%m-%d_%H-%M-%S.txt",
     "log_path_is_relative_to_start_folder_if_relative": False,
     "crash_log_path_is_relative_to_start_folder_if_relative": False,
-    # Replaced by start_window, working_directory and allow_minimize / allow_maximize (apply_merged_settings).
+    # Replaced by start_window, working_directory, RENAMED_SWITCHES and start_with_windows
+    # (apply_merged_settings).
     "start_minimized": False,
     "start_maximized": False,
     "use_shortcut_start_folder": False,
     "hide_minimize_button": False,
     "hide_maximize_button": False,
+    "allow_minimize": True,
+    "allow_maximize": True,
+    "always_on_top": False,
+    "windows_startup_launch_mode": "terminal",
+    # No effect: the crash window always offers to copy the report, and terminals always wrap long lines.
+    "crash_report_copy_button": True,
+    "wrap_terminal_output": True,
 }
+# {older switch: (its value that was not the default, the setting that replaced it, its value then)}
+RENAMED_SWITCHES = {
+    "hide_minimize_button": (True, "terminal_allow_minimize", False),
+    "hide_maximize_button": (True, "terminal_allow_maximize", False),
+    "allow_minimize": (False, "terminal_allow_minimize", False),
+    "allow_maximize": (False, "terminal_allow_maximize", False),
+    "always_on_top": (True, "terminal_always_on_top", True),
+}
+# {older name: the setting that replaced it with the same values}
+RENAMED_SETTINGS = {f"title_after_{outcome}": f"terminal_title_after_{outcome}" for outcome in OUTCOMES}
 # working_directory: the folder Windows starts the shortcut in. Windows forbids < and > in folder names.
 SHORTCUT_START_FOLDER = "<shortcut>"
 # The file name in the default of an older path comes from the setting that replaced it.
 LOG_FILE_NAMES = {"log_path": "log_file_name", "crash_log_path": "crash_log_file_name"}
-OUTCOMES = ("success", "failure", "keyboard_interrupt")
 # What can happen when the app ends: {list setting: {action in it: the setting name the launcher reads}}. An app made
 # with an older launcher can still set those names directly, instead of the list.
 EVENT_ACTIONS: Dict[str, Dict[str, str]] = {
@@ -459,9 +478,23 @@ def apply_merged_settings(module: Union[ModuleType, SimpleNamespace], filled: Li
             setattr(module, "start_" + state, getattr(module, "start_window", "") == state)
     if getattr(module, "use_shortcut_start_folder", False) is True and not getattr(module, "working_directory", ""):
         vars(module)["working_directory"] = SHORTCUT_START_FOLDER
-    for button in ("minimize", "maximize"):
-        if getattr(module, f"hide_{button}_button", False) is True:
-            setattr(module, "allow_" + button, False)
+    for older, (changed, name, value) in RENAMED_SWITCHES.items():
+        if hasattr(module, older) and name in filled:
+            filled.remove(name)  # no note about the new name either
+        if getattr(module, older, None) is changed:
+            setattr(module, name, value)
+    for older, name in RENAMED_SETTINGS.items():
+        if hasattr(module, older) and (name in filled or not hasattr(module, name)):
+            setattr(module, name, getattr(module, older))
+            if name in filled:
+                filled.remove(name)
+    # start_with_windows was True or False, and windows_startup_launch_mode said how.
+    at_sign_in = getattr(module, "start_with_windows", None)
+    if isinstance(at_sign_in, bool):
+        mode = getattr(module, "windows_startup_launch_mode", "terminal")
+        if mode not in CHOICES["windows_startup_launch_mode"]:
+            mode = "terminal"  # validate() reports the unknown mode
+        vars(module)["start_with_windows"] = mode if at_sign_in else ""
 
 
 def apply_event_actions(module: Union[ModuleType, SimpleNamespace], filled: List[str]) -> None:

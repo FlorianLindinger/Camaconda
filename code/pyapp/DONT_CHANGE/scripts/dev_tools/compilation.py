@@ -13,7 +13,7 @@ import tempfile
 import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from typing import Callable, Dict, Generator, List, Optional, Sequence, Tuple, Union
+from typing import Callable, Dict, Generator, List, Optional, Sequence, Set, Tuple, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
 from pyapp.DONT_CHANGE.scripts.compiled import extras
@@ -37,7 +37,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     tool_step,
     wait_for_enter,
 )
-from pyapp.DONT_CHANGE.scripts.dev_tools import build_parts, compile_presets
+from pyapp.DONT_CHANGE.scripts.dev_tools import build_hints, build_parts, build_size, compile_presets
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import (
     confirm,
     normalized,
@@ -49,9 +49,10 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.named_modules import OPTIONS, named_mod
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 from pyapp.DONT_CHANGE.scripts.settings_validation import validate
-from pyapp.DONT_CHANGE.scripts.standalone.app_logs import CRASH_LOGS, data_folder
+from pyapp.DONT_CHANGE.scripts.standalone.app_logs import CRASH_LOGS, VARIABLES
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import FileLock, atomic_json
 from pyapp.DONT_CHANGE.scripts.standalone.processes import terminate_tree
+from pyapp.DONT_CHANGE.scripts.standalone.user_state import installed_directory
 
 # The builds: compilation/output/<platform>/<preset> (ignored by Git).
 OUTPUT = compile_presets.FOLDER / "output"
@@ -538,19 +539,37 @@ def cmd_compile_app(arguments: List[str]) -> None:
         _compile_selected(options, options.preset)
 
 
-def start_test(program: Path, name: str, seconds: float = START_TEST_SECONDS, *, browser: bool = False) -> None:
+def start_test(
+    program: Path,
+    name: str,
+    seconds: float = START_TEST_SECONDS,
+    *,
+    browser: bool = False,
+    backend: str = "",
+    user_data_folder: str = "",
+) -> None:
     """Start the program once; SetupError when it ends with an error or writes a crash log.
 
-    A program that still runs after ``seconds`` passed and is closed. One that asks for input waits for it.
+    ``name`` is program_name. A program that still runs after ``seconds`` passed and is closed. One that asks for input waits for it.
+    With the ``backend`` that built it, the error also says how to add a missing module or file.
+    ``user_data_folder`` is the setting: the program writes its crash logs there.
     """
     print_info(f"Starting {program.name} once for up to {seconds:.0f} seconds ...")
-    crash_logs = data_folder(name) / CRASH_LOGS
-    before = set(crash_logs.glob("*.txt"))
+    # Installed and portable (user_state_mode): the program decides at its start.
+    folders = {installed_directory(name, user_data_folder), program.parent}
+
+    def crash_reports() -> Set[Path]:
+        files = (file for folder in folders for file in (folder / CRASH_LOGS).glob("*.txt"))
+        return {file for file in files if not file.stem.endswith(VARIABLES)}
+
+    before = crash_reports()
 
     def check(ended: Optional[int]) -> None:
-        new = sorted(set(crash_logs.glob("*.txt")) - before)
+        new = sorted(crash_reports() - before)
         if new:
-            raise SetupError(f"{program.name} crashed at its start:\n{_written_text(new[-1])}")
+            report = _written_text(new[-1])
+            advice = _missing_part(report, backend) if backend else ""
+            raise SetupError(f"{program.name} crashed at its start:\n{report}" + (f"\n\n{advice}" if advice else ""))
         if ended:
             raise SetupError(f"{program.name} ended with exit code {ended} at its start.")
 
@@ -579,6 +598,28 @@ def print_build_result(preset: str, compiler: str, label: str, artifact: Path) -
     print()
     print(f"  {styled(label, ANSI_GOOD)}")
     print(f"  {artifact}")
+
+
+def print_build_size(target: Path, backend: str) -> None:
+    """Show the largest packages in a Windows build, and tools that only developers need."""
+    try:
+        sizes = build_size.package_sizes(target, backend, Path(paths.PYTHON_SCRIPTS_DIR))
+    except (OSError, ValueError) as error:  # e.g. a new compiler version; the build itself is fine
+        print_info(f"The sizes of the packages could not be read: {error}.")
+        return
+    print()
+    print("  Largest parts, unpacked (the .exe is compressed):")
+    for line in build_size.size_lines(sizes):
+        print(line)
+    tools = build_size.development_tools(sizes)
+    if tools:
+        print()
+        options = [build_size.EXCLUDE_OPTIONS[backend] + tool for tool in tools]
+        print_warn(
+            f"Usually needed only for development: {', '.join(tools)}\n"
+            "Remove the import from your code. If a package imports it and your app works without it, leave it out.\n"
+            + build_hints.settings_text("extra_args", options, compile_presets.settings_source())
+        )
 
 
 def _build(
@@ -665,6 +706,7 @@ def _build(
         print()
         raise SetupError(f"The compiler finished without the expected executable: {program}")
     print_build_result(build.preset, compiler, "Windows executable to share", program)
+    print_build_size(target, build.backend)
     print()
     print_info("Test the build on a Windows PC without Python before sharing it.")
     return program
@@ -768,10 +810,13 @@ def _compile_build(
         python = prepare(s).exe
     program = _build(build, s, python, target, options.dry_run, replace=replace)
     if program is not None and options.release and build.start_test:
-        if build.variant == "browser":
-            start_test(program, build_parts.file_name(s.program_name), browser=True)
-        else:
-            start_test(program, build_parts.file_name(s.program_name))
+        start_test(
+            program,
+            s.program_name,
+            browser=build.variant == "browser",
+            backend=build.backend,
+            user_data_folder=getattr(s, "user_data_folder", ""),
+        )
     if program is None and not options.dry_run:
         raise SetupError(f"The Windows build did not produce an executable in {target}.")
     if program is not None and github_group is None and not options.dry_run:
@@ -957,6 +1002,13 @@ def _ask_build_without_lto(preset: str) -> bool:
 
 
 # --- Private helpers ---
+
+
+def _missing_part(report: str, backend: str) -> str:
+    places = build_hints.Places(
+        Path(paths.PYTHON_SCRIPTS_DIR), Path(main_script_path()), Path(paths.VENV_DIR) / "Lib" / "site-packages"
+    )
+    return build_hints.missing_part(report, backend, places, compile_presets.settings_source())
 
 
 def _written_text(file: Path, seconds: float = 3) -> str:

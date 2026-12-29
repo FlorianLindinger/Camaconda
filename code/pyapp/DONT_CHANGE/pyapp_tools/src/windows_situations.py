@@ -32,8 +32,10 @@ from windows_desktop import (
     _request,
     _tray_window,
     _visible_windows,
+    capture_notification,
     controlled_example,
 )
+from windows_steps import Steps, end_browser
 
 # A public app made from the template, with releases: its version 0.0.1 always has an update.
 APP_WITH_RELEASES = "FlorianLindinger/Camaconda"
@@ -54,34 +56,43 @@ raise RuntimeError("probe error")
 """
 
 
-def exercise(project: Path, output: Path) -> None:
+def exercise(project: Path, output: Path, steps: Steps) -> None:
     """Run every check; the last one moves the project folder."""
     if output != Path(r"\\VBOXSVR\PyAppOutput") or not Path(r"\\VBOXSVR\PyAppInput\launcher.zip").is_file():
         raise RuntimeError("The desktop check requires a disposable VirtualBox guest.")
     settings = project / "code/pyapp/developer_settings.py"
     script = project / "code/main.py"
-    original, original_script = settings.read_bytes(), script.read_bytes()
 
-    def configure(text: str) -> None:
-        settings.write_bytes(original + b"\n" + text.encode())
+    def run(name: str, check: Callable[[], None], configuration: str = "") -> None:
+        def configured() -> None:
+            with settings.open("ab") as stream:
+                stream.write(b"\n" + configuration.encode())
+            check()
 
-    try:
-        _opening_shortcuts(project)
-        configure('on_failure = ["to_front"]\n')
-        _crashes(project, script)
-        _crash_while_minimized(project, output, script)
-        configure('on_failure = []\nuse_classic_terminal = False\ntraceback_link_editor = "vscode"\n')
-        _terminal_links(project, output, script)
-        configure(f'app_version = "0.0.1"\ngithub_repository = "{APP_WITH_RELEASES}"\n')
-        _app_update(project, output, script)
-        configure("")
-        _other_scaling(project, output, script)
-        _notifications_off(project, script)
-    finally:
-        settings.write_bytes(original)
-        script.write_bytes(original_script)
-    _change_python(project, script)
-    _pinned_icon(project, output, settings, script)
+        steps.run(name, configured)
+
+    def change_python() -> None:
+        _change_python(project, script)
+        steps.use(project)  # the next check keeps the new version
+
+    to_front = 'on_failure = ["to_front"]\n'
+    run("opening-shortcuts", lambda: _opening_shortcuts(project))
+    run("crashes", lambda: _crashes(project, script), to_front)
+    run("minimized-crash", lambda: _crash_while_minimized(project, output, script), to_front)
+    run(
+        "terminal-links",
+        lambda: _terminal_links(project, output, script),
+        'on_failure = []\nuse_classic_terminal = False\ntraceback_link_editor = "vscode"\n',
+    )
+    run(
+        "update-notification",
+        lambda: _app_update(project, output, script),
+        f'app_version = "0.0.1"\ngithub_repository = "{APP_WITH_RELEASES}"\n',
+    )
+    run("scaling", lambda: _other_scaling(project, output, script))
+    run("notifications-off", lambda: _notifications_off(project, script))
+    run("change-python", change_python)
+    run("pinned-icon", lambda: _pinned_icon(project, output, settings, script))
 
 
 # --- Private helpers ---
@@ -202,25 +213,31 @@ def _terminal_links(project: Path, output: Path, script: Path) -> None:
 
 def _app_update(project: Path, output: Path, script: Path) -> None:
     """The real newest release of a public app, announced once; the click opens its page."""
-    system = Path(os.environ["SYSTEMROOT"]) / "System32"
-    # The browser's command line, not its title: Edge can show its first-run screens instead of the page.
+    page = f"https://github.com/{APP_WITH_RELEASES}/releases/"
+    powershell = Path(os.environ["SYSTEMROOT"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
     query = "(Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\").CommandLine"
 
-    def run(tool: str, *args: str) -> bytes:
-        # Windows tools with fixed arguments, only in the disposable guest.
-        return subprocess.run([str(system / tool), *args], capture_output=True, check=False).stdout  # noqa: S603
-
     def opened() -> bool:
-        commands = run("WindowsPowerShell/v1.0/powershell.exe", "-NoProfile", "-Command", query)
-        return f"https://github.com/{APP_WITH_RELEASES}/releases/".encode() in commands
+        # A new Edge has the address in its command line and can show its first-run screens instead of the
+        # page. One that was already running shows it only in the title of its window.
+        if _titled(lambda title: APP_WITH_RELEASES.split("/")[1] in title):
+            return True
+        # A fixed Windows tool and command.
+        commands = subprocess.run([str(powershell), "-NoProfile", "-Command", query], capture_output=True, check=False)  # noqa: S603
+        return page.encode() in commands.stdout
 
     script.write_text("import time\ntime.sleep(300)\n", encoding="utf-8")
-    run("taskkill.exe", "/f", "/im", "msedge.exe")  # a running Edge would take the address without keeping it
+    end_browser()
     _start(project, "No-Terminal")
-    _capture(project, output, "update-notification", PROBE_TEXT="is available")
+    toasts = capture_notification(project, output, "update-notification", "is available")
+    announced = [toast for toast in toasts if "is available" in "".join(toast.itertext())]
+    if not announced:
+        raise RuntimeError("Windows does not list the notification about the new version.")
+    if announced[0].get("activationType") != "protocol" or not announced[0].get("launch", "").startswith(page):
+        raise RuntimeError(f"The notification opens {announced[0].get('launch')!a} instead of the release page.")
     if not fresh.wait_until(opened, 90):
-        raise RuntimeError("The click on the notification did not open the release page.")
-    run("taskkill.exe", "/f", "/im", "msedge.exe")
+        raise RuntimeError("The notification links to the release page, but the click did not open it.")
+    end_browser()
     _stop(project)
     print("PASS A newer release of the app is announced and the click opens its page")
 

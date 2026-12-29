@@ -458,6 +458,52 @@ class CheckAllTests(unittest.TestCase):
         self.assertEqual(ran[: len(short)], short)  # these in order, then the long ones side by side
         self.assertCountEqual(ran, [step.label for step in steps])
 
+    def test_failed_repeats_only_what_did_not_pass(self):
+        steps = tool.GROUPS["full"]
+        labels = [step.label for step in steps]
+        repeated = {"Repository check", tool.WINDOWS_STEP.label, tool.LINUX_STEP.label}
+        rows = [[label, "passed", "1.0 s"] for label in labels]
+        rows[labels.index("Repository check")][1] = "FAILED"
+        rows[labels.index(tool.WINDOWS_STEP.label)][1] = "FAILED"
+        rows[labels.index(tool.LINUX_STEP.label)][1] = "not run"
+        for code, expected, status in (("same", 0, "passed"), ("other", 2, tool.NOT_REPEATED)):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder, mock.patch.object(
+                tool.check_report, "code_state", return_value="same"
+            ):
+                old, new = Path(folder, "old"), Path(folder, "new")
+                (old / "windows").mkdir(parents=True)
+                (old / "01.log").write_text("earlier log", encoding="utf-8")
+                tool.check_report.render(old, rows, "dev")
+                conditions = {**tool._conditions(allow_warnings=False), "code": code}
+                tool.check_report.save_conditions(old, conditions)
+                result, ran = self.run_main({}, ["--failed", str(old), "--report-dir", str(new)])
+                self.assertEqual((result, set(ran)), (expected, repeated))
+                results = tool.check_report.read_report(new)["results"]
+                self.assertEqual(list(results), labels)
+                self.assertEqual(results["Leak check"][1:], (status, f"1.0 s ({tool.EARLIER})"))
+                self.assertEqual((new / "01.log").is_file(), code == "same")
+                # Again: a complete run needs the checks that passed with the other code, too.
+                result, ran = self.run_main({}, ["--failed", str(new), "--report-dir", str(Path(folder, "last"))])
+                self.assertEqual((result, set(ran)), (0, set() if code == "same" else set(labels) - repeated))
+
+    def test_failed_does_not_accept_results_with_allowed_warnings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            old = Path(folder)
+            tool.check_report.render(old, [[VERIFY.label, "passed", "1.0 s"], ["Tests", "passed", "1.0 s"]], "dev")
+            allowed, strict = (tool._conditions(allow_warnings=value) for value in (True, False))
+            tool.check_report.save_conditions(old, allowed)
+            with mock.patch("builtins.print"):
+                self.assertEqual(set(tool._earlier_results(old, strict)[1]), {"Tests"})
+                self.assertEqual(set(tool._earlier_results(old, allowed)[1]), {VERIFY.label, "Tests"})
+
+    def test_results_of_a_run_during_which_the_code_changed_cannot_be_taken_over(self):
+        states = iter(("before", "after"))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(
+            tool.check_report, "code_state", side_effect=lambda: next(states)
+        ):
+            self.run_main({}, ["--report-dir", folder])
+            self.assertEqual(tool.check_report.read_report(Path(folder))["conditions"], {})
+
     def test_clean_windows_is_required_for_full_and_can_be_omitted_explicitly(self):
         failed = {tool.WINDOWS_STEP.label: 1}
         full: List[List[str]] = [[], ["full"], ["full", "--allow-warnings"]]
@@ -699,6 +745,28 @@ class ParallelTests(unittest.TestCase):
         env[_background.FULL_SPEED] = "1"
         shown = subprocess.run(command[:-1], env=env, capture_output=True, text=True, check=True).stdout  # noqa: S603
         self.assertEqual(shown.split()[1], str(bin(own).count("1")))
+
+    @unittest.skipUnless(os.name == "nt", "sleep and consoles of Windows")
+    def test_checks_keep_the_pc_awake_and_a_click_does_not_pause_them(self):
+        code = (
+            "import atexit, ctypes, sys; sys.path.insert(0, sys.argv[1]); import _background as b\n"
+            "k, _ = b._kernel(); c = k.CreateFileW('CONIN$', 0xC0000000, 3, None, 3, 0, None)\n"
+            "def mode():\n    m = ctypes.c_ulong(); k.GetConsoleMode(c, ctypes.byref(m)); return bool(m.value & 0x40)\n"
+            "k.SetConsoleMode(c, 0x1C7); seen = [mode()]\n"  # Windows' usual mode, with quick edit
+            "atexit.register(lambda: print(*seen, mode()))\n"  # runs last: after the setting is back
+            "b.keep_running(); seen.append(mode())\n"
+            "seen.append(k.SetThreadExecutionState(b._STAY_AWAKE) & 0xFFFFFFFF == b._STAY_AWAKE)\n"  # the previous state
+        )
+        env = {key: value for key, value in os.environ.items() if key != "CI"}
+        shown = subprocess.run(  # noqa: S603
+            [sys.executable, "-c", code, str(Path(_background.__file__).parent)],
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),  # a console of its own
+        ).stdout
+        self.assertEqual(shown.split(), ["True", "False", "True", "True"])
 
     def test_a_smaller_job_fills_the_gap(self):
         self.assert_most_at_once(2, [(4, 1), (4, 1), (1, 1)], free=_parallel.RESERVED_GB + 5)

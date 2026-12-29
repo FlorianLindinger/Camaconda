@@ -89,8 +89,8 @@ recovery. See [runtime options](RUNTIME_OPTIONS.md#one-recovery-attempt).
 
 ## Start when signing in to Windows
 
-Set `start_with_windows = True` and run Setup. `windows_startup_launch_mode` selects
-`"no_terminal"` (default), `"terminal"` (configured conhost/WT), or `"browser"`.
+Set `start_with_windows` to `"no_terminal"`, `"terminal"` (configured conhost/WT) or `"browser"` and run Setup.
+`""` (default) does not start the app.
 Setup creates a shortcut in this user's Startup folder, using the existing launchers and
 app identity. A project-specific filename suffix distinguishes copies with the same app name.
 No administrator rights, scheduled tasks or machine-wide registry entries are needed.

@@ -30,8 +30,10 @@ from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
 from pyapp.DONT_CHANGE.scripts.compiled import lifecycle
 from pyapp.DONT_CHANGE.scripts.dev_tools import (
     build_code,
+    build_hints,
     build_jump_list,
     build_parts,
+    build_size,
     compilation,
     compile_presets,
     license_texts,
@@ -487,6 +489,147 @@ class NamedModules(unittest.TestCase):
 
 
 @unittest.skipUnless(os.name == "nt", "Windows programs")
+class MissingParts(unittest.TestCase):
+    """The advice of the start test: the line for the build settings."""
+
+    def setUp(self):  # pyrefly: ignore[missing-override-decorator]
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        code, packages = root / "code", root / "site-packages"
+        for file in (
+            code / "main.py",
+            code / "plugins/one.py",
+            code / "single.py",
+            code / "assets/a.json",
+            packages / "library/deep/part.py",
+            packages / "library/table.csv",
+            packages / "native.cp312-win_amd64.pyd",
+        ):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.touch()
+        self.places = build_hints.Places(code, code / "main.py", packages)
+
+    def advice(self, error: str, backend: str = "pyinstaller") -> str:
+        report = f'My App, started\n\nTraceback (most recent call last):\n  File "main.py", line 1\n{error}\n'
+        return build_hints.missing_part(report, backend, self.places, "SETTINGS")
+
+    def test_a_module_that_is_loaded_by_name(self):
+        for name, line in (
+            ("plugins", '"include_packages": ["plugins"]'),
+            ("plugins.one", '"include_packages": ["plugins"]'),
+            ("library.deep.part", '"include_packages": ["library.deep"]'),
+            ("single", '"extra_args": ["--hidden-import=single"]'),
+            ("native", '"extra_args": ["--hidden-import=native"]'),
+        ):
+            with self.subTest(name):
+                self.assertIn(line, self.advice(f"ModuleNotFoundError: No module named '{name}'"))
+        nuitka = self.advice("ModuleNotFoundError: No module named 'single'", "nuitka")
+        self.assertIn('"extra_args": ["--include-module=single"]', nuitka)
+        self.assertIn("developer tool add", self.advice("ModuleNotFoundError: No module named 'absent'"))
+
+    def test_the_last_error_counts_and_other_errors_get_no_advice(self):
+        both = "ModuleNotFoundError: No module named 'absent'\n\nDuring ...\n\nModuleNotFoundError: No module named 'single'"
+        self.assertIn("single", self.advice(both))
+        self.assertNotIn("absent", self.advice(both))
+        self.assertEqual(self.advice("ValueError: wrong"), "")
+        self.assertEqual(self.advice(r"FileNotFoundError: [Errno 2] No such file or directory: 'D:\\data\\x.csv'"), "")
+
+    def test_a_file_that_is_not_in_the_build(self):
+        def missing(path: str) -> str:
+            return self.advice(f"FileNotFoundError: [Errno 2] No such file or directory: {path!r}")
+
+        for unpacked in (r"C:\Temp\_MEI00005e082", r"C:\Temp\onefile_1234_5678_ab"):
+            text = missing(unpacked + r"\assets\a.json")
+            self.assertIn('"include_data_files": ["assets/a.json=assets/a.json"]', text)
+            self.assertIn('"include_data_dirs": ["assets=assets"]', text)
+            self.assertIn('"include_package_data": ["library"]', missing(unpacked + r"\library\table.csv"))
+            self.assertIn("not in the code folder either", missing(unpacked + r"\assets\b.json"))
+        self.assertIn("folder it was started from", missing("assets/a.json"))
+
+    def test_missing_version_information(self):
+        text = self.advice("importlib.metadata.PackageNotFoundError: No package metadata was found for My-Package")
+        self.assertIn('"extra_args": ["--copy-metadata=My-Package"]', text)
+
+
+class PackageSizes(unittest.TestCase):
+    def setUp(self):  # pyrefly: ignore[missing-override-decorator]
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.code = self.root / "code"
+        self.packages = self.code / "pyapp/generated/.venv/Lib/site-packages"
+        self.build = self.root / "build"
+
+    def file(self, path: Path, size: int) -> str:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        return str(path)
+
+    def test_the_package_of_a_file(self):
+        site = r"C:\x\Lib\site-packages" + "\\"
+        for source, package in (
+            (site + r"numpy\core\a.pyd", "numpy"),
+            (site + r"numpy.libs\b.dll", "numpy"),
+            (site + r"numpy-2.1.0.dist-info\METADATA", "numpy"),
+            (site + r"_pytest\main.py", "pytest"),
+            (site + "six.py", "six"),
+            (str(self.code / "src/a.py"), build_size.OWN),
+            (r"${cwd}\main.py", build_size.OWN),
+            (str(self.code / "pyapp/DONT_CHANGE/app_api.py"), build_size.LAUNCHER),
+            (r"C:\Temp\pyapp_build_abc\pyapp_build\app.ico", build_size.LAUNCHER),
+            (r"${sys.real_prefix}\python312.dll", build_size.PYTHON),
+        ):
+            with self.subTest(source):
+                self.assertEqual(build_size.package_of(source, self.code), package)
+
+    def test_pyinstaller(self):
+        library = self.file(self.packages / "library/a.dll", 700)
+        module = self.file(self.packages / "library/b.py", 50)
+        own = self.file(self.code / "main.py", 30)
+        archive = self.file(self.build / "build/App/PYZ-00.pyz", 999)
+        work = self.build / "build/App"
+        (work / "PKG-00.toc").write_text(
+            repr(("App.pkg", {}, [("opt", "", "OPTION"), ("PYZ", archive, "PYZ"), ("a.dll", library, "BINARY")])),
+            encoding="utf-8",
+        )
+        (work / "PYZ-00.toc").write_text(
+            repr(("PYZ", [("library.b", module, "PYMODULE"), ("main", own, "PYMODULE")])), encoding="utf-8"
+        )
+        sizes = build_size.package_sizes(self.build, "pyinstaller", self.code)
+        self.assertEqual(sizes, {"library": 750, build_size.OWN: 30})
+
+    def test_nuitka_shares_the_program_among_the_compiled_modules(self):
+        self.file(self.build / "main.dist/main.dll", 1000)
+        self.file(self.build / "main.dist/library/a.pyd", 200)
+        self.file(self.build / "main.build/module.library.b.o", 300)
+        self.file(self.build / "main.build/module.main.obj", 100)
+        (self.build / "main.onefile-build").mkdir()
+        site = self.packages
+        (self.build / "compilation-report.xml").write_text(
+            f"""<nuitka-compilation-report>
+            <module name="library.b" source_path="{site / "library/b.py"}"/>
+            <module name="main" source_path="${{cwd}}/main.py"/>
+            <included_dll dest_path="main.dll" source_path="{{generated}}" ignored="no"/>
+            <included_extension dest_path="library/a.pyd" source_path="{site / "library/a.pyd"}" ignored="no"/>
+            </nuitka-compilation-report>""",
+            encoding="utf-8",
+        )
+        sizes = build_size.package_sizes(self.build, "nuitka", self.code)
+        self.assertEqual(sizes, {"library": 200 + 750, build_size.OWN: 250})
+
+    def test_the_result_is_shown_with_development_tools_and_never_stops_the_build(self):
+        output = io.StringIO()
+        sizes = build_size.Counter({"PySide6": 180_000_000, "pytest": 1_400_000, "tiny": 5})
+        with mock.patch.object(build_size, "package_sizes", return_value=sizes), contextlib.redirect_stdout(output):
+            compilation.print_build_size(self.build, "pyinstaller")
+        for text in ("180 MB  PySide6", "1 other", '"extra_args": ["--exclude-module=pytest"]'):
+            self.assertIn(text, output.getvalue())
+        with contextlib.redirect_stdout(output):
+            compilation.print_build_size(self.build, "nuitka")  # nothing there
+        self.assertIn("could not be read", output.getvalue())
+
+
 class Uninstall(unittest.TestCase):
     """Deleting a running program itself is checked with real builds."""
 
@@ -1028,10 +1171,12 @@ class BuildParts(unittest.TestCase):
                 # Fixed code in this interpreter.
                 return real([sys.executable, "-c", code], **options)
 
-            with mock.patch.object(compilation, "data_folder", return_value=self.folder), mock.patch.object(
-                compilation.subprocess, "Popen", popen
-            ), contextlib.redirect_stdout(io.StringIO()):
-                compilation.start_test(Path("App.exe"), "App", seconds)
+            with mock.patch.object(compilation.subprocess, "Popen", popen), contextlib.redirect_stdout(io.StringIO()):
+                compilation.start_test(
+                    portable / "App.exe", "App", seconds, backend="pyinstaller", user_data_folder=str(self.folder)
+                )
+
+        portable = self.folder / "portable"
 
         start("pass")
         start("input()", seconds=1)  # still running: waits for input
@@ -1046,6 +1191,16 @@ class BuildParts(unittest.TestCase):
         report.unlink()
         code = f"import time; f = open({str(report)!r}, 'w'); time.sleep(1); f.write('ValueError: late'); f.close(); time.sleep(60)"
         with self.assertRaisesRegex(compilation.SetupError, "ValueError: late"):
+            start(code)
+        # Portable data is beside the program. The file with the variables is not the report.
+        report = portable / "crash logs" / "crash_log_y.txt"
+        report.parent.mkdir(parents=True)
+        values = report.with_name("crash_log_y_variables.txt")
+        code = (
+            f"open({str(values)!r}, 'w').write('x = 1'); "
+            f"open({str(report)!r}, 'w').write(\"ModuleNotFoundError: No module named 'not_there'\")"
+        )
+        with self.assertRaisesRegex(compilation.SetupError, "(?s)No module named 'not_there'.*not in your code"):
             start(code)
 
     def test_license_texts_of_the_packages_are_complete(self):

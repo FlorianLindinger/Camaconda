@@ -323,7 +323,7 @@ def validate(module: Optional[Union[ModuleType, SimpleNamespace]] = None) -> Non
     for outcome in OUTCOMES:
         for prefix in ("close_after_", "open_log_file_after_"):
             need(prefix + outcome, lambda v: isinstance(v, bool), "use True or False")
-        title = "title_after_" + outcome
+        title = "terminal_title_after_" + outcome
         need(
             title,
             lambda v: isinstance(v, str),

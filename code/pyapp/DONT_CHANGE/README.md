@@ -203,7 +203,7 @@ strings in `os.environ`, not Python variables.
 | `CRASH_LOG_DIR` | The crash-log folder, with date placeholders and relative paths resolved; empty when crash logs are off |
 | `WDIR_IS_SCRIPT_DIR` | `1` when the working folder is the main script's folder, otherwise `0` |
 | `CLOSE_AFTER_SUCCESS`, `CLOSE_AFTER_FAILURE` | `1` when the window closes right after that outcome |
-| `TITLE_AFTER_SUCCESS`, `TITLE_AFTER_FAILURE` | The completion titles, with the program name filled in |
+| `TITLE_AFTER_SUCCESS`, `TITLE_AFTER_FAILURE` | The completion titles, with the program name filled in. Fields such as `{message}` are still in them. |
 | `SUCCESS_ICON_PATH`, `FAILURE_ICON_PATH` | The completion icons, for a GUI |
 | `SETTINGS_ICON_PATH`, `LOG_ICON_PATH`, `CRASH_LOG_ICON_PATH`, `OPEN_CODE_ICON_PATH` | Icons for matching GUI buttons |
 | `JUMP_LIST_*_ICON_PATH` | The bundled standalone ICOs, also when the app has its own pictures in `icons/`. Replace `*` with `CHECK_FOR_UPDATES`, `CRASH_LOGS`, `FOLDER`, `LOGS`, `MINIMIZE_TO_TRAY`, `OPEN_CODE`, `REPORT_PROBLEM`, `REQUEST_FEATURE`, `RESTART`, `SETTINGS` or `STOP`. |
@@ -402,7 +402,7 @@ move, so a copied folder works offline on another PC.
   `keyboard_interrupt`. The lists `on_success`, `on_failure` and `on_ctrl_c` say what happens then.
   `config.py` turns them into one True/False attribute per action (`EVENT_ACTIONS`), which the launcher reads
   and which apps from before the lists still set directly. Window titles are
-  `title_after_*` f-strings evaluated directly in `developer_settings.py`; no later title formatting.
+  `terminal_title_after_*` f-strings evaluated in `developer_settings.py`; `render_title` then fills in the fields.
   `sound_after_success` / `sound_after_failure`
   select the WAV files (empty disables playback). Failures turn the window black. Every non-success
   writes a crash log unless `enable_crash_log = False`.
@@ -619,6 +619,9 @@ wiring lives in the module that uses them.
 | `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
 | `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
 | `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
+| `build_size.py` | The largest packages in a finished build, from the compilers' own reports. |
+| `build_hints.py` | The line for the build settings if a compiled app misses a module or file. |
+| `import_times.py` | import-times: the slowest imports at the app's start. |
 | `build_code.py` | The code that `build_parts.py` fills in and adds to the build: the package started before the main script, and compiler hooks. |
 | `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
 | `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |

@@ -59,6 +59,7 @@ Function overview (see each function's docstring for details)
         report_issue(kind="either", *, title="", description="", include_log=True,
                      attach="clipboard", extra=None)
                                             Open a prefilled bug report or feature request.
+        hide_in_reports(*texts)             Replace your own private texts in shared reports.
         check_for_update(repository, current_version)
                                             Return the GitHub release if newer, otherwise None.
         open_help()                         Open the app's help (help_url_or_path).
@@ -124,6 +125,7 @@ __all__ = [
     "data_folder",
     "delete_added_packages",
     "flash",
+    "hide_in_reports",
     "highlight",
     "install_packages",
     "instance_count",
@@ -634,6 +636,34 @@ def report_issue(
     except Exception:
         support.note_failure("report_issue")
         return False
+
+
+def hide_in_reports(*texts: str) -> None:
+    """Replace these texts by <hidden> in every report that is shared from now on.
+
+    For what the launcher cannot recognize, e.g. the names of customers or patients. Call it as soon
+    as the app knows a text; more calls add more texts.
+
+    Parameters
+    ----------
+    texts
+        The texts to hide, in any case and also inside longer words; one or two characters only as a
+        whole word.
+
+    Notes
+    -----
+    Applies to report_issue() and to the report that the crash window copies or fills into an issue.
+    Logs, crash logs and variable values on this PC stay complete. Passwords, home folders, e-mail and
+    IP addresses are recognized without this.
+    """
+    from pyapp.DONT_CHANGE.scripts.standalone import leak_patterns
+
+    leak_patterns.hide_in_reports(*texts)
+    if _compiled_program() is not None:
+        import importlib
+
+        # The build's own copy, which the crash message uses. By name: only a compiled program has it.
+        importlib.import_module("pyapp_build.leak_patterns").hide_in_reports(*texts)
 
 
 def instance_count() -> int:

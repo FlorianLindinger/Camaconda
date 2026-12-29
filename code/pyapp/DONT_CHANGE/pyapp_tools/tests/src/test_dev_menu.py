@@ -1332,6 +1332,112 @@ class AppTestsTests(unittest.TestCase):
             self.assertIn("25.0 ms", rows[-1][1])
             self.assertIn("35.0 ms total", rows[-1][1])
 
+    def test_the_copied_status_has_no_names_and_folders(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import housekeeping
+
+        text = housekeeping.status_text(
+            {
+                "Project": [("Program", "Secret Project"), ("Settings", "wrong", False)],
+                "uv and Python": [
+                    ("uv", r"0.9 at C:\Users\Bob Smith\my tools\uv.exe (global)", True),  # leak-check: ignore
+                    ("Launcher Python", r"3.14 at D:\Work\Customer A\python.exe"),
+                    ("Share", r"\\server\team\x.exe"),
+                    ("Index", "https://example.com/simple"),
+                    ("Folder", r"code\pyapp\generated\.venv"),
+                ],
+            }
+        )
+        for private in ("Secret Project", "Bob", "my tools", "Customer", "server", "team"):
+            self.assertNotIn(private, text)
+        for useful in (
+            "Windows: ",
+            "- Settings: wrong  <- needs attention",
+            "- uv: 0.9 at <folder>/uv.exe (global)",
+            "- Launcher Python: 3.14 at <folder>/python.exe",
+            "https://example.com/simple",
+            r"code\pyapp\generated\.venv",
+        ):
+            self.assertIn(useful, text)
+
+    def test_only_the_imports_of_the_start_are_measured(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import import_times
+
+        source = """from __future__ import annotations
+import first
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    import only_types
+try:
+    import maybe
+except ImportError:
+    maybe = None
+def later():
+    import not_at_start
+def main():
+    from package import (
+        thing,
+    )
+    helper()
+def helper():
+    import helped
+if __name__ == "__main__":
+    import last
+    main()
+"""
+        found = import_times.start_imports(source.encode())
+        self.assertEqual(
+            [" ".join(statement.split()) for statement in found],
+            [
+                "import first",
+                "from typing import TYPE_CHECKING",
+                "import maybe",
+                "import last",
+                "from package import ( thing, )",
+                "import helped",
+            ],
+        )
+
+    def test_import_times_are_added_up_per_package_and_name_the_importing_module(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import import_times
+
+        output = """import time:       900 |        900 | encodings
+PYAPP-IMPORTS-START
+import time:      2000 |       2000 |       json
+import time:     30000 |      30000 |       library.deep
+import time:     50000 |      82000 |     library
+import time:      5000 |      87000 |   src.window
+import time:      1000 |      88000 | src
+"""
+        rows = import_times.import_times(output, {"src"}, {"json", "encodings"})
+        self.assertEqual(
+            [tuple(row) for row in rows],
+            [
+                ("library", 80.0, "src.window"),
+                ("src.window", 5.0, "src"),
+                (import_times.PYTHON_ITSELF, 2.0, "src.window"),
+                ("src", 1.0, import_times.MAIN_SCRIPT),
+            ],
+        )
+        self.assertIn("80 ms  library", import_times.table(rows)[0])
+
+    def test_the_imports_run_without_the_app(self):
+        from pyapp.DONT_CHANGE.scripts.dev_tools import import_times
+
+        with tempfile.TemporaryDirectory() as folder:
+            main = Path(folder) / "main.py"
+            main.write_text("raise SystemExit('started')", encoding="utf-8")
+            (Path(folder) / "local_part.py").write_text("import settings; settings.VALUE", encoding="utf-8")
+            settings = Path(folder) / "elsewhere" / "settings.py"
+            settings.parent.mkdir()
+            settings.write_text("VALUE = 1", encoding="utf-8")
+            statements = ["import local_part", "import not_installed_anywhere"]
+            with mock.patch.object(import_times.paths, "PYTHON_SCRIPTS_DIR", folder):
+                output = import_times._run_imports(sys.executable, main, statements, settings)
+        rows = import_times.import_times(output, {"local_part"}, set())
+        self.assertIn("local_part", [row.name for row in rows])
+        (failed,) = import_times._failed_imports(output)
+        self.assertIn("not_installed_anywhere", failed)
+
     def test_settings_actions(self):
         from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import setting_action
 
