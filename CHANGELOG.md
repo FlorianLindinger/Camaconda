@@ -14,6 +14,9 @@
 - **Advanced → Licenses…** also says where to get the source code of FFmpeg, which is part of OpenCV.
 - The release ZIP is about 6 MB smaller: the README loads its pictures and videos from GitHub.
 - The dashed and dotted lines in the plots, such as the fits in the profiles, have wider gaps.
+- The image border lights up for a moment when a snapshot is saved.
+- The zoom buttons and **Center on peak** glide to the new view in **Zoomed** mode. The new region is analyzed at once.
+  Without animations in Windows, the image jumps there as before.
 - Lists open at once. Before, their entries disappeared for a moment after sliding in, and the camera
   list could slide in a second time.
 - The image grid has a line through the center in both directions, for every camera. The default is 9

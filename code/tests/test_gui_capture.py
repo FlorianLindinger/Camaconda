@@ -58,6 +58,36 @@ def test_keep_awake_until_recording_flush_and_snapshot_finish(
     assert list((tmp_path / "snapshots").glob("*.tif"))
 
 
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_image_border_flashes_only_after_a_saved_snapshot(
+    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: bool
+):
+    def save(*_args: object) -> Path:
+        if fails:
+            raise OSError("disk full")
+        return tmp_path / "a.tif"
+
+    flashes: list[float] = []
+    view = window.image_view
+    monkeypatch.setattr("src.core.acquisition.save_snapshot", save)
+    monkeypatch.setattr("src.gui.image_view.animations_enabled", returns(True))
+    monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
+    window.docks["full"].raise_()
+    view._flash_animation.valueChanged.connect(flashes.append)
+    window.save_controls.screenshot_checkbox.set(False)
+    window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
+    deadline = time.monotonic() + 15
+    while not window._camera_image_shown and time.monotonic() < deadline:
+        run_events_for(0.1)
+    window.captures.on_snapshot_click()
+    assert not flashes  # not at the click
+    while window.settings.capture_active and time.monotonic() < deadline:
+        run_events_for(0.05)
+    run_events_for(0.5)
+    assert bool(flashes) != fails
+    assert view._flash_opacity == 0
+
+
 def test_always_awake_outlasts_a_capture_and_ends_with_the_window(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):

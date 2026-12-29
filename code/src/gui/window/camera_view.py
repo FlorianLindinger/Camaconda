@@ -172,7 +172,7 @@ class CameraViews(QObject):
         view = self.window.image_view
         mode = RoiMode(self.window.display_controls.roi_mode_radio.get())
         if mode == RoiMode.ZOOMED:
-            view.zoom_by(factor)
+            view.zoom_by(factor, smooth=True)
         elif mode == RoiMode.ROI:
             bounds = view.img_item.sceneBoundingRect()
             roi = view.current_roi()
@@ -203,7 +203,7 @@ class CameraViews(QObject):
         peak = QPointF(x + 0.5, y + 0.5)  # the middle of the pixel
         mode = RoiMode(self.window.display_controls.roi_mode_radio.get())
         if mode == RoiMode.ZOOMED:
-            view.center_on(peak)
+            view.center_on(peak, smooth=True)
         elif mode == RoiMode.ROI:
             height, width = frame.shape
             roi = view.current_roi()

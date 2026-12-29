@@ -264,6 +264,7 @@ class MainWindow(ImageWindow):
         self.signals.source_changed.connect(self.camera_manager.on_source_changed)
         self.signals.connection_lost.connect(self.camera_manager.on_connection_lost)
         self.signals.action_finished.connect(self.captures.on_action_finished)
+        self.signals.snapshot_saved.connect(image_view.flash)
         self.signals.background_finished.connect(self.captures.on_background_finished)
         self.signals.background_switched_off.connect(
             lambda: self.captures.set_background_subtraction(False)

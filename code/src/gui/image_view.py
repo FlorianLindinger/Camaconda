@@ -3,9 +3,11 @@
 import math
 from collections.abc import Iterable, Sequence
 from enum import IntEnum
+from typing import NamedTuple
 
 import numpy as np
 from PySide6.QtCore import (
+    QEasingCurve,
     QEvent,
     QLineF,
     QPoint,
@@ -15,6 +17,7 @@ from PySide6.QtCore import (
     QSize,
     Qt,
     QTimer,
+    QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
@@ -50,6 +53,7 @@ from PySide6.QtWidgets import (
 )
 from src import config
 from src.analysis.processing import parse_color_to_rgb
+from src.gui.animations import animations_enabled
 
 THEME_REFRESH_EVENT_TYPES = {
     event_type
@@ -641,6 +645,17 @@ class CircleMarkerItem(XMarkerItem):
         return self.EDGE_GRAB_SCREEN_PX / self._view_scale
 
 
+class _Glide(NamedTuple):
+    """A smooth zoom or move that is still running; scenes are in image pixels."""
+
+    start_center: QPointF
+    start_scale: float
+    end_center: QPointF
+    end_scale: float
+    end_scroll: tuple[int, int]
+    end_rect: QRectF  # as visible_image_rect
+
+
 class ImageView(QGraphicsView):
     """Image with ROI rectangle, markers, grid and ruler.
 
@@ -652,6 +667,9 @@ class ImageView(QGraphicsView):
 
     MAX_ZOOM = 64.0  # screen pixels per image pixel
     WHEEL_ZOOM_PER_NOTCH = 1.25
+    GLIDE_MS = 150
+    FLASH_MS = 250  # fades out: bright for a little over half of it
+    FLASH_WIDTH_PX = 5
 
     pixel_ctrl_clicked = Signal(int, int)
     #: a distance measurement was completed: (dx, dy) in image pixels
@@ -731,6 +749,21 @@ class ImageView(QGraphicsView):
         self._measure_points: list[QPointF] = []  # 0, 1 or 2 points in image pixels
         self._highlighted_pixels: list[tuple[int, int]] = []  # (x, y) to circle
         self._measure_hover: QPointF | None = None
+        self._glide: _Glide | None = None
+        self._glide_animation = QVariantAnimation(self)
+        self._glide_animation.setDuration(self.GLIDE_MS)
+        self._glide_animation.setStartValue(0.0)
+        self._glide_animation.setEndValue(1.0)
+        self._glide_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._glide_animation.valueChanged.connect(self._show_glide)
+        self._glide_animation.finished.connect(self._finish_glide)
+        self._flash_opacity = 0.0
+        self._flash_animation = QVariantAnimation(self)
+        self._flash_animation.setDuration(self.FLASH_MS)
+        self._flash_animation.setStartValue(1.0)
+        self._flash_animation.setEndValue(0.0)
+        self._flash_animation.setEasingCurve(QEasingCurve.Type.InQuad)
+        self._flash_animation.valueChanged.connect(self._show_flash)
 
     def _queue_fit_in_view(self):
         if self._fit_view_pending:
@@ -739,6 +772,7 @@ class ImageView(QGraphicsView):
         self._fit_view_timer.start()
 
     def _apply_fit_in_view(self):
+        self._finish_glide()
         self._fit_view_pending = False
         if not self.sceneRect().isValid():
             return
@@ -766,6 +800,7 @@ class ImageView(QGraphicsView):
 
         While a message is shown, the next image starts whole instead.
         """
+        self._finish_glide()
         self._zoom_wanted = enabled
         self._zoom_enabled = enabled and not self._message_shown
         self._zoom_before_message = ""
@@ -814,6 +849,7 @@ class ImageView(QGraphicsView):
 
     def reset_zoom(self):
         """Show the whole image."""
+        self._finish_glide()
         self._fit_view_pending = False
         self._fit_view_timer.stop()
         if self.sceneRect().isValid() and not self.viewport().rect().isEmpty():
@@ -823,10 +859,17 @@ class ImageView(QGraphicsView):
         for marker in self.markers:
             marker.set_view_scale(self.transform().m11())
 
-    def zoom_by(self, factor: float, anchor: QPointF | None = None):
-        """Zoom by ``factor`` around ``anchor`` (viewport position, default: center)."""
+    def zoom_by(
+        self, factor: float, anchor: QPointF | None = None, *, smooth: bool = False
+    ) -> None:
+        """Zoom by ``factor`` around ``anchor`` (viewport position, default: center).
+
+        ``smooth``: glide there, see `_glide_from`.
+        """
         if not self._zoom_enabled or factor <= 0:
             return
+        start = self._shown_center(), self.transform().m11()
+        self._finish_glide()
         if anchor is None:
             anchor = QPointF(self.viewport().rect().center())
         before = self.mapToScene(anchor.toPoint())
@@ -839,16 +882,92 @@ class ImageView(QGraphicsView):
         # keep the image point under the anchor in place
         after = self.mapToScene(anchor.toPoint())
         self._scroll_by_scene(before - after)
+        if smooth:
+            self._glide_from(*start)
 
-    def center_on(self, point: QPointF) -> None:
+    def center_on(self, point: QPointF, *, smooth: bool = False) -> None:
         """Move the zoomed view to an image position, as far as the image reaches."""
         if self._zoom_enabled:
-            self._scroll_by_scene(
-                point - self.mapToScene(self.viewport().rect()).boundingRect().center()
-            )
+            start = self._shown_center(), self.transform().m11()
+            self._finish_glide()
+            self._scroll_by_scene(point - self._shown_center())
+            if smooth:
+                self._glide_from(*start)
+
+    def _shown_center(self) -> QPointF:
+        return self.mapToScene(self.viewport().rect()).boundingRect().center()
+
+    def _glide_from(self, center: QPointF, scale: float) -> None:
+        """Show the way from there to the present view, which counts from now on.
+
+        ``visible_image_rect`` already is the end: the analysis never uses a region in
+        between.
+        """
+        end = _Glide(
+            center,
+            scale,
+            self._shown_center(),
+            self.transform().m11(),
+            (self.horizontalScrollBar().value(), self.verticalScrollBar().value()),
+            self.visible_image_rect(),
+        )
+        if animations_enabled() and self.isVisible():
+            self._glide = end
+            self._show_glide(0.0)
+            self._glide_animation.start()
+
+    def _show_glide(self, progress: float) -> None:
+        glide = self._glide
+        if glide is None:
+            return
+        first, last = glide.start_scale, glide.end_scale
+        scale = first * (last / first) ** progress
+        # zooming: this share of the way keeps the point under the anchor in place
+        way = progress
+        if abs(last / first - 1) > 1e-6:
+            way = (1 / first - 1 / scale) / (1 / first - 1 / last)
+        self.setTransform(QTransform.fromScale(scale, scale))
+        self.centerOn(
+            glide.start_center + (glide.end_center - glide.start_center) * way
+        )
+
+    def _finish_glide(self) -> None:
+        glide, self._glide = self._glide, None
+        if glide is None:
+            return
+        self._glide_animation.stop()
+        self.setTransform(QTransform.fromScale(glide.end_scale, glide.end_scale))
+        self.horizontalScrollBar().setValue(glide.end_scroll[0])
+        self.verticalScrollBar().setValue(glide.end_scroll[1])
+
+    def flash(self) -> None:
+        """Light up the border of the image for a moment, e.g. after saving it."""
+        if animations_enabled() and self.isVisible():
+            self._flash_animation.stop()
+            self._flash_animation.start()
+
+    def _show_flash(self, opacity: float) -> None:
+        self._flash_opacity = opacity
+        self.viewport().update()
+
+    def _draw_flash(self, painter: QPainter) -> None:
+        image = self.viewportTransform().mapRect(self.img_item.sceneBoundingRect())
+        half = self.FLASH_WIDTH_PX / 2
+        border = image.intersected(QRectF(self.viewport().rect()))
+        painter.save()
+        painter.resetTransform()
+        painter.setOpacity(self._flash_opacity)
+        pen = QPen(QColor("white"), self.FLASH_WIDTH_PX)
+        pen.setJoinStyle(Qt.PenJoinStyle.MiterJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRect(border.adjusted(half, half, -half, -half))
+        painter.restore()
 
     def visible_image_rect(self) -> QRectF:
         """Part of the image inside the viewport, in image pixels."""
+        if self._glide is not None:
+            return QRectF(self._glide.end_rect)
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         return shown.intersected(self.img_item.sceneBoundingRect())
 
@@ -928,6 +1047,7 @@ class ImageView(QGraphicsView):
 
     def _scroll_by_scene(self, shift: QPointF):
         """Move the view by ``shift`` image pixels (limited to the image)."""
+        self._finish_glide()
         scale = self.transform().m11()
         for bar, value in (
             (self.horizontalScrollBar(), shift.x()),
@@ -1145,6 +1265,7 @@ class ImageView(QGraphicsView):
         """
         if not self._zoom_enabled:
             return ""
+        self._finish_glide()
         if self.transform().m11() <= self._fit_scale() * 1.001:
             return "full"
         center = self.visible_image_rect().center()
@@ -1163,6 +1284,7 @@ class ImageView(QGraphicsView):
             return
         if not (math.isfinite(x) and math.isfinite(y) and 0 < scale < math.inf):
             return
+        self._finish_glide()
         self._follow_view_size = False
         self.setTransform(QTransform.fromScale(scale, scale))
         self._clamp_zoom()
@@ -1212,6 +1334,8 @@ class ImageView(QGraphicsView):
             self._draw_circle_diameter(painter)
         if self.zoomed_in:
             self._draw_zoom_badge(painter)
+        if self._flash_opacity > 0:
+            self._draw_flash(painter)
 
     def scrollContentsBy(self, dx: int, dy: int) -> None:
         super().scrollContentsBy(dx, dy)
@@ -1226,6 +1350,7 @@ class ImageView(QGraphicsView):
         return self.roi.roi_rect_in_image()
 
     def resizeEvent(self, event: QResizeEvent) -> None:
+        self._finish_glide()
         super().resizeEvent(event)
         if self.sceneRect().isValid():
             old = event.oldSize()

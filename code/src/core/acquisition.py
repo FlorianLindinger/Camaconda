@@ -982,6 +982,7 @@ class AcquisitionLoop:
                     request.overwrite,
                     shown,
                 )
+                self.signals.snapshot_saved.emit()
                 self.signals.print_html.emit(saved_path_html(path))
             except Exception:
                 log.exception("Error saving the snapshot")

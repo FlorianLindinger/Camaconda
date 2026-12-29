@@ -332,6 +332,7 @@ class AppSignals(QObject):
     source_changed = Signal(object)  # the connected Camera or None
     connection_lost = Signal(str)  # key of the source that dropped
     action_finished = Signal(str)  # "snapshot" or "recording"
+    snapshot_saved = Signal()  # before action_finished; not after an error
     background_finished = Signal(object, bool)  # BackgroundRequest, saved successfully
     background_switched_off = Signal()
     averaging_over_budget = Signal(object)

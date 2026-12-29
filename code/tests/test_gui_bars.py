@@ -1085,6 +1085,42 @@ def test_center_on_peak_moves_the_roi_or_the_zoomed_view(window: "MainWindow"):
     assert "center_peak" not in window.bars._update_bottom_controls()
 
 
+def test_zoom_buttons_glide_but_the_analyzed_region_is_the_end_at_once(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    view, views = window.image_view, window.camera_views
+    window.resize(1400, 900)
+    window.docks["full"].raise_()
+    show_camera_image(window)
+    window.display_controls.roi_mode_radio.set_and_trigger(2)  # Zoomed
+    run_events_for(0.1)
+    frame = np.zeros((512, 640), np.uint8)
+    frame[300, 400] = 200
+    window.shared.display_frame.set(frame)
+
+    def steps() -> None:
+        view.reset_zoom()
+        views.zoom_region(2.0)
+        views.zoom_region(1.5)  # again while the first zoom still moves
+        views.center_on_peak()
+
+    steps()  # without animation
+    expected, scale = view.visible_image_rect(), view.transform().m11()
+    view.reset_zoom()
+    whole = view.transform().m11()
+    monkeypatch.setattr("src.gui.image_view.animations_enabled", returns(True))
+    steps()
+    assert view.visible_image_rect() == expected and view.zoomed_in
+    assert view.transform().m11() < scale  # the picture is still on its way
+    run_events_for(0.4)
+    assert view.visible_image_rect() == expected
+    assert view.transform().m11() == scale
+    views.zoom_region(0.01)
+    view.reset_zoom()  # another change ends the movement
+    run_events_for(0.3)
+    assert view.transform().m11() == pytest.approx(whole)
+
+
 def test_diagnostics_names_what_limits_the_frame_rate():
     from src.core.frame_timing import frame_rate_limit as _rate_limit
 
