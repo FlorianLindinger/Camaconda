@@ -1,6 +1,7 @@
 """Tabs, docks and dividers."""
 
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pytest
@@ -9,6 +10,7 @@ from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QAction, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
+    QApplication,
     QDockWidget,
     QMainWindow,
     QMenu,
@@ -18,10 +20,33 @@ from PySide6.QtWidgets import (
 )
 from src import config
 
-from tests.helpers import present, run_events_for
+from tests.helpers import present, run_events_for, saved_in
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
+
+
+def test_metrics_starts_beside_the_image_with_the_same_width(
+    qapp: QApplication, tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+
+    window = MainWindow(open_profile=saved_in(tmp_path / "state"))
+    try:
+        window.show()
+        for width in (1400, 1100):
+            window.resize(width, 900)
+            run_events_for(0.3)
+            full, metrics = window.docks["full"], window.docks["metrics"]
+            assert window._visible_docks == {"full", "metrics"}
+            assert full.geometry().right() < metrics.geometry().left()
+            assert abs(full.width() - metrics.width()) <= 2
+        tabs = window.workspace.tabifiedDockWidgets(full)
+        # the ROI view is hidden in Zoomed mode, the default
+        others = set(window.docks.values()) - {full, metrics, window.docks["roi"]}
+        assert set(tabs) == others
+    finally:
+        window.close()
 
 
 def test_docks_can_move_but_have_no_close_or_float_buttons(window: "MainWindow"):

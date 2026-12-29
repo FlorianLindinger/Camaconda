@@ -348,7 +348,7 @@ class Captures(QObject):
         self.window.camera_controls.take_bg_button.start_running_appearance(
             "Saving Background..."
         )
-        self.window.bars.status_bg_button.start_running_appearance("BG")
+        self.window.bars.status_bg_button.start_running_appearance("Take BG")
         return True
 
     @Slot(object, bool)

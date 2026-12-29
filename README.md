@@ -14,14 +14,14 @@ color, fits a rotated two-dimensional Gaussian, measures ISO 11146 second-moment
 (D4σ) and D80, plots profiles and trends over time, warns when the camera approaches
 saturation, and saves snapshots, recordings and long-term measurements.
 
-![Camaconda showing a tilted Gaussian fit and beam contours beside six live Metrics plots](code/src/docs/camaconda.png)
+![Camaconda showing a tilted Gaussian fit and beam contours beside three live Metrics plots](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda.png)
 
 *Simulated beam with live history in the Metrics tab.* **1** Camera or simulator selection.
 **2** Peak camera power as a percentage of the configured camera range.
 **3** Dashed 1/e² ellipse from the Gaussian fit. **4** Measured contours: white marks 50 % of
-peak power and orange marks 13.5 %. **5** Live plots of power, beam width and position.
+peak power and orange marks 13.5 %. **5** Live plots of power and beam width; more can be added.
 
-![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](code/src/docs/camaconda_3d_profile.png)
+![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda_3d_profile.png)
 
 *Simulated beam with a weaker second spot: the 3D tab beside Profile Mean. The grid in the 3D view is
 the Gaussian fit, white above and black below the measured surface. The dashed lines are the same
@@ -65,15 +65,15 @@ Both recordings use Camaconda's simulated camera.
 
 ### Moving beam and live Metrics
 
-![Moving simulated beam beside the live Metrics plots as the image zooms and camera gain changes](code/src/docs/camaconda_live_demo.webp)
+![Moving simulated beam beside the live Metrics plots as the image zooms and camera gain changes](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda_live_demo.webp)
 
-The beam drifts across the image as the **Metrics** tab tracks its horizontal and vertical
-position and width. Zoom changes the part of the image being analyzed. Increasing camera gain
+The beam moves across the image and changes its shape as the **Metrics** tab tracks its power
+and width. Zoom changes the part of the image being analyzed. Increasing camera gain
 raises the peak on both the power bar and the Peak power plot.
 
 ### 3D surface and beam profiles
 
-![Rotating 3D beam surface beside horizontal and vertical peak profiles in Camaconda](code/src/docs/camaconda_3d_demo.webp)
+![Rotating 3D beam surface beside horizontal and vertical peak profiles in Camaconda](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda_3d_demo.webp)
 
 Rotate the 3D surface to see the main beam and its weaker reflection. **Profile Max** shows
 the peak signal along both axes beside the surface.
@@ -121,7 +121,7 @@ Close Camaconda and delete:
 Python 3.10 or newer with:
 
 ```
-pip install PySide6 pyqtgraph PyOpenGL numpy scipy opencv-python tifffile pyserial comtypes
+pip install PySide6 pyqtgraph PyOpenGL numpy opencv-python tifffile pyserial comtypes
 # optional, Seek Thermal: pip install pyusb libusb
 ```
 
@@ -129,8 +129,9 @@ Start with `python code/main.py`.
 
 ### First steps
 
-1. Select a camera in the source list at the top of the sidebar. To try the application
-   without hardware, enable **Advanced → Debug → Debug: Simulated beam**.
+1. Select a camera with **Choose camera…** on the image or in the source list at the top of the
+   sidebar. To try the application without hardware, enable
+   **Advanced → Debug → Debug: Simulated beam**.
 2. Adjust exposure and gain until the peak stays below 100 %.
 3. Block the beam, take a background (**Ctrl+B**) and enable **Subtract Background**.
 4. Set the pixel size under **Camera** to obtain widths and positions in µm.
@@ -483,7 +484,7 @@ If a value is missing, set that control and take a new background to check the m
 
 ### Power warnings
 
-A banner appears when the peak exceeds the warning level of the camera (**Advanced → Warnings**,
+A banner over the top of the panels appears when the peak exceeds the warning level of the camera (**Advanced → Warnings**,
 99 % by default). At 100 %, the taskbar button also flashes, and **Advanced → Warnings** can
 add a Windows notification. **Camera → Auto-lower
 exposure** shortens the exposure when the peak exceeds a target level.
@@ -700,10 +701,12 @@ services.
 
 ## License
 
-Camaconda is released under the MIT License; see [LICENSE](LICENSE).
-[Third-party notices](THIRD_PARTY_NOTICES.md) names the parts by others, such as the code from
-libseek-thermal. **Advanced → Licenses…** shows both with the license texts of Qt, Python and all
-packages. The launcher in `code/pyapp/DONT_CHANGE` is
-PyApp-Template's, under the MIT License in `code/pyapp/DONT_CHANGE/LICENSE.md`. FLIR
-Spinnaker/PySpin and DataRay software are installed separately under their manufacturers'
-licenses.
+**What you may do:** use, change and share Camaconda for free, also commercially. Keep the license notices.
+
+- **This repository:** Camaconda's own code is under the [MIT License](LICENSE). A few included parts have
+  other licenses, listed in [Third-party notices](THIRD_PARTY_NOTICES.md).
+- **The `.exe`, and the folder after Setup:** they also contain Python, Qt/PySide6, FFmpeg and Aravis (LGPL)
+  and other packages under their own licenses. If you share them, follow those licenses too.
+  **Advanced → Licenses…** shows all texts.
+
+Camera manufacturers' software, such as FLIR Spinnaker/PySpin and DataRay, is not included and has its own terms.

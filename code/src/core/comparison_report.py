@@ -228,10 +228,13 @@ def _draw_profiles(
     painter.rotate(-90)
     painter.drawText(QRect(-120, -11, 240, 22), center, value_label)
     painter.restore()
-    styles = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine)
+    dashes = (None, [5, 7])  # line widths; the gaps of Qt's own style are too small
     names = ("Reference", "Current")
-    for row, (style, color, name) in enumerate(zip(styles, _LINE_COLORS, names)):
-        painter.setPen(QPen(QColor(color), 2, style))
+    for row, (dash, color, name) in enumerate(zip(dashes, _LINE_COLORS, names)):
+        pen = QPen(QColor(color), 2)
+        if dash is not None:
+            pen.setDashPattern(dash)
+        painter.setPen(pen)
         positions, values = profiles[row]
         painter.drawPolyline(
             [

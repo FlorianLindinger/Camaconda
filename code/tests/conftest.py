@@ -62,6 +62,9 @@ def window(qapp: "QApplication", tmp_path: Path):
     win.show()
     assert win.display_controls.roi_mode_radio.get() == RoiMode.ZOOMED  # default
     win.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ROI)  # most tests
+    # most tests: all panels as tabs, with the image in front
+    win.workspace.return_to_tabs(win.docks["metrics"], show=False)
+    win.docks["full"].raise_()
     try:
         yield win
     finally:

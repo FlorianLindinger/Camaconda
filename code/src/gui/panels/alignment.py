@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 from src.core.state import MetricSample, Settings, SharedData
+from src.gui.panels.empty_hint import EmptyHint
 
 #: x, y in image pixels, counted from the left and from the bottom row
 Position = tuple[float, float]
@@ -107,7 +108,9 @@ class AlignmentView(QWidget):
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
             painter.fillRect(self.rect(), QColor("#101418"))
             area, text_area = self._areas()
-            if state.target is not None:
+            if state.target is None:  # no map: the text gets its place too
+                text_area = QRectF(self.rect()).adjusted(12, 8, -12, -8)
+            else:
                 painter.save()
                 painter.setClipRect(area)
                 self._draw_map(painter, area, state.target, color)
@@ -207,7 +210,12 @@ class AlignmentView(QWidget):
         painter.setPen(color)
         painter.drawText(
             area,
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+            Qt.AlignmentFlag.AlignVCenter
+            | (
+                Qt.AlignmentFlag.AlignHCenter
+                if self.state.target is None
+                else Qt.AlignmentFlag.AlignLeft
+            ),
             "\n".join(lines),
         )
 
@@ -281,6 +289,14 @@ class AlignmentPanel(QWidget):
             "Full Screen",
             tooltip="Show it on the whole screen; Esc or a double click ends it",
         )
+        self.use_beam_button = Button(
+            self._set_to_beam,
+            "Use current beam position",
+            tooltip="The same as Target = Beam. Needs a measured beam position.",
+        )
+        self.hint = EmptyHint(
+            "Set the position the beam should reach.", self.use_beam_button
+        )
         controls = ScrollingRow()
         controls.addWidget(self.source_dropdown)
         controls.addWidget(self.beam_button)
@@ -294,6 +310,8 @@ class AlignmentPanel(QWidget):
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(controls)
         layout.addWidget(self.view, 1)
+        layout.addWidget(self.hint, 1)
+        self.view.hide()  # until there is a target
         self._timer = QTimer(self, interval=50)
         self._timer.timeout.connect(self.refresh)
 
@@ -331,6 +349,9 @@ class AlignmentPanel(QWidget):
             unit,
         )
         self.beam_button.setEnabled(beam is not None)
+        self.use_beam_button.setEnabled(beam is not None)
+        self.hint.setVisible(self._target is None)
+        self.view.setVisible(self._target is not None)
         self.view.show_state(state)
         if self.full_screen_view is not None:
             self.full_screen_view.show_state(state)

@@ -305,6 +305,10 @@ class Drawing(QObject):
         rgb = self.window.current_image
         rows, columns, ch = rgb.shape
         frame = self.window.shared.display_frame.get()
+        if frame is None:  # a message like "No Camera Selected" replaces the image
+            if self.window._camera_image_shown:
+                self.window.camera_views.save_camera_view()
+            self.window.image_view.set_message_shown(True)
         # small images come with every pixel doubled, for finer lines
         doubled = frame is not None and (rows, columns) == (
             2 * frame.shape[0],
@@ -327,8 +331,12 @@ class Drawing(QObject):
             h,
             w,
         )
-        if self.window._camera_view_pending and self.window._camera_image_shown:
-            self.window.camera_views.restore_camera_view()
+        if self.window._camera_image_shown:
+            pending = self.window._camera_view_pending
+            self.window.image_view.set_message_shown(False, keep_zoom=not pending)
+            if pending:
+                self.window.camera_views.restore_camera_view()
+        self.window.camera_views.sync_image_title()
         visible = self.window.image_view.visible_image_rect()
         self.window.settings.visible_shape = (
             int(visible.height()),

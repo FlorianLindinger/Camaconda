@@ -47,6 +47,27 @@ def draw_bolt(painter: QPainter) -> None:
     )
 
 
+def draw_window(painter: QPainter) -> None:
+    """A window with a title bar and a beam profile in it."""
+    painter.drawRoundedRect(QRectF(1.5, 2.5, 13, 11), 1.5, 1.5)
+    painter.drawLine(QPointF(1.5, 5.8), QPointF(14.5, 5.8))
+    painter.drawPolyline(
+        _polygon((3.5, 11.5), (6, 11), (8, 7.5), (10, 11), (12.5, 11.5))
+    )
+
+
+def draw_zoom_in(painter: QPainter) -> None:
+    draw_zoom_out(painter)
+    painter.drawLine(QPointF(6.5, 4), QPointF(6.5, 9))
+
+
+def draw_zoom_out(painter: QPainter) -> None:
+    """A magnifier with a minus in it."""
+    painter.drawEllipse(QRectF(1.5, 1.5, 10, 10))
+    painter.drawLine(QPointF(10.2, 10.2), QPointF(14.5, 14.5))
+    painter.drawLine(QPointF(4, 6.5), QPointF(9, 6.5))
+
+
 # --- Private helpers ---
 
 

@@ -31,6 +31,7 @@ from src.core.acquisition import AcquisitionLoop
 from src.core.capture_requests import FrameCapture, FrameCaptureResult
 from src.core.session import captures_folder
 from src.core.state import Settings
+from src.gui.panels.empty_hint import EmptyHint
 from src.gui.panels.live_plot import LivePlot
 
 log = logging.getLogger(__name__)
@@ -217,6 +218,12 @@ class M2Panel(QWidget):
         layout.addWidget(controls)
         layout.addWidget(self.results_label)
         layout.addWidget(splitter, 1)
+        self._results_area = splitter
+        self.hint = EmptyHint(
+            "Move the camera along the beam and capture its size at each position.\n"
+            "Start above: type the first Position, then press Capture Point."
+        )
+        layout.addWidget(self.hint, 1)
         self._refresh()
 
     @property
@@ -519,6 +526,9 @@ class M2Panel(QWidget):
                 for p in self.points
             ]
         points = self.points
+        self.hint.setVisible(not points)
+        for widget in (self.results_label, self._results_area):
+            widget.setVisible(bool(points))
         in_um = bool(points) and all(p.pixel_size_um for p in points)
         unit = "µm" if in_um else "px"
         z = np.array([p.z_mm for p in points], dtype=np.float64)
@@ -649,7 +659,7 @@ class M2Panel(QWidget):
     ) -> str:
         points = self.points
         if not points:
-            return "Enter the position, then capture a point."
+            return ""  # the hint is shown
         if not in_um:
             return "Set the camera pixel size, then choose Apply pixel size to calibrate missing points."
         if self.beam_axes_checkbox.get() and self.beam_angle_deg is None:

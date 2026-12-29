@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QDockWidget
 from src import config
 from src.core.state import Status
+from src.gui.panels.live_plot import DASHED, DOTTED
 from src.gui.sidebar.display import RoiMode
 
 from tests.helpers import (
@@ -91,6 +92,8 @@ def test_plots_are_made_when_their_tab_is_first_shown(
 
     def start() -> "MainWindow":
         win = MainWindow(open_profile=saved_in(tmp_path / "state"))
+        win.workspace.return_to_tabs(win.docks["metrics"], show=False)
+        win.docks["full"].raise_()
         win.show()
         run_events_for(0.3)
         return win
@@ -134,6 +137,7 @@ def test_plots_are_made_when_their_tab_is_first_shown(
 def test_long_term_tab_opened_during_a_run_shows_its_samples(window: "MainWindow"):
     panel = window.stability_panel
     assert not panel._plots_built
+    assert not panel.hint.isHidden() and panel.plot_scroll.isHidden()
     panel.run.start(60)
     for i in range(3):
         panel.run.add(panel.run.start_time + i, {"max": 50.0 + i})
@@ -143,6 +147,7 @@ def test_long_term_tab_opened_during_a_run_shows_its_samples(window: "MainWindow
     window.docks["stability"].raise_()
     run_events_for(0.1)
     assert panel._plots_built
+    assert panel.plot_scroll.isVisible() and panel.hint.isHidden()
     assert panel.plots["max"].get_current_value() == 52
     panel.run.stop()
 
@@ -307,8 +312,8 @@ def test_metric_toggles_and_distinct_tracking_lines(window: "MainWindow"):
     metrics.track_min_button.setChecked(True)
     low = plot._extremes["min"].line
     high = plot._extremes["max"].line
-    assert low.pen.style() == Qt.PenStyle.DotLine
-    assert high.pen.style() == Qt.PenStyle.DashLine
+    assert low.pen.dashPattern() == list(DOTTED)
+    assert high.pen.dashPattern() == list(DASHED)
     # bold and opaque: easy to see over the data
     assert high.pen.widthF() == low.pen.widthF() == 2
     assert high.pen.color() != low.pen.color()

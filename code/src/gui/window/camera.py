@@ -226,6 +226,8 @@ class CameraManager(QObject):
     def _on_network_searched(self, found: dict[type[Camera], list[Source]]) -> None:
         self._network_search_running = False
         self._next_network_search = time.monotonic() + NETWORK_SEARCH_PAUSE_S
+        # an open list drops down again for new entries: not for "nothing found"
+        found = {cls: sources for cls, sources in found.items() if sources}
         if found == self._network_sources:
             return
         self._network_sources = found
@@ -254,11 +256,13 @@ class CameraManager(QObject):
     @Slot(object)
     def _on_sources_searched(self, found: list[Source] | None) -> None:
         self.searching = False
+        before = self.window._camera_sources
         if found is not None:
             self.window._camera_sources = {source.key: source for source in found}
         for dropdown in self.window.findChildren(SourceDropdown):
             dropdown.update_text()
-            dropdown.refresh_if_open()
+            if self.window._camera_sources != before:  # it drops down again
+                dropdown.refresh_if_open()
         self.search_finished.emit()
 
     def _apply_camera_selection(self, key: str) -> None:
@@ -294,6 +298,7 @@ class CameraManager(QObject):
             self.window._disconnected_source = None
             self.window.status_reports.update_warning_banner(immediate=True)
             self.window.acquisition.request_reconnect()
+        self.window.camera_chooser.set_shown(not key)
 
     def auto_exposure_available(self) -> bool:
         camera = self.window._camera

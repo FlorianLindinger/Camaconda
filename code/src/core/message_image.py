@@ -40,7 +40,7 @@ def no_camera_message(
     if not source:
         return (
             "No Camera Selected",
-            "Choose a camera under Camera in the sidebar, or press Connect.",
+            "Choose a camera below, or press Connect under Camera in the sidebar.",
         )
     reason = f"{error}\n" if error else ""
     if was_connected:

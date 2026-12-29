@@ -894,10 +894,11 @@ class AcquisitionLoop:
         self._display_shape = None
         if self.settings.roi_image_shape is not None:  # else: no window sets it
             self.settings.roi_image_shape = (0, 0)
+        # before the message: the window tells by it that no camera image follows
+        self.shared.display_frame.set(None)
         self.shared.display_rgb.set(no_camera_image(title, detail))
         self.shared.analysis_frame.set(None)
         self.shared.beam_sizes.set(None)
-        self.shared.display_frame.set(None)
         self.shared.diff_frame.set(None)
         self.shared.profiles.set(None)
         self._profile_averages.clear()

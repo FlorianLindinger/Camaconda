@@ -26,7 +26,15 @@ from src.gui.bottom_bar import (
     readout_segments,
     readout_values,
 )
-from src.gui.icons import draw_bolt, draw_flag, draw_target, set_symbol
+from src.gui.icons import (
+    draw_bolt,
+    draw_flag,
+    draw_target,
+    draw_window,
+    draw_zoom_in,
+    draw_zoom_out,
+    set_symbol,
+)
 from src.gui.image_view import distance_text
 from src.gui.label_field import LabelField
 from src.gui.per_camera import camera_icon, with_note
@@ -85,7 +93,7 @@ class Bars(QObject):
         self.status_activity.setStyleSheet("color: #e5484d; font-weight: 700;")
         self.status_bg_button = Button(
             self.window.captures.on_take_background_click,
-            "BG",
+            "Take BG",
             tooltip="Take background (Ctrl+B)",
         )
         self.status_label_field = LabelField(
@@ -97,9 +105,10 @@ class Bars(QObject):
         )
         self.status_screenshot_button = Button(
             self.window.captures.on_screenshot_click,
-            "Screen",
+            "",
             tooltip="Save annotated screenshot",
         )
+        set_symbol(self.status_screenshot_button.widget, draw_window)
         self.status_screenshot_button.widget.setAccessibleName(
             "Save annotated screenshot"
         )
@@ -107,8 +116,6 @@ class Bars(QObject):
             self.window.captures.on_subtract_background_change,
             restore_closed_state=False,
         )
-        # the symbol goes to the right of the text
-        self.status_bg_button.widget.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         self.status_bg_button.widget.setAccessibleName("Take background")
         self.status_snapshot_button.widget.setAccessibleName("Snapshot")
         self.status_bg_checkbox.widget.setText("Sub. BG")
@@ -184,12 +191,16 @@ class Bars(QObject):
         zoom_layout.setContentsMargins(0, 0, 0, 0)
         zoom_layout.setSpacing(2)
         self._zoom_buttons: list[Button] = []
-        for text, factor, name in (("+", 1.25, "Zoom in"), ("−", 1 / 1.25, "Zoom out")):
+        for draw, factor, name in (
+            (draw_zoom_in, 1.25, "Zoom in"),
+            (draw_zoom_out, 1 / 1.25, "Zoom out"),
+        ):
             button = Button(
                 partial(self.window.camera_views.zoom_region, factor),
-                text,
+                "",
                 tooltip=f"{name}: the ROI in ROI mode, the view in Zoomed mode",
             )
+            set_symbol(button.widget, draw)
             button.widget.setAccessibleName(name)
             zoom_layout.addWidget(button)
             self._zoom_buttons.append(button)
@@ -222,8 +233,8 @@ class Bars(QObject):
             "visual_gain": self.status_digital_gain_selector,
             "conditions": self.status_conditions_button,
             "measure": self.status_measure_button,
-            "zoom": self.status_zoom_controls,
             "center_peak": self.status_center_button,
+            "zoom": self.status_zoom_controls,
             "performance": self.status_performance_button,
         }
         for control in self.status_controls.values():
@@ -336,9 +347,7 @@ class Bars(QObject):
     def set_icons(self) -> None:
         """Draw the icons in the text color, also after it changed."""
         color = self.window.palette().buttonText().color()
-        icon = camera_icon(color)
-        self.status_snapshot_button.widget.setIcon(icon)
-        self.status_bg_button.widget.setIcon(icon)
+        self.status_snapshot_button.widget.setIcon(camera_icon(color))
         self.status_captures_button.widget.setIcon(_folder_icon(color))
         self._record_icons = (_record_icon(color), _stop_icon())
         recording = self.window.acquisition.recorder.is_recording
@@ -354,19 +363,18 @@ class Bars(QObject):
         self.status_digital_gain_selector.setFixedWidth(
             round(206 * scale("visual_gain"))
         )
-        for button in self._zoom_buttons:
-            button.widget.setFixedWidth(round(27 * scale("zoom")))
         self.status_average_selector.setFixedWidth(round(90 * scale("averaging")))
         # shrinks in a narrow window
         self.status_label_field.setMinimumWidth(round(100 * scale("label")))
         self.status_label_field.setMaximumWidth(round(420 * scale("label")))
         for key, button in (
-            ("background", self.status_bg_button),
             ("snapshot", self.status_snapshot_button),
+            ("screenshot", self.status_screenshot_button),
             ("record", self.status_record_button),
             ("captures", self.status_captures_button),
             ("report", self.status_report_button),
             ("center_peak", self.status_center_button),
+            *(("zoom", button) for button in self._zoom_buttons),
             ("performance", self.status_performance_button),
         ):
             icon_size = round(16 * scale(key))

@@ -4,6 +4,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, TypeVar
 
+import numpy as np
 import pyqtgraph as pg
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import (
     StatePaths,
@@ -45,6 +46,21 @@ def records(calls: list[tuple[object, ...]]) -> Callable[..., None]:
         calls.append(args)
 
     return fake
+
+
+def show_camera_image(
+    window: "MainWindow", shape: tuple[int, int] = (512, 640)
+) -> None:
+    """Show a black image as if from a camera; without one, zooming is off."""
+    window._camera_waits = False  # the end of the camera search would start the thread
+    # no other frames or messages; only quit() waits for a connection attempt to end
+    window.threads[0].quit()
+    run_events_for(0.1)
+    # shortly after a resize, images are skipped: a camera would send the next one
+    window._layout_interaction_deadline = 0.0
+    window.shared.display_frame.set(np.zeros(shape, np.float32))
+    window.shared.display_rgb.set(np.zeros((*shape, 3), np.uint8))
+    run_events_for(0.2)
 
 
 def saved_in(folder: Path) -> Callable[[], UserState]:

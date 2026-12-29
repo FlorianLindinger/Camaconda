@@ -6,11 +6,11 @@ from dataclasses import dataclass
 import numpy as np
 import pyqtgraph as pg
 from numpy.typing import ArrayLike
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor, QPalette, QPen
 from PySide6.QtWidgets import QApplication
 from src import config
-from src.gui.panels.live_plot import LivePlot
+from src.gui.panels.live_plot import DASHED, DOTTED, LivePlot
 
 #: highest/lowest-value lines of the metric plots: (light theme, dark theme)
 # vertical lines at changes of the exposure and of the ROI size (light and dark theme)
@@ -61,7 +61,7 @@ class MetricTimePlot(LivePlot):
         self._pin_value: float | None = None  # while the pin line is shown
         self._pin = pg.InfiniteLine(
             angle=0,
-            pen=pg.mkPen("#808080", width=1.5, style=Qt.PenStyle.DashLine),
+            pen=pg.mkPen("#808080", width=1.5, dash=DASHED),
             label="PIN",
             labelOpts=_line_label(2, color="#808080"),
         )
@@ -73,7 +73,7 @@ class MetricTimePlot(LivePlot):
             self._extremes[kind] = _Extreme(line)
         # over the full height, without any effect on the axis ranges
         self.exposure_marks, self.region_marks = (
-            pg.VTickGroup(pen=pg.mkPen(color, width=1, style=Qt.PenStyle.DashLine))
+            pg.VTickGroup(pen=pg.mkPen(color, width=1, dash=DASHED))
             for color in (EXPOSURE_MARK_COLOR, REGION_MARK_COLOR)
         )
         for marks in (self.exposure_marks, self.region_marks):
@@ -97,8 +97,8 @@ class MetricTimePlot(LivePlot):
         for kind, extreme in self._extremes.items():
             color = QColor(EXTREME_LINE_COLORS[kind][int(dark)])
             line = extreme.line
-            style = Qt.PenStyle.DashLine if kind == "max" else Qt.PenStyle.DotLine
-            line.setPen(pg.mkPen(color, width=2, style=style))
+            dash = DASHED if kind == "max" else DOTTED
+            line.setPen(pg.mkPen(color, width=2, dash=dash))
             line.label.setColor(color)
         if self._extremes:  # not while the base class is set up
             text = QApplication.palette().color(QPalette.ColorRole.WindowText)

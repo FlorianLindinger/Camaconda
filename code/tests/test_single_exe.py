@@ -32,7 +32,12 @@ def test_license_text_covers_qt_python_and_the_packages():
         "GNU LESSER GENERAL PUBLIC LICENSE",
         "GNU GENERAL PUBLIC LICENSE",
         "PYTHON SOFTWARE FOUNDATION LICENSE",
+        "https://code.qt.io",
+        "https://ffmpeg.org/download.html",
+        "FFmpeg is redistributed within",  # OpenCV's notice, before the LGPL 2.1
+        "Version 2.1, February 1999",
         "Chris Liechti",  # pyserial's wheel has no license file
+        "SciPy Developers",  # part of the fit is adapted from SciPy
         "NumPy Developers",  # the years depend on the version
     ):
         assert expected in text, expected

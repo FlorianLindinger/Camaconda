@@ -11,14 +11,14 @@ import numpy as np
 import pytest
 from pyapp.DONT_CHANGE.toolkit.choices import SourceDropdown
 from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QWidget
 from src import config
 from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BarPlacement
-from src.gui.sidebar.display import RoiMode, StartZoom
+from src.gui.sidebar.display import RoiMode
 
 from tests.helpers import (
     present,
@@ -27,6 +27,7 @@ from tests.helpers import (
     run_events_for,
     save_values,
     saved_in,
+    show_camera_image,
 )
 
 if TYPE_CHECKING:
@@ -52,6 +53,9 @@ def test_simulated_source_runs_with_fit(window: "MainWindow"):
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
+    run_events_for(0.2)
+    image_before = window.image_view.mapTo(window, QPoint())
+    size_before = window.image_view.size()
     sidebar_before = window.sidebar.column.mapTo(window, QPoint())
     window.status_reports.on_status(Status(max_percent=100.0))
     assert window.get_banner_showing_state()
@@ -59,11 +63,17 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     window.status_reports.on_status(Status(max_percent=120.0))
     assert window.get_banner_showing_state()
     present(present(window.centralWidget()).layout()).activate()
-    assert (
-        window.top_banner.geometry().bottom()
-        <= window.workspace.mapTo(present(window.centralWidget()), QPoint()).y()
-    )
-    # above the image only: the sidebar stays where it was and stays clickable
+    run_events_for(0.1)
+    # drawn over the top of all panels, below their tabs: nothing moves
+    assert window.image_view.mapTo(window, QPoint()) == image_before
+    assert window.image_view.size() == size_before
+    banner = window.top_banner
+    assert banner.mapTo(window, QPoint()).y() == image_before.y()
+    assert banner.width() == window.workspace.width()
+    # the mouse reaches the image below it
+    center = banner.mapTo(window, banner.rect().center())
+    assert window.childAt(center) is window.image_view.viewport()
+    # over the panels only: the sidebar stays where it was and stays clickable
     assert window.sidebar.column.mapTo(window, QPoint()) == sidebar_before
     banner_left = window.top_banner.mapTo(window, QPoint()).x()
     assert banner_left >= sidebar_before.x() + window.sidebar.column.width()
@@ -78,6 +88,31 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     assert window.get_banner_showing_state()  # the dip restarted the wait
     run_events_for(config.BANNER_HOLD_S * 0.6)
     assert not window.get_banner_showing_state()
+
+
+def test_warning_covers_every_tab_and_is_cut_out_of_the_3d_window(
+    window: "MainWindow",
+):
+    from PySide6.QtGui import QWindow
+
+    window.status_reports.on_status(Status(max_percent=120.0))
+    banner = window.top_banner
+    area = present(banner.parentWidget())
+    for key in ("profile", "alignment", "full"):
+        window.docks[key].raise_()
+        run_events_for(0.1)
+        assert banner.isVisible()
+        # in front of the workspace, also after a panel in it was raised
+        order = area.children()
+        assert order.index(banner) > order.index(window.workspace)
+    # the 3D view is a window of its own, which the system draws over the banner
+    native = QWindow()
+    native.setGeometry(QRect(banner.mapToGlobal(QPoint(0, 30)), QSize(200, 300)))
+    window.warning_banner.cut_out_of(native)
+    left = banner.height() - 30
+    assert native.mask().boundingRect() == QRect(0, left, 200, 300 - left)
+    window.set_banner_showing_state(False)
+    assert native.mask().isEmpty()
 
 
 def test_power_warning_toggle_confirms_and_restores_per_camera(
@@ -162,7 +197,7 @@ def test_open_source_list_keeps_all_entries_without_the_selected_camera(
     original = window.camera_controls.source_dropdown
     copy = next(
         dropdown
-        for dropdown in window.findChildren(SourceDropdown)
+        for dropdown in window.sidebar.findChildren(SourceDropdown)
         if dropdown is not original and dropdown.isVisible()
     )
     original.set("gone")  # selected, but unplugged
@@ -345,6 +380,7 @@ def test_new_pointgrey_starts_at_minimum_exposure_and_zero_gain(
 
 
 def test_exposure_and_gain_sliders(window: "MainWindow"):
+    window._sidebar_sections["Camera"].set(True)  # starts folded
     selector = window.camera_controls.exposure_selector
     selector.set_slider_range((10.0, 10000.0), logarithmic=True)
     assert present(selector.slider).isVisibleTo(window)
@@ -623,11 +659,12 @@ def test_disconnect_warning_uses_top_banner_and_clears_on_reconnection(
     assert window.top_banner.styleSheet() == red_style
 
 
-def test_start_zoom_is_asked_and_remembered_per_camera(window: "MainWindow"):
+def test_start_zoom_is_kept_or_undone_per_camera(window: "MainWindow"):
     from cameras import Camera
 
     window.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ZOOMED)
-    view, banner = window.image_view, window.start_zoom_banner
+    view = window.image_view
+    show_camera_image(window)
     title = window.docks["full"].windowTitle
 
     def start() -> None:  # like the first frames of a camera after a start of the app
@@ -640,18 +677,73 @@ def test_start_zoom_is_asked_and_remembered_per_camera(window: "MainWindow"):
         window.status_reports.refresh_health()
 
     start()
-    assert not banner.isHidden() and title() == "Zoomed Image"
-    window.camera_views._answer_start_zoom(None, True)
-    assert banner.isHidden() and not window.camera_views.zoomed_in()
+    assert window.camera_views.zoomed_in() and title() == "Zoomed Image"
+    dropdown = window.display_controls.start_zoom_dropdown
+    assert dropdown.get() == "Keep the zoom"
+    dropdown.set_and_trigger("Zoom out")
+    start()
+    assert not window.camera_views.zoomed_in()
     assert title() == "Full Image"  # in Zoomed mode with the whole image shown
+    dropdown.set_and_trigger("Keep the zoom")
     start()
-    assert not banner.isHidden()  # not remembered
-    window.camera_views._answer_start_zoom(StartZoom.ZOOM_OUT, True)
-    start()
-    assert banner.isHidden() and not window.camera_views.zoomed_in()
-    window.display_controls.start_zoom_dropdown.set_and_trigger("Keep the zoom")
-    start()
-    assert banner.isHidden() and window.camera_views.zoomed_in()
+    assert window.camera_views.zoomed_in()
+
+
+def test_zoom_without_a_camera_and_at_the_start_of_each_camera(window: "MainWindow"):
+    from cameras import Camera
+
+    window.threads[0].pause()  # the frames come from this test
+    run_events_for(0.3)
+    window.resize(1400, 900)
+    view, acquisition = window.image_view, window.acquisition
+    window.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ZOOMED)
+
+    def connect(serial: str) -> None:
+        camera = Camera()
+        camera.serial_number = serial
+        window.camera_manager.on_source_changed(None)
+        window.camera_manager.on_source_changed(camera)
+        window._last_status = Status(max_percent=50)
+
+    def show_message() -> None:
+        acquisition.reset_display("Camera Disconnected")
+        run_events_for(0.2)
+        view.zoom_by(4)
+        assert view.visible_fraction() > 0.99 and view.zoom_enabled
+        assert window.docks["full"].windowTitle() == "Full Image"
+
+    show_message()  # no camera yet: whole message, not the default ROI
+    connect("A")
+    show_camera_image(window)  # as large as the message
+    assert not view.zoomed_in  # new camera
+    view.zoom_by(4)
+    zoomed = view.get_zoom_state()
+
+    show_message()  # an interruption, the camera object stays
+    show_camera_image(window)
+    assert view.get_zoom_state() == zoomed
+
+    show_message()  # the message comes before the camera is reported as gone
+    connect("A")
+    show_camera_image(window)
+    assert view.get_zoom_state() == zoomed
+
+    connect("B")  # without a message in between
+    show_camera_image(window)
+    assert not view.zoomed_in
+    connect("A")
+    show_camera_image(window)
+    assert view.get_zoom_state() == zoomed  # known camera
+
+    show_message()  # also with an image of another size than the message
+    connect("C")
+    show_camera_image(window, (300, 400))
+    assert not view.zoomed_in
+    view.zoom_by(3)
+    zoomed = view.get_zoom_state()
+    show_message()
+    show_camera_image(window, (300, 400))
+    assert view.get_zoom_state() == zoomed
 
 
 def test_orientation_and_color_range_are_remembered_per_camera(window: "MainWindow"):
@@ -1355,6 +1447,80 @@ def test_opening_the_list_adds_network_cameras_when_they_are_found(
     assert dropdown.widget.view().isVisible()
     dropdown.widget.hidePopup()
     assert len(searches) == 1  # adding the camera to the list didn't search again
+
+
+def test_an_open_list_does_not_drop_down_again_if_no_network_camera_is_found(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import AravisCamera
+
+    monkeypatch.setattr(
+        "src.gui.window.camera.list_network_sources", returns({AravisCamera: []})
+    )
+    monkeypatch.setattr("src.gui.window.camera._has_wired_network", returns(True))
+    dropdown = window.camera_controls.source_dropdown
+    refreshed: list[tuple[object, ...]] = []
+    monkeypatch.setattr(type(dropdown), "refresh_if_open", records(refreshed))
+    dropdown.widget.showPopup()
+    manager = window.camera_manager
+    deadline = time.monotonic() + 5
+    while manager._network_search_running and time.monotonic() < deadline:
+        run_events_for(0.05)
+    dropdown.widget.hidePopup()
+    assert not manager._network_search_running
+    assert not refreshed
+
+
+def test_lists_open_without_the_animation_that_shows_them_twice(
+    qapp: QApplication, tmp_path: Path
+):
+    from src.gui.main_window import MainWindow
+
+    effect, general = Qt.UIEffect.UI_AnimateCombo, Qt.UIEffect.UI_General
+    general_before = QApplication.isEffectEnabled(general)
+    for each in (effect, general):  # as on most Windows computers
+        QApplication.setEffectEnabled(each, True)
+    assert QApplication.isEffectEnabled(effect)
+    MainWindow(open_profile=saved_in(tmp_path)).close()
+    assert not QApplication.isEffectEnabled(effect)
+    QApplication.setEffectEnabled(general, general_before)
+
+
+def test_choose_camera_on_the_image_while_none_is_selected(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras.base import Source
+
+    sources = [
+        Source("install:x", "Install support", install_packages=("x",)),
+        Source("video:7", "7: Lab camera", "7"),
+    ]
+    installs: list[tuple[object, ...]] = []
+    monkeypatch.setattr("src.gui.window.camera.list_sources", returns(sources))
+    monkeypatch.setattr(window.camera_manager, "install_packages", records(installs))
+    window.resize(1200, 800)
+    run_events_for(0.1)
+    dropdown, view = window.camera_chooser.dropdown, window.image_view
+    assert dropdown.isVisible() and view.rect().contains(dropdown.geometry())
+    assert abs(dropdown.geometry().center().x() - view.rect().center().x()) <= 1
+
+    def choose(key: str) -> None:
+        dropdown.widget.showPopup()
+        index = dropdown.widget.findData(key)
+        dropdown.widget.hidePopup()
+        dropdown.widget.setCurrentIndex(index)
+        dropdown.widget.activated.emit(index)
+
+    for count in (1, 2):  # selects no camera, and can be chosen again
+        choose("install:x")
+        assert len(installs) == count
+        assert dropdown.isVisible() and dropdown.get() == window.settings.source == ""
+    choose("video:7")
+    assert window.settings.source == "video:7"
+    assert window.camera_controls.source_dropdown.get() == "video:7"
+    assert not dropdown.isVisible()
+    window.camera_manager.toggle_connection()  # Disconnect
+    assert dropdown.isVisible()
 
 
 def test_switching_the_driver_warns_and_disconnects_the_camera(

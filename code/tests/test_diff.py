@@ -85,6 +85,7 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
         assert signed.pixelColor(0, 0).name() == "#ff0000"
         assert signed.pixelColor(1, 0).name() == "#0000ff"
         assert "Mean absolute 1" in panel.summary.text()
+        assert panel.image.isVisible() and panel.hint.isHidden()
         panel.mode.setCurrentText("Absolute")
         absolute = panel.image.img_item.pixmap().toImage()
         assert absolute.pixelColor(1, 0).name() == "#ffffff"
@@ -99,6 +100,7 @@ def test_diff_tab_tracks_tiff_and_keeps_last_readable_copy(
         assert not panel.notice.text()
         np.testing.assert_array_equal(read_diff_tiff(cache).frame.corrected, frame + 1)
         panel.clear_button.click()
+        assert panel.hint.isVisible() and panel.image.isHidden()
         assert not cache.exists()
         assert source.exists()
     finally:
@@ -123,8 +125,8 @@ def test_diff_use_live_uses_snapshot_average(qapp: "QApplication", tmp_path: Pat
         ):
             QTest.qWait(100)
         assert window.diff_panel.use_live_button.isEnabled()
-        # The first frame makes the app import SciPy, which delays the second one by more
-        # than the averaging time. Start averaging once frames arrive steadily.
+        # On a busy PC the first frames can come further apart than the averaging time.
+        # Start averaging once frames arrive steadily.
         for _ in range(5):
             shown = window.shared.diff_frame.get()
             deadline = time.monotonic() + 10

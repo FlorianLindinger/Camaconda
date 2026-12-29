@@ -53,7 +53,7 @@ class StatusReports(QObject):
             "background: #7b2ff7; color: #ffffff; font-weight: 700; padding: 2px;"
         )
         banner.hide()
-        # below the high signal warning banner, above the panels
+        # above the panels; the high power warning is drawn over them (WarningBanner)
         self.window.main_area_layout.insertWidget(1, banner)
         return banner
 

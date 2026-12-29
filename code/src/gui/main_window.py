@@ -28,6 +28,7 @@ from PySide6.QtGui import (
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QBoxLayout,
     QDockWidget,
     QHBoxLayout,
@@ -48,6 +49,7 @@ from src.core.metrics_loop import MetricsLoop
 from src.core.packages import PackageInstaller
 from src.core.state import AppSignals, Settings, SharedData, Status
 from src.gui.bottom_bar import BOTTOM_READOUTS
+from src.gui.camera_chooser import CameraChooser
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.camera_test import CameraTestDialog
 from src.gui.feedback import open_issue_page
@@ -77,6 +79,7 @@ from src.gui.sidebar.fit import FitControls
 from src.gui.sidebar.metrics import MetricsControls
 from src.gui.sidebar.performance import PerformanceControls
 from src.gui.sidebar.saving import SaveControls, SavePathSelector
+from src.gui.warning_banner import WarningBanner
 from src.gui.window.bars import Bars
 from src.gui.window.camera import CameraManager
 from src.gui.window.camera_view import FULL_IMAGE_TITLE, CameraViews
@@ -164,6 +167,10 @@ class MainWindow(ImageWindow):
             | QLocale.NumberOption.RejectGroupSeparator
         )
         QLocale.setDefault(locale)
+        # Qt rolls down a picture of an opening list, then shows an empty frame before
+        # the real list: it seems to open twice. Remove this with launcher 2.6.0: its lists
+        # fade in (then use its PopupComboBox in label_field.py too).
+        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
         # QObjects of the GUI thread: the worker threads' signals reach them queued
         self.bars = Bars(self)
         self.camera_manager = CameraManager(self)
@@ -217,6 +224,7 @@ class MainWindow(ImageWindow):
 
         image_view = ImageView(QPixmap(640, 512))
         image_view.setObjectName("main_image_view")
+        image_view.set_message_shown(True)  # until the first camera image
         self.power_column = self._build_power_column()
         super().__init__(
             title=config.APP_NAME,
@@ -296,13 +304,15 @@ class MainWindow(ImageWindow):
         self._warned_minimum_exposure = False
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
         self.mode_banner = self.status_reports.build_mode_banner()
-        self.start_zoom_banner = self.camera_views.build_start_zoom_banner()
         self._build_sidebar()
         self._build_docks(config.CAMERA_DATA_DIR / "diff-reference.tiff")
         self._build_shortcuts()
         self.bars.build_status_bar()
         self._finish_build()
         self.camera_manager.update_connect_button()
+        self.camera_chooser = CameraChooser(
+            self.camera_controls.source_dropdown, self.image_view
+        )
         self.camera_manager.restore_camera_selection()
 
         # some camera SDKs can't be searched and opened at the same time
@@ -588,9 +598,21 @@ class MainWindow(ImageWindow):
             self.workspace.tab_tooltips[dock] = TAB_TOOLTIPS[key]
             self.docks[key] = dock
             dock.visibilityChanged.connect(partial(self._on_dock_visibility, key))
-            if key != "full":
+            if key == "metrics":  # beside the image, which has the other tabs
+                self.workspace.splitDockWidget(
+                    self.docks["full"], dock, Qt.Orientation.Horizontal
+                )
+            elif key != "full":
                 self.workspace.tabifyDockWidget(self.docks["full"], dock)
         self.docks["full"].raise_()
+        self.workspace.resizeDocks(
+            [self.docks["full"], self.docks["metrics"]],
+            [1000, 1000],  # halves
+            Qt.Orientation.Horizontal,
+        )
+        self.warning_banner = WarningBanner(
+            self.top_banner, self.workspace, self.docks.values()
+        )
 
     def _show_dock_title_menu(
         self, dock: QDockWidget, title_bar: QWidget, position: QPoint
@@ -660,6 +682,9 @@ class MainWindow(ImageWindow):
     def _load_3d_view_if_shown(self) -> None:
         if "height_map" in self._visible_docks:
             self.height_map_panel.load_3d_view()
+            window = self.height_map_panel.native_window
+            if window is not None:
+                self.warning_banner.cut_out_of(window)
 
     def _build_plots_if_shown(self, key: str) -> None:
         panel = self.docks[key].widget()

@@ -25,14 +25,16 @@ class RoiMode(IntEnum):
 
 
 class StartZoom(IntEnum):
-    """What to do when a camera starts zoomed in (index in `START_ZOOM_CHOICES`)."""
+    """What to do when a camera starts zoomed in (saved per camera)."""
 
-    ASK = 0
     ZOOM_OUT = 1
     KEEP = 2
 
 
-START_ZOOM_CHOICES = ("Ask", "Zoom out", "Keep the zoom")
+START_ZOOM_CHOICES = {
+    StartZoom.KEEP: "Keep the zoom",
+    StartZoom.ZOOM_OUT: "Zoom out",
+}
 #: "Signal bar colors" choices; the first follows the image's color map
 POWER_BAR_FILLS = ("Image color map", "Single color by level")
 ROI_MODE_LABELS = (
@@ -221,16 +223,16 @@ class DisplayControls:
             "The rectangle and the zoom are saved for each camera."
         )
         self.start_zoom_dropdown = Dropdown(
-            START_ZOOM_CHOICES,
+            list(START_ZOOM_CHOICES.values()),
             lambda text: window.camera_views.set_start_zoom_choice(
-                START_ZOOM_CHOICES.index(text)
+                next(key for key, name in START_ZOOM_CHOICES.items() if name == text)
             ),
             label="Zoomed in at start",
             restore_closed_state=False,  # remembered per camera
         )
         self.start_zoom_dropdown.setToolTip(
-            "When this camera starts and only a part of its image is shown: ask, show "
-            "the whole image, or keep the zoom without a warning."
+            "When this camera starts and only a part of its image is shown: keep "
+            "that zoom or show the whole image."
         )
         self.start_zoom_dropdown.setEnabled(False)
         self.show_roi_checkbox = Checkbox(
@@ -387,13 +389,14 @@ class DisplayControls:
         self.grid_lines_selector = IntSelector(
             window.drawing.set_grid_lines,
             label="Grid Lines",
-            start_value=10,
+            start_value=9,
             min_int=0,
             max_int=200,
         )
         self.grid_lines_selector.setObjectName("grid_lines")
         self.grid_lines_selector.setToolTip(
-            "Number of grid lines over the image (0 = off)"
+            "Number of grid lines over the longer side of the image (0 = off). One runs "
+            "through the center, so an even number gets one more."
         )
         self.show_x_checkbox = Checkbox(window.drawing.toggle_x_marker, "Show X")
         self.show_x_checkbox.setObjectName("show_x")

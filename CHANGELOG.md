@@ -2,11 +2,32 @@
 
 ## unreleased
 
-- Camaconda is smaller: it no longer needs the packages Numba and Matplotlib. Fits are as fast as before.
+- Camaconda is smaller: it no longer needs the packages Numba, Matplotlib and SciPy. Fits are as fast as before.
 - A first fit reports the angle of the beam axis closest to horizontal more often. Diameters stay the same,
   apart from a few hard cases that now fit better.
 - The comparison report draws its plots with Qt and looks slightly different.
 - The power bar takes less width. Its number has no decimal from 100 % on.
+- The top bar shows the zoom buttons, now magnifiers, and **Center on peak** by default, except in **Full** mode.
+- The screenshot button in the bar shows a window icon instead of **Screen**. The background button says
+  **Take BG**, without the camera icon of the snapshot button.
+- **Choose camera…** on the image opens the camera list while no camera is selected.
+- **Advanced → Licenses…** also says where to get the source code of FFmpeg, which is part of OpenCV.
+- The release ZIP is about 6 MB smaller: the README loads its pictures and videos from GitHub.
+- The dashed and dotted lines in the plots, such as the fits in the profiles, have wider gaps.
+- Lists open at once. Before, their entries disappeared for a moment after sliding in, and the camera
+  list could slide in a second time.
+- The image grid has a line through the center in both directions, for every camera. The default is 9
+  lines instead of 10.
+- The **Camera** section of the sidebar starts folded: **Important** shows its most used settings. If you had it
+  open, it stays open.
+- **Metrics** starts beside the image, each with half of the width. A saved layout is kept.
+- Messages like "No Camera Selected" are shown whole, without zooming. A new camera starts with the whole
+  image. Known cameras keep their zoom, also after an interruption.
+- A camera that starts zoomed in no longer asks what to do. It keeps its zoom, and the image says **Zoomed**.
+  Choose **Zoom out** under **Display → Zoomed in at start** to always start with the whole image.
+- The high power and disconnected warnings are drawn over the top of the panels. The panels no longer move,
+  and clicks reach the controls below the warning.
+- **Alignment**, **Diff**, **Long-term** and **M²** say what to do first while they are empty, most with a button for it.
 
 ## 1.3.0 - 2026-12-29
 

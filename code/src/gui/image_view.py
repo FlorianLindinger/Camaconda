@@ -667,7 +667,10 @@ class ImageView(QGraphicsView):
         super().__init__()
         self._skip_context_menu = False
         # before any item is added: adding items already sends viewport events
+        self._zoom_wanted = False  # by the mode; off while a message is shown
         self._zoom_enabled = False
+        self._message_shown = False
+        self._zoom_before_message = ""  # as from get_zoom_state
         self._pan_origin: QPointF | None = None
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         # Explicitly disable smoothing/aliasing to see pixels as pixels
@@ -755,18 +758,47 @@ class ImageView(QGraphicsView):
 
     @property
     def zoom_enabled(self) -> bool:
-        return self._zoom_enabled
+        """Whether the mode allows zooming (also while a message pauses it)."""
+        return self._zoom_wanted
 
     def set_zoom_enabled(self, enabled: bool, start_rect: QRectF | None = None):
-        """Allow zooming and moving; ``start_rect`` (image pixels) is shown first."""
-        self._zoom_enabled = enabled
+        """Allow zooming and moving; ``start_rect`` (image pixels) is shown first.
+
+        While a message is shown, the next image starts whole instead.
+        """
+        self._zoom_wanted = enabled
+        self._zoom_enabled = enabled and not self._message_shown
+        self._zoom_before_message = ""
         self._pan_origin = None
         self.viewport().unsetCursor()
-        if enabled and start_rect is not None and not start_rect.isEmpty():
+        if self._zoom_enabled and start_rect is not None and not start_rect.isEmpty():
             self.fitInView(start_rect, Qt.AspectRatioMode.KeepAspectRatio)
             self._clamp_zoom()
         else:
             self.reset_zoom()
+
+    def set_message_shown(self, shown: bool, *, keep_zoom: bool = True) -> None:
+        """Show a message instead of a camera image: whole, without zooming or moving.
+
+        Parameters
+        ----------
+        shown
+            Call with True before the message replaces the image, with False after an
+            image replaced the message.
+        keep_zoom
+            Return to the zoom from before the message; False shows the whole image.
+        """
+        if shown == self._message_shown:
+            return
+        if shown:
+            self._zoom_before_message = self.get_zoom_state()
+        self._message_shown = shown
+        self._zoom_enabled = self._zoom_wanted and not shown
+        self._pan_origin = None
+        self.viewport().unsetCursor()
+        self.reset_zoom()
+        if not shown and keep_zoom:
+            self.restore_zoom_state(self._zoom_before_message)
 
     def visible_fraction(self) -> float:
         """Part of the image area that is shown (1 = the whole image)."""
@@ -1496,8 +1528,10 @@ def draw_image_grid(
 ):
     """Draw a square grid with one-device-pixel lines inside the image.
 
-    ``count`` lines span the longer side; ``subdivisions`` splits each cell further
-    (zoomed in), keeping the coarse lines in place.
+    One line of each direction runs through the image center. ``count`` lines span the
+    longer side (an even number gets one more, for the same number on both sides of the
+    center); ``subdivisions`` splits each cell further (zoomed in), keeping the coarse
+    lines in place.
     """
     if count <= 0:
         return
@@ -1509,7 +1543,6 @@ def draw_image_grid(
     subdivisions = max(1, subdivisions)
     spacing = max(image_rect.width(), image_rect.height()) / (count + 1)
     spacing /= subdivisions
-    last = (count + 1) * subdivisions - 1  # the image edges get no line
     r, g, b = parse_color_to_rgb(config.GRID_COLOR)
     alpha = int(np.clip(config.GRID_ALPHA, 0.0, 1.0) * 255)
     pen = QPen(QColor(r, g, b, alpha))
@@ -1520,15 +1553,26 @@ def draw_image_grid(
     # only the indices inside the drawn part (many lines when zoomed in)
     lines: list[QLineF] = []
     for axis in ("x", "y"):
-        start, low, high = (
-            (image_rect.left(), draw_rect.left(), draw_rect.right())
+        center, half, low, high = (
+            (
+                image_rect.center().x(),
+                image_rect.width() / 2,
+                draw_rect.left(),
+                draw_rect.right(),
+            )
             if axis == "x"
-            else (image_rect.top(), draw_rect.top(), draw_rect.bottom())
+            else (
+                image_rect.center().y(),
+                image_rect.height() / 2,
+                draw_rect.top(),
+                draw_rect.bottom(),
+            )
         )
-        first = max(1, math.ceil((low - start) / spacing))
-        stop = min(last, math.floor((high - start) / spacing))
+        last = math.ceil(half / spacing - 1e-6) - 1  # the image edges get no line
+        first = max(-last, math.ceil((low - center) / spacing))
+        stop = min(last, math.floor((high - center) / spacing))
         for i in range(first, stop + 1):
-            value = start + i * spacing
+            value = center + i * spacing
             if axis == "x":
                 lines.append(QLineF(value, draw_rect.top(), value, draw_rect.bottom()))
             else:

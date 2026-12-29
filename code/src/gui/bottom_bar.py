@@ -88,8 +88,8 @@ DEFAULT_READOUT_PLACES = {
     "roi_sum": _BOTTOM,
     "fps": _BOTTOM,
 }
-#: start placements of the bar buttons: the camera, averaging, background and saving
-#: controls on top
+#: start placements of the bar buttons: the camera, averaging, background, saving,
+#: centering and zoom controls on top
 DEFAULT_BUTTON_PLACES = {
     "help": _BOTTOM,
     "report": _BOTTOM,
@@ -103,6 +103,8 @@ DEFAULT_BUTTON_PLACES = {
     "captures": _TOP,
     "exposure": _TOP,
     "visual_gain": _TOP,
+    "center_peak": _TOP,
+    "zoom": _TOP,
 }
 MODEL_FREE_SIZES = (
     "d4s_minor",
@@ -137,8 +139,8 @@ BOTTOM_BUTTONS = {
     "visual_gain": "Visual gain",
     "conditions": "Check conditions",
     "measure": "Measure distance",
-    "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
     "center_peak": "Center ROI or view on the peak (hidden in Full mode)",
+    "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
     "performance": "Performance preset (click for the next one)",
 }
 #: object names of the sidebar settings the bar buttons stand for: the Important

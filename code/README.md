@@ -9,6 +9,7 @@ For people who change Camaconda's code. Installation and use are described in th
 code/
   README.md            this file
   main.py              application entry point
+  Make README media.cmd  makes the main README's pictures and videos (src/readme_media.py)
   cameras/             one folder per camera type (camera.py, settings.py);
                        check.py tests a camera, simulated/ provides the test beam
   src/
@@ -20,6 +21,7 @@ code/
                        message_image
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     performance_test.py  command: what limits the frame rate on this computer
+    readme_media.py    command: makes the pictures and videos of the main README
     licenses/          license texts that the packages do not include
     gui/               main window, image view, docks, power bar, test dialogs,
                        panels/ (one module per tab, and their plots),
@@ -31,6 +33,23 @@ code/
                        TODO.md lists open tasks
   pyapp_api.py         launcher API for installation, notifications and feedback
 ```
+
+## Pictures and videos of the main README
+
+They are on the `media` branch, not in the release ZIP. To replace them:
+
+1. Double-click [Make README media.cmd](Make%20README%20media.cmd). In about two minutes it makes all four files with the
+   simulated beam and opens their folder, `Camaconda-media` beside the repository (a Git worktree of that branch).
+2. Look at each file. You can also save a file of your own there, under the same name.
+3. Open a terminal in that folder and publish them:
+
+   ```
+   git add -A
+   git commit -m "Update README pictures and videos"
+   git push origin media
+   ```
+
+The README on GitHub shows them after a few minutes. Edit it only if a file name changes.
 
 ## Packages and launcher
 

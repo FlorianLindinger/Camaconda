@@ -9,7 +9,16 @@ from src.gui import icons
 
 
 @pytest.mark.parametrize(
-    "draw", [icons.draw_pin, icons.draw_flag, icons.draw_target, icons.draw_bolt]
+    "draw",
+    [
+        icons.draw_pin,
+        icons.draw_flag,
+        icons.draw_target,
+        icons.draw_bolt,
+        icons.draw_window,
+        icons.draw_zoom_in,
+        icons.draw_zoom_out,
+    ],
 )
 def test_a_symbol_follows_the_text_color(
     qapp: QApplication, draw: Callable[[QPainter], object]

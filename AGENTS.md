@@ -22,11 +22,18 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Saved files:** captures, logs and crash logs go to `Documents\Camaconda` (`CAPTURES_DIR` in
   `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests
   redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
+- **README pictures and videos** are on the `media` branch, not in the release ZIP. After a visible change of the
+  interface, make them again in a worktree of that branch beside the repository
+  (`git worktree add ../Camaconda-media media`). People double-click `code/Make README media.cmd`. From `code`, run
+  `pyapp\generated\.venv\Scripts\python.exe -m src.readme_media ..\..\Camaconda-media`. Look at each file before you
+  commit it there. Push only when asked: the README on GitHub shows the new files at once.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
 - **Release:** before the developer tool `release-app`, set `version` and `date-released` in
-  `CITATION.cff`. A test compares them with `app_version` and the changelog. Build the `.exe` by hand on `main`
-  (**Compile app** on GitHub), test it with a camera and attach that file: a tag starts no build.
+  `CITATION.cff`. A test compares them with `app_version` and the changelog. After a package change, check that the
+  license part of `README.md`, `THIRD_PARTY_NOTICES.md` and **Advanced → Licenses…** still name all of them.
+  Build the `.exe` by hand on `main` (**Compile app** on GitHub), test it with a camera and attach that file: a tag
+  starts no build.
 - **Python 3.10:** the GitHub checks also run all tests on it, with the newest packages that `packages`
   allows (`test_python_versions`), because users may run the app in their own environment. Keep the
   README's `pip install` line in step with `packages`. On your PC: `run-tests --python 3.10`.

@@ -1,28 +1,16 @@
 # App TODO
 
-default for template:
-# "{documents}/{program_name}" is the app's folder in the user's Documents, as in user_data_folder.
-# The shortcut follows a changed path; run Setup only after switching it on or off (""):
-open_folder_path = ""
+Smart App Control 
 
-are there things from camaconda i should put into template
-
- Smart App Control 
-
--------------
-
-think about hte "zoomed in" warning on start
-
+optimize the default gui prsentaiton. also on half laptop screen
 look at gui and improve
 
-should i add the center button to bar?
+is everything in important section?
 
-flir stuff with profile against line and square and circle? or just power in circle and so on. roi kind of does that
-battery saving mode:
-  Several measuring shapes (circle, box, line), each with its own mean, max and sum. FLIR has spot, box, line and ellipse tools. A circle for power in an aperture and a profile along a tilted line fit your TODO.
-
+do full ai check again
 
 -------------
+
 
 ask 6.3 for nice video
 - Add an Among Us beam profile example to the README.
@@ -32,10 +20,6 @@ compare with current if somethings missing
 - make the video reveal Among Us pixel thing but disguised as realistic beam profile
 
 ask 6.3 to make good readme
-
-
-
-
 
 -------------
 
@@ -65,6 +49,8 @@ ask 6.3 to make good readme
 ## Future
 
 - Add named camera settings profiles.
-- do full ai check again
 - Update github title "Live beam profiler for FLIR Boson, PointGrey and other cameras" when more cams tested
 - Send to KL.
+- flir stuff with profile against line and square and circle? or just power in circle and so:
+  Several measuring shapes (circle, box, line), each with its own mean, max and sum. FLIR has spot, box, line and ellipse tools. A circle for power in an aperture and a profile along a tilted line fit your TODO.
+  FLIR kind of needed circle roi. maybe have roi as circle option where in roi image view it is square wiht circle in where the cbar ignroes stuff outside but renders

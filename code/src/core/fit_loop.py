@@ -146,7 +146,7 @@ class FitLoop:
         executor = self._get_executor()
         if executor is not None:
             try:
-                # by name: the GUI process never has to import SciPy
+                # by name: this process does not have to import the fit
                 return executor.submit(call_by_name, *_FIT_FUNCTION, *args).result()
             except Exception as e:  # noqa: BLE001
                 log.warning(

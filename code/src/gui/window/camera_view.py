@@ -1,17 +1,13 @@
 """What each camera remembers of its image: orientation, ROI, zoom and markers."""
 
 import logging
-from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from cameras import Camera
 from cameras.file_source import FileCamera
 from cameras.simulated import BenchmarkCamera
 from pyapp.DONT_CHANGE.toolkit.base import ValueWidget
-from pyapp.DONT_CHANGE.toolkit.buttons import Button
-from pyapp.DONT_CHANGE.toolkit.toolbar import ScrollingRow
 from PySide6.QtCore import QObject, QPointF
-from PySide6.QtWidgets import QLabel
 from src.analysis.processing import ColormapMode, find_peak
 from src.gui.image_view import XMarkerItem
 from src.gui.panels.alignment import Position
@@ -43,7 +39,7 @@ CAMERA_SETTINGS_PREFERENCE = "settings"  # per camera: object name -> value
 
 OWN_CAMERA_SETTINGS_STATE = "camera/own_settings"  # like OWN_IMAGE_SETTINGS_STATE
 
-START_ZOOM_PREFERENCE = "start_zoom"  # per camera: index in START_ZOOM_CHOICES
+START_ZOOM_PREFERENCE = "start_zoom"  # per camera: a StartZoom
 
 
 def remembers_view(camera: Camera | None) -> bool:
@@ -100,38 +96,6 @@ class CameraViews(QObject):
             advanced.disable_power_messages_checkbox,
         )
 
-    def build_start_zoom_banner(self) -> ScrollingRow:
-        """Strip above the panels that asks about a camera that starts zoomed in."""
-        banner = ScrollingRow()
-        banner.setObjectName("start_zoom_banner")
-        self._start_zoom_label = QLabel()
-        self._start_zoom_label.setStyleSheet("color: #f5a524; font-weight: 700;")
-        banner.addWidget(self._start_zoom_label)
-        for text, tip, choice, zoom_out in (
-            ("Zoom out", "Show the whole image now", None, True),
-            ("Keep", "Stay zoomed in; ask again next time", None, False),
-            (
-                "Always zoom out",
-                "Start this camera with the whole image from now on",
-                StartZoom.ZOOM_OUT,
-                True,
-            ),
-            (
-                "Never warn again",
-                "Keep the zoom of this camera without asking from now on",
-                StartZoom.KEEP,
-                False,
-            ),
-        ):
-            if choice is not None:
-                tip += " (change it under Display → Zoomed in at start)"
-            answer = partial(self._answer_start_zoom, choice, zoom_out)
-            banner.addWidget(Button(answer, text, tooltip=tip))
-        banner.row.addStretch()
-        banner.hide()
-        self.window.main_area_layout.insertWidget(2, banner)
-        return banner
-
     def set_roi_mode(self, mode: int | None) -> None:
         mode = RoiMode(mode if mode is not None else RoiMode.ROI)
         use_roi = mode != RoiMode.FULL
@@ -175,9 +139,7 @@ class CameraViews(QObject):
             dock.setWindowTitle(title)
 
     def check_start_zoom(self) -> None:
-        """Once per new camera: warn about or undo a zoom its first image starts with."""
-        if not self.zoomed_in():
-            self.window.start_zoom_banner.hide()
+        """Once per new camera: undo the zoom of its first image, if chosen so."""
         camera = self.window._camera
         if (
             not self.window._start_zoom_pending
@@ -188,41 +150,21 @@ class CameraViews(QObject):
         ):
             return
         self.window._start_zoom_pending = False
-        if not self.zoomed_in():
-            return
-        choice = self._start_zoom_choice(camera)
-        if choice == StartZoom.ZOOM_OUT:
+        if self.zoomed_in() and self._start_zoom_choice(camera) == StartZoom.ZOOM_OUT:
             self.window.image_view.reset_zoom()
             self.sync_image_title()
-        elif choice == StartZoom.ASK:
-            shown = 100 * self.window.image_view.visible_fraction()
-            self._start_zoom_label.setText(
-                f"Zoomed in: only {shown:.0f} % of the camera image is shown and analyzed."
-            )
-            self.window.start_zoom_banner.show()
 
     def _start_zoom_choice(self, camera: Camera) -> StartZoom:
         value = self.window.camera_preferences.get(camera, START_ZOOM_PREFERENCE, 0.0)
         try:
             return StartZoom(int(value or 0))
         except ValueError:
-            return StartZoom.ASK
+            return StartZoom.KEEP  # also 0: the former choice to be asked
 
-    def set_start_zoom_choice(self, choice: int) -> None:
+    def set_start_zoom_choice(self, choice: StartZoom) -> None:
         if self.window._camera is not None:
             self.window.camera_preferences.set(
                 self.window._camera, START_ZOOM_PREFERENCE, choice
-            )
-
-    def _answer_start_zoom(self, choice: StartZoom | None, zoom_out: bool) -> None:
-        self.window.start_zoom_banner.hide()
-        if zoom_out:
-            self.window.image_view.reset_zoom()
-            self.sync_image_title()
-        if choice is not None:
-            self.set_start_zoom_choice(choice)
-            self.window.display_controls.start_zoom_dropdown.set(
-                START_ZOOM_CHOICES[choice]
             )
 
     def zoom_region(self, factor: float) -> None:
@@ -391,13 +333,13 @@ class CameraViews(QObject):
         )
         if view:
             self.window.image_view.restore_saved_state(view.get("positions", ""))
-            self.window.image_view.restore_zoom_state(str(view.get("zoom", "")))
+        # "" from a mode without zoom; a new camera must not keep another one's zoom
+        self.window.image_view.restore_zoom_state(str(view.get("zoom", "")) or "full")
 
     def load_start_zoom(self, camera: Camera | None) -> None:
         live = camera is not None and not isinstance(camera, FileCamera)
         dropdown = self.window.display_controls.start_zoom_dropdown
         dropdown.setEnabled(live)
-        self.window.start_zoom_banner.hide()
         self.window._start_zoom_pending = False
         if camera is None or not live:
             return

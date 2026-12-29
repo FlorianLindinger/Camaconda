@@ -196,7 +196,8 @@ def test_sidebar_search_shows_only_matching_settings_and_restores(window: "MainW
     sidebar = window.sidebar
     sections = window._sidebar_sections
     camera, colors = sections["Camera"], sections["Image"]
-    assert camera.get() and not colors.get()  # few sections open by default
+    assert not camera.get() and not colors.get()  # few sections open by default
+    camera.set(True)
     window.display_controls.cmap_use_current_button.hide()  # hidden by the app: must stay hidden
     QTest.keyClicks(sidebar.search, "colormap")
     assert (
@@ -674,6 +675,8 @@ def test_a_wheel_notch_glides_and_quick_notches_add_up(window: "MainWindow"):
     from PySide6.QtGui import QWheelEvent
 
     sidebar = window.sidebar
+    window._sidebar_sections["Camera"].set(True)  # more than fits: it can scroll
+    run_events_for(0.2)
     bar = sidebar.verticalScrollBar()
     bar.setMaximum(2000)
     bar.setValue(0)

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 from src import config
 from src.gui.bottom_bar import BarPlacement
 
-from tests.helpers import present, records, run_events_for
+from tests.helpers import present, records, run_events_for, show_camera_image
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -96,7 +96,7 @@ def test_3d_plot_popup_opens_on_click_and_leaves_right_drag_available(
 def test_dragging_the_3d_view_pauses_the_side_panels(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
-    window.current_image = np.zeros((40, 60, 3), dtype=np.uint8)
+    show_camera_image(window, (40, 60))
     window._visible_docks = {"full", "roi"}
     shown: list[tuple[object, ...]] = []
     monkeypatch.setattr(window.drawing, "_update_roi_view", records(shown))
@@ -327,6 +327,18 @@ def test_3d_view_without_an_opengl_display_says_so_instead_of_crashing(
     assert "doesn't provide" in message.text()
     panel.update_map(np.arange(16).reshape(4, 4), (0, 15), "Gray", lambda v: v)
     assert panel.height_limits == (0, 15)
+
+
+def test_heights_between_the_surface_points_are_linear():
+    from src.gui.panels.height_map import _heights_at
+
+    columns, rows = np.array([0.0, 2.0, 5.0]), np.array([10.0, 14.0])
+    surface = 3 * columns + 7 * rows[:, None]
+    x, y = np.array([0.0, 1.5, 4.0, 5.0, 9.0]), np.array([10.0, 11.0, 13.0, 14.0, 20.0])
+    expected = 3 * np.minimum(x, 5) + 7 * np.minimum(y, 14)  # outside: that of the edge
+    np.testing.assert_allclose(_heights_at(surface, columns, rows, x, y), expected)
+    one_row = _heights_at(surface[:1], columns, rows[:1], x, y)
+    np.testing.assert_allclose(one_row, 3 * np.minimum(x, 5) + 70)
 
 
 def test_3d_wire_is_cut_where_it_leaves_the_height_range():

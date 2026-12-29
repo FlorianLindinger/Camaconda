@@ -183,6 +183,7 @@ class CameraControls:
             ),
             tooltip="A small camera symbol, here and in the other sections, marks "
             "settings that are saved for each camera.",
+            expanded=False,  # Important shows the daily ones
         )
 
     def background_section(self) -> CollapsibleSection:

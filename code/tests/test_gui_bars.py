@@ -15,7 +15,13 @@ from src.core.state import Status
 from src.gui.bottom_bar import BOTTOM_BUTTONS, BOTTOM_READOUTS, BarPlacement
 from src.gui.sidebar.display import POWER_BAR_FILLS
 
-from tests.helpers import present, returns, run_events_for, without_fit_consumers
+from tests.helpers import (
+    present,
+    returns,
+    run_events_for,
+    show_camera_image,
+    without_fit_consumers,
+)
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -25,7 +31,6 @@ def test_the_bar_icons_follow_the_text_color(window: "MainWindow"):
     bars = window.bars
     buttons = (
         bars.status_snapshot_button,
-        bars.status_bg_button,
         bars.status_record_button,
         bars.status_captures_button,
     )
@@ -318,7 +323,7 @@ def test_status_background_button_shares_capture_state(
     monkeypatch.setattr(window.acquisition, "request_background", start)
     window.camera_controls.bg_seconds_selector.set(2.5)
     button = window.bars.status_bg_button.widget
-    assert button.text() == "BG" and not button.icon().isNull()
+    assert button.text() == "Take BG"
     button.click()
     assert requests == [2.5]
     assert not window.bars.status_bg_button.widget.isEnabled()
@@ -1028,10 +1033,9 @@ def test_bottom_zoom_buttons_zoom_roi_or_view_and_hide_in_full(window: "MainWind
     view = window.image_view
     window.resize(1400, 900)
     window.docks["full"].raise_()
-    run_events_for(0.2)
+    show_camera_image(window)
     window.display_controls.roi_mode_radio.set_and_trigger(0)  # ROI
-    assert "zoom" not in window.bars._update_bottom_controls()  # off by default
-    window.bar_controls.button_places["zoom"].set_and_trigger(BarPlacement.BOTTOM)
+    assert window.bar_controls.button_places["zoom"].get() == BarPlacement.TOP
     assert "zoom" in window.bars._update_bottom_controls()
     view.set_roi_rect((100, 80, 200, 160))
     window.camera_views.zoom_region(2.0)
@@ -1052,9 +1056,9 @@ def test_center_on_peak_moves_the_roi_or_the_zoomed_view(window: "MainWindow"):
     view, mode = window.image_view, window.display_controls.roi_mode_radio
     window.resize(1400, 900)
     window.docks["full"].raise_()
-    run_events_for(0.2)
-    assert "center_peak" not in window.bars._update_bottom_controls()  # off by default
-    window.bar_controls.button_places["center_peak"].set_and_trigger(BarPlacement.TOP)
+    show_camera_image(window)
+    places = window.bar_controls.button_places
+    assert places["center_peak"].get() == BarPlacement.TOP
     window.camera_views.center_on_peak()  # no camera: nothing happens
     frame = np.zeros((512, 640), np.uint8)
     frame[300, 400] = 200

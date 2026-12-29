@@ -11,8 +11,10 @@ import warnings
 from collections.abc import Sequence
 from functools import lru_cache
 
+import cv2
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
+from src.analysis.least_squares import least_squares
 
 #: errors of an ill-conditioned fit: try the fallback, then give up
 _FIT_ERRORS = (np.linalg.LinAlgError, ValueError, RuntimeError, FloatingPointError)
@@ -165,9 +167,6 @@ def _fit_from_guess(
     if vrange == 0:
         return None
 
-    # scipy takes about 0.5 s to import: not before the first fit, after start-up
-    from scipy.optimize import least_squares
-
     # Smooth before taking the maximum so single hot pixels don't win.
     smoothed = _smoothed(image)
     if initial_guess is not None and not _guess_is_on_peak(initial_guess, smoothed):
@@ -299,38 +298,19 @@ def _fit_from_guess(
             columns = [column for column, varies in zip(columns, free) if varies]
         return np.column_stack(columns)
 
-    # far from the optimum SciPy's trust-region steps can overflow; the result is
-    # still checked below, so its RuntimeWarnings would only clutter the messages
+    bounds = lb[free], ub[free]
+    # far from the optimum the trust-region steps can overflow; the result is
+    # still checked below, so the RuntimeWarnings would only clutter the messages
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
         try:
             res = least_squares(
-                residuals,
-                x0=p0[free],
-                bounds=(lb[free], ub[free]),
-                jac=jacobian,
-                method="trf",
-                x_scale="jac",
-                ftol=1e-6,
-                gtol=1e-6,
-                xtol=1e-6,
-                max_nfev=maxfev,
+                residuals, p0[free], bounds, jacobian, max_evaluations=maxfev
             )
         except _FIT_ERRORS:
             # Fallback for occasional singular/ill-conditioned Jacobians.
             try:
-                res = least_squares(
-                    residuals,
-                    x0=p0[free],
-                    bounds=(lb[free], ub[free]),
-                    jac="2-point",
-                    method="trf",
-                    x_scale=1.0,
-                    ftol=1e-6,
-                    gtol=1e-6,
-                    xtol=1e-6,
-                    max_nfev=maxfev,
-                )
+                res = least_squares(residuals, p0[free], bounds, max_evaluations=maxfev)
             except _FIT_ERRORS:
                 return None
     if not res.success:
@@ -338,7 +318,9 @@ def _fit_from_guess(
 
     fitted = tuple(float(v) for v in parameters(res.x))
     offset = fitted[-1]
-    error = _relative_error(image - offset, res.fun.reshape(h, w), smoothed - offset)
+    error = _relative_error(
+        image - offset, res.residuals.reshape(h, w), smoothed - offset
+    )
     return (*fitted, error)
 
 
@@ -351,15 +333,14 @@ def _peak_window(
 
     About 2.5 times as wide as the peak's 1/e² diameter, estimated at half its height.
     """
-    from scipy.ndimage import label
-
     smoothed = _smoothed(image)
     y, x = (int(i) for i in np.unravel_index(np.argmax(smoothed), smoothed.shape))
     for position, bounds in ((x, center_x_bounds), (y, center_y_bounds)):
         if bounds is not None and not bounds[0] <= position <= bounds[1]:
             return None
     base = float(np.median(smoothed))
-    islands, _count = label(smoothed >= base + 0.5 * (float(smoothed[y, x]) - base))
+    bright = smoothed >= base + 0.5 * (float(smoothed[y, x]) - base)
+    _count, islands = cv2.connectedComponents(bright.astype(np.uint8), connectivity=4)
     rows, columns = np.nonzero(islands == islands[y, x])
     ends = []
     for indices, length in ((columns, image.shape[1]), (rows, image.shape[0])):
@@ -379,9 +360,10 @@ def _shifted(
 
 
 def _smoothed(image: _FloatArray) -> _FloatArray:
-    from scipy.ndimage import uniform_filter  # slow import: not while starting
-
-    return uniform_filter(image, size=3, mode="nearest")
+    """Mean of each pixel and its 8 neighbors."""
+    return np.asarray(
+        cv2.blur(image, (3, 3), borderType=cv2.BORDER_REPLICATE), dtype=np.float64
+    )
 
 
 def _peak_offset(
