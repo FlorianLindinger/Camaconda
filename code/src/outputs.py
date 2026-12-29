@@ -44,12 +44,15 @@ def publish_numbered(
 
 @contextmanager
 def staged_outputs(
-    *paths: Path, publish: Callable[[list[Path]], None] | None = None
+    *paths: Path,
+    publish: Callable[[list[Path]], None] | None = None,
+    rescue: Callable[[list[Path]], None] | None = None,
 ) -> Generator[list[Path], None, None]:
     """Validate drafts and publish them together.
 
     By default replace existing files and roll back failed renames. A custom
     publisher can instead choose the final names once all drafts are ready.
+    After an error the drafts are deleted. ``rescue`` can rename some before that.
     """
     token = uuid4().hex
     drafts = [p.with_name(f".{token}.{p.name}") for p in paths]
@@ -61,6 +64,10 @@ def staged_outputs(
             _install(drafts, paths, True)
         else:
             publish(drafts)
+    except Exception:
+        if rescue is not None:
+            rescue(drafts)
+        raise
     finally:
         for draft in drafts:
             draft.unlink(missing_ok=True)
@@ -119,7 +126,7 @@ def _install(drafts: list[Path], paths: tuple[Path, ...], overwrite: Overwrite) 
                     raise FileExistsError(str(path))
             if overwrite is True:
                 draft.replace(path)
-                rollback.callback(path.unlink, missing_ok=True)
+                rollback.callback(path.replace, draft)
             elif os.name == "nt":
                 # Windows rename refuses existing targets, POSIX rename replaces them.
                 draft.rename(path)

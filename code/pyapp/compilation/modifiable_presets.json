@@ -85,6 +85,7 @@
     "unbuffered": false,
     "extra_args": [
       "--enable-plugin=pyside6",
+      "--include-module=src.analysis.fitting",
       "--include-distribution-metadata=PySide6-Essentials",
       "--include-distribution-metadata=pyqtgraph",
       "--include-distribution-metadata=PyOpenGL",

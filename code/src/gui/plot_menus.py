@@ -11,7 +11,7 @@ from pyapp.DONT_CHANGE.toolkit.toolbar import add_control_to_menu
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtWidgets import QMenu
 from src.gui.panels.live_plot import LivePlot
-from src.gui.panels.metrics import METRIC_LABELS
+from src.gui.panels.metric_names import METRIC_LABELS
 from src.gui.sidebar.display import ROI_MODE_LABELS
 
 if TYPE_CHECKING:

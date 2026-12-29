@@ -13,12 +13,8 @@ from PySide6.QtWidgets import QHBoxLayout, QWidget
 from src import config
 from src.analysis import stability
 from src.gui.file_naming import FILE_NAMING
-from src.gui.panels.metrics import (
-    DEFAULT_METRICS,
-    METRIC_HELP,
-    METRIC_LABELS,
-    MaxOnExposure,
-)
+from src.gui.panels.metric_names import DEFAULT_METRICS, METRIC_HELP, METRIC_LABELS
+from src.gui.panels.metrics import MaxOnExposure
 from src.gui.panels.stability import LONG_TERM_FOLDER
 from src.gui.sidebar.saving import SavePathSelector, file_naming_dropdown
 

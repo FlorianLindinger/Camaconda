@@ -76,7 +76,7 @@ img{{width:100%;height:auto}}pre{{white-space:pre-wrap;overflow-wrap:anywhere}}t
 <img width="850" alt="Shared-scale images, current minus reference and overlaid mean profiles" src="data:image/png;base64,{figure}">
 <h3>Analysis method</h3>
 <p>Full stored planes in current orientation. Saved ROIs, display gain and two-photon transforms are not applied.
-D4σ uses the Camaconda second-moment algorithm with edge median subtraction, positive residuals and up to six iterations of a three-major-diameter window.
+D4σ uses the Camaconda second-moment algorithm on every pixel. It subtracts the mean of the image border without outliers, keeps negative values and repeats the integration in a window of three major diameters until it settles, at most 30 times.
 Ellipticity is minor / major. Diameters show relative change. Other changes are current minus reference.
 Centers are measured before translation from the top-left pixel center, X right and Y down.
 Lengths use the shared saved pixel size when available. Magnification is not corrected.</p>

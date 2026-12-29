@@ -332,28 +332,27 @@ def save_csv(
 def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
     """Points from a file written by :func:`save_csv` and its wavelength, if stored.
 
+    Excel may have saved it again, also with semicolons and decimal commas.
+
     Raises
     ------
     ValueError
         If the file has no ``z_mm``, ``d_x_px`` or ``d_y_px`` column.
     """
-    with path.open(newline="", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        rows = list(reader)
-        columns = set(reader.fieldnames or ())
+    columns, rows = _read_table(path)
     if not {"z_mm", "d_x_px", "d_y_px"} <= columns:
         raise ValueError(f"{path.name} is not an M² point file")
     points = [
         M2Point(
-            z_mm=float(row["z_mm"]),
-            d_x_px=float(row["d_x_px"]),
-            d_y_px=float(row["d_y_px"]),
-            pixel_size_um=float(row["pixel_size_um"])
+            z_mm=_number(row["z_mm"]),
+            d_x_px=_number(row["d_x_px"]),
+            d_y_px=_number(row["d_y_px"]),
+            pixel_size_um=_number(row["pixel_size_um"])
             if row.get("pixel_size_um")
             else None,
             image=row.get("image") or "",
-            rotation_deg=int(float(row.get("rotation_deg") or 0)),
-            mirror=(row.get("mirror") or "").lower() == "true",
+            rotation_deg=int(_number(row.get("rotation_deg") or "0")),
+            mirror=_bool_or_none(row.get("mirror")) or False,
             notes=row.get("notes") or "",
             d_major_px=_float_or_none(row.get("d_major_px")),
             d_minor_px=_float_or_none(row.get("d_minor_px")),
@@ -371,11 +370,10 @@ def load_csv(path: Path) -> tuple[list[M2Point], float | None]:
     wavelength = None
     fit_path = path.with_name(path.stem + "_fit.csv")
     if fit_path.exists():
-        with fit_path.open(newline="", encoding="utf-8") as f:
-            for row in csv.DictReader(f):
-                if row.get("wavelength_nm"):
-                    wavelength = float(row["wavelength_nm"])
-                    break
+        for row in _read_table(fit_path)[1]:
+            if row.get("wavelength_nm"):
+                wavelength = _number(row["wavelength_nm"])
+                break
     return points, wavelength
 
 
@@ -384,12 +382,12 @@ def saved_beam_axes(path: Path) -> bool | None:
     fit_path = path.with_name(path.stem + "_fit.csv")
     if not fit_path.exists():
         return None
-    with fit_path.open(newline="", encoding="utf-8") as file:
-        row = next(csv.DictReader(file), None)
-    if row is None:
+    _columns, rows = _read_table(fit_path)
+    if not rows:
         return None
+    row = rows[0]
     if row.get("beam_axes"):
-        return row["beam_axes"] == "True"
+        return _bool_or_none(row["beam_axes"])
     axis = row.get("axis", "")
     return axis.startswith("Axis ") if axis else None
 
@@ -469,9 +467,24 @@ def _positions(z_mm: ArrayLike) -> np.ndarray:
 _POINT_FIELDS = tuple(f.name for f in fields(M2Point))
 
 
+def _read_table(path: Path) -> tuple[set[str], list[dict[str, str]]]:
+    """Column names and rows of a CSV file, also of one saved again by Excel."""
+    # Excel writes a byte order mark, and semicolons where the decimal sign is a comma
+    with path.open(newline="", encoding="utf-8-sig") as file:
+        delimiter = ";" if ";" in file.readline() else ","
+        file.seek(0)
+        reader = csv.DictReader(file, delimiter=delimiter)
+        rows = list(reader)
+    return set(reader.fieldnames or ()), rows
+
+
+def _number(text: str) -> float:
+    return float(text.replace(",", "."))
+
+
 def _float_or_none(text: str | None) -> float | None:
-    return float(text) if text not in (None, "") else None
+    return _number(text) if text not in (None, "") else None
 
 
 def _bool_or_none(text: str | None) -> bool | None:
-    return None if text in (None, "") else text.lower() == "true"
+    return None if text in (None, "") else text.lower() in ("true", "wahr")

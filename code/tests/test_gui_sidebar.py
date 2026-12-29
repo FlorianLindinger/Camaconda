@@ -597,7 +597,7 @@ def test_sidebar_section_order_moves_actual_widgets(
         "edit_item_order",
         returns(["Measurement", "Camera"]),  # "Measurement": an older name of Fit
     )
-    window._edit_sidebar_order()
+    window.edit_sidebar_order()
     layout = present(window.sidebar.widget()).layout()
     assert layout is not None
     assert _widget_at(layout, 0) is window.active_modes.section  # always first

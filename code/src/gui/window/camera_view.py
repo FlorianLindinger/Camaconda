@@ -9,7 +9,7 @@ from cameras.simulated import BenchmarkCamera
 from pyapp.DONT_CHANGE.toolkit.base import ValueWidget
 from PySide6.QtCore import QObject, QPointF
 from src.analysis.processing import ColormapMode, find_peak
-from src.gui.image_view import XMarkerItem
+from src.gui.image_items import XMarkerItem
 from src.gui.panels.alignment import Position
 from src.gui.per_camera import mark_per_camera
 from src.gui.sidebar.display import START_ZOOM_CHOICES, RoiMode, StartZoom
@@ -52,6 +52,9 @@ class CameraViews(QObject):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
         self.window = window
+        self._start_zoom_checked: set[str] = set()  # cameras seen since the start
+        self._start_zoom_pending = False  # waiting for a new camera's first frame
+        self._camera_turned = False  # it changed the rotation: first frames are older
         #: setting -> default, of those saved together for each camera
         self._camera_settings: dict[ValueWidget[Any, Any], object] = {}
 
@@ -101,7 +104,7 @@ class CameraViews(QObject):
         use_roi = mode != RoiMode.FULL
         if self.window.settings.use_roi != use_roi:
             self.window.settings.use_roi = use_roi
-            if self.window._ui_built:
+            if self.window.state.ui_built:
                 self.window.drawing.invalidate_fit()
         view = self.window.image_view
         if (mode == RoiMode.ZOOMED) != view.zoom_enabled:
@@ -125,7 +128,7 @@ class CameraViews(QObject):
                 roi_dock.hide()
             if all(dock.isHidden() for dock in self.window.docks.values()):
                 self.window.docks["full"].show()
-        if self.window._ui_built:
+        if self.window.state.ui_built:
             self.window.bars.refresh_bottom_bar()  # the zoom buttons depend on the mode
 
     def zoomed_in(self) -> bool:
@@ -140,16 +143,16 @@ class CameraViews(QObject):
 
     def check_start_zoom(self) -> None:
         """Once per new camera: undo the zoom of its first image, if chosen so."""
-        camera = self.window._camera
+        camera = self.window.state.camera
         if (
-            not self.window._start_zoom_pending
-            or self.window._camera_view_pending
+            not self._start_zoom_pending
+            or self.window.state.camera_view_pending
             or camera is None
-            or self.window._last_status.max_percent
+            or self.window.state.last_status.max_percent
             is None  # no frame of this camera yet
         ):
             return
-        self.window._start_zoom_pending = False
+        self._start_zoom_pending = False
         if self.zoomed_in() and self._start_zoom_choice(camera) == StartZoom.ZOOM_OUT:
             self.window.image_view.reset_zoom()
             self.sync_image_title()
@@ -162,9 +165,9 @@ class CameraViews(QObject):
             return StartZoom.KEEP  # also 0: the former choice to be asked
 
     def set_start_zoom_choice(self, choice: StartZoom) -> None:
-        if self.window._camera is not None:
+        if self.window.state.camera is not None:
             self.window.camera_preferences.set(
-                self.window._camera, START_ZOOM_PREFERENCE, choice
+                self.window.state.camera, START_ZOOM_PREFERENCE, choice
             )
 
     def zoom_region(self, factor: float) -> None:
@@ -196,7 +199,7 @@ class CameraViews(QObject):
         Searched in the whole image: the beam may have left the analyzed region.
         """
         frame = self.window.shared.display_frame.get()
-        if frame is None or not self.window._camera_image_shown:
+        if frame is None or not self.window.state.camera_image_shown:
             return
         view = self.window.image_view
         x, y = find_peak(frame, self.window.settings.peak_blur_px)
@@ -221,7 +224,7 @@ class CameraViews(QObject):
 
     def save_camera_view(self) -> None:
         """Remember orientation, colors, ROI, zoom, ... for the connected camera."""
-        camera = self.window._camera
+        camera = self.window.state.camera
         if camera is None or not remembers_view(camera):
             return
         self.window.camera_preferences.set_state(
@@ -248,7 +251,10 @@ class CameraViews(QObject):
             METRICS_LINES_PREFERENCE,
             self.window.roi_metrics_plot_widget.get_lines_state(),
         )
-        if self.window._camera_view_pending or not self.window._camera_image_shown:
+        if (
+            self.window.state.camera_view_pending
+            or not self.window.state.camera_image_shown
+        ):
             return  # the view belongs to another image
         self.window.camera_preferences.set_state(
             camera,
@@ -286,7 +292,7 @@ class CameraViews(QObject):
         colors.cmap_radio.set_and_trigger(
             int(number("colormap_mode", ColormapMode.ABSOLUTE))
         )
-        self.window._camera_turned = self.window.settings.rotation_deg != before
+        self._camera_turned = self.window.settings.rotation_deg != before
 
     def load_camera_settings(self, camera: Camera) -> None:
         """The other settings of ``camera``, or the defaults if it is new."""
@@ -313,9 +319,12 @@ class CameraViews(QObject):
 
     def restore_camera_view(self) -> None:
         """Once a new camera's image is shown: its ROI, markers and zoom."""
-        if self.window._camera is None or self.window._last_status.max_percent is None:
+        if (
+            self.window.state.camera is None
+            or self.window.state.last_status.max_percent is None
+        ):
             return  # no frame of this camera yet
-        if self.window._camera_turned:
+        if self._camera_turned:
             # an image of the former rotation would move the ROI and end the zoom
             info = self.window.acquisition.frame_info
             frame = self.window.shared.display_frame.get()
@@ -326,10 +335,10 @@ class CameraViews(QObject):
                 or info.image_shape[:2] != frame.shape[:2]
             ):
                 return
-            self.window._camera_turned = False
-        self.window._camera_view_pending = False
+            self._camera_turned = False
+        self.window.state.camera_view_pending = False
         view = self.window.camera_preferences.get_state(
-            self.window._camera, IMAGE_VIEW_PREFERENCE
+            self.window.state.camera, IMAGE_VIEW_PREFERENCE
         )
         if view:
             self.window.image_view.restore_saved_state(view.get("positions", ""))
@@ -340,15 +349,15 @@ class CameraViews(QObject):
         live = camera is not None and not isinstance(camera, FileCamera)
         dropdown = self.window.display_controls.start_zoom_dropdown
         dropdown.setEnabled(live)
-        self.window._start_zoom_pending = False
+        self._start_zoom_pending = False
         if camera is None or not live:
             return
         dropdown.set(START_ZOOM_CHOICES[self._start_zoom_choice(camera)])
         # not again after a reconnection: the zoom is the user's choice by then
-        self.window._start_zoom_pending = (
-            camera.calibration_key not in self.window._start_zoom_checked
+        self._start_zoom_pending = (
+            camera.calibration_key not in self._start_zoom_checked
         )
-        self.window._start_zoom_checked.add(camera.calibration_key)
+        self._start_zoom_checked.add(camera.calibration_key)
 
     def marker_position(self, marker: XMarkerItem) -> Position:
         """Its center like measured positions: whole numbers at pixel centers.
@@ -365,7 +374,7 @@ class CameraViews(QObject):
         return f"{self.window.settings.rotation_deg}_{self.window.settings.mirror}"
 
     def load_alignment_target(self) -> Position | None:
-        camera = self.window._camera
+        camera = self.window.state.camera
         if camera is None or not remembers_view(camera):
             return None
         saved = self.window.camera_preferences.get_state(camera, ALIGNMENT_PREFERENCE)
@@ -376,7 +385,7 @@ class CameraViews(QObject):
         return x, y
 
     def save_alignment_target(self, target: Position) -> None:
-        camera = self.window._camera
+        camera = self.window.state.camera
         if camera is None or not remembers_view(camera):
             return
         saved = self.window.camera_preferences.get_state(camera, ALIGNMENT_PREFERENCE)

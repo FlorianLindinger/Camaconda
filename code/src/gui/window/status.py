@@ -4,13 +4,13 @@ import logging
 import threading
 import time
 from functools import partial
-from math import ceil
+from math import ceil, isfinite
 from typing import TYPE_CHECKING
 
 import pyapp_api
 from cameras import Camera
 from cameras.file_source import FileCamera
-from PySide6.QtCore import QObject, Qt, QUrl, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Slot
 from PySide6.QtGui import QColor, QDesktopServices, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -42,6 +42,23 @@ class StatusReports(QObject):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
         self.window = window
+        self._always_awake = False  # the user's choice, also without an operation
+        self._awake_requested = False
+        self._readiness_dialog: ReadinessDialog | None = None  # made when first opened
+        self._taskbar_progress: tuple[float | None, str] | None = None
+        self._tray_notification: QSystemTrayIcon | None = None
+        self._saturation_tint = False
+        self._banner_clear_since: float | None = None  # warning cause gone since
+        self._reminder_level: float | None = None
+
+    def load_state(self) -> None:
+        """Read the saved mark of the signal bar, once the window has its settings."""
+        # gold signal bar arrow: only a mark to remember a level, no effect
+        self._reminder_level = _fraction_or_none(
+            self.window.gui_state.value("power_bar/reminder_percent", 50.0)
+        )
+        self._banner_timer = QTimer(self.window, singleShot=True)
+        self._banner_timer.timeout.connect(self.update_warning_banner)
 
     def build_mode_banner(self) -> QLabel:
         """Narrow strip above the panels naming the display modes that are on."""
@@ -71,8 +88,8 @@ class StatusReports(QObject):
 
     def check_conditions(self) -> None:
         """Open the list of what could spoil a measurement."""
-        if self.window._readiness_dialog is None:
-            self.window._readiness_dialog = ReadinessDialog(
+        if self._readiness_dialog is None:
+            self._readiness_dialog = ReadinessDialog(
                 self.window,
                 self._readiness,
                 {
@@ -86,8 +103,8 @@ class StatusReports(QObject):
                     ),
                 },
             )
-        self.window._readiness_dialog.show()
-        self.window._readiness_dialog.raise_()
+        self._readiness_dialog.show()
+        self._readiness_dialog.raise_()
 
     def _find_setting(self, text: str) -> None:
         self.window.sidebar.set_expanded_state(True)
@@ -106,7 +123,7 @@ class StatusReports(QObject):
             for method, found in issues.items()
             for reason in found
         )
-        limits = self.window._last_status.fit_limits
+        limits = self.window.state.last_status.fit_limits
         if limits and self.window.settings.fit_enabled:
             details += "\n" + "\n".join(fit_limit_help(reason) for reason in limits)
         # the bar names the first problem briefly, the hover text explains them all
@@ -115,8 +132,8 @@ class StatusReports(QObject):
             text += f" (+{len(reasons) - 1})"
         connected = self.window.acquisition.camera.connected
         quality = (text, details) if connected and reasons else None
-        if quality != self.window._quality:
-            self.window._quality = quality
+        if quality != self.window.state.quality:
+            self.window.state.quality = quality
             if (
                 self.window.bar_controls.readout_places["quality"].get()
                 != BarPlacement.OFF
@@ -150,9 +167,9 @@ class StatusReports(QObject):
             state = (0.0, "indeterminate")
         else:
             state = None
-        if state == self.window._taskbar_progress:
+        if state == self._taskbar_progress:
             return
-        self.window._taskbar_progress = state
+        self._taskbar_progress = state
         if state is None:
             pyapp_api.set_progress(None)
         else:
@@ -160,33 +177,33 @@ class StatusReports(QObject):
 
     def set_operation_active(self, operation: str, active: bool) -> None:
         if active:
-            self.window._active_operations.add(operation)
+            self.window.state.active_operations.add(operation)
         else:
-            self.window._active_operations.discard(operation)
+            self.window.state.active_operations.discard(operation)
         self._update_sleep_request()
         if operation == "stability":
             self.window.settings.stability_enabled = active
             self.window.drawing.sync_fit_demand()
 
     def _update_sleep_request(self):
-        active = bool(self.window._active_operations)
+        active = bool(self.window.state.active_operations)
         self.window.settings.capture_active = active
-        awake = active or self.window._always_awake
-        if awake == self.window._awake_requested:
+        awake = active or self._always_awake
+        if awake == self._awake_requested:
             return
-        self.window._awake_requested = awake
+        self._awake_requested = awake
         try:
             set_windows_awake(awake)
         except OSError as error:
             log.warning(f"{error}")
 
     def set_always_awake(self, always: bool) -> None:
-        self.window._always_awake = always
+        self._always_awake = always
         self._update_sleep_request()
 
     @Slot(object)
     def on_status(self, status: Status):
-        self.window._last_status = status
+        self.window.state.last_status = status
         if status.max_percent is not None:
             self.window.power_column.show_value(status.max_percent)
         self.update_power_markers(status)
@@ -194,8 +211,8 @@ class StatusReports(QObject):
         self.update_warning_banner()
         self.window.camera_manager.auto_lower_exposure(status)
         now = time.monotonic()
-        if now - self.window._last_range_update >= 0.2:
-            self.window._last_range_update = now
+        if now - self.window.state.last_range_update >= 0.2:
+            self.window.state.last_range_update = now
             rates = self.window.shared.size_rates.get()
             self.window.metrics_controls.size_rate_label.setText(
                 f"D4σ {rates[1]:.1f} Hz   D80 {rates[2]:.1f} Hz"
@@ -222,7 +239,7 @@ class StatusReports(QObject):
                 label.setText(f"{title}: {text}")
         if not self.window.bars.bottom_timer.isActive():
             remaining = 1 / self.window.bar_controls.rate.get() - (
-                time.monotonic() - self.window._last_bottom_update
+                time.monotonic() - self.window.state.last_bottom_update
             )
             if remaining <= 0:
                 self.window.bars.refresh_bottom_bar()
@@ -230,7 +247,7 @@ class StatusReports(QObject):
                 self.window.bars.bottom_timer.start(ceil(1000 * remaining))
 
     def on_power_level_dragged(self, fraction: float) -> None:
-        self.window._reminder_level = fraction
+        self._reminder_level = fraction
         self.window.gui_state.setValue(
             "power_bar/reminder_percent", round(100 * fraction, 1)
         )
@@ -242,12 +259,12 @@ class StatusReports(QObject):
             self.window.camera_controls.auto_exposure_level.get() - 0.1
         )
         if (
-            self.window._camera is not None
+            self.window.state.camera is not None
             and self.window.camera_manager.auto_exposure_available()
         ):
             auto = self.window.camera_controls.auto_exposure_level.get() / 100
         progress = self.window.power_bar.progress
-        progress.set_draggable_level(self.window._reminder_level)
+        progress.set_draggable_level(self._reminder_level)
         progress.set_draggable_level(auto, "exposure")
 
     def on_power_arrow_moved(self, key: str, fraction: float) -> None:
@@ -258,20 +275,20 @@ class StatusReports(QObject):
 
     def update_power_palette(self) -> None:
         self.window.power_column.show_fill_colors(
-            self.window._last_status,
+            self.window.state.last_status,
             self.window.display_controls.power_bar_colormap.get() == POWER_BAR_FILLS[0],
         )
 
     def update_power_markers(self, status: Status) -> None:
         notes = []
-        if self.window._reminder_level is not None:
+        if self._reminder_level is not None:
             notes.append(
                 f"The gold arrow only marks a level to remember "
-                f"({100 * self.window._reminder_level:.1f} %); drag it by its grip. "
+                f"({100 * self._reminder_level:.1f} %); drag it by its grip. "
                 "The warning level is Advanced → Warnings → High power warning [%]."
             )
         if (
-            self.window._camera is not None
+            self.window.state.camera is not None
             and self.window.camera_manager.auto_exposure_available()
         ):
             notes.append(
@@ -328,16 +345,16 @@ class StatusReports(QObject):
             return
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
-        if self.window._tray_notification is None:
+        if self._tray_notification is None:
             icon = self.window.windowIcon()
             if icon.isNull():
                 icon = self.window.style().standardIcon(
                     QStyle.StandardPixmap.SP_ComputerIcon
                 )
-            self.window._tray_notification = QSystemTrayIcon(icon, self.window)
-            self.window._tray_notification.setToolTip(config.APP_NAME)
-            self.window._tray_notification.show()
-        self.window._tray_notification.showMessage(title, message, icon_type)
+            self._tray_notification = QSystemTrayIcon(icon, self.window)
+            self._tray_notification.setToolTip(config.APP_NAME)
+            self._tray_notification.show()
+        self._tray_notification.showMessage(title, message, icon_type)
 
     @Slot(float)
     def notify_saturation(self, value: float) -> None:
@@ -353,10 +370,13 @@ class StatusReports(QObject):
             )
 
     def power_warning_enabled(self) -> bool:
-        return self.window._camera is None or self.window._camera.power_warning_enabled
+        return (
+            self.window.state.camera is None
+            or self.window.state.camera.power_warning_enabled
+        )
 
     def set_power_warning_disabled(self, disabled: bool) -> None:
-        camera = self.window._camera
+        camera = self.window.state.camera
         enabled = not disabled
         if camera is None or enabled == camera.power_warning_enabled:
             return
@@ -371,7 +391,7 @@ class StatusReports(QObject):
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
                 QMessageBox.StandardButton.No,
             )
-            if self.window._camera is not camera:
+            if self.window.state.camera is not camera:
                 return
             if answer != QMessageBox.StandardButton.Yes:
                 warning_checkbox.set(False)
@@ -386,7 +406,7 @@ class StatusReports(QObject):
         self.update_warning_banner(immediate=True)
 
     def set_power_messages_disabled(self, disabled: bool) -> None:
-        camera = self.window._camera
+        camera = self.window.state.camera
         if camera is None or disabled != camera.power_messages_enabled:
             return
         camera.power_messages_enabled = not disabled
@@ -398,7 +418,7 @@ class StatusReports(QObject):
             log.error(f"Could not save camera limits: {error}")
 
     def update_window_title(self) -> None:
-        camera = self.window._camera
+        camera = self.window.state.camera
         title = config.APP_NAME  # the camera is shown in the sidebar, not here
         folder = active_session()
         if folder is not None:
@@ -421,24 +441,24 @@ class StatusReports(QObject):
 
         ``immediate``: hide without waiting (a camera was chosen or disconnected).
         """
-        value = self.window._last_status.max_percent
+        value = self.window.state.last_status.max_percent
         limit = (
-            self.window._camera.max_power_allowed_percent
-            if self.window._camera
+            self.window.state.camera.max_power_allowed_percent
+            if self.window.state.camera
             else Camera.max_power_allowed_percent
         )
         warning_enabled = self.power_warning_enabled()
         # the window turns red whenever the red banner is due
         high_power = (
             warning_enabled
-            and self.window._disconnected_source is None
+            and self.window.state.disconnected_source is None
             and (
                 self.window.advanced_controls.simulate_warning_checkbox.get()
                 or (value is not None and (value >= 100 or value > limit))
             )
         )
-        if high_power != self.window._saturation_tint:
-            self.window._saturation_tint = high_power
+        if high_power != self._saturation_tint:
+            self._saturation_tint = high_power
             palette = QPalette()
             if high_power:
                 palette.setColor(QPalette.ColorRole.Window, QColor("#a32828"))
@@ -446,7 +466,7 @@ class StatusReports(QObject):
             if central is not None:
                 central.setPalette(palette)
                 central.setAutoFillBackground(high_power)
-        if self.window._disconnected_source is not None:
+        if self.window.state.disconnected_source is not None:
             self.window.set_banner_colors("#e8a100", "#151515")
             self.window.set_banner_text("CAMERA DISCONNECTED")
         elif high_power:
@@ -456,16 +476,30 @@ class StatusReports(QObject):
         else:
             # brief dips below the limit must not make the banner flicker
             now = time.perf_counter()
-            if self.window._banner_clear_since is None:
-                self.window._banner_clear_since = now
-            waited = now - self.window._banner_clear_since
+            if self._banner_clear_since is None:
+                self._banner_clear_since = now
+            waited = now - self._banner_clear_since
             if immediate or not warning_enabled or waited >= config.BANNER_HOLD_S:
                 self.window.set_banner_showing_state(False)
             elif self.window.get_banner_showing_state():
-                self.window._banner_timer.start(
+                self._banner_timer.start(
                     max(1, round((config.BANNER_HOLD_S - waited) * 1000))
                 )
             return
-        self.window._banner_clear_since = None
-        self.window._banner_timer.stop()
+        self._banner_clear_since = None
+        self._banner_timer.stop()
         self.window.set_banner_showing_state(True)
+
+
+# --- Private helpers ---
+
+
+def _fraction_or_none(percent: object) -> float | None:
+    """Saved percent (0..100) as a fraction of the signal bar; None if invalid."""
+    if percent is None:
+        return None
+    try:
+        value = float(str(percent))
+    except ValueError:
+        return None
+    return min(1.0, max(0.0, value / 100)) if isfinite(value) else None

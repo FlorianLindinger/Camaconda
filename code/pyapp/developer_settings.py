@@ -263,7 +263,7 @@ test_runs = {
 # How many app tests run at the same time, with pytest only; 1 runs them one after another. This also
 # applies to GitHub Actions, whose slower PCs gain less. Tests that share files, hardware or exact
 # timing (often GUI tests) can fail in parallel, so try it first: dev run-tests --workers 4
-app_test_workers = 1
+app_test_workers = 3
 # Also run the app tests on these Python versions in the GitHub checks, with the newest packages that
 # "packages" allows: people use Camaconda in their own Python 3.10 too (README "Existing Python
 # environment"). Try it first: dev run-tests --python 3.10

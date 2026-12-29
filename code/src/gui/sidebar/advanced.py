@@ -98,7 +98,7 @@ class AdvancedControls:
             "without a wired network connection."
         )
         self.switch_usb_driver_button = Button(
-            lambda: window.camera_manager.switch_usb_driver(),
+            lambda: window.camera_installer.switch_usb_driver(),
             "Switch Camera to WinUSB…",
         )
         self.switch_usb_driver_button.setToolTip(
@@ -109,7 +109,7 @@ class AdvancedControls:
         )
         self.switch_usb_driver_button.setEnabled(sys.platform == "win32")
         self.undo_usb_driver_button = Button(
-            window.camera_manager.undo_usb_driver, UNDO_USB_DRIVER_TEXT
+            window.camera_installer.undo_usb_driver, UNDO_USB_DRIVER_TEXT
         )
         self.undo_usb_driver_button.setToolTip(
             "Remove the WinUSB driver that Camaconda gave a camera through 'Install USB "
@@ -170,7 +170,7 @@ class AdvancedControls:
             lambda: window.gui_state.reset(), "Reset GUI on Next Start"
         )
         self.reset_gui_button.setToolTip("Start with default settings next time")
-        self.report_button = Button(window._report_problem, REPORT_TEXT)
+        self.report_button = Button(window.report_problem, REPORT_TEXT)
         launched = pyapp_api.launched()
         self.report_button.setEnabled(launched)
         self.report_button.setToolTip(
@@ -210,7 +210,7 @@ class AdvancedControls:
                 self.always_awake_checkbox,
                 self.recent_settings_count,
                 Button(lambda: window.important.choose(), "Important settings…"),
-                Button(window._edit_sidebar_order, "Sidebar section order…"),
+                Button(window.edit_sidebar_order, "Sidebar section order…"),
                 Button(self.save_gui_profile, "Save GUI Settings…"),
                 Button(self.load_gui_profile, "Load GUI Settings…"),
                 self.reset_gui_button,
@@ -225,13 +225,13 @@ class AdvancedControls:
                 expanded=False,
             ),
             Button(
-                window._open_data_folder,
+                window.open_data_folder,
                 "Open Data Folder",
                 tooltip="Settings and camera calibrations on this computer. "
                 "Close Camaconda before you change or delete them.",
             ),
             Button(
-                window._show_licenses,
+                window.show_licenses,
                 "Licenses…",
                 tooltip="License texts of Camaconda, Qt, Python and all packages",
             ),

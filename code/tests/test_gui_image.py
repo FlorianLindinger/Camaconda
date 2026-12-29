@@ -60,7 +60,7 @@ def test_roi_grid_lines_survive_pixmap_scaling(
 @pytest.mark.parametrize("height", [480, 512, 640])
 def test_grid_has_a_line_through_the_image_center(count: int, shown: int, height: int):
     from PySide6.QtCore import QRectF
-    from src.gui.image_view import draw_image_grid
+    from src.gui.image_drawing import draw_image_grid
 
     def positions(
         subdivisions: int, visible: QRectF | None = None
@@ -160,12 +160,12 @@ def test_colormap_preview_restores_selection_and_recency_requires_dwell(
     combo = window.display_controls.colormap_dropdown.widget
     assert combo.itemText(0) == "Default"
     assert window.drawing.colormap_entries().count("Default") == 1
-    timer = window._colormap_history_timer
+    timer = window.drawing._colormap_history_timer
     assert timer.interval() == 600_000
 
     combo.setCurrentText("Turbo")
     assert timer.isActive()
-    assert window._recent_colormaps == []
+    assert window.drawing._recent_colormaps == []
     timer.timeout.emit()
     combo.setCurrentText("Gray")
     timer.timeout.emit()
@@ -195,7 +195,7 @@ def test_alignment_shows_the_distance_to_a_remembered_target(window: "MainWindow
     deadline = time.monotonic() + 10
     # connecting loads the camera's pixel size, maybe after the first position
     while (
-        window._camera is None or panel.view.state.beam is None
+        window.state.camera is None or panel.view.state.beam is None
     ) and time.monotonic() < deadline:
         run_events_for(0.1)
     window.threads[2].pause()  # the metrics loop would replace the samples below
@@ -407,7 +407,7 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
             break
     assert not fwhm and wide
 
-    camera = present(window._camera)
+    camera = present(window.state.camera)
     display.colormap_dropdown.set_and_trigger(
         "Jet"
     )  # this palette does not include white
@@ -674,7 +674,7 @@ def test_edge_numbers_follow_the_pixel_size_on_an_unchanged_view(
 ):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
-    from src.gui.image_view import draw_edge_numbers
+    from src.gui.image_drawing import draw_edge_numbers
 
     def drawn(pixel_size_um: float | None) -> QImage:
         image = QImage(300, 200, QImage.Format.Format_RGB32)
@@ -693,7 +693,7 @@ def test_edge_numbers_follow_the_pixel_size_on_an_unchanged_view(
 def test_ruler_ticks_span_the_displayed_distance(qapp: QApplication):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
-    from src.gui.image_view import draw_image_ruler
+    from src.gui.image_drawing import draw_image_ruler
 
     image = QImage(250, 120, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)
@@ -771,7 +771,7 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
 )
 def test_colors_by_name_and_hex(color: str, expected: tuple[int, int, int]):
     from src.analysis.processing import parse_color_to_rgb
-    from src.gui.image_view import qcolor
+    from src.gui.image_items import qcolor
 
     assert parse_color_to_rgb(color) == expected
     assert qcolor(color).getRgb() == (*expected, 255)

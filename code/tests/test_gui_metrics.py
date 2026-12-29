@@ -775,7 +775,8 @@ def test_metrics_background_history_continues_while_hidden_and_minimized(
     window.docks["full"].raise_()
     run_events_for(0.3)
     assert (
-        "metrics" not in window._visible_docks and not window.settings.metrics_enabled
+        "metrics" not in window.state.visible_docks
+        and not window.settings.metrics_enabled
     )
     record = window.roi_metrics_plot_widget.background_history
     assert not record.get()
@@ -961,13 +962,13 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window: "MainWi
 def test_steady_metric_y_range_and_symmetric_plot_columns():
     from src.core.utils import flip_y
     from src.gui.panels.live_plot import _steady_range
-    from src.gui.panels.metrics import _plot_columns
+    from src.gui.panels.metric_layout import plot_columns
 
     assert _steady_range((0, 10), (2, 8)) == (0, 10)  # small change: kept
     assert _steady_range((0, 100), (2, 8)) == pytest.approx((1.4, 8.6))
     assert _steady_range((3, 10), (2, 8)) == pytest.approx((1.4, 8.6))
-    assert _plot_columns(3, 2.0) == 1  # three stacked, not two plus one
-    assert _plot_columns(4, 2.0) == 2
+    assert plot_columns(3, 2.0) == 1  # three stacked, not two plus one
+    assert plot_columns(4, 2.0) == 2
     assert flip_y(0, 10) == 9 and flip_y(None, 10) is None
 
 
@@ -1335,11 +1336,11 @@ def test_view_and_metrics_lines_are_remembered_per_camera(window: "MainWindow"):
         window.camera_manager.on_source_changed(camera)
         window.shared.display_frame.set(np.zeros((rows, columns), np.float32))
         window.shared.display_rgb.set(np.zeros((rows, columns, 3), np.uint8))
-        window._last_status = Status(max_percent=50)
+        window.state.last_status = Status(max_percent=50)
         run_events_for(0.2)
         for plot in metrics.tracked_plots:
             plot.update_plot(np.arange(2.0), np.array([20.0, 20.0]))
-        metrics._apply_saved_levels("px")
+        metrics._lines.on_new_values("px", list(metrics.tracked_plots))
 
     def state() -> tuple[object, ...]:
         zoom = view.visible_image_rect()
@@ -1523,7 +1524,7 @@ def test_peak_only_run_and_independent_video(
     window.status_reports.set_operation_active("stability", True)
     assert not window.settings.fit_enabled
     recorder = window.acquisition.recorder
-    window._recording_for_run = recorder.recording_id
+    window.captures._recording_for_run = recorder.recording_id
     recorder.recording_id += 1
     monkeypatch.setattr(type(recorder), "is_recording", True)
     toggle = Mock()

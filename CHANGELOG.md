@@ -30,6 +30,19 @@
   Choose **Zoom out** under **Display → Zoomed in at start** to always start with the whole image.
 - The high power and disconnected warnings are drawn over the top of the panels. The panels no longer move,
   and clicks reach the controls below the warning.
+- **The Gaussian fit measures small beams in large images correctly.** Before, it reported them too wide without
+  a warning: 22 % for a beam of 20 pixels in a 1920 × 1200 image. Tilted beams in long, thin regions are correct too.
+- **A recording that ends with an error keeps its raw frames**, as `…_incomplete.tif`. If only the MP4 fails, the raw
+  TIFF stays complete. A recording ends by itself while there is still disk space to save it.
+- **If Camaconda crashes during a recording, the next start saves its raw frames** the same way and shows a link.
+- The fit is faster while a small beam stays in place. The hover text of the fit error shows how many pixels the beam
+  covers in the fitted image.
+- Extra Python packages for cameras are installed in fixed versions, so a new release of theirs cannot break Camaconda.
+- Changed files of the bundled Aravis runtime are replaced, also if their size is the same.
+- If the separate process for the fit ends, Camaconda starts it again. Before, fits stayed slow until a restart.
+- The comparison report describes the D4σ method correctly. The numbers were right.
+- **M²** opens its files after Excel has saved them, also with semicolons and decimal commas.
+- A change of the PC clock no longer causes a reconnect or delays the self-correction of thermal cameras.
 - **Alignment**, **Diff**, **Long-term** and **M²** say what to do first while they are empty, most with a button for it.
 
 ## 1.3.0 - 2026-12-29

@@ -88,8 +88,9 @@ class Camera:
     finds_other_types: ClassVar[bool] = False
     #: False until someone checked the type on a real camera; the dropdown then says so.
     tested_on_hardware: ClassVar[bool] = True
-    #: (Python module the type imports, pip package that provides it) pairs. Missing
-    #: ones get an "Install ..." entry in the dropdown.
+    #: (Python module the type imports, pip package that provides it) pairs, each with its
+    #: version, e.g. "pyusb==1.3.1": a new release reaches users only with a new Camaconda.
+    #: Missing ones get an "Install ..." entry in the dropdown.
     pip_requirements: ClassVar[tuple[tuple[str, str], ...]] = ()
     #: (Python module, wheel file pattern) pairs for wheels only the vendor's download has
     #: (e.g. PySpin): the user puts the wheel into the type's not_synced_sdk folder, then
@@ -449,6 +450,11 @@ def create_camera(key: str) -> Camera:
     raise ValueError(f'Unknown camera source "{key}"')
 
 
+def package_name(package: str) -> str:
+    """The name in a requirement such as "pyusb==1.3.1"."""
+    return package.partition("==")[0]
+
+
 def module_available(name: str) -> bool:
     """True if ``import name`` would find the module (without importing it)."""
     if name in sys.modules:
@@ -618,7 +624,7 @@ def _install_sources(all_installs: bool) -> list[Source]:
         )
         sources.append(
             Source(
-                INSTALL_PREFIX + "+".join(packages),
+                INSTALL_PREFIX + "+".join(package_name(p) for p in packages),
                 f"Install support: {names} (pip install {' '.join(_shown_package(p) for p in packages)}){untested}",
                 install_packages=packages,
             )
@@ -646,7 +652,7 @@ def _compatible_wheel(folder: Path, pattern: str) -> Path | None:
 
 def _shown_package(package: str) -> str:
     """A package as the dropdown shows it: a wheel by its file name, not its full path."""
-    return Path(package).name if package.endswith(".whl") else package
+    return Path(package).name if package.endswith(".whl") else package_name(package)
 
 
 def _key_serial(source: Source) -> str:

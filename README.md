@@ -121,8 +121,8 @@ Close Camaconda and delete:
 Python 3.10 or newer with:
 
 ```
-pip install PySide6 pyqtgraph PyOpenGL numpy opencv-python tifffile pyserial comtypes
-# optional, Seek Thermal: pip install pyusb libusb
+pip install PySide6 pyqtgraph "PyOpenGL<4" numpy opencv-python tifffile pyserial comtypes
+# optional, Seek Thermal: pip install pyusb==1.3.1 libusb==1.0.29.post7
 ```
 
 Start with `python code/main.py`.
@@ -424,6 +424,10 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam: use a smaller region or average frames |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
+The fit shrinks large images to 160 pixels on the long side. A beam that is narrower than 16 of these pixels
+is fitted again in a crop around it, so small beams keep their size without zooming in. The hover text of the fit
+error shows how many fitted pixels the beam covers.
+
 **Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ on averages of 2 × 2 pixels. It is about
 6 times faster, and widths change by up to about 0.5 %. It is off by default. M² and the widths in
 saved images always use every pixel.
@@ -510,6 +514,10 @@ camera calibrations are there too, in `gui-state.json` and `cameras`.
   budget for buffered frames and running sums. A message warns if the recording lost frames, from
   slow saving or on the way from the camera. If the requested interval is too long,
   reduce **Average over [s]** using the frame limit in the message and the camera FPS.
+  If the disk is almost full, the recording ends and is saved. After an error, the frames written so far
+  are kept as `…_incomplete.tif` with their timing file. If only the MP4 fails, the raw TIFF is complete.
+  If Camaconda itself crashes, its next start saves the raw frames the same way. A color video is then
+  usually unreadable and is kept as `…_damaged.mp4`.
   **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
 
 **Label** beside the snapshot button is added to the names and metadata of the files saved from

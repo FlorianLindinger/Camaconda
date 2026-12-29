@@ -4,10 +4,8 @@ import logging
 import time
 from collections.abc import Callable, Iterable
 from functools import partial
-from math import isfinite
 from pathlib import Path
 
-from cameras import Camera, Source
 from cameras.file_source import FileCamera
 from pyapp.DONT_CHANGE.toolkit.docks import DockWorkspace
 from pyapp.DONT_CHANGE.toolkit.image_window import ImageWindow
@@ -36,19 +34,15 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QSplitter,
     QStyle,
-    QSystemTrayIcon,
     QToolButton,
     QWidget,
 )
 from src import config
-from src.analysis.processing import COLORMAPS
 from src.core.acquisition import AcquisitionLoop
-from src.core.capture_requests import BackgroundRequest
 from src.core.fit_loop import FitLoop
 from src.core.metrics_loop import MetricsLoop
 from src.core.packages import PackageInstaller
-from src.core.state import AppSignals, Settings, SharedData, Status
-from src.gui.bottom_bar import BOTTOM_READOUTS
+from src.core.state import AppSignals, Settings, SharedData
 from src.gui.camera_chooser import CameraChooser
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.camera_test import CameraTestDialog
@@ -67,7 +61,6 @@ from src.gui.per_camera import copy_hover_text
 from src.gui.performance_test import PerformanceTestDialog
 from src.gui.plot_menus import PlotMenus
 from src.gui.power_column import PowerColumn
-from src.gui.readiness import ReadinessDialog
 from src.gui.saved_state import CamacondaStateStore, open_saved_profile
 from src.gui.sidebar.active_modes import ActiveModes
 from src.gui.sidebar.advanced import AdvancedControls
@@ -82,9 +75,12 @@ from src.gui.sidebar.saving import SaveControls, SavePathSelector
 from src.gui.warning_banner import WarningBanner
 from src.gui.window.bars import Bars
 from src.gui.window.camera import CameraManager
+from src.gui.window.camera_install import CameraInstaller
+from src.gui.window.camera_search import CameraSearch
 from src.gui.window.camera_view import FULL_IMAGE_TITLE, CameraViews
 from src.gui.window.capture import Captures
 from src.gui.window.display import SCENE_DOCKS, Drawing
+from src.gui.window.state import WindowState
 from src.gui.window.status import StatusReports
 
 log = logging.getLogger(__name__)
@@ -172,7 +168,10 @@ class MainWindow(ImageWindow):
         # fade in (then use its PopupComboBox in label_field.py too).
         QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
         # QObjects of the GUI thread: the worker threads' signals reach them queued
+        self.state = WindowState()
         self.bars = Bars(self)
+        self.camera_search = CameraSearch(self)
+        self.camera_installer = CameraInstaller(self)
         self.camera_manager = CameraManager(self)
         self.camera_views = CameraViews(self)
         self.drawing = Drawing(self)
@@ -192,35 +191,13 @@ class MainWindow(ImageWindow):
         self.metrics_loop = MetricsLoop(self.settings, self.shared)
         self.package_installer = PackageInstaller()
         self.package_installer.finished.connect(
-            self.camera_manager.on_packages_installed
+            self.camera_installer.on_packages_installed
         )
-        self._active_operations: set[str] = set()
-        self._quality: tuple[str, str] | None = None  # short text, details
-        self._always_awake = False  # the user's choice, also without an operation
-        self._awake_requested = False
-        self._camera: Camera | None = None
-        self._readiness_dialog: ReadinessDialog | None = None  # made when first opened
         self._report_dialog: CameraTestDialog | PerformanceTestDialog | None = None
-        self._camera_sources: dict[str, Source] = {}
-        self._disconnected_source: str | None = None
-        self._last_status = Status()
         self._last_frame_id: int | None = None  # the analyzed frame last repainted
         self._next_image_update = 0.0  # time.perf_counter(), see display_max_fps
-        self._last_bottom_update = float("-inf")
-        self._last_range_update = float("-inf")
-        self._grid_lines = 0
-        self._background_request: BackgroundRequest | None = None
-        self._enable_after_background = False
-        # handlers that Qt or restored settings call while the window is being built
-        # skip their widget updates until it is complete (see _finish_build)
-        self._ui_built = False
         self.docks: dict[str, QDockWidget] = {}  # filled by _build_docks
-        self._committed_colormap: str | None = None
-        self._colormap_preview_changed = False
         self._layout_interaction_deadline = 0.0
-        self._view_moving_until = 0.0  # time.perf_counter()
-        self._last_interaction_display_t = 0.0
-        self._last_interaction_aux_t = 0.0
 
         image_view = ImageView(QPixmap(640, 512))
         image_view.setObjectName("main_image_view")
@@ -239,21 +216,10 @@ class MainWindow(ImageWindow):
             side_widget_position="left",  # always next to the sidebar
         )
         self.setLocale(locale)
-        self._bottom_order = complete_order(
-            self.gui_state.string_list("bottom_bar/readout_order", ["fit_error"]),
-            BOTTOM_READOUTS,
-        )
-        self._recent_cameras = self.gui_state.string_list("camera/recent_successes", [])
-        self._recent_colormaps = [
-            name
-            for name in self.gui_state.string_list("display/recent_colormaps", [])
-            if name in COLORMAPS
-        ]
-        self._colormap_history_timer = QTimer(self, singleShot=True)
-        self._colormap_history_timer.setInterval(config.COLORMAP_HISTORY_DELAY_MS)
-        self._colormap_history_timer.timeout.connect(
-            self.drawing.commit_recent_colormap
-        )
+        self.bars.load_state()
+        self.camera_search.load_state()
+        self.drawing.load_state()
+        self.status_reports.load_state()
         self.image_view = image_view  # same widget as self.image, with its real type
         self.signals.status.connect(self.status_reports.on_status)
         self.signals.averaging_over_budget.connect(
@@ -269,7 +235,7 @@ class MainWindow(ImageWindow):
         self.signals.background_switched_off.connect(
             lambda: self.captures.set_background_subtraction(False)
         )
-        self._restore_background_on_connect = str(
+        self.state.restore_background_on_connect = str(
             self.gui_state.value("value/subtract_background", False)
         ).lower() in ("true", "1")
         self.signals.print_html.connect(self.status_reports.print_html)
@@ -280,29 +246,6 @@ class MainWindow(ImageWindow):
         column_layout.insertWidget(
             0, self.sidebar.toggle_button, alignment=Qt.AlignmentFlag.AlignLeft
         )
-        self._last_metrics_plot_draw_t = 0.0
-        self._metrics_fps: float | None = None
-        self._metrics_fps_shown_t = 0.0
-        self._metrics_draws = 0  # redraws since the shown rate was measured
-        self._taskbar_progress: tuple[float | None, str] | None = None
-        self._recording_for_run: int | None = None
-        self._tray_notification: QSystemTrayIcon | None = None
-        self._saturation_tint = False
-        self._banner_clear_since: float | None = None  # warning cause gone since
-        self._banner_timer = QTimer(self, singleShot=True)
-        self._banner_timer.timeout.connect(self.status_reports.update_warning_banner)
-        self._start_zoom_checked: set[str] = set()  # cameras seen since the start
-        self._camera_view_pending = False  # waiting for its first frame as well
-        self._camera_turned = False  # it changed the rotation: first frames are older
-        self._camera_image_shown = False  # else: a message like "No Camera Selected"
-        self._start_zoom_pending = False  # waiting for a new camera's first frame
-        self._paused_source = ""  # source to connect again after "Disconnect"
-        # gold signal bar arrow: only a mark to remember a level, no effect
-        self._reminder_level = _fraction_or_none(
-            self.gui_state.value("power_bar/reminder_percent", 50.0)
-        )
-        self._auto_exposure_hold_until = 0.0
-        self._warned_minimum_exposure = False
         self.sidebar.toggle_button.setToolTip("Show or hide the sidebar")
         self.mode_banner = self.status_reports.build_mode_banner()
         self._build_sidebar()
@@ -317,19 +260,17 @@ class MainWindow(ImageWindow):
         self.camera_manager.restore_camera_selection()
 
         # some camera SDKs can't be searched and opened at the same time
-        self._camera_waits = self.camera_manager.searching
+        self._camera_waits = self.camera_search.searching
         self.threads = [
             LoopThread(self.acquisition.step, start_running=not self._camera_waits),
             LoopThread(self.fit_loop.step),
             LoopThread(self.metrics_loop.step),
         ]
         if self._camera_waits:
-            self.camera_manager.search_finished.connect(self._start_camera)
+            self.camera_search.search_finished.connect(self._start_camera)
             QTimer.singleShot(
                 config.CAMERA_SEARCH_WAIT_MS, self, self._start_camera_during_search
             )
-        self._last_profile_plot_t = {}
-        self._last_height_map_t = 0.0
         for splitter in self.findChildren(QSplitter):
             splitter.splitterMoved.connect(self._mark_layout_interaction)
         # scrolling the settings: the side panels redraw less meanwhile, so the
@@ -351,6 +292,7 @@ class MainWindow(ImageWindow):
             self.status_reports.on_power_arrow_moved
         )
         self._sync_all()
+        self.captures.recover_recordings()
 
     def _start_camera(self) -> None:
         """Let the camera thread connect, once the first search is over."""
@@ -391,12 +333,16 @@ class MainWindow(ImageWindow):
             self.settings,
             self.shared,
             self.image_view,
-            lambda: None if isinstance(self._camera, FileCamera) else self._camera,
+            lambda: (
+                None if isinstance(self.state.camera, FileCamera) else self.state.camera
+            ),
             self.captures.show_dead_pixel_preview,
         )
         self.save_controls = SaveControls(self)
-        self._recent_labels = self.gui_state.string_list("capture/recent_labels", [])
-        self.save_controls.label_field.set_recent(self._recent_labels)
+        self.state.recent_labels = self.gui_state.string_list(
+            "capture/recent_labels", []
+        )
+        self.save_controls.label_field.set_recent(self.state.recent_labels)
         self.path_selectors: tuple[SavePathSelector, ...] = (
             self.save_controls.snapshot_path_selector,
             self.save_controls.screenshot_path_selector,
@@ -506,7 +452,7 @@ class MainWindow(ImageWindow):
             ]
         )
 
-    def _edit_sidebar_order(self):
+    def edit_sidebar_order(self):
         labels = {name: name for name in self._sidebar_sections}
         order = edit_item_order(
             self, "Sidebar section order", labels, self._sidebar_order
@@ -525,7 +471,6 @@ class MainWindow(ImageWindow):
             partial(self.status_reports.set_operation_active, "diff_reference"),
         )
 
-        self._visible_docks = set()
         self.profile_panels = {
             key: ProfilePanel(
                 key, self.drawing.sync_fit_demand, self._sync_profile_averages
@@ -551,8 +496,8 @@ class MainWindow(ImageWindow):
         self.m2_panel = M2Panel(self.settings, self.acquisition)
         self.height_map_panel = HeightMapPanel(self.drawing.sync_fit_demand)
         self.height_map_panel.install_requested.connect(
-            lambda: self.camera_manager.install_packages(
-                ("PyOpenGL",), "the 3D tab. Restart Camaconda afterwards."
+            lambda: self.camera_installer.install_packages(
+                ("PyOpenGL<4",), "the 3D tab. Restart Camaconda afterwards."
             )
         )
         self.alignment_panel = AlignmentPanel(
@@ -560,7 +505,10 @@ class MainWindow(ImageWindow):
             self.shared,
             load_target=self.camera_views.load_alignment_target,
             save_target=self.camera_views.save_alignment_target,
-            target_scope=lambda: (self._camera, self.camera_views.orientation_key()),
+            target_scope=lambda: (
+                self.state.camera,
+                self.camera_views.orientation_key(),
+            ),
             marker_position=lambda: self.camera_views.marker_position(
                 self.image_view.x_marker
             ),
@@ -653,17 +601,15 @@ class MainWindow(ImageWindow):
 
     def _on_dock_visibility(self, key: str, visible: bool) -> None:
         if visible:
-            self._visible_docks.add(key)
+            self.state.visible_docks.add(key)
         else:
-            self._visible_docks.discard(key)
+            self.state.visible_docks.discard(key)
         if key == "diff":
             self.diff_panel.set_active(visible)
         if key == "alignment":
             self.settings.alignment_shown = visible
         if key == "metrics":
-            self._last_metrics_plot_draw_t = 0.0
-            self._metrics_fps = None
-            self.drawing.show_metrics_fps()
+            self.drawing.restart_metrics_plot()
             self.drawing.on_metrics_visibility()
         if key in self.profile_panels:
             self._sync_profile_averages()
@@ -672,7 +618,7 @@ class MainWindow(ImageWindow):
             # OpenGL (about 1 s) only if the 3D tab is still in front afterwards
             QTimer.singleShot(0, self, self._load_3d_view_if_shown)
         if visible and isinstance(self.docks[key].widget(), LazyPlotPanel):
-            if self._ui_built and self.isVisible():
+            if self.state.ui_built and self.isVisible():
                 self._build_plots_if_shown(key)
             else:  # as above: only for the tabs still in front afterwards
                 QTimer.singleShot(0, self, partial(self._build_plots_if_shown, key))
@@ -681,7 +627,7 @@ class MainWindow(ImageWindow):
         QTimer.singleShot(0, self.drawing.sync_fit_demand)
 
     def _load_3d_view_if_shown(self) -> None:
-        if "height_map" in self._visible_docks:
+        if "height_map" in self.state.visible_docks:
             self.height_map_panel.load_3d_view()
             window = self.height_map_panel.native_window
             if window is not None:
@@ -689,14 +635,14 @@ class MainWindow(ImageWindow):
 
     def _build_plots_if_shown(self, key: str) -> None:
         panel = self.docks[key].widget()
-        if key in self._visible_docks and isinstance(panel, LazyPlotPanel):
+        if key in self.state.visible_docks and isinstance(panel, LazyPlotPanel):
             panel.build_plots()
 
     def _sync_profile_averages(self, *_):
         self.settings.profile_averages = {
             key: panel.average_frames.get()
             for key, panel in self.profile_panels.items()
-            if key in self._visible_docks and not self.settings.window_minimized
+            if key in self.state.visible_docks and not self.settings.window_minimized
         }
 
     def _build_shortcuts(self):
@@ -735,7 +681,7 @@ class MainWindow(ImageWindow):
     # --- Small handlers ---
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if not self._ui_built:  # the watched widgets may not exist yet
+        if not self.state.ui_built:  # the watched widgets may not exist yet
             return super().eventFilter(watched, event)
         if watched is self.sidebar.column and event.type() in (
             QEvent.Type.Show,
@@ -758,7 +704,7 @@ class MainWindow(ImageWindow):
 
     def _finish_build(self) -> None:
         """Bring the widgets up to date with what was set while they were built."""
-        self._ui_built = True
+        self.state.ui_built = True
         content = self.sidebar.widget()
         assert content is not None  # the sidebar's settings column
         self.recently_used.watch(content)
@@ -773,12 +719,12 @@ class MainWindow(ImageWindow):
         self.bars.on_bottom_settings_change()
         self.drawing.sync_display_modes()
 
-    def _show_shortcuts(self):
+    def show_shortcuts(self):
         QMessageBox.information(self, "Shortcuts and Mouse", SHORTCUT_HELP)
 
-    def _report_problem(self) -> None:
+    def report_problem(self) -> None:
         """New GitHub issue in the browser, with the versions and camera type."""
-        camera = self._camera
+        camera = self.state.camera
         if not open_issue_page(
             camera.type_name if camera is not None else None,
             camera.description if camera is not None else None,
@@ -787,12 +733,12 @@ class MainWindow(ImageWindow):
 
     # --- connection, signal scale, camera folder ---
 
-    def _open_data_folder(self) -> None:
+    def open_data_folder(self) -> None:
         folder = config.DATA_DIR
         folder.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(folder)))
 
-    def _show_licenses(self) -> None:
+    def show_licenses(self) -> None:
         from src.core.licenses import write_license_file  # rarely needed
 
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(write_license_file())))
@@ -833,18 +779,16 @@ class MainWindow(ImageWindow):
             self.settings.window_minimized = self.isMinimized()
             if was_collecting and not self.settings.metrics_history_active:
                 self.metrics_loop.pause_history()
-            if self._ui_built:
+            if self.state.ui_built:
                 self.drawing.sync_fit_demand()
                 self._sync_profile_averages()
-            self._last_metrics_plot_draw_t = 0.0
-            self._metrics_fps = None
-            self.drawing.show_metrics_fps()
+            self.drawing.restart_metrics_plot()
         if event.type() in THEME_REFRESH_EVENT_TYPES:
-            if self._ui_built:
+            if self.state.ui_built:
                 self.bars.set_icons()
             for plot in self.findChildren(LivePlot):
                 plot.apply_theme()
-            if self._ui_built:
+            if self.state.ui_built:
                 self.height_map_panel.apply_theme()
         super().changeEvent(event)
 
@@ -855,7 +799,7 @@ class MainWindow(ImageWindow):
     def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._mark_layout_interaction()
-        if self._ui_built:
+        if self.state.ui_built:
             self.bars.refresh_bottom_bar()
 
     def closeEvent(self, event: QCloseEvent) -> None:
@@ -876,7 +820,7 @@ class MainWindow(ImageWindow):
             self.fit_loop.shutdown()
             self.stability_panel.wait_until_saved()
         finally:
-            self._active_operations.clear()
+            self.state.active_operations.clear()
             self.status_reports.set_always_awake(False)
 
     # --- Tests ---
@@ -889,7 +833,7 @@ class MainWindow(ImageWindow):
 
     def busy_reason(self) -> str:
         """Why the camera must stay connected now; empty if it may be disconnected."""
-        if self._active_operations or self.acquisition.recorder.is_recording:
+        if self.state.active_operations or self.acquisition.recorder.is_recording:
             return "Stop the running capture or measurement first."
         return ""
 
@@ -911,9 +855,9 @@ class MainWindow(ImageWindow):
 
     def _on_view_moved(self) -> None:
         self._mark_layout_interaction()
-        self._view_moving_until = self._layout_interaction_deadline
+        self.state.view_moving_until = self._layout_interaction_deadline
 
-    def _ui_interaction_active(self):
+    def ui_interaction_active(self):
         return (
             self.image_view.roi.is_interacting()
             or any(marker.is_interacting() for marker in self.image_view.markers)
@@ -921,17 +865,3 @@ class MainWindow(ImageWindow):
             # keep the GUI thread free for the 3D view while it is dragged
             or self.height_map_panel.dragging
         )
-
-
-# --- Private helpers ---
-
-
-def _fraction_or_none(percent: object) -> float | None:
-    """Saved percent (0..100) as a fraction of the signal bar; None if invalid."""
-    if percent is None:
-        return None
-    try:
-        value = float(str(percent))
-    except ValueError:
-        return None
-    return min(1.0, max(0.0, value / 100)) if isfinite(value) else None

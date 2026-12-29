@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from pyapp.DONT_CHANGE.toolkit.buttons import Button
 from pyapp.DONT_CHANGE.toolkit.choices import Checkbox
-from pyapp.DONT_CHANGE.toolkit.item_order import edit_item_order
+from pyapp.DONT_CHANGE.toolkit.item_order import complete_order, edit_item_order
 from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector, IntSelector
 from pyapp.DONT_CHANGE.toolkit.terminal import message_color
 from PySide6.QtCore import QObject, QPointF, QRectF, QSize, Qt, QTimer
@@ -35,7 +35,7 @@ from src.gui.icons import (
     draw_zoom_out,
     set_symbol,
 )
-from src.gui.image_view import distance_text
+from src.gui.image_drawing import distance_text
 from src.gui.label_field import LabelField
 from src.gui.per_camera import camera_icon, with_note
 from src.gui.sidebar.advanced import REPORT_TEXT
@@ -54,6 +54,16 @@ class Bars(QObject):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
         self.window = window
+        self._bottom_order: list[str] = []
+
+    def load_state(self) -> None:
+        """Read the saved order of the readouts, once the window has its settings."""
+        self._bottom_order = complete_order(
+            self.window.gui_state.string_list(
+                "bottom_bar/readout_order", ["fit_error"]
+            ),
+            BOTTOM_READOUTS,
+        )
 
     def build_status_bar(self):
         status_bar = self.window.statusBar()
@@ -99,7 +109,7 @@ class Bars(QObject):
         self.status_label_field = LabelField(
             self.window.captures.on_label_change, self.window.captures.on_snapshot_click
         )
-        self.status_label_field.set_recent(self.window._recent_labels)
+        self.status_label_field.set_recent(self.window.state.recent_labels)
         self.status_snapshot_button = Button(
             self.window.captures.on_snapshot_click, "", tooltip="Save snapshot (Ctrl+S)"
         )
@@ -123,7 +133,7 @@ class Bars(QObject):
             "Subtract the saved background. Block the beam first if no background is saved."
         )
         self.status_help_button = Button(
-            self.window._show_shortcuts,
+            self.window.show_shortcuts,
             "?",
             tooltip="Keyboard shortcuts and mouse controls",
         )
@@ -161,7 +171,7 @@ class Bars(QObject):
         self.status_captures_button.widget.setAccessibleName("Open captures folder")
         self.set_icons()
         self.status_report_button = Button(
-            self.window._report_problem, "", tooltip=REPORT_TEXT.removesuffix("…")
+            self.window.report_problem, "", tooltip=REPORT_TEXT.removesuffix("…")
         )
         set_symbol(self.status_report_button.widget, draw_flag)
         self.status_report_button.widget.setAccessibleName("Report a problem")
@@ -405,7 +415,7 @@ class Bars(QObject):
         )
 
     def on_bottom_settings_change(self, *_):
-        if not self.window._ui_built:
+        if not self.window.state.ui_built:
             return
         self._place_bar_items()
         controls = self.window.bar_controls
@@ -438,9 +448,9 @@ class Bars(QObject):
         Ordered by the effect measured with the simulated camera: the fit, the
         Metrics and profile redraws, then frame averaging.
         """
-        if not self.window._last_status.fps_limit.startswith("processing"):
+        if not self.window.state.last_status.fps_limit.startswith("processing"):
             return ""
-        visible = self.window._visible_docks
+        visible = self.window.state.visible_docks
         fit_rate = self.window.fit_controls.fit_rate_selector.get()
         tips = [
             text
@@ -514,10 +524,10 @@ class Bars(QObject):
 
     def edit_bottom_order(self):
         order = edit_item_order(
-            self.window, "Bar readout order", BOTTOM_READOUTS, self.window._bottom_order
+            self.window, "Bar readout order", BOTTOM_READOUTS, self._bottom_order
         )
         if order is not None:
-            self.window._bottom_order = order
+            self._bottom_order = order
             if not self.window.gui_state.do_not_save_on_next_close:
                 self.window.gui_state.setValue("bottom_bar/readout_order", order)
             self.refresh_bottom_bar()
@@ -525,8 +535,8 @@ class Bars(QObject):
     def refresh_bottom_bar(self):
         """Update the readouts, controls and message of the top and bottom bars."""
         self.bottom_timer.stop()
-        self.window._last_bottom_update = time.monotonic()
-        status = self.window._last_status
+        self.window.state.last_bottom_update = time.monotonic()
+        status = self.window.state.last_status
         markers = {}
         for key, marker in (
             ("x_marker", self.window.image_view.x_marker),
@@ -543,7 +553,7 @@ class Bars(QObject):
             pixel_size_um=self.window.settings.pixel_size_um,
             normalize_d80=self.window.metrics_controls.normalize_d80.get(),
             marker_positions=markers,
-            quality=self.window._quality,
+            quality=self.window.state.quality,
         )
         buttons = self._update_bottom_controls()
         self.update_bar_exposure_hint("exposure" in buttons)
@@ -555,14 +565,14 @@ class Bars(QObject):
         label = self.status_exposure_selector.label
         if label is None:
             return
-        camera = self.window._camera
+        camera = self.window.state.camera
         exposure = self.window.settings.exposure
-        peak = self.window._last_status.max_percent
+        peak = self.window.state.last_status.max_percent
         text, hint = "Exp.", ""
         if (
             shown
             and camera is not None
-            and self.window._disconnected_source is None
+            and self.window.state.disconnected_source is None
             and exposure is not None
             and isfinite(exposure)
             and peak is not None
@@ -608,7 +618,7 @@ class Bars(QObject):
             enabled.discard("fit_error")
         segments = readout_segments(
             values,
-            self.window._bottom_order,
+            self._bottom_order,
             enabled,
             force_fit_error=force_fit_error,
             fit_error_thresholds=self.window.fit_controls.error_thresholds,
@@ -617,8 +627,11 @@ class Bars(QObject):
                 if self.window.settings.symmetric_fit
                 else None
             ),
-            fps_limit=self.window._last_status.fps_limit + self._speed_tips(),
-            quality_details=self.window._quality[1] if self.window._quality else "",
+            fps_limit=self.window.state.last_status.fps_limit + self._speed_tips(),
+            quality_details=self.window.state.quality[1]
+            if self.window.state.quality
+            else "",
+            fitted_beam_px=self.window.state.last_status.fitted_beam_px,
         )
         fit_segments = segments.fit
         general_segments = segments.general

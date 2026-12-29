@@ -59,7 +59,7 @@ class PowerWatch:
         if not messages:
             self._episode = None  # a later episode starts with a message again
             return
-        now = time.time()
+        now = time.monotonic()
         episode = self._episode
         if episode is not None and episode[2] != limit:
             self._end_episode(now)  # the limit was changed: report the old one

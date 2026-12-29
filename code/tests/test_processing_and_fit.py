@@ -822,6 +822,39 @@ def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path: P
     assert load_csv(path) == (points, 1030.0)
 
 
+@pytest.mark.parametrize("german", [False, True])
+def test_m2_files_saved_again_by_excel_open(tmp_path: Path, german: bool):
+    import csv
+
+    from src.analysis.m2 import M2Point, load_csv, save_csv, saved_beam_axes
+
+    points = [M2Point(1.5, 50.25, 60.0, 2.0, "z.tif", 90, True, "a; b")]
+    path = save_csv(
+        tmp_path / "m2.csv", points, {"Horizontal": None}, 1030.5, beam_axes=True
+    )
+    for file in (path, tmp_path / "m2_fit.csv"):
+        with file.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.reader(stream))
+        if german:
+            rows = [
+                [
+                    "WAHR"
+                    if c == "True"
+                    else c
+                    if "z.tif" in c
+                    else c.replace(".", ",")
+                    for c in row
+                ]
+                for row in rows
+            ]
+        else:
+            rows = [[c.upper() if c == "True" else c for c in row] for row in rows]
+        with file.open("w", newline="", encoding="utf-8-sig") as stream:
+            csv.writer(stream, delimiter=";" if german else ",").writerows(rows)
+    assert load_csv(path) == (points, 1030.5)
+    assert saved_beam_axes(path) is True
+
+
 def test_m2_results_flag_impossible_values_and_iso_coverage():
     from src.analysis.m2 import aperture_notes, fit_caustic, results_text
     from src.analysis.second_moments import SecondMoments

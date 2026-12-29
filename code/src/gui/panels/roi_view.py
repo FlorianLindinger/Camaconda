@@ -19,13 +19,9 @@ from src.analysis.processing import (
     parse_color_to_rgb,
 )
 from src.core.state import FitResult, Settings, SharedData
-from src.gui.image_view import (
-    ImageView,
-    XMarkerItem,
-    draw_edge_numbers,
-    draw_image_grid,
-    draw_image_ruler,
-)
+from src.gui.image_drawing import draw_edge_numbers, draw_image_grid, draw_image_ruler
+from src.gui.image_items import XMarkerItem
+from src.gui.image_view import ImageView
 
 
 class RoiView(QLabel):

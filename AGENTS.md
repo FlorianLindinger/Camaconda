@@ -42,8 +42,8 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
   display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
-  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui_bars.py -k status_bar`.
-  (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
+  `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests -q tests/test_gui_bars.py -k status_bar` (paths start in `code`).
+  They run in 3 processes (`app_test_workers`): a test must not share files or settings with others.
 - **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly"]` checks each commit. Push tests run once
   through PyApp's `test_runs` setting in `code/pyapp/developer_settings.py`. Development
   branches run tests marked `@pytest.mark.smoke`. Main, tags and GitHub Actions run all

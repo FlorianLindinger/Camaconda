@@ -37,7 +37,10 @@ _FRAME_FIRST = 4  # first frame after start: shows the dead pixels
 class SeekCamera(Camera):
     type_name = "Seek Thermal CompactPRO"
     tested_on_hardware = False
-    pip_requirements = (("usb", "pyusb"), ("libusb", "libusb"))
+    pip_requirements = (
+        ("usb", "pyusb==1.3.1"),
+        ("libusb", "libusb==1.0.29.post7"),  # newer ones need Python 3.11
+    )
     usb_vendor_ids = (0x289D,)
     setup_url = "https://zadig.akeo.ie/"
     setup_steps = (

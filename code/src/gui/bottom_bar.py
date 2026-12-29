@@ -307,6 +307,7 @@ def readout_segments(
     dimmed: Mapping[str, str] | None = None,
     fps_limit: str = "",
     quality_details: str = "",
+    fitted_beam_px: tuple[float, float] | None = None,
 ) -> ReadoutSegments:
     """Text, color, hover text and group of each enabled readout, in ``order``.
 
@@ -328,6 +329,8 @@ def readout_segments(
         What limits the camera frame rate; "processing ..." colors the FPS red.
     quality_details
         Hover text of the measurement quality readout.
+    fitted_beam_px
+        `Status.fitted_beam_px`, for the hover text of the fit error.
 
     Notes
     -----
@@ -386,6 +389,12 @@ def readout_segments(
         elif key.startswith("d4s_") and "d4s_peak_noise" in values:
             contrast = _displayed(key, values["d4s_peak_noise"][1])
             tooltip += f"\nPeak/noise: {contrast}"
+        if key == "fit_error" and fitted_beam_px is not None:
+            d_x, d_y = fitted_beam_px
+            tooltip += (
+                f"\nBeam in the fitted image: about {d_x:.0f} × {d_y:.0f} pixels. "
+                "Large images are shrunk for the fit."
+            )
         color = None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)

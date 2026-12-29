@@ -38,7 +38,7 @@ def test_metrics_starts_beside_the_image_with_the_same_width(
             window.resize(width, 900)
             run_events_for(0.3)
             full, metrics = window.docks["full"], window.docks["metrics"]
-            assert window._visible_docks == {"full", "metrics"}
+            assert window.state.visible_docks == {"full", "metrics"}
             assert full.geometry().right() < metrics.geometry().left()
             assert abs(full.width() - metrics.width()) <= 2
         tabs = window.workspace.tabifiedDockWidgets(full)
@@ -58,7 +58,7 @@ def test_docks_can_move_but_have_no_close_or_float_buttons(window: "MainWindow")
         Qt.DockWidgetArea.RightDockWidgetArea, window.docks["roi"]
     )
     run_events_for(0.1)
-    assert {"full", "roi"} <= window._visible_docks
+    assert {"full", "roi"} <= window.state.visible_docks
     button = (
         window.docks["roi"].titleBarWidget().findChild(QToolButton, "return_to_tabs")
     )
@@ -72,7 +72,9 @@ def test_docks_can_move_but_have_no_close_or_float_buttons(window: "MainWindow")
     button.click()
     run_events_for(0.1)
     # the tab shown before stays in front
-    assert "full" in window._visible_docks and "roi" not in window._visible_docks
+    assert (
+        "full" in window.state.visible_docks and "roi" not in window.state.visible_docks
+    )
     assert window.docks["roi"] in window.workspace.tabifiedDockWidgets(
         window.docks["full"]
     )
@@ -145,7 +147,7 @@ def test_drag_from_tab_strip_docks_inside_and_cancels_outside(
     drag(workspace.mapToGlobal(QPoint(workspace.width() // 2, workspace.height() - 2)))
     assert not roi.isFloating() and not roi.isHidden()
     assert not workspace.tabifiedDockWidgets(roi)
-    assert key in window._visible_docks and len(window._visible_docks) == 2
+    assert key in window.state.visible_docks and len(window.state.visible_docks) == 2
     QTest.mouseRelease(roi, Qt.MouseButton.LeftButton)  # else pressed in later tests
 
 

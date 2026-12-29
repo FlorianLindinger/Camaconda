@@ -25,7 +25,8 @@ code/
     licenses/          license texts that the packages do not include
     gui/               main window, image view, docks, power bar, test dialogs,
                        panels/ (one module per tab, and their plots),
-                       window/ (the main window's parts: camera, bars, image, captures, status),
+                       window/ (the main window's parts: camera with its search and
+                       installations, bars, image, captures, status; what they share is in state.py),
                        sidebar/ (one module per sidebar section)
   tests/               pytest suite and run_all_tests.cmd
   pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates.
@@ -62,8 +63,14 @@ its `camera.py`, see [cameras/README.md](cameras/README.md#python-packages-of-a-
 
 ## Tests
 
-Run `code/tests/run_all_tests.cmd`, or `python -m pytest` from the repository root with
-the development environment active. The tests use the simulated beam and need no camera.
+Run `code/tests/run_all_tests.cmd`, or selected tests from the repository root (paths start in `code`):
+
+```powershell
+code\pyapp\DONT_CHANGE\B\run.bat dev run-tests -q tests/test_gui_bars.py -k status_bar
+```
+
+The tests use the simulated beam and need no camera. They run in 3 processes
+(`app_test_workers` in [developer_settings.py](pyapp/developer_settings.py)), here and on GitHub.
 
 ## Checks
 

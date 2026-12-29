@@ -1510,13 +1510,15 @@ class AcquisitionLoop:
         )
         if recorder.error is not None:
             log.error(
-                f"Recording failed after {recorder.frames_written} frames"
+                f"Recording {'failed' if recorder.kept is None else 'incomplete'} "
+                f"after {recorder.frames_written} frames"
                 f"{dropped}: {recorder.error}"
             )
         else:
             log.info(f"Recorded {recorder.frames_written} frames{dropped}")
         self._warn_about_lost_frames()
-        if recorder.error is None and recorder.frames_written and path.is_file():
+        usable = recorder.error is None or recorder.kept is not None
+        if usable and recorder.frames_written and path.is_file():
             self.signals.print_html.emit(saved_path_html(path))
         # a system notification only for a recording that ended by itself (max length)
         if (

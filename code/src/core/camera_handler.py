@@ -156,7 +156,7 @@ class CameraHandler:
         self.read_failures += 1
         # No frame: warn once after a while and reconnect if it stays like that.
         # (OpenCV keeps reporting "opened" after a USB camera was unplugged.)
-        now = time.time()
+        now = time.monotonic()
         if error is None:
             self._read_error_start = None
         elif self._read_error_start is None:
@@ -237,9 +237,9 @@ class CameraHandler:
         if camera is None or not camera.supports_self_correction:
             return
         period = camera.run_self_correction_every_s
-        if not period or time.time() < self.time_of_last_self_correction + period:
+        if not period or time.monotonic() < self.time_of_last_self_correction + period:
             return
-        self.time_of_last_self_correction = time.time()
+        self.time_of_last_self_correction = time.monotonic()
         self.stop_read_ahead()
         try:
             camera.run_self_correction()

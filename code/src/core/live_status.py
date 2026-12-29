@@ -38,12 +38,16 @@ def frame_status(
     """
     fit_summary = None
     fit_limits = ()
+    fitted_beam_px = None
     fit = shared.fit_result.get()
     if settings.fit_enabled and fit is not None:
         fit_summary = FitSummary.from_fit(fit, settings.pixel_size_um)
         fit_limit_result = shared.fit_limit_result.get()
         if fit_limit_result is not None and fit_limit_result[0] is fit:
             fit_limits = fit_limit_result[1]
+        beam = shared.fitted_beam_px.get()
+        if beam is not None and beam[0] is fit:
+            fitted_beam_px = beam[1]
     low, high = scale.to_percent(image_range, background_subtracted)
     roi_low, roi_high = (
         (low, high)
@@ -86,6 +90,7 @@ def frame_status(
         fit_fps=shared.fit_fps.get() if settings.fit_enabled else None,
         fit_summary=fit_summary,
         fit_limits=fit_limits,
+        fitted_beam_px=fitted_beam_px,
         image_range_percent=(float(low), float(high)),
         roi_range_percent=(float(roi_low), float(roi_high)),
         low_percent=float(p05),

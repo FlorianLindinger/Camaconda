@@ -97,23 +97,25 @@ def test_dragging_the_3d_view_pauses_the_side_panels(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
     show_camera_image(window, (40, 60))
-    window._visible_docks = {"full", "roi"}
+    window.state.visible_docks = {"full", "roi"}
     shown: list[tuple[object, ...]] = []
     monkeypatch.setattr(window.drawing, "_update_roi_view", records(shown))
     window.height_map_panel._set_dragging(True)
-    window._last_interaction_display_t = 0.0
+    window.drawing._last_interaction_display_t = 0.0
     window.drawing.repaint_image()
     assert shown == []  # the full image updated, the ROI view waits
     window.height_map_panel._set_dragging(False)
     window._layout_interaction_deadline = 0.0
-    window._last_interaction_aux_t = 0.0
+    window.drawing._last_interaction_aux_t = 0.0
     window.drawing.repaint_image()
     assert len(shown) == 1
     window.image_view.set_zoom_enabled(True)
     window.image_view.zoom_by(2)  # moving the image: a rare redraw is enough
     now = time.perf_counter()
-    window._last_interaction_display_t = 0.0
-    window._last_interaction_aux_t = now - 2 * config.INTERACTIVE_SIDE_PANEL_REFRESH_S
+    window.drawing._last_interaction_display_t = 0.0
+    window.drawing._last_interaction_aux_t = (
+        now - 2 * config.INTERACTIVE_SIDE_PANEL_REFRESH_S
+    )
     window.drawing.repaint_image()
     assert len(shown) == 1
 

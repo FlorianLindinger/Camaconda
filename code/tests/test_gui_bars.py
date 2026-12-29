@@ -101,7 +101,7 @@ def test_gold_power_arrow_is_only_a_reminder_and_palette_keeps_raw_fill(
     from cameras import Camera
 
     camera = Camera()
-    window._camera = camera
+    window.state.camera = camera
     monkeypatch.setattr("src.gui.window.camera.save_camera_limits", returns(None))
     window.camera_manager.load_camera_limits(camera)
     progress = window.power_bar.progress
@@ -269,7 +269,7 @@ def test_tabs_messages_and_status_bar(
     assert window.settings.metrics_enabled
     assert window.acquisition.camera.connected
     labels = [label.text() for label in window.statusBar().findChildren(QLabel)]
-    assert all(present(window._camera).description not in text for text in labels)
+    assert all(present(window.state.camera).description not in text for text in labels)
     assert not window.bars.status_message.text().startswith("Connected to ")
     for key in ("peak_x", "peak_y"):
         plot = window.roi_metrics_plot_widget.position_plots[key]
@@ -300,7 +300,7 @@ def test_tabs_messages_and_status_bar(
 def test_peak_hold_and_reset(window: "MainWindow"):
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     run_events_for(1.5)
-    assert window._last_status.peak_hold_percent is not None
+    assert window.state.last_status.peak_hold_percent is not None
     message = window.bars.status_message.text()
     window.status_reports.reset_peak_hold()
     assert window.acquisition.power.peak is None
@@ -387,12 +387,12 @@ def test_bottom_bar_order_moves_readouts_across_groups(
         "d80",
         *(
             key
-            for key in window._bottom_order
+            for key in window.bars._bottom_order
             if key not in {"roi_mean", "fit_error", "fit_minor", "fps", "d80"}
         ),
     ]
     monkeypatch.setattr("src.gui.window.bars.edit_item_order", returns(order))
-    window._last_status = Status(
+    window.state.last_status = Status(
         d80_px=61,
         mean_percent=15,
         fps=22,
@@ -443,6 +443,25 @@ def test_bottom_bar_messages_can_be_hidden_without_hiding_log(window: "MainWindo
     window.bar_controls.messages.set_and_trigger(BarPlacement.BOTTOM)
     assert window.bars.status_message.isVisible()
     assert window.bars.status_message.toolTip() == "Message while hidden"
+
+
+def test_fit_error_hover_text_tells_the_size_of_the_beam_in_fitted_pixels():
+    from src.analysis.processing import FitSummary
+    from src.gui.bottom_bar import readout_segments, readout_values
+
+    fit = FitSummary.from_fit((1.0, 9.0, 9.0, 53.4, 40.1, 0.0, 0.0, 0.02), None)
+    values = readout_values(
+        Status(fit_summary=fit),
+        fit_enabled=True,
+        pixel_size_um=None,
+        normalize_d80=False,
+        marker_positions={},
+    )
+    order = ["fit_error"]
+    segments = readout_segments(values, order, set(order), fitted_beam_px=(53.4, 40.1))
+    assert "about 53 × 40 pixels" in "\n".join(tip for *_, tip in segments.fit)
+    unknown = readout_segments(values, order, set(order))
+    assert "pixels" not in "\n".join(tip for *_, tip in unknown.fit)
 
 
 def test_bottom_readouts_are_built_without_a_window():
@@ -593,7 +612,7 @@ def test_bottom_bar_selects_formats_and_throttles_values(window: "MainWindow"):
     window.bar_controls.rate.set_and_trigger(5)
     window.bar_controls.readout_places["roi_mean"].set_and_trigger(BarPlacement.BOTTOM)
     window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.OFF)
-    window._last_bottom_update = float("-inf")
+    window.state.last_bottom_update = float("-inf")
     window.status_reports.on_status(Status(fps=30, mean_percent=1.234))
     assert window.bars.status_readouts.text() == "ROI mean: 1.23 %"
     assert "FPS:" not in window.bars.status_readouts.text()
@@ -635,7 +654,7 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
     window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     window.bar_controls.readout_places["fit_error"].set_and_trigger(BarPlacement.OFF)
     window.bar_controls.readout_places["fps"].set_and_trigger(BarPlacement.TOP)
-    window._last_status = Status(
+    window.state.last_status = Status(
         fps=20,
         fit_summary=FitSummary.from_fit((1, 2, 3, 4, 5, 0, 0, 0.12), None),
         fit_limits=("min width [px]", "ROI edge", "ROI width", "max width [µm]"),
@@ -646,7 +665,7 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
     assert "fit limit" not in fit.text()  # the quality readout reports it
     window.acquisition.camera.camera = Camera()
     window.status_reports.refresh_quality()
-    hover = present(window._quality)[1]
+    hover = present(window.state.quality)[1]
     assert "Fit → Min width [px]" in hover
     assert "Fit → Max width [µm]" in hover
     assert "Fit → Allow center outside ROI" in hover
@@ -658,14 +677,14 @@ def test_bottom_fit_readings_include_error_and_constraint_warning(window: "MainW
     ]
     # an image without a fit: the values keep their places
     names = [text.split(":")[0] for text, *_ in fit.fit_segments]
-    window._last_status = Status(fps=20, max_percent=50)
+    window.state.last_status = Status(fps=20, max_percent=50)
     window.bars.refresh_bottom_bar()
     assert [text.split(":")[0] for text, *_ in fit.fit_segments] == names
     assert "Fit: Err: -- % · Minor: -- [px]" in fit.text()
-    window._last_status = Status()  # no camera
+    window.state.last_status = Status()  # no camera
     window.bars.refresh_bottom_bar()
     assert "Fit:" not in fit.text()
-    window._last_status = Status(fps=20, max_percent=50)
+    window.state.last_status = Status(fps=20, max_percent=50)
     for key in ("fit_minor", "fit_major", "fit_average"):
         window.bar_controls.readout_places[key].set_and_trigger(BarPlacement.OFF)
     assert "Err" not in fit.text()
@@ -682,7 +701,7 @@ def test_bottom_bar_drops_trailing_zeros_from_pixel_widths(window: "MainWindow")
     )
     assert "d4s_average" in window.settings.bottom_size_readouts
     window.bar_controls.readout_places["d80"].set_and_trigger(BarPlacement.BOTTOM)
-    window._last_status = Status(
+    window.state.last_status = Status(
         fit_summary=FitSummary.from_fit((1, 2, 3, 61, 63.5, 0, 0, 0), None),
         d4s_px=(61, 63.5, 0),
         d80_px=61,
@@ -749,7 +768,7 @@ def test_messages_and_quality_in_the_bars(
     label.grab()  # painting finds out where each readout is
     rect = next(r for r, text in label._hover_areas if text.startswith("Measurement"))
     QTest.mouseClick(label, Qt.MouseButton.LeftButton, pos=rect.center())
-    assert present(window._readiness_dialog).isVisible()
+    assert present(window.status_reports._readiness_dialog).isVisible()
     window.bar_controls.readout_places["quality"].set_and_trigger(BarPlacement.TOP)
     assert warning in window.bars.top_readouts.text()
     assert warning not in window.bars.status_readouts.text()
@@ -881,12 +900,12 @@ def test_text_positions_of_readouts_without_a_separator(qapp: QApplication):
 def test_long_quality_note_leaves_room_for_the_frame_rates(
     window: "MainWindow", monkeypatch: pytest.MonkeyPatch
 ):
-    window._last_status = Status(fps=30, mean_percent=12)
+    window.state.last_status = Status(fps=30, mean_percent=12)
     label = window.bars.status_readouts
     window.bars.refresh_bottom_bar()
     places = [s[0] for s in label.general_segments]
     assert places[-1] == "FPS: 30"
-    window._quality = ("Ellipse reaches the ROI edge " * 20, "details")
+    window.state.quality = ("Ellipse reaches the ROI edge " * 20, "details")
     window.bars.refresh_bottom_bar()
     assert [s[0] for s in label.general_segments] == places
     note = label.fit_segments[-1][0]
@@ -1063,7 +1082,7 @@ def test_center_on_peak_moves_the_roi_or_the_zoomed_view(window: "MainWindow"):
     frame = np.zeros((512, 640), np.uint8)
     frame[300, 400] = 200
     window.shared.display_frame.set(frame)
-    window._camera_image_shown = True
+    window.state.camera_image_shown = True
 
     mode.set_and_trigger(0)  # ROI
     assert "center_peak" in window.bars._update_bottom_controls()
@@ -1135,9 +1154,9 @@ def test_diagnostics_names_what_limits_the_frame_rate():
 def test_frame_rate_hover_suggests_what_to_change(window: "MainWindow"):
     window.docks["metrics"].raise_()
     run_events_for(0.1)
-    window._last_status = Status(fps=20, fps_limit="camera (30 of 40 ms)")
+    window.state.last_status = Status(fps=20, fps_limit="camera (30 of 40 ms)")
     assert window.bars._speed_tips() == ""  # the camera limits: nothing to change here
-    window._last_status = Status(fps=20, fps_limit="processing (60 %)")
+    window.state.last_status = Status(fps=20, fps_limit="processing (60 %)")
     window.camera_controls.camera_avg_selector.set_and_trigger(5)
     tips = window.bars._speed_tips()
     assert "Metrics → Max redraw FPS" in tips and "average fewer frames" in tips

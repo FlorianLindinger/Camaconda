@@ -69,7 +69,7 @@ class CameraTestDialog(ReportDialog):
         self._ended.connect(self._finish)
 
     def start_test(self) -> None:
-        source = self._window.settings.source or self._window._paused_source
+        source = self._window.settings.source or self._window.state.paused_source
         if not source or source.startswith(FILE_PREFIX):
             self.add_line("Select a camera first.")
             return
@@ -157,7 +157,7 @@ class CameraTestDialog(ReportDialog):
         window = self._window
         if window.settings.source:  # another one was chosen meanwhile
             return
-        window._restore_background_on_connect = self._subtract_background
+        window.state.restore_background_on_connect = self._subtract_background
         window.camera_manager._apply_camera_selection(self._source_before)
         window.camera_manager.update_connect_button()
 

@@ -22,7 +22,7 @@ class GenICamCamera(SdkCamera):
 
     type_name = "GenICam"
     sdk_module = "harvesters"
-    pip_requirements = (("harvesters", "harvesters"),)
+    pip_requirements = (("harvesters", "harvesters==1.4.3"),)
     install_hint = "pip install harvesters + a GenTL producer (.cti)"
     setup_steps = (
         "Install the software of the camera's manufacturer: it brings the driver and a "

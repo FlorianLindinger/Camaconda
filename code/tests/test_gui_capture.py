@@ -77,7 +77,7 @@ def test_the_image_border_flashes_only_after_a_saved_snapshot(
     window.save_controls.screenshot_checkbox.set(False)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 15
-    while not window._camera_image_shown and time.monotonic() < deadline:
+    while not window.state.camera_image_shown and time.monotonic() < deadline:
         run_events_for(0.1)
     window.captures.on_snapshot_click()
     assert not flashes  # not at the click
@@ -182,7 +182,7 @@ def test_session_collects_new_files_in_its_folder(
     monkeypatch.setattr(config, "CAPTURES_DIR", tmp_path)
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 5
-    while window._camera is None and time.monotonic() < deadline:
+    while window.state.camera is None and time.monotonic() < deadline:
         run_events_for(0.1)
     controls = window.save_controls.session
     controls.start("GaSe: test")
@@ -249,7 +249,7 @@ def test_screenshot_text_has_the_shown_markers(
     window.settings.pixel_size_um = 5.0
     camera = SimulatedBeamCamera()
     camera.exposure_unit = "µs"
-    window._camera, window.settings.exposure = camera, 2500.0
+    window.state.camera, window.settings.exposure = camera, 2500.0
     window.bars.status_screenshot_button.widget.click()
     hidden, shown = ("\n".join(lines) for lines in texts)
     assert "marker" not in hidden and "Circle" not in hidden
@@ -346,13 +346,13 @@ def test_subtraction_captures_missing_background_once(
         else window.bars.status_bg_checkbox
     )
     clicked.widget.click()
-    pending = window._background_request
+    pending = window.captures._background_request
     assert pending is not None
     assert not window.settings.subtract_background
     for button in (window.camera_controls.bg_checkbox, window.bars.status_bg_checkbox):
         assert not button.isEnabled() and not button.get()
         button.widget.click()
-    assert window._background_request is pending
+    assert window.captures._background_request is pending
 
     deadline = time.monotonic() + 5
     while not window.shared.background_subtracted.get() and time.monotonic() < deadline:
@@ -383,11 +383,13 @@ def test_failed_auto_background_capture_leaves_subtraction_off(
     run_events_for(1.0)
     window.camera_controls.bg_seconds_selector.set(0.0)
     window.bars.status_bg_checkbox.widget.click()
-    assert window._background_request is not None
+    assert window.captures._background_request is not None
     deadline = time.monotonic() + 5
-    while window._background_request is not None and time.monotonic() < deadline:
+    while (
+        window.captures._background_request is not None and time.monotonic() < deadline
+    ):
         run_events_for(0.1)
-    assert window._background_request is None
+    assert window.captures._background_request is None
     assert not window.settings.subtract_background
     assert (
         window.camera_controls.bg_checkbox.isEnabled()
@@ -417,7 +419,7 @@ def test_saved_subtraction_preference_does_not_capture_on_startup(
         window.show()
         run_events_for(1.0)
         assert window.acquisition.camera.connected
-        assert window._background_request is None
+        assert window.captures._background_request is None
         assert not window.acquisition.background_exists()
         assert not window.settings.subtract_background
     finally:
@@ -495,7 +497,10 @@ def test_review_dead_pixel_preview_and_recording_hint(
 
 
 def test_session_buttons_ask_for_a_name_or_a_folder(
-    window: "MainWindow", tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    window: "MainWindow",
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ):
     from src.core import session
 
@@ -512,6 +517,10 @@ def test_session_buttons_ask_for_a_name_or_a_folder(
     folder = present(session.active_session())
     controls._open_notes()
     assert (folder / session.NOTES_FILE).exists() and len(opened) == 1
+    renamed = folder.rename(tmp_path / "moved")
+    controls._open_notes()  # reports it
+    assert "Could not open the notes" in capsys.readouterr().out and len(opened) == 1
+    renamed.rename(folder)
     controls._on_start_or_end()  # the same button ends it
     assert session.active_session() is None
     monkeypatch.setattr(QFileDialog, "getExistingDirectory", returns(""))

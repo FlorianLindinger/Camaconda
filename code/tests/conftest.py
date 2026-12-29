@@ -38,7 +38,7 @@ def _data_in_a_temporary_folder(
 def _no_connected_cameras(monkeypatch: pytest.MonkeyPatch) -> None:
     """This computer's USB drivers and network must not change the camera list."""
     monkeypatch.setattr("cameras.usb_driver.windows_usb_drivers", list)
-    monkeypatch.setattr("src.gui.window.camera.list_network_sources", dict)
+    monkeypatch.setattr("src.gui.window.camera_search.list_network_sources", dict)
 
 
 @pytest.fixture(scope="session")
@@ -75,3 +75,6 @@ def window(qapp: "QApplication", tmp_path: Path):
         delete_plot_menus(win)
         win.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # Qt's connections still refer to the Python object, which would keep about
+        # 30 MB of images and plot data for each test
+        vars(win).update(dict.fromkeys(vars(win)))
