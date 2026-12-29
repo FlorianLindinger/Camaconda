@@ -18,6 +18,7 @@ Then [check the code](#5-check-the-code-with-ruff-and-pyrefly),
   - [A DOI with Zenodo](#optional--make-your-app-citable-with-a-doi)
   - [Publishing to PyPI](#optional--publish-a-python-package-on-pypi)
 - [8. For each release](#8-for-each-release)
+  - [Camaconda: release a new version](#camaconda-release-a-new-version)
 - [9. Now and then](#9-now-and-then)
 
 ## Find your way around
@@ -575,6 +576,80 @@ download page for that tag, with your notes and any extra files you attach.
       GitHub release form. Attach any builds you want to share, publish and try the actual
       download on another PC. GitHub's **Source code (zip)** contains the tagged files.
       A locally built `.exe` needs a separate upload.
+
+### Camaconda: release a new version
+
+Camaconda's own steps, in order. Example version: `1.5.0`.
+
+**Test the `.exe` first, tag afterwards.** The tag must be on the commit that the tested `.exe` was built from.
+
+#### 1. Prepare on `dev`
+
+- [ ] `CHANGELOG.md`: everything a user will notice is under `## unreleased`.
+- [ ] Set the version and today's date in three places:
+
+  | File | Change |
+  | --- | --- |
+  | `code/pyapp/developer_settings.py` | `app_version = "1.5.0"` |
+  | `CITATION.cff` | `version` and `date-released` (`release-app` does not change this file) |
+  | `CHANGELOG.md` | `## unreleased` becomes `## 1.5.0 - <date>` |
+
+- [ ] If the interface changed: double-click `code/Make README media.cmd`, look at the files and push the `media` branch.
+- [ ] If packages changed: the license part of `README.md`, `THIRD_PARTY_NOTICES.md` and **Advanced → Licenses…**
+      name all of them.
+- [ ] Commit and push. Wait until the GitHub checks are green.
+
+#### 2. Merge and build
+
+- [ ] On GitHub, open a pull request from `dev` to `main`. Merge it with **Create a merge commit** when its checks are green.
+- [ ] [Actions → Compile app](https://github.com/FlorianLindinger/Camaconda/actions/workflows/camaconda-windows-build.yml)
+      → **Run workflow** on `main`.
+- [ ] Download `windows-build` from the finished run and unpack it.
+
+#### 3. Test the `.exe` with a real camera
+
+- [ ] Live image, fit, 3D view, snapshot and recording.
+- [ ] Unplug the camera and plug it in again.
+- [ ] Update an installed older version: layout, camera settings and calibration stay.
+
+Something is wrong? Fix it on `dev` and start again at step 1. Nothing is public yet.
+
+#### 4. Tag
+
+- [ ] If the release is on a later day than the date from step 1, correct the date and repeat step 2.
+- [ ] In PowerShell, in the project folder:
+
+  ```powershell
+  git switch main
+  git pull
+  ```
+
+- [ ] Open [`Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Menu.cmd), choose `release-app` and enter `1.5.0`.
+      It creates the tag `v1.5.0`. Run the push command it shows.
+
+#### 5. Publish
+
+- [ ] Rename the tested file to `Camaconda-1.5.0-windows.exe`. Make the ZIP and the checksums:
+
+  ```powershell
+  git archive --format=zip --prefix=Camaconda/ -o ..\Camaconda-1.5.0.zip v1.5.0
+  Get-FileHash ..\Camaconda-1.5.0.zip, <path of the .exe>
+  ```
+
+- [ ] Write both checksums into `SHA256SUMS.txt`, one line per file: `<checksum> *<file name>`.
+- [ ] In the GitHub release form, attach the `.exe`, the ZIP and `SHA256SUMS.txt`. Use the text of the
+      [last release](https://github.com/FlorianLindinger/Camaconda/releases/latest) as a pattern. Publish.
+- [ ] Open the release page, download the ZIP and run its Setup once, best on another PC.
+- [ ] Look at the README on GitHub: the pictures load.
+- [ ] `git switch dev`
+
+#### If something goes wrong
+
+- **A check is red on GitHub:** open it, read the first error, fix it on `dev` and push again.
+- **The version, date or text is wrong, and the tag is not pushed yet:** delete the tag with `git tag -d v1.5.0`,
+  correct it on `dev` and continue at step 2.
+- **The release is already public:** leave its tag and files as they are, because people may have downloaded them.
+  Fix the problem and publish the next patch version, such as `1.5.1`.
 
 ## 9. Now and then
 

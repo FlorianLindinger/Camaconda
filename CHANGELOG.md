@@ -1,6 +1,6 @@
 # App changelog
 
-## 1.4.0 - 2026-12-29
+## 1.4.0 - 2026-12-30
 
 - Camaconda is smaller: it no longer needs the packages Numba, Matplotlib and SciPy. Fits are as fast as before.
 - A first fit reports the angle of the beam axis closest to horizontal more often. Diameters stay the same,

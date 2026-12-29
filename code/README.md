@@ -1,7 +1,8 @@
 # Developing Camaconda
 
 For people who change Camaconda's code. Installation and use are described in the
-[main README](../README.md), camera types in [cameras/README.md](cameras/README.md).
+[main README](../README.md), camera types in [cameras/README.md](cameras/README.md), and how to publish a new
+version in the [developer checklist](pyapp/DEVELOPER_CHECKLIST.md#camaconda-release-a-new-version).
 
 ## Code layout
 
