@@ -442,7 +442,6 @@ def test_dataray_accepts_identical_frames_the_control_announced(
         time.sleep(0.001)
 
     monkeypatch.setattr(backend, "_wait_for_events", wait)
-    monkeypatch.setattr(settings, "FRAME_TIMEOUT_S", 0.05)
     data = iter([None])  # the first frame is not there yet
     camera._control = types.SimpleNamespace(
         GetWinCamDataAsVariant=lambda: next(data, (1.0, 2.0, 3.0, 4.0)),
@@ -451,9 +450,11 @@ def test_dataray_accepts_identical_frames_the_control_announced(
         CaptureIsFullResolution=returns(True),
     )
     assert camera.read() is not None
-    second = camera.read()  # the same counts again
-    assert (second is not None) == events
-    assert camera.read() is None  # no further event
+    if events:
+        assert camera.read() is not None  # the same counts again
+    # short only where no frame may come: a busy PC can pause the test for longer
+    monkeypatch.setattr(settings, "FRAME_TIMEOUT_S", 0.05)
+    assert camera.read() is None  # nothing announced
 
 
 # --- FLIR Boson serial commands ---
