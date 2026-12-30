@@ -1,5 +1,7 @@
 # App TODO
 
+look at review
+
 Smart App Control 
 
 optimize the default gui presentation. also on half laptop screen
