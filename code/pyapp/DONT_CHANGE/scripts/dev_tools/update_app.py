@@ -19,15 +19,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
-from http.client import HTTPException
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any, Callable, Dict, List, Optional, Union
 from urllib.parse import quote
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_CAUTION,
     ask,
@@ -43,9 +40,11 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
 from pyapp.DONT_CHANGE.scripts.env.venv import refuse_mutation_while_running
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
+from pyapp.DONT_CHANGE.scripts.github.downloads import open_download
 from pyapp.DONT_CHANGE.scripts.github.issues import update_repository
 from pyapp.DONT_CHANGE.scripts.github.update_check import fetch_releases, version_key
-from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
+from pyapp.DONT_CHANGE.scripts.settings.config import app_version_text, settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings
 from pyapp.DONT_CHANGE.scripts.standalone import app_files, launcher_swap
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import atomic_json
 
@@ -55,7 +54,6 @@ BACKUP_DIR = Path(paths.GENERATED_DIR) / "backups"
 SHIPPED_PATH = Path(paths.GENERATED_DIR) / "app_files.json"
 # A release without this file cannot go forward again by itself.
 OWN_FILE = "code/pyapp/DONT_CHANGE/scripts/dev_tools/update_app.py"
-DOWNLOAD_TIMEOUT_SECONDS = 60
 SHOWN = 15
 NOTES_LINES = 30
 RELEASES_SHOWN = 20
@@ -133,18 +131,18 @@ def run_job(job_path: Path, wait_pid: int, status: Callable[[str, str], None]) -
     backup = Path(job["backup"])
     status(title, "RUNNING")
     print("Waiting for the other window to close ...")
-    # No early start: cmd.exe would go on reading a batch file that has changed.
-    launcher_swap.wait_for_process(wait_pid, 24 * 60 * 60)
-    try:
-        refuse_mutation_while_running()
+
+    def change() -> str:
         print("Changing the files ...")
         if job["action"] == "undo":
             record = app_files.restore(backup)
             _record_shipped(record.get("from", ""), record.get("shipped_before"))
-            done = f"Version {record.get('from') or 'before the update'} is back."
-        else:
-            _apply(job, backup)
-            done = f"Version {job['to']} is installed. The previous one is kept in\n{backup}"
+            return f"Version {record.get('from') or 'before the update'} is back."
+        _apply(job, backup)
+        return f"Version {job['to']} is installed. The previous one is kept in\n{backup}"
+
+    try:
+        done = launcher_swap.change_when_closed(wait_pid, change, refuse_mutation_while_running)
     except (OSError, SetupError) as error:
         print(f"\nThe update did not finish: {error}")
         state = _state(backup)
@@ -169,6 +167,8 @@ def run_job(job_path: Path, wait_pid: int, status: Callable[[str, str], None]) -
     ).returncode
     if code:
         print_warn("Setup did not finish. Run the Setup file in the app's folder.")
+    elif job["action"] == "install":
+        _tidy(backup.parent)
     status(title, "CHECK OUTPUT" if code else "DONE")
     input("\nPress Enter to close this window.")
     return 0
@@ -183,6 +183,16 @@ def _state(backup: Path) -> str:
         return str(app_files.read_record(backup).get("state", ""))
     except OSError:
         return ""
+
+
+def _tidy(backups: Path) -> None:
+    try:
+        removed = launcher_swap.remove_old_backups(backups, r"app-\d{12}", _state)
+    except OSError as error:  # the update itself worked
+        print_warn(f"Old backups could not be deleted: {error}")
+    else:
+        if removed:
+            print_info(f"Deleted {removed} older app backup(s); the newest {launcher_swap.KEPT_BACKUPS} stay.")
 
 
 def _find(releases: List[Dict[str, Any]], current: str, version: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -253,6 +263,8 @@ def _install(
             print_info(f"Downloading version {release['version']} ...")
             _download(repository, release["tag"], copy)
         target = _open_release(copy)
+        if release is not None:
+            _check_download(repository, release["tag"], target)
         values = _literals(target.read(app_files.MARKER))
         version = release["version"] if release else str(values.get("app_version") or "unknown")
         shipped = _shipped_files(current, repository, stage)
@@ -448,14 +460,38 @@ def _shipped_files(current: str, repository: str, stage: Path) -> Optional[Dict[
 def _download(repository: str, tag: str, target: Path) -> None:
     # The source archive, not an attached file: those can be compiled programs.
     address = f"https://api.github.com/repos/{repository}/zipball/{quote(tag, safe='')}"
-    request = urllib.request.Request(address, headers={"User-Agent": "PyApp-Template-update"})
+    with open_download(address, f"The download of {tag} failed") as response, target.open("wb") as stream:
+        shutil.copyfileobj(response, stream)
+
+
+def _check_download(repository: str, tag: str, release: app_files.Release) -> None:
+    """Compare the archive with the checksums of the tag's files in Git; GitHub has none for the archive itself."""
+    entries = _git_files(repository, tag)
+    if entries is None:
+        print_warn("The release has too many files for GitHub's list, so the download was not compared with it.")
+        return
+    problems = app_files.differing_from_git(release, entries)
+    if problems:
+        raise SetupError(
+            f"The download of {tag} does not match the files in {repository}, e.g. {problems[0]}. "
+            "Nothing was changed. Try again."
+        )
+    print_info("The download matches the checksums of the files on GitHub.")
+
+
+def _git_files(repository: str, tag: str) -> Optional[Dict[str, str]]:
+    """Every file of the tag with its Git object ID (SHA-1); None if GitHub's answer leaves some out."""
+    address = f"https://api.github.com/repos/{repository}/git/trees/{quote(tag, safe='')}?recursive=1"
+    failure = f"The download of {tag} could not be checked, so nothing was changed"
+    with open_download(address, failure) as response:
+        answer = response.read()
     try:
-        with urllib.request.urlopen(  # noqa: S310 - a fixed GitHub address
-            request, timeout=DOWNLOAD_TIMEOUT_SECONDS
-        ) as response, target.open("wb") as stream:
-            shutil.copyfileobj(response, stream)
-    except (OSError, HTTPException) as error:  # HTTPException: the connection ended early
-        raise SetupError(f"The download of {tag} failed: {error}") from error
+        data = json.loads(answer.decode("utf-8"))
+        if data["truncated"]:
+            return None
+        return {item["path"]: item["sha"] for item in data["tree"] if item["type"] == "blob"}
+    except (ValueError, KeyError, TypeError) as error:
+        raise SetupError(f"{failure}: {error}") from error
 
 
 def _literals(source: bytes) -> Dict[str, object]:
@@ -508,7 +544,7 @@ def _self_contained_settings() -> Dict[str, object]:
 
 def _user_files() -> List[Path]:
     """The user's settings and saved state. A copy goes to the backup: the other version may convert them."""
-    from pyapp.DONT_CHANGE.scripts.app_data import select_storage, settings_file
+    from pyapp.DONT_CHANGE.scripts.app_api.app_data import select_storage, settings_file
     from pyapp.DONT_CHANGE.scripts.standalone.user_state import active_storage
 
     s = settings()

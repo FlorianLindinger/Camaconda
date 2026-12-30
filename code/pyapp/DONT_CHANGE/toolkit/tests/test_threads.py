@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import gc
+import threading
+import weakref
+
 import pytest
-from PySide6.QtCore import QThread
+from PySide6.QtCore import QObject, QThread, Signal
 from PySide6.QtWidgets import QApplication, QLabel
 from shiboken6 import delete
 
@@ -61,6 +65,36 @@ def test_loop_works_in_its_thread_and_survives_an_error(
     count = len(steps)
     run_events_for(0.05)
     assert len(steps) == count  # quit waits for the last step
+
+
+def test_a_worker_thread_never_frees_unused_qt_objects(qapp: QApplication):
+    # it could freeze the app: see collect_garbage_in_gui_thread
+    class Part(QObject):
+        changed = Signal()
+
+        def react(self) -> None: ...
+
+    freed_in: list[threading.Thread] = []
+    kept: list[list[int]] = []
+
+    def step() -> None:
+        kept.extend([number] for number in range(50_000))  # Python would collect now
+        QThread.msleep(5)
+
+    gc.enable()  # as in a new app
+    loop = LoopThread(step, start_running=False)
+    try:
+        for _ in range(20):
+            part = Part()
+            part.changed.connect(part.react)
+            vars(part)["itself"] = part  # a cycle: only the collector frees it
+            weakref.finalize(part, lambda: freed_in.append(threading.current_thread()))
+            del part
+        loop.start()
+        run_events_until(lambda: len(freed_in) == 20)
+    finally:
+        loop.quit()
+    assert set(freed_in) == {threading.main_thread()}
 
 
 def test_a_loop_calls_a_plain_function_in_the_gui_thread_too(qapp: QApplication):

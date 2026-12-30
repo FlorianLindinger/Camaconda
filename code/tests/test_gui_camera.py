@@ -9,11 +9,18 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
-from pyapp.DONT_CHANGE.toolkit.choices import SourceDropdown
+from pyapp.DONT_CHANGE.toolkit.choices import PopupComboBox, SourceDropdown
 from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
 from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QWidget,
+)
 from src import config
 from src.analysis.processing import ColormapMode
 from src.core.state import Status
@@ -1485,19 +1492,10 @@ def test_an_open_list_does_not_drop_down_again_if_no_network_camera_is_found(
     assert not refreshed
 
 
-def test_lists_open_without_the_animation_that_shows_them_twice(
-    qapp: QApplication, tmp_path: Path
-):
-    from src.gui.main_window import MainWindow
-
-    effect, general = Qt.UIEffect.UI_AnimateCombo, Qt.UIEffect.UI_General
-    general_before = QApplication.isEffectEnabled(general)
-    for each in (effect, general):  # as on most Windows computers
-        QApplication.setEffectEnabled(each, True)
-    assert QApplication.isEffectEnabled(effect)
-    MainWindow(open_profile=saved_in(tmp_path)).close()
-    assert not QApplication.isEffectEnabled(effect)
-    QApplication.setEffectEnabled(general, general_before)
+def test_every_list_fades_in_instead_of_opening_twice(window: "MainWindow"):
+    boxes = window.findChildren(QComboBox)
+    assert boxes
+    assert not [box for box in boxes if not isinstance(box, PopupComboBox)]
 
 
 def test_choose_camera_on_the_image_while_none_is_selected(

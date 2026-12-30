@@ -12,11 +12,11 @@ from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, Any, Dict, Generator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.app_data import installed_data, settings_defaults, settings_file
-from pyapp.DONT_CHANGE.scripts.config import SHORTCUT_START_FOLDER, app_version_text, main_script_path
+from pyapp.DONT_CHANGE.scripts.app_api.app_data import installed_data, settings_defaults, settings_file
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
 from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
 from pyapp.DONT_CHANGE.scripts.runtime_state import clean_python_environment
+from pyapp.DONT_CHANGE.scripts.settings.config import SHORTCUT_START_FOLDER, app_version_text, main_script_path
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import make_abs_path_relative_to_file, sanitize_filename
 
 # Popen became subscriptable in 3.9; runtime inspection (typing.get_type_hints) on 3.8 uses the class.

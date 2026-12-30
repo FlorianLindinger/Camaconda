@@ -17,7 +17,6 @@ from types import ModuleType, SimpleNamespace
 from typing import Dict, List, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import CHOICES, default_setting_expressions, display_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     finish_tool,
     print_fields,
@@ -47,7 +46,8 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
     sync,
 )
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
-from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
+from pyapp.DONT_CHANGE.scripts.settings.config import CHOICES, default_setting_expressions, display_path, settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import atomic_json
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import recorded_request
 

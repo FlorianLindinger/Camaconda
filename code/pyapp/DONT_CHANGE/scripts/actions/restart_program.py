@@ -13,7 +13,7 @@ import subprocess
 import sys
 from typing import List
 
-from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 from pyapp.DONT_CHANGE.scripts.standalone.processes import batch_command
 
 fail_message = "Failed to restart: {e}"

@@ -38,6 +38,7 @@ if os.name == "nt":
     import pseudoconsole
     import resources
     import terminal_session
+    import web_server
 
 PYTHON = getattr(sys, "_base_executable", sys.executable)
 # Modules the package may import besides its own (all of the standard library).
@@ -46,6 +47,7 @@ STDLIB = set(getattr(sys, "stdlib_module_names", ())) or {
     "argparse",
     "ast",
     "base64",
+    "collections",
     "contextlib",
     "ctypes",
     "hashlib",
@@ -418,6 +420,48 @@ class PageButtonsTest(unittest.TestCase):
         self.assertEqual(config["info"], [["Command", 'prog.exe "a b"'], ["Working folder", "C:\\work"]])
         config = browser_terminal.complete_config({"info": [["Python", "C:\\py.exe"]]}, ["prog.exe"])
         self.assertEqual(config["info"], [["Python", "C:\\py.exe"]])
+
+
+class StalledPageTest(unittest.TestCase):
+    """A page that stops reading must stop neither the program nor the other pages."""
+
+    def test_the_others_go_on_and_the_page_catches_up_when_it_reads_again(self):
+        session = browser_terminal.Session(browser_terminal.complete_config({}, ["prog.exe"]))
+        session.ever_connected.set()  # no browser window is looked for
+        blocks = [bytes([65 + number % 26]) * 65536 + b"\n" for number in range(100)]
+        console = mock.Mock()
+        console.read.side_effect = [*blocks, b"the end", b""]
+        pages = []
+        for _ in range(2):
+            server_end, page_end = socket.socketpair()
+            self.addCleanup(server_end.close)
+            self.addCleanup(page_end.close)
+            client = web_server.WebSocket(server_end, session.replay)
+            session.connect(client)
+            page = PageClient.__new__(PageClient)
+            page.socket, page.output = page_end, b""
+            page.messages = []
+            pages.append(page)
+        stalled, healthy = pages
+        threading.Thread(target=healthy._read, daemon=True).start()
+        with mock.patch.object(web_server, "STALL_SECONDS", 0.3):
+            pump = threading.Thread(target=session.pump_output, args=(console,), daemon=True)
+            pump.start()
+            pump.join(20)
+            self.assertFalse(pump.is_alive(), "the page that does not read stopped the output")
+        self.assertTrue(healthy.wait_for(b"the end"))
+        self.assertEqual(healthy.output, b"".join(blocks) + b"the end")
+        # Still connected: a program whose only page looks closed would be ended.
+        self.assertEqual(len(session.clients), 2)
+        session.broadcast({"t": "exit", "code": 0})
+        threading.Thread(target=stalled._read, daemon=True).start()
+        self.assertTrue(stalled.wait_for(b"the end"))
+        self.assertTrue(stalled.output.endswith(bytes(session.history)))
+        self.assertEqual(stalled.output.count(b"the end"), 1)
+        deadline = time.monotonic() + 5
+        while len(stalled.messages) < 3 and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual([message["t"] for message in stalled.messages], ["hello", "clear", "exit"])
 
 
 @unittest.skipUnless(os.name == "nt", "Windows only")

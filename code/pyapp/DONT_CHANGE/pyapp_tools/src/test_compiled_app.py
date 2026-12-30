@@ -36,6 +36,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Tuple
 from unittest import mock
 
 import _background
+import _defender
 import _ui
 from _hidden_desktop import hidden, is_hidden
 from _paths import CODE_DIR, DONT_CHANGE_DIR, VENV_PYTHON
@@ -44,7 +45,14 @@ from test_compilation_presets import copy_launcher
 sys.path.insert(0, str(CODE_DIR))
 from pyapp.DONT_CHANGE.browser_terminal.pseudoconsole import PseudoConsole
 from pyapp.DONT_CHANGE.scripts.compiled import update
-from pyapp.DONT_CHANGE.scripts.dev_tools import build_jump_list, build_parts, compilation, compile_presets
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling import (
+    build_jump_list,
+    build_output,
+    build_parts,
+    build_tools,
+    compilation,
+    compile_presets,
+)
 from pyapp.DONT_CHANGE.scripts.dev_tools.named_modules import OPTIONS, named_modules
 from pyapp.DONT_CHANGE.scripts.standalone import app_uninstall
 from pyapp.DONT_CHANGE.scripts.standalone.app_logs import CRASH_LOGS, LOGS
@@ -119,7 +127,7 @@ def window_probe(result, check_tray):
     from ctypes import wintypes
     import tkinter as tk
 
-    from pyapp.DONT_CHANGE.scripts.app_api_support import own_gui_window
+    from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import own_gui_window
 
     window = tk.Tk()
     window.update()
@@ -168,7 +176,7 @@ def use_api():
     import tkinter as tk
     import webbrowser
 
-    from pyapp.DONT_CHANGE.scripts.app_api_support import own_gui_window
+    from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import own_gui_window
 
     opened = []
     webbrowser.open = lambda address, *_: opened.append(address) or True
@@ -202,7 +210,7 @@ def use_menu(result):
     import ctypes
     import tkinter as tk
 
-    from pyapp.DONT_CHANGE.scripts.app_api_support import own_gui_window
+    from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import own_gui_window
     from pyapp.DONT_CHANGE.scripts.desktop.app_window_settings import is_topmost
     from pyapp_build import jump_list
 
@@ -432,7 +440,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 if not arguments.parity_only:
                     results += [(backend, check, result) for check, result in _check_console_program(app)]
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-                results.append((backend, "build", f"failed: {error}"))
+                results.append((backend, "build", _problem(app, error)))
             finally:
                 app.clean_up()
     _ui.heading("Result")
@@ -441,8 +449,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         [(backend, title, _ui.check_result(result)) for backend, title, result in results],
     )
     _ui.blank_line()
-    if any(result != "passed" for _, _, result in results):
-        _ui.error("Compiled apps do not work as documented.")
+    problems = [result for _, _, result in results if result != "passed"]
+    if any(result.startswith(_defender.BLOCKED) for result in problems):
+        _ui.warn(_defender.EXPLANATION)
+    if problems:
+        blocked = all(result.startswith(_defender.BLOCKED) for result in problems)
+        _ui.error("Not tested completely." if blocked else "Compiled apps do not work as documented.")
         return 1
     if arguments.parity_only:
         _ui.success("Settings, GUI profile and compiled lifecycle checks passed.")
@@ -452,6 +464,11 @@ def main(argv: Optional[List[str]] = None) -> int:
 
 
 # --- Private helpers ---
+
+
+def _problem(app: _App, error: BaseException) -> str:
+    """The result of a check that ended with this error."""
+    return _defender.describe(f"failed: {error}", app.work, error)
 
 
 class _App:
@@ -565,7 +582,7 @@ def _build(app: _App, backend: str) -> None:
     output, package = app.work / "output", app.work / "parts"
     package.mkdir()
     python = str(VENV_PYTHON)
-    versions = [f"{name}=={version}" for name, version in sorted(compilation.installed_packages(python).items())]
+    versions = [f"{name}=={version}" for name, version in sorted(build_tools.installed_packages(python).items())]
     settings = SimpleNamespace(
         program_name=app.name,
         app_version=VERSION,
@@ -611,7 +628,7 @@ def _compile(
 ) -> None:
     """Build app.program with the launcher's parts, as compile-app does."""
     python, backend = str(VENV_PYTHON), app.backend
-    with compilation.temporary_compiler(python, backend, fallback_dir=app.work) as env:
+    with build_tools.temporary_compiler(python, backend, fallback_dir=app.work) as env:
         extra += build_parts.add_to_build(parts, package, python, backend, env, extra)
         if backend == "nuitka":
             extra += ["--assume-yes-for-downloads", "--jobs=2", "--enable-plugin=tk-inter"]
@@ -629,7 +646,7 @@ def _compile(
             check=False,
         )
     _ui.info("\n".join(built.stdout.decode("utf-8", "replace").splitlines()))
-    programs = [path for path in compilation.built_programs(output) if path.name == app.program.name]
+    programs = [path for path in build_output.built_programs(output) if path.name == app.program.name]
     if built.returncode or not programs:
         raise RuntimeError(f"the build failed (exit code {built.returncode})")
     app.program.parent.mkdir(exist_ok=True)
@@ -656,7 +673,7 @@ def _check(app: _App, parity_only: bool) -> List[Tuple[str, str]]:
             check(app)
             results.append((title, "passed"))
         except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-            results.append((title, f"failed: {error}"))
+            results.append((title, _problem(app, error)))
     return results
 
 
@@ -958,10 +975,10 @@ def _check_console_program(windowed: _App) -> List[Tuple[str, str]]:
                 check(app)
                 results.append((title, "passed"))
             except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-                results.append((title, f"failed: {error}"))
+                results.append((title, _problem(app, error)))
         return results
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
-        return [("console build", f"failed: {error}")]
+        return [("console build", _problem(app, error))]
     finally:
         app.clean_up()
 

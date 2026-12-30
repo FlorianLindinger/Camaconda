@@ -16,8 +16,8 @@ import _ui
 from _paths import CODE_DIR, PROJECT_ROOT
 
 sys.path.insert(0, str(CODE_DIR))
-from pyapp.DONT_CHANGE.scripts import settings_validation
 from pyapp.DONT_CHANGE.scripts.dev_tools.main import COMMANDS
+from pyapp.DONT_CHANGE.scripts.settings import settings_validation
 
 SETTINGS = CODE_DIR / "pyapp" / "developer_settings.py"
 

@@ -15,14 +15,6 @@ from pathlib import Path
 from typing import Dict, FrozenSet, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import (
-    display_path,
-    package_entries,
-    project_source,
-    requirement_key,
-    requirements_file_entries,
-    settings,
-)
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_BOLD,
     ANSI_DIM,
@@ -38,6 +30,14 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.common import normalized, prepare
 from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv_captured
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings.config import (
+    display_path,
+    package_entries,
+    project_source,
+    requirement_key,
+    requirements_file_entries,
+    settings,
+)
 
 NOT_CHECKED = "Newer versions could not be checked (no internet?)."
 _EXPORT = ["export", "--frozen", "--format", "requirements-txt", "--no-hashes", "--no-emit-project"]

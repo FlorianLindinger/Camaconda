@@ -9,7 +9,7 @@ target-version = "py38"
 required-version = ">=0.17.0"
 line-length = 120
 # A copy of the app's files outside DONT_CHANGE (code/main.py, ...): checked as those, with the app's settings.
-extend-exclude = ["data/project_files"]
+extend-exclude = ["data/files"]
 
 [lint]
 # Ruff's defaults plus rule groups that find bugs or simplify code. Not "ALL": its docstring,

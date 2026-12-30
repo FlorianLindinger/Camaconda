@@ -77,6 +77,9 @@ def main() -> int:
             (output / "portable.txt").write_text(f"{source} {portable}", encoding="ascii")
 
         steps.run("portable-copy", portable_copy)
+        import windows_startup
+
+        steps.run("startup-time", lambda: windows_startup.measure(moved.parent, package, output))
         steps.use(moved)  # make-self-contained changed the settings
         sys.path.insert(0, str(moved / "code"))
         import windows_desktop

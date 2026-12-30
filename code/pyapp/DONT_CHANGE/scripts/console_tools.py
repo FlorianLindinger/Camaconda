@@ -127,6 +127,7 @@ _active_tool = ""
 _result_visible = False
 _tool_outcome = ""
 _result_folder: Optional[Path] = None
+_open_result = False
 _in_menu = False
 _last_outcome = ""
 _step: Optional[Tuple[int, int]] = None  # of the running tool: done, total
@@ -192,10 +193,13 @@ def progress_visible() -> bool:
     return bool(_active_tool)
 
 
-def finish_tool(outcome: str, *, folder: Optional[Path] = None) -> None:
-    """Override the default success; offer to open ``folder``, or to show it in Explorer if it is a file."""
-    global _tool_outcome, _result_folder
-    _tool_outcome, _result_folder = outcome, folder
+def finish_tool(outcome: str, *, folder: Optional[Path] = None, open_folder: bool = False) -> None:
+    """Override the default success; offer to open ``folder``, or to show it in Explorer if it is a file.
+
+    ``open_folder``: open it without asking, when the tool was started by a person.
+    """
+    global _tool_outcome, _result_folder, _open_result
+    _tool_outcome, _result_folder, _open_result = outcome, folder, open_folder
     if _active_tool:
         show_tool_result(_active_tool, outcome)
 
@@ -206,6 +210,11 @@ def tool_cancelled() -> bool:
 
 def result_folder() -> Optional[Path]:
     return _result_folder
+
+
+def opens_result() -> bool:
+    """Whether the result folder opens without a question."""
+    return _open_result
 
 
 def show_tool_result(label: str, outcome: str, *, fallback: bool = False) -> None:
@@ -221,8 +230,8 @@ def show_tool_result(label: str, outcome: str, *, fallback: bool = False) -> Non
 
 def clear_tool_result() -> None:
     """Restore the menu when the user has acknowledged a result."""
-    global _result_visible, _tool_outcome, _result_folder
-    _tool_outcome, _result_folder = "", None
+    global _result_visible, _tool_outcome, _result_folder, _open_result
+    _tool_outcome, _result_folder, _open_result = "", None, False
     if _result_visible:
         _result_visible = False
         set_terminal_title(os.environ.get("PYAPP_TERMINAL_TITLE", "Developer Tools"))
@@ -726,9 +735,9 @@ def _notify_in_background(label: str, outcome: str) -> None:
     try:
         if not _terminal_in_background():
             return
-        from pyapp.DONT_CHANGE.scripts.config import settings
         from pyapp.DONT_CHANGE.scripts.desktop import win_notifications
         from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import project_app_id
+        from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
         name = settings().program_name
         win_notifications.show(

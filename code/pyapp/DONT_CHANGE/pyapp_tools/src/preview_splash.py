@@ -26,8 +26,8 @@ def main() -> None:
         parser.error("--seconds must be greater than 0 and at most 60")
 
     sys.path.append(str(CODE_DIR))
-    from pyapp.DONT_CHANGE.scripts.config import settings
     from pyapp.DONT_CHANGE.scripts.desktop.splash import helper_command, warn_about_long_messages
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
     s = settings()
     warn_about_long_messages(s)

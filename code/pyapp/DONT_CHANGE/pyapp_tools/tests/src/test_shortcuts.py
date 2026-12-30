@@ -21,9 +21,9 @@ from project_location import CODE  # noqa: F401 - makes "pyapp" importable
 # isort: split
 
 from pyapp.DONT_CHANGE import pyapp_settings
-from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.desktop import shortcuts, win_notifications
 from pyapp.DONT_CHANGE.scripts.dev_tools import housekeeping
+from pyapp.DONT_CHANGE.scripts.settings import config
 
 
 class ShortcutTests(unittest.TestCase):
@@ -175,7 +175,7 @@ class ShortcutTests(unittest.TestCase):
             self.assertEqual(shortcuts.sync_jump_lists(s, "app.1"), [])
 
     def test_the_help_entry_opens_a_web_address_or_an_existing_file(self):
-        from pyapp.DONT_CHANGE.scripts import config
+        from pyapp.DONT_CHANGE.scripts.settings import config
         from pyapp.DONT_CHANGE.scripts.standalone import jump_list
 
         rows: List[Tuple[str, str, str, str, str, Optional[str], str]] = [
@@ -210,8 +210,8 @@ class ShortcutTests(unittest.TestCase):
             self.assertEqual(menu(), [])
 
     def test_the_report_action_fills_in_the_versions_and_reports_to_the_template_without_settings(self):
-        from pyapp.DONT_CHANGE.scripts import config
         from pyapp.DONT_CHANGE.scripts.actions import report_issue
+        from pyapp.DONT_CHANGE.scripts.settings import config
 
         s = SimpleNamespace(github_repository="you/app", program_name="App", app_version="2.0")
         with mock.patch.object(config, "settings", return_value=s):
@@ -294,7 +294,7 @@ class ShortcutTests(unittest.TestCase):
             bundled = shortcuts.jump_list_icon("folder", str(ico))
             self.assertEqual(Path(bundled).parent, Path(shortcuts.DEFAULT_ICON_DIR))  # no own symbol yet
             symbol = Path(folder, "folder_symbol.png")
-            starter = Path(shortcuts.DEFAULT_ICON_DIR).parent / "project_files/code/pyapp/icons/folder_symbol.png"
+            starter = Path(shortcuts.DEFAULT_ICON_DIR).parent / "files/code/pyapp/icons/folder_symbol.png"
             symbol.write_bytes(starter.read_bytes())
             self.assertEqual(shortcuts.jump_list_icon("folder", str(ico)), bundled)
             symbol.write_bytes(b"camera")

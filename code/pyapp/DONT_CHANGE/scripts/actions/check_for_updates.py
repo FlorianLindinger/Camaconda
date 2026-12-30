@@ -15,7 +15,7 @@ import time
 from types import ModuleType, SimpleNamespace
 from typing import Any, Dict, Optional, Tuple, Union
 
-from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
 fail_message = "Could not check for updates: {e}"
 # Without a newer release the answer stays on screen until Enter.

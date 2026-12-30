@@ -30,7 +30,7 @@ def _main_script_folder(root: str) -> Tuple[str, ...]:
     """The main script's folder is on sys.path too, so its modules are local (only for the app's folder)."""
     if root != PYTHON_SCRIPTS_DIR:
         return ()
-    from pyapp.DONT_CHANGE.scripts.config import main_script_path
+    from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path
 
     return (str(Path(main_script_path()).parent),)
 

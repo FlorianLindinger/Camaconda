@@ -360,6 +360,12 @@ def test_fractional_minutes() -> None:
 - [ ] In a disposable copy with sample data, trigger a known error. Can you find the cause
       in the crash report? If you use GitHub for support, open **Report a problem** in
       the taskbar menu and review what it would send. You can cancel before submitting.
+- [ ] **If you share an `.exe`:** it also contains software by others, so say in the README and in the release notes
+      that your license covers only your own code. Read the license messages of `compile-app` too. For example:
+
+      > My App's own code is under the MIT License. The `.exe` also contains Python and other packages, for example
+      > PySide6 (LGPL), under their own licenses. To read them, right-click the app's taskbar button and choose the
+      > last entry.
 - [ ] Choose how to deliver the app. A working Python app can be shared without compiling it.
 
 | Your users | What to do |
@@ -517,8 +523,7 @@ repository-code: "https://github.com/your-account/your-repository"
       the DOI after a few minutes. Check the title and authors there.
 - [ ] **5. Show the DOI.** Zenodo gives one DOI for each version and one for all versions. Put the one
       for all versions into your README and into `CITATION.cff` as `doi: 10.5281/zenodo.1234567`.
-- [ ] **For each later release**, change `version` and `date-released` in `CITATION.cff` before you run
-      `release-app`. The tool does not change this file.
+- [ ] **For each later release**, `release-app` sets `version` and `date-released` in `CITATION.cff`.
 
 ### Optional — publish a Python package on PyPI
 
@@ -563,6 +568,8 @@ download page for that tag, with your notes and any extra files you attach.
       For example, “The timer now accepts half minutes.” Include any steps users need to take.
 - [ ] Run `check-ruff-pyrefly`, choose **all** in `run-tests` and try the app once by hand.
       Commit the intended changes. Check `git status` for a clean working tree.
+- [ ] After adding, removing or updating packages, check that your license texts are still right: the license part of
+      `README.md`, `THIRD_PARTY_NOTICES.md` if you have one, and what `compile-app` says about licenses.
 - [ ] In Developer Tools, open **GitHub → release-app**. For a first release, enter a version
       such as `1.0.0`. Later, choose what changed. For example, starting from `1.2.0`,
       a **patch** (`1.2.1`) fixes a bug, a **minor** release (`1.3.0`) adds a compatible feature
@@ -570,7 +577,7 @@ download page for that tag, with your notes and any extra files you attach.
 - [ ] The tool lists packages with newer versions. To update them first, cancel, run `upgrade`,
       test the app and commit `uv.lock`. Otherwise continue with the recorded versions.
 - [ ] The tool sets `app_version`, fills in an empty `github_repository`, dates the changelog
-      entry, commits the changes and creates a local tag. Check the version and repository,
+      entry, updates the version and date in `CITATION.cff` if you have one, commits the changes and creates a local tag. Check the version and repository,
       then use the push command it shows so the tag reaches GitHub too.
 - [ ] Review the [release notes](DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app) in the
       GitHub release form. Attach any builds you want to share, publish and try the actual
@@ -591,7 +598,7 @@ Camaconda's own steps, in order. Example version: `1.5.0`.
   | File | Change |
   | --- | --- |
   | `code/pyapp/developer_settings.py` | `app_version = "1.5.0"` |
-  | `CITATION.cff` | `version` and `date-released` (`release-app` does not change this file) |
+  | `CITATION.cff` | `version` and `date-released` |
   | `CHANGELOG.md` | `## unreleased` becomes `## 1.5.0 - <date>` |
 
 - [ ] If the interface changed: double-click `code/Make README media.cmd`, look at the files and push the `media` branch.

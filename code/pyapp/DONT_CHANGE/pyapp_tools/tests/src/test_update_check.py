@@ -14,6 +14,7 @@ import tempfile
 import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from http.client import IncompleteRead
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -428,19 +429,48 @@ class UpdateLauncherTests(unittest.TestCase):
         root = self.folder()
         current = self.launcher(root, "1.2.3", {"tmp/cache.txt": "local"})
         new = self.launcher(root / "update", "1.3.0", {})
-        backup = root / "backups" / "DONT_CHANGE-1.2.3"
+        backup = root / "backups" / "261207022207"
         launcher_swap.swap(current, new, backup)
         self.assertEqual(update_launcher.launcher_version(current), "1.3.0")
         self.assertEqual(update_launcher.launcher_version(backup), "1.2.3")
         self.assertEqual((current / "tmp" / "cache.txt").read_text(encoding="utf-8"), "local")
         self.assertFalse(new.exists())
 
+    def test_only_the_newest_backups_are_kept(self):
+        backups = self.folder()
+        states = {"app-261201000000": "applying", "app-261202000000": "", "app-261203000000": "done"}
+        states.update({"app-261204000000": "restored", "app-261205000000": "done", "app-261206000000": "done"})
+        states.update({"app-261207000000": "restored", "app-261208000000": "done"})
+        launchers = [f"26120{day}111111" for day in range(1, 6)]
+        for name in (*states, *launchers, "my copy", "DONT_CHANGE-2.0.0", "x-1130222222"):
+            (backups / name).mkdir()
+            (backups / name / "file.txt").write_text(name, encoding="utf-8")
+        (backups / launchers[0] / "file.txt").chmod(0o444)
+
+        self.assertEqual(launcher_swap.remove_old_backups(backups, r"\d{12}"), 2)
+        left = {path.name for path in backups.iterdir()}
+        self.assertEqual(left, {*states, *launchers[2:], "my copy", "DONT_CHANGE-2.0.0"})
+        # An interrupted update and one without a record may still be needed; an undone one does not count.
+        removed = launcher_swap.remove_old_backups(backups, r"app-\d{12}", lambda path: states[path.name])
+        self.assertEqual(removed, 2)
+        gone = {"app-261203000000", "app-261204000000"}
+        self.assertEqual({path.name for path in backups.glob("app-*")}, set(states) - gone)
+
+    def test_a_backup_in_use_stays_complete(self):
+        backups = self.folder()
+        for day in range(1, 5):
+            (backups / f"26120{day}000000").mkdir()
+            (backups / f"26120{day}000000" / "file.txt").write_text("content", encoding="utf-8")
+        with mock.patch.object(Path, "rename", side_effect=PermissionError("in use")):
+            self.assertEqual(launcher_swap.remove_old_backups(backups, r"\d{12}"), 0)
+        self.assertEqual(len(list(backups.glob("*/file.txt"))), 4)
+
     def test_a_swap_cut_off_between_its_renames_leaves_a_complete_backup_that_setup_names(self):
         root = self.folder()
         launcher = root / "code" / "pyapp"
         current = self.launcher(launcher, "1.2.3", {})
         new = self.launcher(launcher / "generated" / "update", "1.3.0", {})
-        backup = launcher / "generated" / "backups" / "DONT_CHANGE-1.2.3"
+        backup = launcher / "generated" / "backups" / update_launcher.backup_folder().name
         code = (
             "import os, sys; sys.path.insert(0, sys.argv[1]); from pathlib import Path; import launcher_swap\n"
             "rename = Path.rename\n"
@@ -467,13 +497,16 @@ class UpdateLauncherTests(unittest.TestCase):
             check=False,
         )
         self.assertIn("generated\\backups", shown.stdout)
+        # The text must describe the name that the update really gives the folder.
+        self.assertIn("name has only digits", shown.stdout)
+        self.assertRegex(backup.name, r"^\d+$")
         self.assertEqual(shown.returncode, 1)
 
     def test_a_failed_swap_puts_the_old_folder_back(self):
         root = self.folder()
         current = self.launcher(root, "1.2.3", {})
         new = self.launcher(root / "update", "1.3.0", {})
-        backup = root / "backups" / "DONT_CHANGE-1.2.3"
+        backup = root / "backups" / "261207022207"
         real_rename = Path.rename
 
         def rename(path: Path, target: Path) -> Path:
@@ -486,11 +519,38 @@ class UpdateLauncherTests(unittest.TestCase):
         self.assertEqual(update_launcher.launcher_version(current), "1.2.3")
         self.assertFalse(backup.exists())
 
+    def test_an_open_window_or_a_started_app_stops_the_swap(self):
+        root = self.folder()
+        current = self.launcher(root, "1.2.3", {})
+        new = self.launcher(root / "update", "1.3.0", {})
+        backup = root / "backups" / "261207022207"
+        for seconds, running, expected in ((0.05, False, "window is still open"), (60, True, "app is running")):
+            child = subprocess.Popen([sys.executable, "-c", "input()"], stdin=subprocess.PIPE)
+            records: List[Dict[str, int]] = [{"pid": 5}] if running else []
+            if running:  # the old window has closed, but the app was started during the wait
+                child.communicate(b"\n")
+            wait = partial(launcher_swap.wait_for_process, seconds=seconds)
+            with self.subTest(expected), mock.patch.object(launcher_swap, "wait_for_process", wait), mock.patch(
+                "pyapp.DONT_CHANGE.scripts.runtime_state.ProcessRegistry.records", return_value=(records, 0)
+            ), mock.patch("builtins.input", return_value=""), mock.patch("builtins.print") as printed:
+                arguments = [str(current), str(new), str(backup), str(child.pid), "setup"]
+                try:
+                    code = launcher_swap.main(
+                        arguments, status=mock.Mock(), refuse_if_running=update_launcher.refuse_while_running
+                    )
+                finally:
+                    if not running:
+                        child.communicate(b"\n")
+                self.assertEqual(code, 1)
+                self.assertIn(expected, str(printed.call_args_list))
+                self.assertEqual(update_launcher.launcher_version(current), "1.2.3")
+                self.assertFalse(backup.exists())
+
     def test_a_failed_cache_copy_still_reports_the_new_version_as_active(self):
         root = self.folder()
         current = self.launcher(root, "1.2.3", {"tmp/cache.txt": "local"})
         new = self.launcher(root / "update", "1.3.0", {})
-        backup = root / "backups" / "DONT_CHANGE-1.2.3"
+        backup = root / "backups" / "261207022207"
         arguments = [str(current), str(new), str(backup), "0", "setup"]
         with mock.patch.object(launcher_swap.shutil, "copytree", side_effect=PermissionError("locked")), mock.patch(
             "builtins.input", return_value=""

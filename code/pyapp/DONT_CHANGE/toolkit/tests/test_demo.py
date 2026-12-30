@@ -25,7 +25,10 @@ NOT_IN_THE_DEMO = {
     "RecentSettings",  # made by SidebarWindow
     "Sidebar",  # made by SidebarWindow
     "OutputTerminal",  # made by SidebarWindow
+    "PopupComboBox",  # inside Dropdown and SourceDropdown
     "WatchedValue",
+    "animations_enabled",
+    "collect_garbage_in_gui_thread",  # called by LoopThread and run_once
     "MemoryProfile",  # for tests, like the next four
     "check_lazy_imports",
     "check_window",

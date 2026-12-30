@@ -14,6 +14,7 @@ import tempfile
 import time
 import unittest
 import zipfile
+from http.client import IncompleteRead
 from pathlib import Path
 from types import SimpleNamespace
 from typing import ClassVar, Dict, List, Optional, Tuple
@@ -23,6 +24,8 @@ from project_location import DONT_CHANGE
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "scripts" / "bootstrap"), *sys.path]):
     import resolve_runtime as tool
+    import runtime_base
+    import runtime_uv
 
 # isort: split
 
@@ -33,16 +36,18 @@ from pyapp.DONT_CHANGE.scripts.standalone import python_request
 class SettingsTests(unittest.TestCase):
     def test_plain_literals_are_read_and_the_last_one_wins(self):
         text = 'uv_cache = "global"\nuv_cache = "local"  # note\nflag: bool = True\nnothing = None\n'
-        self.assertEqual(tool.read_settings(text), {"uv_cache": "local", "flag": True, "nothing": None})
+        self.assertEqual(runtime_base.read_settings(text), {"uv_cache": "local", "flag": True, "nothing": None})
 
     def test_expressions_count_as_missing(self):
-        self.assertEqual(tool.read_settings('uv_cache = "a"\nuv_cache = "a" + "b"\nname = f(1)\n'), {"uv_cache": "a"})
+        self.assertEqual(
+            runtime_base.read_settings('uv_cache = "a"\nuv_cache = "a" + "b"\nname = f(1)\n'), {"uv_cache": "a"}
+        )
 
     def test_empty_text_values_stay_empty(self):
-        self.assertEqual(tool.read_settings('python_version = ""  # newest\n'), {"python_version": ""})
+        self.assertEqual(runtime_base.read_settings('python_version = ""  # newest\n'), {"python_version": ""})
 
     def test_indented_lines_are_ignored(self):
-        self.assertEqual(tool.read_settings('    uv_cache = "local"\n'), {})
+        self.assertEqual(runtime_base.read_settings('    uv_cache = "local"\n'), {})
 
 
 class CheckingLineTests(unittest.TestCase):
@@ -54,9 +59,9 @@ class CheckingLineTests(unittest.TestCase):
             (None, None, False),  # a log file, or the last row of the console
         ):
             with self.subTest(before=before, after=after), mock.patch.object(
-                tool, "console_cursor", return_value=after
+                runtime_base, "console_cursor", return_value=after
             ), contextlib.redirect_stdout(io.StringIO()) as output:
-                tool.clear_checking_line(before)
+                runtime_base.clear_checking_line(before)
             self.assertEqual(bool(output.getvalue()), cleared)
 
 
@@ -74,21 +79,21 @@ class VersionTests(unittest.TestCase):
             ("0.11.32", "!=0.11.32", False),
         ):
             with self.subTest(version=version, spec=spec):
-                self.assertEqual(tool.version_satisfies(version, spec), expected)
+                self.assertEqual(runtime_base.version_satisfies(version, spec), expected)
 
     def test_a_clause_that_makes_no_sense_is_reported(self):
-        with self.assertRaises(tool.BootstrapError):
-            tool.version_satisfies("1.0.0", "about 1")
+        with self.assertRaises(runtime_base.BootstrapError):
+            runtime_base.version_satisfies("1.0.0", "about 1")
         # Empty version parts: a message, not "invalid literal for int()".
         for spec in (">=0..9", "1.", ".5"):
-            with self.subTest(spec=spec), self.assertRaises(tool.BootstrapError):
-                tool.version_satisfies("1.0.0", spec)
+            with self.subTest(spec=spec), self.assertRaises(runtime_base.BootstrapError):
+                runtime_base.version_satisfies("1.0.0", spec)
 
     def test_exact_versions(self):
-        self.assertEqual(tool.exact_version("0.11.32"), "0.11.32")
-        self.assertEqual(tool.exact_version("==0.11.32"), "0.11.32")
-        self.assertIsNone(tool.exact_version(">=0.11.32"))
-        self.assertIsNone(tool.exact_version(""))
+        self.assertEqual(runtime_base.exact_version("0.11.32"), "0.11.32")
+        self.assertEqual(runtime_base.exact_version("==0.11.32"), "0.11.32")
+        self.assertIsNone(runtime_base.exact_version(">=0.11.32"))
+        self.assertIsNone(runtime_base.exact_version(""))
 
 
 class LauncherPythonTests(unittest.TestCase):
@@ -136,7 +141,7 @@ class LauncherPythonTests(unittest.TestCase):
             self.assertEqual(tool.resolve_launcher_python({}, Path("uv.exe"), "pypy.exe"), "cpython311.exe")
             self.assertEqual(installed, [["python", "install", "cpython@3.11"]])
             installed.clear()
-            with self.assertRaisesRegex(tool.BootstrapError, "no CPython is installed"):
+            with self.assertRaisesRegex(runtime_base.BootstrapError, "no CPython is installed"):
                 tool.resolve_launcher_python({"python_source": "system"}, Path("uv.exe"), "pypy.exe")
             self.assertEqual(installed, [])
 
@@ -161,12 +166,12 @@ class FetchUvTests(unittest.TestCase):
                 urls.append(url)
                 target.write_bytes(hashlib.sha256(content).hexdigest().encode() if url.endswith(".sha256") else content)
 
-            with mock.patch.object(tool, "own_bootstrap_folder", return_value=None), mock.patch.object(
-                tool, "matching_uv_release", return_value="0.9.9"
+            with mock.patch.object(runtime_uv, "own_bootstrap_folder", return_value=None), mock.patch.object(
+                runtime_uv, "matching_uv_release", return_value="0.9.9"
             ) as select, mock.patch.object(
-                tool, "uv_release_target", return_value="x86_64-pc-windows-msvc"
-            ), mock.patch.object(tool, "download", side_effect=download):
-                extracted = tool.fetch_uv_folder(">=0.9,<0.10", stage)
+                runtime_uv, "uv_release_target", return_value="x86_64-pc-windows-msvc"
+            ), mock.patch.object(runtime_uv, "download", side_effect=download):
+                extracted = runtime_uv.fetch_uv_folder(">=0.9,<0.10", stage)
             select.assert_called_once_with(">=0.9,<0.10", "uv-x86_64-pc-windows-msvc.zip", stage)
             self.assertEqual((extracted / "uv.exe").read_bytes(), b"uv")
             self.assertTrue(all("/download/0.9.9/" in url for url in urls))
@@ -175,12 +180,12 @@ class FetchUvTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             for spec, url_part in (("==0.9.9", "/download/0.9.9/"), ("", "/latest/download/")):
                 with self.subTest(spec=spec), mock.patch.object(
-                    tool, "own_bootstrap_folder", return_value=None
-                ), mock.patch.object(tool, "matching_uv_release") as select, mock.patch.object(
-                    tool, "download", side_effect=tool.BootstrapError("stop before network")
+                    runtime_uv, "own_bootstrap_folder", return_value=None
+                ), mock.patch.object(runtime_uv, "matching_uv_release") as select, mock.patch.object(
+                    runtime_uv, "download", side_effect=runtime_base.BootstrapError("stop before network")
                 ) as fetch:
-                    with self.assertRaises(tool.BootstrapError):
-                        tool.fetch_uv_folder(spec, Path(folder))
+                    with self.assertRaises(runtime_base.BootstrapError):
+                        runtime_uv.fetch_uv_folder(spec, Path(folder))
                     self.assertIn(url_part, fetch.call_args[0][0])
                     select.assert_not_called()
 
@@ -189,10 +194,10 @@ class FetchUvTests(unittest.TestCase):
             destination = Path(folder, "uv")
             destination.mkdir()
             (destination / "uv.exe").write_bytes(b"previous")
-            with mock.patch.object(tool, "own_bootstrap_folder", return_value=None), mock.patch.object(
-                tool, "matching_uv_release", side_effect=tool.BootstrapError("no matching release")
-            ), self.assertRaises(tool.BootstrapError):
-                tool.install_uv("<0.1", destination)
+            with mock.patch.object(runtime_uv, "own_bootstrap_folder", return_value=None), mock.patch.object(
+                runtime_uv, "matching_uv_release", side_effect=runtime_base.BootstrapError("no matching release")
+            ), self.assertRaises(runtime_base.BootstrapError):
+                runtime_uv.install_uv("<0.1", destination)
             self.assertEqual((destination / "uv.exe").read_bytes(), b"previous")
             self.assertEqual(list(Path(folder).iterdir()), [destination])
 
@@ -204,10 +209,10 @@ class FetchUvTests(unittest.TestCase):
                 Path(boot, name).write_bytes(b"x")
             stage = Path(folder, "stage")
             stage.mkdir()
-            with mock.patch.object(tool, "BOOTSTRAP_UV_PARENT", Path(folder)), mock.patch.object(
-                tool, "uv_version_of", return_value="0.11.32"
+            with mock.patch.object(runtime_uv, "BOOTSTRAP_UV_PARENT", Path(folder)), mock.patch.object(
+                runtime_uv, "uv_version_of", return_value="0.11.32"
             ), mock.patch.dict(os.environ, {"PYAPP_BOOT_UV": str(boot / "uv.exe")}):
-                extracted = tool.fetch_uv_folder("", stage)
+                extracted = runtime_uv.fetch_uv_folder("", stage)
             self.assertEqual(sorted(p.name for p in extracted.iterdir()), ["uv.exe", "uvx.exe"])
 
 
@@ -230,8 +235,8 @@ class MatchingUvReleaseTests(unittest.TestCase):
             urls.append(url)
             target.write_text(json.dumps(pages[len(urls) - 1]), encoding="utf-8")
 
-        with tempfile.TemporaryDirectory() as folder, mock.patch.object(tool, "download", side_effect=download):
-            return tool.matching_uv_release(spec, self.archive, Path(folder)), urls
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(runtime_uv, "download", side_effect=download):
+            return runtime_uv.matching_uv_release(spec, self.archive, Path(folder)), urls
 
     def test_highest_matching_version_is_selected_numerically_not_by_api_order(self):
         selected, _ = self.select(
@@ -262,7 +267,7 @@ class MatchingUvReleaseTests(unittest.TestCase):
         self.assertEqual(selected, "0.9.15")
 
     def test_no_match_has_an_actionable_error(self):
-        with self.assertRaisesRegex(tool.BootstrapError, "No stable uv release satisfies uv_version '<0.1'"):
+        with self.assertRaisesRegex(runtime_base.BootstrapError, "No stable uv release satisfies uv_version '<0.1'"):
             self.select("<0.1", [[self.release("0.9.9")]])
 
     def test_invalid_metadata_has_a_bootstrap_error(self):
@@ -272,9 +277,9 @@ class MatchingUvReleaseTests(unittest.TestCase):
                 target.write_text(content, encoding="utf-8")
 
             with self.subTest(payload=payload), tempfile.TemporaryDirectory() as folder, mock.patch.object(
-                tool, "download", side_effect=download
-            ), self.assertRaises(tool.BootstrapError):
-                tool.matching_uv_release("<1", self.archive, Path(folder))
+                runtime_uv, "download", side_effect=download
+            ), self.assertRaises(runtime_base.BootstrapError):
+                runtime_uv.matching_uv_release("<1", self.archive, Path(folder))
 
 
 class UserPathTests(unittest.TestCase):
@@ -294,22 +299,22 @@ class UserPathTests(unittest.TestCase):
 
         fake.SetValueEx.side_effect = set_value
         profile = os.environ.get("USERPROFILE", "C:\\Users\\user")
-        with mock.patch.object(tool, "winreg", fake):
-            tool.add_to_user_path(Path(profile.upper()) / ".local" / "bin")
+        with mock.patch.object(runtime_uv, "winreg", fake):
+            runtime_uv.add_to_user_path(Path(profile.upper()) / ".local" / "bin")
             fake.SetValueEx.assert_not_called()
-            tool.add_to_user_path(Path("C:\\New"))
+            runtime_uv.add_to_user_path(Path("C:\\New"))
         self.assertEqual(stored, {"value": "%USERPROFILE%\\.local\\bin\\;C:\\Tools;C:\\New", "type": 1})
 
 
 class UnusableGlobalUvTests(unittest.TestCase):
     def test_a_global_uv_that_does_not_start_is_not_called_outdated(self):
         settings: Dict[str, object] = {"uv_install_if_missing": "never"}
-        with mock.patch.object(tool, "find_global_uv", return_value=Path("C:\\uv.exe")), mock.patch.object(
-            tool, "uv_version_of", return_value=None
-        ), mock.patch.object(tool, "_start_problems", ["uv.exe was blocked by a policy."]), mock.patch.object(
-            tool, "LOCAL_UV_EXE", Path("C:\\missing\\uv.exe")
-        ), self.assertRaises(tool.BootstrapError) as raised:
-            tool.resolve_uv(settings)
+        with mock.patch.object(runtime_uv, "find_global_uv", return_value=Path("C:\\uv.exe")), mock.patch.object(
+            runtime_uv, "uv_version_of", return_value=None
+        ), mock.patch.object(runtime_uv, "start_problems", ["uv.exe was blocked by a policy."]), mock.patch.object(
+            runtime_uv, "LOCAL_UV_EXE", Path("C:\\missing\\uv.exe")
+        ), self.assertRaises(runtime_base.BootstrapError) as raised:
+            runtime_uv.resolve_uv(settings)
         message = str(raised.exception)
         for key in ("uv.exe", "blocked"):
             self.assertIn(key, message)
@@ -321,7 +326,7 @@ class ConcurrentFirstStartTests(unittest.TestCase):
 
     def test_only_a_download_folder_of_this_run_counts_as_its_own(self):
         parent = Path("C:\\Users\\user\\AppData\\Local\\PyApp-Template")
-        with mock.patch.object(tool, "BOOTSTRAP_UV_PARENT", parent):
+        with mock.patch.object(runtime_uv, "BOOTSTRAP_UV_PARENT", parent):
             for boot_uv, expected in (
                 (parent / "uv-bootstrap-123" / "uv.exe", parent / "uv-bootstrap-123"),
                 (parent / "uv" / "uv.exe", None),  # the shared uv, never removed
@@ -329,7 +334,7 @@ class ConcurrentFirstStartTests(unittest.TestCase):
                 ("", None),
             ):
                 with self.subTest(boot_uv=str(boot_uv)), mock.patch.dict(os.environ, {"PYAPP_BOOT_UV": str(boot_uv)}):
-                    self.assertEqual(tool.own_bootstrap_folder(), expected)
+                    self.assertEqual(runtime_uv.own_bootstrap_folder(), expected)
 
     def test_a_run_removes_its_own_folder_and_old_leftovers_but_not_another_runs(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -338,12 +343,12 @@ class ConcurrentFirstStartTests(unittest.TestCase):
             for path in (own, other, old):
                 path.mkdir()
                 (path / "uv.exe").write_bytes(b"x")
-            hours_ago = time.time() - 2 * tool.STALE_BOOTSTRAP_SECONDS
+            hours_ago = time.time() - 2 * runtime_uv.STALE_BOOTSTRAP_SECONDS
             os.utime(old, (hours_ago, hours_ago))
-            with mock.patch.object(tool, "BOOTSTRAP_UV_PARENT", parent), mock.patch.dict(
+            with mock.patch.object(runtime_uv, "BOOTSTRAP_UV_PARENT", parent), mock.patch.dict(
                 os.environ, {"PYAPP_BOOT_UV": str(own / "uv.exe")}
             ):
-                tool.remove_bootstrap_folders()
+                runtime_uv.remove_bootstrap_folders()
             self.assertEqual(sorted(p.name for p in parent.iterdir()), ["uv-bootstrap-2"])
 
     def test_the_shared_lock_is_exclusive_across_processes(self):
@@ -361,7 +366,7 @@ class ConcurrentFirstStartTests(unittest.TestCase):
             try:
                 self.assertEqual(process.stdout.readline().strip() if process.stdout else "", "locked")
                 started = time.monotonic()
-                with mock.patch.object(tool, "step") as step, tool.file_lock(lock, "busy"):
+                with mock.patch.object(runtime_base, "step") as step, runtime_base.file_lock(lock, "busy"):
                     waited = time.monotonic() - started
             finally:
                 process.wait(timeout=30)
@@ -372,11 +377,11 @@ class ConcurrentFirstStartTests(unittest.TestCase):
 
     def test_a_global_uv_installed_meanwhile_is_used_instead_of_copied_over(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
-            tool, "SHARED_UV_LOCK", Path(folder, "uv.lock")
-        ), mock.patch.object(tool, "find_global_uv", return_value=Path("C:\\bin\\uv.exe")), mock.patch.object(
-            tool, "uv_version_of", return_value="0.11.32"
-        ), mock.patch.object(tool, "_install_global_uv") as install:
-            self.assertEqual(tool.install_global_uv(""), Path("C:\\bin\\uv.exe"))
+            runtime_uv, "SHARED_UV_LOCK", Path(folder, "uv.lock")
+        ), mock.patch.object(runtime_uv, "find_global_uv", return_value=Path("C:\\bin\\uv.exe")), mock.patch.object(
+            runtime_uv, "uv_version_of", return_value="0.11.32"
+        ), mock.patch.object(runtime_uv, "_install_global_uv") as install:
+            self.assertEqual(runtime_uv.install_global_uv(""), Path("C:\\bin\\uv.exe"))
         install.assert_not_called()
 
 
@@ -384,22 +389,22 @@ class CompanyPcTests(unittest.TestCase):
     def test_a_refused_program_is_explained(self):
         error = OSError()
         error.winerror = 1260  # blocked by group policy
-        message = tool.explain_start_failure("uv.exe", error)
+        message = runtime_base.explain_start_failure("uv.exe", error)
         self.assertIn("company policy", message)
         self.assertIn("make_self_contained", message)
 
     def test_other_start_failures_are_not_blamed_on_a_policy(self):
-        self.assertNotIn("policy", tool.explain_start_failure("uv.exe", OSError("broken")))
+        self.assertNotIn("policy", runtime_base.explain_start_failure("uv.exe", OSError("broken")))
 
     def test_a_program_that_cannot_start_is_remembered(self):
         error = OSError()
         error.winerror = 1260
         problems: List[str] = []
-        with mock.patch.object(tool.subprocess, "run", side_effect=error), mock.patch.object(
-            tool, "_start_problems", problems
+        with mock.patch.object(runtime_base.subprocess, "run", side_effect=error), mock.patch.object(
+            runtime_base, "start_problems", problems
         ):
-            self.assertIsNone(tool.uv_version_of("uv.exe"))
-            self.assertIn("company policy", tool._start_problems[0])
+            self.assertIsNone(runtime_uv.uv_version_of("uv.exe"))
+            self.assertIn("company policy", runtime_base.start_problems[0])
 
     def test_system_python_downloads_nothing(self):
         with mock.patch.dict(os.environ, {"UV_MANAGED_PYTHON": "1"}):
@@ -410,37 +415,37 @@ class CompanyPcTests(unittest.TestCase):
 
     def test_no_dialog_when_the_window_is_visible(self):
         with mock.patch.dict(os.environ, {"PYAPP_ENTRYPOINT_NO_PAUSE": "1"}), mock.patch("ctypes.windll") as windll:
-            tool.show_failure_dialog("x")
+            runtime_base.show_failure_dialog("x")
             windll.user32.MessageBoxW.assert_not_called()
 
     def test_a_blocked_download_says_what_to_do(self):
-        refused = tool.urllib.error.URLError("refused")
-        with mock.patch.object(tool.urllib.request, "urlopen", side_effect=refused), self.assertRaises(
-            tool.BootstrapError
-        ) as raised:
-            tool.download("https://github.com/x", DONT_CHANGE / "tmp" / "never-written")
-        self.assertIn("firewall", str(raised.exception))
-        self.assertIn("make_self_contained", str(raised.exception))
+        for problem in (runtime_base.urllib.error.URLError("refused"), IncompleteRead(b"PK")):
+            with self.subTest(problem), mock.patch.object(
+                runtime_base.urllib.request, "urlopen", side_effect=problem
+            ), self.assertRaises(runtime_base.BootstrapError) as raised:
+                runtime_base.download("https://github.com/x", DONT_CHANGE / "tmp" / "never-written")
+            self.assertIn("firewall", str(raised.exception))
+            self.assertIn("make_self_contained", str(raised.exception))
 
     def test_a_download_that_keeps_trickling_ends_with_an_error(self):
         response = mock.MagicMock()
         response.__enter__.return_value.read.return_value = b"x"  # never finishes
         clock = iter(range(0, 10_000, 100))
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
-            tool.urllib.request, "urlopen", return_value=response
-        ), mock.patch.object(tool.time, "monotonic", side_effect=lambda: next(clock)), self.assertRaises(
-            tool.BootstrapError
+            runtime_base.urllib.request, "urlopen", return_value=response
+        ), mock.patch.object(runtime_base.time, "monotonic", side_effect=lambda: next(clock)), self.assertRaises(
+            runtime_base.BootstrapError
         ) as raised:
-            tool.download("https://github.com/x", Path(folder) / "uv.zip")
+            runtime_base.download("https://github.com/x", Path(folder) / "uv.zip")
         self.assertIn("longer than 15 minutes", str(raised.exception))
 
     def test_a_program_that_does_not_answer_counts_as_failed(self):
-        hung = subprocess.TimeoutExpired(["uv"], tool.CAPTURE_TIMEOUT_SECONDS)
+        hung = subprocess.TimeoutExpired(["uv"], runtime_base.CAPTURE_TIMEOUT_SECONDS)
         problems: List[str] = []
-        with mock.patch.object(tool.subprocess, "run", side_effect=hung), mock.patch.object(
-            tool, "_start_problems", problems
+        with mock.patch.object(runtime_base.subprocess, "run", side_effect=hung), mock.patch.object(
+            runtime_base, "start_problems", problems
         ):
-            self.assertEqual(tool.run_captured("uv.exe", ["--version"]), (1, []))
+            self.assertEqual(runtime_base.run_captured("uv.exe", ["--version"]), (1, []))
         self.assertIn("did not finish", problems[0])
 
 
@@ -508,7 +513,7 @@ class PythonRequestTests(unittest.TestCase):
             "a-b",
         ):
             with self.subTest(value=value):
-                self.assertEqual(tool.range_specifier(value), python_request.range_specifier(value))
+                self.assertEqual(runtime_base.range_specifier(value), python_request.range_specifier(value))
 
     def resolve(self, offered: object, install_codes: List[int]) -> Tuple[List[List[str]], int]:
         """Install a missing Python; returns the install commands and how often a newer uv was fetched."""
@@ -532,7 +537,7 @@ class PythonRequestTests(unittest.TestCase):
             run_captured=mock.Mock(return_value=(0, ["3.13.1"])),
             available_summary=mock.Mock(return_value=""),
         ):
-            with contextlib.suppress(tool.BootstrapError):
+            with contextlib.suppress(runtime_base.BootstrapError):
                 tool.resolve_python({}, Path("uv.exe"))
             return commands, newer_uv.call_count
 

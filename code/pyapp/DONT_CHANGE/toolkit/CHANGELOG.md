@@ -5,6 +5,22 @@ updates both. Renamed and removed parts come first, with what to write instead.
 
 ## unreleased
 
+## 2.6.0 - 2026-12-30
+
+- **Fixed: an app with background threads could freeze**, very rarely, when Python freed closed windows or menus in one of
+  them. `LoopThread` and `run_once` now let Python do this only in the GUI thread. If you start threads in another way, call
+  the new `collect_garbage_in_gui_thread` in `threads.py` first.
+- **Sidebar sections slide open and closed** when you click them, and `animations_enabled` in `base.py` tells whether
+  Windows allows animations. Without them, sections open at once.
+- **Lists fade in** on Windows. With Qt's own animation, an empty list showed for a moment, so that lists seemed to open
+  twice. Without animations in Windows, they open at once.
+- New: `PopupComboBox` in `choices.py`. Use it instead of `QComboBox` in your own widgets for the same fade. It also
+  ignores the mouse wheel, so scrolling past it never changes the choice.
+- `SourceDropdown.refresh_if_open` leaves an open list alone when its entries are the same, and shows new ones without
+  dropping down a second time. It calls `list_function` only once.
+- New: `SourceDropdown(..., in_background=True)` calls a slow `list_function` in its own thread, so the window keeps
+  responding. The function must not use widgets then.
+
 ## 2.5.0 - 2026-12-29
 
 - `check_window` no longer reports a text as cut off by chance if it changed right before the check, for example a live

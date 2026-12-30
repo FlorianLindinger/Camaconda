@@ -204,8 +204,8 @@ def _print_template_report_link(error: BaseException) -> None:
     so the user pastes it into the form.
     """
     try:
-        from pyapp.DONT_CHANGE.scripts.config import settings
         from pyapp.DONT_CHANGE.scripts.github import issues
+        from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
         fields = {}
         with contextlib.suppress(Exception):  # broken settings must not cost the link

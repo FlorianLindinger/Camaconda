@@ -29,7 +29,6 @@ from types import ModuleType
 from typing import Dict, Generator, List, Optional, Sequence, Tuple
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import AUTO_SUITES, display_path, event_suite, requirements_file_path, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     print_choices,
@@ -50,6 +49,13 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.pytest_support import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.suite_runner import DISCOVERY, PROGRESS_SECONDS, PROGRESS_VARIABLE
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings.config import (
+    AUTO_SUITES,
+    display_path,
+    event_suite,
+    requirements_file_path,
+    settings,
+)
 
 # Where an app keeps its tests, in this order.
 TEST_FOLDERS = (Path(paths.PYTHON_SCRIPTS_DIR) / "tests",)  # code/tests

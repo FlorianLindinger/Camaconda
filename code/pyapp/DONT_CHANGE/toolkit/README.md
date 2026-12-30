@@ -46,9 +46,11 @@ one explains its parameters, and `demo.py` has an example.
 | A file to open or save, or a folder | `FilePathSelector` | `buttons.py` |
 | Yes or no | `Checkbox` | `choices.py` |
 | One of several choices | `Dropdown`, `RadioButtons` | `choices.py` |
-| A choice from a list that changes, e.g. connected devices | `SourceDropdown` | `choices.py` |
+| A choice from a list that changes, e.g. connected devices; `in_background=True` if finding them is slow | `SourceDropdown` | `choices.py` |
+| Your own list box; use it instead of `QComboBox` | `PopupComboBox` | `choices.py` |
 | A table with one choice per row | `ChoiceRow` below a `ChoiceHeader` | `choices.py` |
 | Your own input that is saved like these | `ValueWidget` | `base.py` |
+| Whether Windows allows animations, for your own | `animations_enabled` | `base.py` |
 | **Other controls and dialogs** | | |
 | A button that shows that its action still runs | `Button` | `buttons.py` |
 | A compact row of controls that moves what does not fit into a menu | `ScrollingRow`, `ButtonsOrMenu` | `toolbar.py` |
@@ -60,6 +62,7 @@ one explains its parameters, and `demo.py` has an example.
 | **Background work** | | |
 | One slow task, then its result or error | `run_once` | `threads.py` |
 | A step that repeats, e.g. reading a device | `LoopThread` | `threads.py` |
+| Threads of your own without the rare freeze by Python's cleanup | `collect_garbage_in_gui_thread` | `threads.py` |
 | A value shared between threads | `LockedValue`, `WatchedValue` | `utils.py` |
 | Heavy work in another process | `prepare_worker_process`, `call_by_name`, `clean_sys_path` | `utils.py` |
 | **Files** | | |
@@ -94,6 +97,8 @@ Everything else in the files is a helper of these.
 - **Light and dark:** the window follows the theme of Windows while it runs. To switch it in the app, see `theme_choice`
   in `demo.py`.
 - **Closing the window** waits for the current step of each `LoopThread`, so keep the steps short.
+- **Python frees unused objects in the GUI thread** once you use `LoopThread` or `run_once`, from a timer. In a worker
+  thread this could freeze the app. For other threads, call `collect_garbage_in_gui_thread` first.
 - **`print`:** importing the toolkit replaces it with one that `suppress_print` can silence per thread. Otherwise it
   prints as before.
 

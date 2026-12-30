@@ -199,8 +199,8 @@ problem_reports = True
 feature_requests = True
 
 # --- Problem reports ---
-# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and
-# personal data. Kept in memory only (at most 1000 characters per line), also when logs are off. 0: none.
+# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of recognized
+# secrets and personal data. Kept in memory only (at most 1000 characters per line), also when logs are off. 0: none.
 issue_log_lines = 300
 
 # --- Updates ---

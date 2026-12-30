@@ -11,9 +11,9 @@ See [startup](README.md#what-happens-when-you-start-the-app) and [file map](READ
 ## Before editing
 
 - Keep launcher code Python 3.8 compatible and standard-library only. It runs before package
-  installation. `scripts/app_api_support.py` and `scripts/app_api_jobs.py`
+  installation. `scripts/app_api/app_api_support.py` and `scripts/app_api/app_api_jobs.py`
   also run under the app's Python.
-- Limit `scripts/config.py` top-level imports to modules available in the snapshot fixture
+- Limit `scripts/settings/config.py` top-level imports to modules available in the snapshot fixture
   (`copy_app_checker` in `pyapp_tools/tests/src/snapshot_fixture.py`).
 - Keep `browser_terminal/` self-contained: copied into another project, the folder must still work. Use only the
   standard library and imports within the folder, and pass launcher values in as arguments or environment
@@ -46,10 +46,10 @@ From the repository root in PowerShell, set `$env:PYAPP_ENTRYPOINT_NO_PAUSE='1'`
 
 After editing tracked files outside `DONT_CHANGE` (except `.ico`), run
 `& "$tools\maintain\update_project_files.bat"`.
-Use `--check` to verify `data/project_files/`. Commit both copies together.
+Use `--check` to verify `data/files/`. Commit both copies together.
 Record template changes under `## unreleased` in [the launcher changelog](CHANGELOG.md),
 including changes to the bundled example app, project files and launcher settings. The root
-`CHANGELOG.md` is the starter release log for downstream apps. Its mirror in `data/project_files/`
+`CHANGELOG.md` is the starter release log for downstream apps. Its mirror in `data/files/`
 ships that same starter file.
 
 ## Compatibility
@@ -60,7 +60,7 @@ Removing or renaming any `PROTECTED_*` entry in `pyapp_settings.py` requires a M
 
 1. Match names, values and comments in `../developer_settings.py` and `data/developer_settings_default.py`.
    Only defaults have annotations. Sync project files as above.
-2. Update `scripts/config.py` (shared name tuples), `scripts/settings_validation.py` (`validate`), consumers and
+2. Update `scripts/settings/config.py` (shared name tuples), `scripts/settings/settings_validation.py` (`validate`), consumers and
    `PROTECTED_SETTING_NAMES`. Search for the old name or a sibling setting in `SimpleNamespace` fixtures.
 3. Update tests. Document user-facing settings in `../MANUAL.md`. For renames or removals
    also update `../README.md` and give migration steps in the changelog. Unknown settings are ignored.
@@ -71,7 +71,7 @@ Removing or renaming any `PROTECTED_*` entry in `pyapp_settings.py` requires a M
   for shortcut targets to limit path length. Register new external `.cmd` folders in
   `scripts_outside` in `pyapp_tools/tests/src/test_template_contract.py`.
 - For shortcuts update `shortcut_definitions` in `scripts/desktop/shortcuts.py` and
-  `SHORTCUT_KINDS` and `SHORTCUT_NAME_SETTINGS` in `scripts/config.py`.
+  `SHORTCUT_KINDS` and `SHORTCUT_NAME_SETTINGS` in `scripts/settings/config.py`.
 - For icons add an untiled overlay PNG to `data/icons/`. Update `*_ICON_PATH`, `SUB_ICONS`
   and `PROTECTED_PROJECT_FILES` in `pyapp_settings.py`,
   `ICON_GENERATION_SETTINGS` in `scripts/actions/gen_icons.py`,

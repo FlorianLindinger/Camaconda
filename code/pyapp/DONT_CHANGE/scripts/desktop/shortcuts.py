@@ -242,13 +242,13 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
     Each launch mode gets its own list in settings order. Windows shows the button's own way
     to start separately. Return the titles written for the first non-empty menu.
     """
-    from pyapp.DONT_CHANGE.scripts.config import is_jump_list_separator
+    from pyapp.DONT_CHANGE.scripts.settings.config import is_jump_list_separator
     from pyapp.DONT_CHANGE.scripts.standalone.jump_list import SEPARATOR, Task, set_tasks
 
     labels: Dict[str, str] = getattr(s, "jump_list_labels", None) or {}
 
     def label(entry: str, default: str) -> str:
-        from pyapp.DONT_CHANGE.scripts.config import with_folder_name
+        from pyapp.DONT_CHANGE.scripts.settings.config import with_folder_name
 
         return with_folder_name(labels[entry], getattr(s, "open_folder_path", "")) if labels.get(entry) else default
 
@@ -273,7 +273,7 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
                 tasks.append(Task(title, explorer, f'"{SHORTCUT_OUTPUT_DIR}"', picture))
                 continue
             if entry == JUMP_LIST_HELP:
-                from pyapp.DONT_CHANGE.scripts.config import help_target
+                from pyapp.DONT_CHANGE.scripts.settings.config import help_target
 
                 target = help_target(s)
                 if target and entry in rows:  # "auto" follows the Help shortcut
@@ -314,8 +314,8 @@ def sync_jump_lists(s: Union[ModuleType, SimpleNamespace], app_id: str) -> List[
                 tasks.append(Task(label(entry, "Restart"), CONHOST_EXE, restart, jump_list_icon(entry), minimized=True))
                 continue
             if entry in JUMP_LIST_UPDATES:
-                from pyapp.DONT_CHANGE.scripts.config import title_with_version
                 from pyapp.DONT_CHANGE.scripts.github.issues import update_repository
+                from pyapp.DONT_CHANGE.scripts.settings.config import title_with_version
 
                 if update_repository(s):
                     title, argument = JUMP_LIST_UPDATES[entry]
@@ -464,9 +464,9 @@ def shortcut_targets(s: Union[ModuleType, SimpleNamespace], *, installed: Option
     click. "" means the folder can only be resolved at click time (a path relative to the start
     folder, or with date codes in its folder part) or there is no settings file.
     """
-    from pyapp.DONT_CHANGE.scripts.app_data import settings_file
-    from pyapp.DONT_CHANGE.scripts.config import main_script_path
+    from pyapp.DONT_CHANGE.scripts.app_api.app_data import settings_file
     from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
+    from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path
 
     targets = {"open_code": main_script_path(s), "settings": ""}
     for kind, path, relative in (
@@ -490,7 +490,7 @@ def shortcut_definitions(
 
     Include the requested unnamed shortcuts for jump-list use when their targets are configured.
     """
-    from pyapp.DONT_CHANGE.scripts.config import help_target
+    from pyapp.DONT_CHANGE.scripts.settings.config import help_target
 
     name = s.program_name
     # Without a settings file (user_settings_path empty) there is no settings shortcut.

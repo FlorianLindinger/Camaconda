@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 import time
@@ -9,7 +10,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import TypeVar
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer, Signal, Slot
 from shiboken6 import isValid
 
 log = logging.getLogger(__name__)
@@ -36,6 +37,7 @@ class LoopThread:
         on_output: Callable[[T], object] | None = None,
         start_running: bool = True,
     ) -> None:
+        collect_garbage_in_gui_thread()
         self._thread = QThread()
         self._worker = _LoopWorker(step)
         self._worker.moveToThread(self._thread)
@@ -88,6 +90,7 @@ def run_once(
     -----
     A task that still runs when the app ends is cut off.
     """
+    collect_garbage_in_gui_thread()
     call = _QueuedCall(owner)
 
     def finish(callback: Callable[[], object] | None) -> None:
@@ -113,7 +116,40 @@ def run_once(
     threading.Thread(target=run, daemon=True).start()
 
 
+def collect_garbage_in_gui_thread() -> None:
+    """Let Python free unused objects only in the GUI thread, so that the app can't freeze.
+
+    `LoopThread` and `run_once` call it. Call it in the GUI thread before you start threads
+    in another way.
+
+    Notes
+    -----
+    Python's garbage collector runs in whichever thread is active. If a worker thread frees a
+    Qt object with connections, it holds a lock of Qt while it waits for Python. The GUI
+    thread can wait the other way round, and then both wait forever.
+
+    This turns the automatic collection off and does the same from a timer. It changes
+    nothing if the app has turned it off itself.
+    """
+    app = QCoreApplication.instance()
+    if app is None or not gc.isenabled() or QThread.currentThread() is not app.thread():
+        return
+    gc.disable()
+    timer = QTimer(app)
+    timer.timeout.connect(_collect_garbage)
+    timer.start(500)
+
+
 # --- Private helpers ---
+
+
+def _collect_garbage() -> None:
+    """Collect like Python would; the oldest generation that is due includes the others."""
+    due = [count > limit for count, limit in zip(gc.get_count(), gc.get_threshold())]
+    for generation in (2, 1, 0):
+        if due[generation]:
+            gc.collect(generation)
+            return
 
 
 class _LoopWorker(QObject):

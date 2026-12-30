@@ -31,7 +31,7 @@ import _ui
 from _paths import CODE_DIR, DONT_CHANGE_DIR
 
 sys.path.insert(0, str(CODE_DIR))
-from pyapp.DONT_CHANGE.scripts.bootstrap.resolve_runtime import range_specifier, read_settings
+from pyapp.DONT_CHANGE.scripts.bootstrap.runtime_base import range_specifier, read_settings
 
 PYTHONS_DIR = Path(tempfile.gettempdir()) / "pyapp_test_pythons"
 RUNNER = DONT_CHANGE_DIR / "pyapp_tools" / "tests" / "src" / "run_regressions.py"

@@ -17,7 +17,7 @@
 - The image border lights up for a moment when a snapshot is saved.
 - The zoom buttons and **Center on peak** glide to the new view in **Zoomed** mode. The new region is analyzed at once.
   Without animations in Windows, the image jumps there as before.
-- Lists open at once. Before, their entries disappeared for a moment after sliding in, and the camera
+- Lists fade in. Before, their entries disappeared for a moment after sliding in, and the camera
   list could slide in a second time.
 - The image grid has a line through the center in both directions, for every camera. The default is 9
   lines instead of 10.
@@ -45,6 +45,7 @@
 - Fixed a possible, very rare freeze of the window while a measurement runs.
 - A change of the PC clock no longer causes a reconnect or delays the self-correction of thermal cameras.
 - **Alignment**, **Diff**, **Long-term** and **M²** say what to do first while they are empty, most with a button for it.
+- Update the bundled PyApp-Template launcher to 2.6.0. Run Setup once after updating.
 
 ## 1.3.0 - 2026-12-29
 

@@ -64,13 +64,27 @@ HARMLESS_EMAIL = re.compile(
 )
 # Only for shared text, not for the leak check, where source code such as password=get_password() would match.
 _CREDENTIAL_NAME = (
-    r"(?:pass(?:word|wd|phrase|wort)|kennwort|pwd|secret|api[_-]?key|access[_-]?key|[_-]token|authorization)"
+    r"(?:pass(?:word|wd|phrase|wort)|[_-]pass|kennwort|pwd|secret|api[_-]?key|access[_-]?key|[_-]token|authorization)"
 )
 _CREDENTIAL = re.compile(
     r"(?i)((?<![\w-])(?:--[\w-]*" + _CREDENTIAL_NAME + r"\s+|[\w-]*" + _CREDENTIAL_NAME + r"[\"']?\s*(?:={1,2}|:)\s*)"
     r"(?:(?:bearer|basic)\s+)?)"
     r"([bfru]{0,2}\"[^\"\r\n]*\"|[bfru]{0,2}'[^'\r\n]*'|[^\s\"',;)\]}&]+)"
 )
+# "token" is also an ordinary word ("unexpected token: foo"), so its value must look like a secret: long, with a digit.
+_TOKEN = re.compile(
+    r"(?i)((?<![\w-])(?:--[\w-]*token\s+|[\w-]*token[\"']?\s*(?:={1,2}|:)\s*)(?:bearer\s+)?[bfru]{0,2}[\"']?)"
+    r"((?=[^\s\"',;)\]}&]*\d)[^\s\"',;)\]}&]{16,})"
+)
+# In an address, any value of a token parameter is one: https://example.org/?token=abc123&a=1
+_TOKEN_IN_URL = re.compile(r"(?i)([?&#][\w.-]*token=)([^\s\"'&#]+)")
+# All cookies of a "Cookie:" or "Set-Cookie:" header, also in a printed dict of headers.
+_COOKIE = re.compile(
+    r"(?i)((?<![\w-])(?:set-)?cookie[\"']?\s*:\s*)(?=[bfru]{0,2}[\"']?[^\s=;\"']+=)"
+    r"([bfru]{0,2}\"[^\"\r\n]*\"|[bfru]{0,2}'[^'\r\n]*'|[^\r\n]+)"
+)
+# Recognized by their form: a JSON Web Token (its first part is always {"...) and a Hugging Face token.
+_BARE_TOKEN = re.compile(r"(?<![A-Za-z0-9])(?:eyJ[\w-]{8,}(?:\.[\w-]*){2,4}|hf_[A-Za-z0-9]{20,})")
 # Values that say nothing: password=None, password: str, connect(password=password).
 _HARMLESS_VALUE = re.compile(r"(?i)none|null|true|false|str|bytes|\*+|[bfru]{0,2}(?:\"\"|'')|" + _CREDENTIAL_NAME)
 # Not a package version: numpy==1.2.3.4, v1.2.3.4, "version 1.2.3.4".
@@ -131,10 +145,12 @@ def without_hidden(text: str) -> str:
 def _without_personal_data(text: str) -> str:
     """Secrets, home folders, e-mail and IP addresses replaced: what is recognized by its form."""
     text = "\n".join(redacted_source(line) for line in text.split("\n"))
-    text = _CREDENTIAL.sub(
-        lambda match: match[0] if _HARMLESS_VALUE.fullmatch(match[2]) else match[1] + "****",
-        text,
-    )
+    text = _BARE_TOKEN.sub(lambda match: mask(match[0]), text)
+    for pattern in (_COOKIE, _TOKEN_IN_URL, _TOKEN, _CREDENTIAL):
+        text = pattern.sub(
+            lambda match: match[0] if _HARMLESS_VALUE.fullmatch(match[2]) else match[1] + "****",
+            text,
+        )
     text = _HOME_IN_PATH.sub("%USERPROFILE%", _without_own_home(text))
     text = HOME_FOLDER.sub(lambda match: "%USERPROFILE%" if match.group(1) else "~", text)
     text = EMAIL.sub(lambda match: match.group(0) if HARMLESS_EMAIL.search(match.group(0)) else "<email>", text)

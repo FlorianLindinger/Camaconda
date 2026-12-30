@@ -73,7 +73,7 @@ class GenIconsTests(unittest.TestCase):
     def test_all_shipped_starters_are_recognized(self):
         from pyapp.DONT_CHANGE.scripts.desktop import splash, win_notifications
 
-        icons = DONT_CHANGE / "data/project_files/code/pyapp/icons"
+        icons = DONT_CHANGE / "data/files/code/pyapp/icons"
         with mock.patch.object(gen_icons, "ICON_PNG_DIR", str(icons)), mock.patch(
             "pyapp.DONT_CHANGE.pyapp_settings.ICON_PNG_PATH", str(icons / "icon.png")
         ):
@@ -101,7 +101,7 @@ class GenIconsTests(unittest.TestCase):
             smooth_icon(icon + ".missing", 50, "#010203")
 
     def test_an_untouched_starter_uses_the_bundled_overlay_until_replaced(self):
-        starter = DONT_CHANGE / "data/project_files/code/pyapp/icons/failure_symbol.png"
+        starter = DONT_CHANGE / "data/files/code/pyapp/icons/failure_symbol.png"
         bundled = str(DONT_CHANGE / "data/icons/failure.png")
         default = str(DONT_CHANGE / "data/icons/default_icon.png")
         with tempfile.TemporaryDirectory() as folder:

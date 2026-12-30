@@ -2,7 +2,7 @@
 
     test_compilation_presets.bat                    every single-file preset of compilation/presets.json
     test_compilation_presets.bat nuitka-exe         only these presets
-    test_compilation_presets.bat --keep             keep the builds (code/pyapp/compilation/output/windows/preset-test)
+    test_compilation_presets.bat --keep             keep the builds (code/pyapp/compilation/output/preset-test)
 
 Each build uses the preset's own options (not settings.json) with the app's Python and the preset's
 compiler (Nuitka or PyInstaller), the same way compile-app does. The probe writes a file and exits,
@@ -28,13 +28,20 @@ from urllib.parse import urlsplit
 from urllib.request import urlopen
 
 import _background
+import _defender
 import _parallel
 import _ui
 from _hidden_desktop import hidden
 from _paths import CODE_DIR, VENV_PYTHON
 
 sys.path.insert(0, str(CODE_DIR))
-from pyapp.DONT_CHANGE.scripts.dev_tools import build_parts, compilation, compile_presets
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling import (
+    build_output,
+    build_parts,
+    build_tools,
+    compilation,
+    compile_presets,
+)
 from pyapp.DONT_CHANGE.scripts.standalone.processes import terminate_tree
 
 PROBE = """import os
@@ -57,7 +64,7 @@ def prepare_gui(work: Path) -> Path:
     """Build the shipped Tk example with a one-shot event loop smoke test."""
     gui = work / "gui"
     gui.mkdir()
-    template = CODE_DIR / "pyapp/DONT_CHANGE/data/project_files/code"
+    template = CODE_DIR / "pyapp/DONT_CHANGE/data/files/code"
     source = (template / "main.py").read_text(encoding="utf-8")
     if source.count("    root.mainloop()") != 1 or source.count("\n    main()\n") != 1:
         raise RuntimeError("Update the GUI smoke test for the example's new startup or event loop.")
@@ -102,7 +109,7 @@ def copy_launcher(app: Path) -> None:
     shutil.copytree(launcher / "scripts", target / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
     for name in ("app_api.py", "pyapp_settings.py"):
         shutil.copyfile(launcher / name, target / name)
-    shutil.copyfile(launcher / "data/project_files/code/pyapp_api.py", app / "pyapp_api.py")
+    shutil.copyfile(launcher / "data/files/code/pyapp_api.py", app / "pyapp_api.py")
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -124,9 +131,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     with tempfile.TemporaryDirectory(prefix="pyapp_presets_") as folder:
         work = Path(folder)
         _ui.info(f"Temporary builds: {work} ({shutil.disk_usage(work).free / 1024**3:.1f} GiB free)")
-        saved = compilation.OUTPUT / "windows" / "preset-test"
+        saved = build_output.OUTPUT / "preset-test"
         if arguments.keep:
-            compilation.reserve_output(saved)
+            build_output.reserve_output(saved)
         probe = work / "probe.py"
         probe.write_text(PROBE, encoding="utf-8")
         gui = prepare_gui(work) if any(name in GUI_PRESETS for name in presets) else probe
@@ -147,7 +154,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not names:
                 continue
             try:
-                with compilation.temporary_compiler(str(VENV_PYTHON), backend, fallback_dir=work) as env:
+                with build_tools.temporary_compiler(str(VENV_PYTHON), backend, fallback_dir=work) as env:
 
                     def build(name: str, env: Dict[str, str] = env) -> List[str]:
                         script = gui if name in GUI_PRESETS else probe
@@ -159,7 +166,14 @@ def main(argv: Optional[List[str]] = None) -> int:
                                 else tempfile.TemporaryDirectory(dir=work)
                             )
                             with target as directory:
-                                return _test_preset(name, builds[name], script, Path(directory) / name, env)
+                                output = Path(directory) / name
+                                try:
+                                    row = _test_preset(name, builds[name], script, output, env)
+                                except (OSError, RuntimeError, subprocess.SubprocessError) as error:
+                                    return [name, "", _defender.describe(f"failed: {error}", output, error)]
+                                if row[-1] != "passed":
+                                    row[-1] = _defender.describe(row[-1], output)
+                                return row
                         except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                             return [name, "", f"failed: {error}"]
 
@@ -172,18 +186,24 @@ def main(argv: Optional[List[str]] = None) -> int:
                     )
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
                 results.extend([name, "", f"compiler unavailable: {error}"] for name in names)
+
+    def blocked(result: str) -> bool:
+        return result.startswith(_defender.BLOCKED)
+
     _ui.heading("Result")
     _ui.table(
         ("preset", "build", "result"),
         [
-            (name, seconds, _ui.check_result(result if result == "passed" else f"FAILED: {result}"))
+            (name, seconds, _ui.check_result(result if result == "passed" or blocked(result) else f"FAILED: {result}"))
             for name, seconds, result in results
         ],
     )
     _ui.blank_line()
     failed = [name for name, _, result in results if result != "passed"]
+    if any(blocked(result) for _, _, result in results):
+        _ui.warn(_defender.EXPLANATION)
     if failed:
-        _ui.error("Failed: " + ", ".join(failed))
+        _ui.error("Failed or blocked: " + ", ".join(failed))
         return 1
     _ui.success("Every preset builds and its program starts.")
     return 0
@@ -205,7 +225,7 @@ def _test_preset(
         extra.append("--jobs=2")
     if name == "nuitka-exe":
         extra = [*extra, "--enable-plugin=tk-inter"]
-    extra, env = compilation.lto_options(str(VENV_PYTHON), extra, env)
+    extra, env = build_tools.lto_options(str(VENV_PYTHON), extra, env)
     with tempfile.TemporaryDirectory(dir=output.parent) as folder:
         if name in GUI_PRESETS or build.variant == "browser":
             env = env.copy()
@@ -243,7 +263,7 @@ def _test_preset(
     seconds = f"{time.monotonic() - started:.0f} s"
     if built.returncode:
         return [name, seconds, f"build failed (exit code {built.returncode})"]
-    programs = [path for path in compilation.built_programs(output) if path.name == "probe.exe"]
+    programs = [path for path in build_output.built_programs(output) if path.name == "probe.exe"]
     if not programs:
         return [name, seconds, "no probe.exe in the build"]
     marker = probe.parent / f"{name}.txt"

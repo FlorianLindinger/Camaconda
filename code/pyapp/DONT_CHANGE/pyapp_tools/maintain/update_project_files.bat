@@ -1,4 +1,4 @@
-:: Runs project_copy.py with the launcher's Python: updates data/project_files, the copy of the
+:: Runs project_copy.py with the launcher's Python: updates data/files, the copy of the
 :: template's files outside DONT_CHANGE ("Create missing project files.cmd" uses it). --check only reports.
 @echo off
 setlocal EnableExtensions DisableDelayedExpansion

@@ -152,7 +152,7 @@ class WindowActions:
 
     def minimize_to_tray(self) -> None:
         """Hide all windows behind one tray icon."""
-        from .. import app_api_support
+        from ..app_api import app_api_support
         from ..desktop.windows_focus import mark_shown
         from ..diagnostics import note_ignored
         from ..standalone.system_tray import MinimizeToTray
@@ -192,7 +192,7 @@ class WindowActions:
         show(*notice(self.name, on, "windows"), notification_id(), display_name=self.name, compiled=True)
 
     def _windows(self) -> List[int]:
-        from ..app_api_support import own_window
+        from ..app_api.app_api_support import own_window
         from ..desktop.windows_focus import app_windows
 
         console = own_window()  # without a window of its own: the classic console
@@ -211,7 +211,7 @@ def remembered_on_top(state: Path, setting: bool) -> bool:
 def notification_id() -> str:
     """The identity under which Windows shows this program's notifications."""
     from ... import app_api
-    from ..app_api_jobs import compiled_notification_id
+    from ..app_api.app_api_jobs import compiled_notification_id
 
     return compiled_notification_id(app_api._compiled_program())
 

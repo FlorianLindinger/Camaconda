@@ -20,8 +20,8 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     SHARED_UV_EXE,
     UV_LOCK_PATH,
 )
-from pyapp.DONT_CHANGE.scripts.config import requirement_key, settings
 from pyapp.DONT_CHANGE.scripts.errors import SetupError, git_missing
+from pyapp.DONT_CHANGE.scripts.settings.config import requirement_key, settings
 
 # subprocess classes became subscriptable in 3.9. Keep precise static types while
 # exposing the public class to runtime annotation inspection on Python 3.8.

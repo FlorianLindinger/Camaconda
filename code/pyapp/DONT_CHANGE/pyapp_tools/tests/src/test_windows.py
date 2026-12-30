@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ctypes
+import hashlib
 import os
 import subprocess
 import sys
@@ -35,19 +37,20 @@ registry = runtime_state.ProcessRegistry({registry!r})
 grandchild = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
 if {cooperative!r}:
     from pathlib import Path
-    from pyapp.DONT_CHANGE.scripts import app_api_support
+    from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
     folder = Path(__file__).parent
     os.environ["PYAPP_RUN_DIR"] = str(folder)
     def cleanup():
         app_api_support.shutdown_status("Saving frames")
-        time.sleep(1.25)
+        time.sleep(4)  # longer than the close timeout of the test
         (folder / "saved").touch()
         app_api_support.finish_shutdown()
     app_api_support.listen_for_shutdown(str(folder / "stop-requested"), cleanup)
 registry.register(grandchild.pid)
-with open({ready!r}, "w") as stream:
-    stream.write(str(grandchild.pid))
 try:
+    # Inside: on a busy PC, Ctrl+C can come right after the test has seen the file.
+    with open({ready!r}, "w") as stream:
+        stream.write(str(grandchild.pid))
     # Ends by itself (without its child) once the test creates the exit file.
     for _ in range(1200):
         if os.path.exists({exit_file!r}):
@@ -134,8 +137,8 @@ class ProcessTreeTests(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "needs cmd.exe")
 class RestartTests(unittest.TestCase):
     def test_both_restarts_work_in_a_folder_with_special_characters(self):
-        from pyapp.DONT_CHANGE.scripts import app_api_support
         from pyapp.DONT_CHANGE.scripts.actions import restart_program
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 
         for name in ("A & B (1)", "R&D"):
             with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
@@ -166,6 +169,27 @@ class WindowsProcessTests(unittest.TestCase):
         self.folder = Path(directory.name)
         self.registry = runtime_state.ProcessRegistry(self.folder / "running")
         self.exit_file = self.folder / "exit"
+
+    def test_the_registry_lock_works_while_another_user_has_it_open(self):
+        """A mutex that grants only what the launcher gives other users stands for one that they created."""
+        from ctypes import wintypes
+
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenMutexW.restype = wintypes.HANDLE
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        identity = os.path.normcase(os.path.realpath(self.registry.directory))
+        name = "Global\\PyAppTemplateRegistry-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
+        with self.registry.lock():
+            # All rights are refused, as with a mutex of another user: the lock must not ask for them.
+            self.assertFalse(kernel.OpenMutexW(0x1F0001, False, name))
+            self.assertEqual(ctypes.get_last_error(), 5)
+            handle = kernel.OpenMutexW(runtime_state._MUTEX_RIGHTS, False, name)
+            self.assertTrue(handle)
+        try:
+            with self.registry.lock(timeout=5):  # the mutex still exists: this opens it
+                pass
+        finally:
+            kernel.CloseHandle(handle)
 
     def start_instance(self, new_console: bool = False, cooperative: bool = False):
         ready, marker = self.folder / "ready", self.folder / "marker"
@@ -225,12 +249,12 @@ class WindowsProcessTests(unittest.TestCase):
     def test_cleanup_can_outlast_the_close_timeout_before_ctrl_c(self):
         process, _, marker = self.start_instance(new_console=True, cooperative=True)
         messages: List[str] = []
-        stopped, _, failures = self.registry.stop(1, report=messages.append)
+        stopped, _, failures = self.registry.stop(3, report=messages.append)  # Ctrl+C needs a while on a busy PC
         self.assertEqual((stopped, failures), (1, []))
         self.assertTrue(wait_for(lambda: process.poll() is not None))
         self.assertIn("Saving frames", " ".join(messages))
         self.assertTrue((self.folder / "saved").exists())
-        self.assertTrue(marker.exists(), "Ctrl+C should follow cleanup")
+        self.assertTrue(marker.exists(), f"Ctrl+C should follow cleanup: {messages}")
 
     def test_graceful_stop_also_ends_what_a_closed_instance_left_running(self):
         process, grandchild, _ = self.start_instance()

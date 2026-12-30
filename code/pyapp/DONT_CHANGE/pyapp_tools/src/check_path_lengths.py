@@ -195,8 +195,8 @@ def _bytecode(existing: List[Entry]) -> Iterator[Entry]:
 
 def _logs() -> Iterator[Entry]:
     try:
-        from pyapp.DONT_CHANGE.scripts.config import settings
         from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_path
+        from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
         s = settings()
     except Exception:  # a broken settings file is reported by the launcher itself
@@ -231,8 +231,8 @@ def _launcher_update(existing: List[Entry]) -> Iterator[Entry]:
 
 def _builds(existing: List[Entry]) -> Iterator[Entry]:
     try:
-        from pyapp.DONT_CHANGE.scripts.config import main_script_path
-        from pyapp.DONT_CHANGE.scripts.dev_tools import compilation, compile_presets
+        from pyapp.DONT_CHANGE.scripts.dev_tools.compiling import build_output, compile_presets
+        from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path
 
         stem = Path(main_script_path()).stem
         presets = compile_presets.all_presets()
@@ -247,7 +247,7 @@ def _builds(existing: List[Entry]) -> Iterator[Entry]:
         and not any(part.endswith(".dist-info") for part in Path(relative).parts)
     ]
     for name, preset in presets.items():
-        folder = compilation.OUTPUT / "windows" / name
+        folder = build_output.OUTPUT / name
         inside = folder / stem / "_internal" if preset.get("backend") == "pyinstaller" else folder / f"{stem}.dist"
         for relative in data:
             yield Entry(str(inside / relative), False, f"build {name}")

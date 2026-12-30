@@ -95,13 +95,7 @@ def check_zip(archive: Path, *, timeout: int = 1800, evidence: Optional[Path] = 
     started = time.monotonic()
     output = folder / "guest"
     output.mkdir()
-    try:
-        hosts = _boot(binary, password, archive, output, timeout)
-    except windows.GuestFrozen as error:
-        _ui.warn(f"{error} Starting a new guest once more.")
-        output.rename(folder / "guest-froze")
-        output.mkdir()
-        hosts = _boot(binary, password, archive, output, timeout)
+    hosts = windows.boot_again_after_freeze(lambda: _boot(binary, password, archive, output, timeout), output)
     results = evaluate(output, hosts)
     _ui.table(("check", "result"), [(title, _ui.check_result(result)) for title, result in results])
     _ui.blank_line()
@@ -260,19 +254,6 @@ def _boot(binary: Path, password: Path, archive: Path, output: Path, timeout: in
 def _use_guest(
     run: Callable[..., str], clone: str, password: Path, port: int, output: Path, digest: str, timeout: int
 ) -> None:
-    _ui.step("Waiting for the guest's desktop ...")
-    _wait(lambda: windows.signed_in_user(run, clone) != "", 600, "Nobody signed in")
-    _ui.step("Setting the company policies ...")
-    run_as_administrator(run, clone, password, f"{SCRIPTS[0]} {HOST}:{port}", output / "admin.started")
-    done = output / "managed.done"
-    _wait(lambda: done.is_file() or (output / "managed-failed.done").is_file(), 300, "The policies were not set")
-    if not done.is_file():
-        raise RuntimeError(f"The policies could not be set. See {output / 'managed.log'}.")
-    _ui.step("Using the launcher there: app, Setup, error, portable copy, blocked programs ...")
-    _press(run, clone, WINDOWS_R)
-    time.sleep(2)
-    run("controlvm", clone, "keyboardputstring", rf"cmd /c \\VBOXSVR\PyAppInput\{SCRIPTS[1]}")
-    _press(run, clone, ENTER)
 
     def screen() -> bytes:
         with tempfile.TemporaryDirectory() as folder:
@@ -283,6 +264,20 @@ def _use_guest(
             except (OSError, RuntimeError):
                 return b""  # a VM that cannot even take a screenshot counts as unchanged
 
+    watch = windows.ScreenWatch(screen, output)
+    _ui.step("Waiting for the guest's desktop ...")
+    _wait(lambda: windows.signed_in_user(run, clone) != "", 600, "Nobody signed in", watch)
+    _ui.step("Setting the company policies ...")
+    run_as_administrator(run, clone, password, f"{SCRIPTS[0]} {HOST}:{port}", output / "admin.started")
+    done = output / "managed.done"
+    _wait(lambda: done.is_file() or (output / "managed-failed.done").is_file(), 300, "The policies were not set", watch)
+    if not done.is_file():
+        raise RuntimeError(f"The policies could not be set. See {output / 'managed.log'}.")
+    _ui.step("Using the launcher there: app, Setup, error, portable copy, blocked programs ...")
+    _press(run, clone, WINDOWS_R)
+    time.sleep(2)
+    run("controlvm", clone, "keyboardputstring", rf"cmd /c \\VBOXSVR\PyAppInput\{SCRIPTS[1]}")
+    _press(run, clone, ENTER)
     windows._wait_for_guest(output, digest, timeout, lambda: windows.signed_in_user(run, clone), screen)
 
 
@@ -290,9 +285,10 @@ def _press(run: Callable[..., str], clone: str, codes: Tuple[str, ...]) -> None:
     run("controlvm", clone, "keyboardputscancode", *codes)
 
 
-def _wait(finished: Callable[[], bool], seconds: int, problem: str) -> None:
+def _wait(finished: Callable[[], bool], seconds: int, problem: str, watch: windows.ScreenWatch) -> None:
     end = time.monotonic() + seconds
     while not finished():
+        watch.look(time.monotonic())
         if time.monotonic() > end:
             raise RuntimeError(f"{problem} within {seconds // 60} minutes.")
         time.sleep(2)

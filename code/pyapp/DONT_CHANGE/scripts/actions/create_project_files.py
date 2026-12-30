@@ -1,7 +1,7 @@
 """Create the project files that a download of only DONT_CHANGE lacks; existing files are kept.
 
 Run by "Create missing project files.cmd" in DONT_CHANGE, after that file has moved DONT_CHANGE into
-code/pyapp. The files come from data/project_files, a copy of the template's files outside
+code/pyapp. The files come from data/files, a copy of the template's files outside
 DONT_CHANGE (pyapp_tools/maintain/update_project_files.bat keeps it up to date). The icons (.ico)
 are built from icon.png instead. With Git installed, it also asks Git whether the project's
 .gitignore files would keep any of these files out of a commit.
@@ -26,7 +26,7 @@ else:
     # CompletedProcess became subscriptable in Python 3.9.
     _GitResult = subprocess.CompletedProcess
 
-PROJECT_FILES = Path(paths.DATA_DIR) / "project_files"
+PROJECT_FILES = Path(paths.DATA_DIR) / "files"
 PROJECT_ROOT = Path(paths.BACKEND_DIR).parents[1]  # the folder that contains code/
 # The .cmd creates developer_settings.py itself (the bootstrap needs it) and names it here.
 CREATED_BY_BATCH_VARIABLE = "PYAPP_PROJECT_FILES_CREATED"
@@ -90,7 +90,7 @@ def create_missing_files(source: Path, root: Path) -> CreatedFiles:
     Parameters
     ----------
     source
-        The folder with the project files (data/project_files).
+        The folder with the project files (data/files).
     root
         The project folder; existing files and folders in it are never replaced.
 
@@ -217,8 +217,8 @@ def main() -> None:
         except SetupError as error:
             # Everything else works without them; the shortcuts show a plain Windows icon.
             print_warn(str(error))
-    from pyapp.DONT_CHANGE.scripts.config import settings
     from pyapp.DONT_CHANGE.scripts.hidden_caches import apply_root_visibility
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
     apply_root_visibility(settings().hide_root_items)
     if created or missing_icons:

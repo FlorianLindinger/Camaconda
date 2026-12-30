@@ -28,7 +28,7 @@ from project_location import DONT_CHANGE
 from pyapp.DONT_CHANGE import app_api
 from pyapp.DONT_CHANGE.pyapp_tools.src import _ui
 from pyapp.DONT_CHANGE.scripts.compiled import lifecycle
-from pyapp.DONT_CHANGE.scripts.dev_tools import (
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling import (
     build_code,
     build_hints,
     build_jump_list,
@@ -1217,12 +1217,102 @@ class BuildParts(unittest.TestCase):
             (info / "RECORD").write_text(files, encoding="utf-8")
         found = license_texts.metadata.distributions(path=[str(packages)])
         with mock.patch.object(license_texts.metadata, "distributions", return_value=found):
-            result = license_texts.collect(Path(compilation.paths.DATA_DIR) / "licenses")
+            result, lgpl, gpl = license_texts.collect(Path(compilation.paths.DATA_DIR) / "licenses")
+        self.assertEqual((lgpl, gpl), (["Qt_like 1.0"], []))
         self.assertIn("Own 1.0", result)
         self.assertIn("Own text", result)
         # It only names the LGPL, and the LGPL refers to the GPL.
         self.assertIn("GNU LESSER GENERAL PUBLIC LICENSE", result)
         self.assertIn("GNU GENERAL PUBLIC LICENSE", result)
+
+    def test_licenses_are_beside_the_program_only_without_a_menu_entry(self):
+        (self.folder / "licenses.txt").write_text("texts", encoding="utf-8")
+        target = self.folder / "output"
+        target.mkdir()
+        entry = ("Licenses", "folder", build_jump_list.LICENSES_TARGET, "")
+        self.assertIsNone(build_parts.licenses_to_share(build_parts.Parts("App", entries=[entry]), self.folder, target))
+        self.assertEqual(list(target.iterdir()), [])
+        shared = build_parts.licenses_to_share(build_parts.Parts("App"), self.folder, target)
+        self.assertEqual(shared, target / "licenses.txt")
+        self.assertEqual((target / "licenses.txt").read_text(encoding="utf-8"), "texts")
+
+    def test_the_least_strict_license_to_choose_counts(self):
+        for declared, expected in (
+            ("LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only", "LGPL"),  # PySide6
+            ("GPL-3.0-only", "GPL"),  # PyQt6
+            ("Dual Licensed - GNU AFFERO GPL 3.0 or Artifex Commercial License", "GPL"),  # PyMuPDF
+            ("GPLv2-or-later with a special exception which allows to use it", ""),  # PyInstaller
+            ("GPLv2 or later", "GPL"),
+            ("MIT OR GPL-2.0-or-later", ""),
+            ("MIT/GPL", ""),
+            ("BSD-3-Clause AND LGPL-2.1-or-later", "LGPL"),
+            ("License :: OSI Approved :: GNU Library or Lesser General Public License (LGPL)", "LGPL"),
+            ("License :: OSI Approved :: GNU General Public License v3 (GPLv3)", "GPL"),
+            ("License :: OSI Approved :: Apache Software License; License :: OSI Approved :: GPLv2", ""),
+            ("GNU Library General Public License v2", "LGPL"),  # the old name of the LGPL
+            ("(MIT OR GPL-3.0-only) AND LGPL-2.1-only", "LGPL"),
+            ("MIT OR (GPL-3.0-only AND LGPL-2.1-only)", ""),
+            ("MIT AND (LGPL-2.1-only OR GPL-3.0-only)", "LGPL"),
+            ("MIT AND GPL-3.0-only", "GPL"),
+            ("Dual license (MIT or GPL)", ""),
+            ("GPL and a linking exception", ""),
+            ("LGPL with exceptions", "LGPL"),  # psycopg2
+            ("LGPL-2.0-or-later WITH WxWindows-exception-3.1", ""),
+            ("LicenseRef-Commercial", ""),
+            ("MIT", ""),
+            ("", ""),
+        ):
+            with self.subTest(declared):
+                self.assertEqual(license_texts.copyleft(declared), expected)
+
+    def test_lgpl_libraries_are_named_and_gpl_packages_warned_about(self):
+        packages = self.folder / "packages"
+        lgpl = "\n   GNU LESSER GENERAL PUBLIC LICENSE\n   Version 2.1\n"
+        links = "Project-URL: Homepage, https://qt.example\nProject-URL: Source, https://qt.example/source\n"
+        for name, metadata, text in (
+            ("Qt_like", f"License-Expression: LGPL-3.0-only OR GPL-3.0-only\n{links}", ""),
+            ("Video", "License: Apache 2.0\nHome-page: https://video.example\n", lgpl),
+            ("Strict", "License-Expression: GPL-3.0-only\n", ""),
+            ("pylint", "License-Expression: GPL-2.0-or-later\n", ""),
+        ):
+            info = packages / f"{name}-1.0.dist-info"
+            info.mkdir(parents=True)
+            head = f"Metadata-Version: 2.4\nName: {name}\nVersion: 1.0\n"
+            (info / "METADATA").write_text(head + metadata, encoding="utf-8")
+            (info / "LICENSE").write_text(text, encoding="utf-8")
+            (info / "RECORD").write_text(f"{info.name}/METADATA,,\n{info.name}/LICENSE,,\n", encoding="utf-8")
+        found = list(license_texts.metadata.distributions(path=[str(packages)]))
+        target = self.folder / "licenses.txt"
+
+        def worker(command: List[str], **_: object) -> SimpleNamespace:
+            output = io.StringIO()
+            with mock.patch.object(
+                license_texts.metadata, "distributions", return_value=found
+            ), contextlib.redirect_stdout(output):
+                license_texts.main(command[4:])
+            return SimpleNamespace(returncode=0, stdout=output.getvalue(), stderr="")
+
+        for source, instruction in (
+            ("https://github.com/me/app", "build it again: https://github.com/me/app"),
+            ("", "Ask the author"),
+        ):
+            with self.subTest(source=source), mock.patch.object(
+                build_parts.subprocess, "run", side_effect=worker
+            ), mock.patch.object(build_parts, "print_info") as info_lines, mock.patch.object(
+                build_parts, "print_warn"
+            ) as warnings:
+                self.assertTrue(build_parts._write_licenses(target, sys.executable, source))
+                text = target.read_text(encoding="utf-8")
+                self.assertIn("- Qt_like 1.0: https://qt.example/source\n", text)
+                self.assertIn("- Video 1.0 (parts of it): https://video.example\n", text)
+                self.assertIn(instruction, text)
+                shown = "\n".join(call.args[0] for call in info_lines.call_args_list)
+                self.assertIn("With LGPL code: Qt_like 1.0, Video 1.0.", shown)
+                self.assertEqual("set github_repository" in shown, not source)
+                warnings.assert_called_once()
+                warning = warnings.call_args.args[0]
+                self.assertIn("Strict 1.0", warning)
+                self.assertNotIn("pylint", warning)
 
 
 if __name__ == "__main__":

@@ -7,12 +7,11 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import pyapp_api
 import pytest
 from pyapp.DONT_CHANGE.scripts.actions.open_folder import open_folder
-from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.toolkit.testing import run_events_until
 from src import config
 from src.core import licenses, packages
@@ -92,7 +91,7 @@ def test_the_build_includes_the_licenses_of_every_package(preset: str, option: s
 def test_the_builds_include_modules_that_are_imported_by_name():
     from src.core.fit_loop import _FIT_FUNCTION
 
-    (release,) = settings().github_compilation_preset
+    (release,) = _developer_settings()["github_compilation_preset"]
     assert "nuitka" in release
     for preset, option in (
         (release, "--include-module"),
@@ -104,7 +103,11 @@ def test_the_builds_include_modules_that_are_imported_by_name():
 
 def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
     captures = Path(runpy.run_path(config.__file__)["CAPTURES_DIR"])
-    assert Path(open_folder(settings().open_folder_path)) == captures
+    settings = _developer_settings()
+    folder = settings["open_folder_path"].replace(
+        "{program_name}", settings["program_name"]
+    )
+    assert Path(open_folder(folder)) == captures
 
 
 def test_nuitka_build_uses_persistent_data_folders():
@@ -163,6 +166,10 @@ class _BuildSettings(TypedDict):
     extra_args: list[str]
     include_data_files: list[str]
     include_data_dirs: list[str]
+
+
+def _developer_settings() -> dict[str, Any]:
+    return runpy.run_path(str(PYAPP / "developer_settings.py"))
 
 
 def _build_settings(preset: str) -> _BuildSettings:

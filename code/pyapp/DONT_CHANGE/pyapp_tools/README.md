@@ -64,7 +64,7 @@ groups and files you name, `tests/run_<group>.bat` one group (`app`, `setup`, `b
 | `checks/single/test_browser_page.bat` | Runs the browser terminal page's tests (`browser_terminal/tests/test_web.cjs`) with Node.js. The regression tests skip them without Node.js; here a missing Node.js is a failure. |
 | `checks/single/test_toolkit.bat` | Runs the tests of `toolkit/` and `tests/qt` (the launcher's saved state with real windows, the starter app of the toolkit's README) on Python 3.8 and 3.13 and Pyrefly, with PySide6 and pytest from uv for this run only. GitHub runs it too. |
 | `checks/single/test_linux.bat [--distribution Ubuntu] [--no-build]` | Runs the Linux tests of the fallback start, every `pyapp_api` function and the user's data folder in WSL, then runs `sh "Start without launcher --LINUX.sh"` from a copy in Linux's file system with a probe as `main.py` (Linux's Python, the settings' arguments and variables), then builds and runs a probe with the `compile-linux` worker. `--no-build` skips only the build and its probe. On Linux itself, run `python3 test_linux.py --no-build`, as GitHub does. Missing WSL, `python3` or required build tools fail the check. Use `setup-linux` to install them. About a minute; the first build downloads uv, Python and Nuitka into Linux. |
-| `checks/single/test_compilation_presets.bat [presets] [--keep]` | Builds and launches the Tk example for `nuitka-exe` and `pyinstaller-exe` and a probe for the other Windows presets. For browser presets it loads the bundled page assets and sends input over the terminal connection. Builds use a temporary folder. With `--keep`, builds are saved to `code/pyapp/compilation/output/windows/preset-test`. Nuitka may download a C compiler on the first run. |
+| `checks/single/test_compilation_presets.bat [presets] [--keep]` | Builds and launches the Tk example for `nuitka-exe` and `pyinstaller-exe` and a probe for the other Windows presets. For browser presets it loads the bundled page assets and sends input over the terminal connection. Builds use a temporary folder. With `--keep`, builds are saved to `code/pyapp/compilation/output/preset-test`. Nuitka may download a C compiler on the first run. |
 | `checks/single/test_compiled_app.bat [pyinstaller] [nuitka]` | Builds a single `.exe` with each compiler and uses everything compiled apps get from the launcher, without Python and uv on PATH: version details, modules loaded by name, worker processes, the log, license texts, installing and deleting a package, the messages after a Python error and after a crash, and uninstalling. Its windows open on a [hidden desktop](#windows-during-the-tests) and are answered there. Its files are removed afterwards, also from the Recycle Bin. Needs the internet. |
 
 ## Full release checks
@@ -109,8 +109,7 @@ still fails the check, but independent versions and builds continue.
 `check_all` and `check_slow` first run the quick checks one after the other. Then the long ones run side
 by side: as many as fit into the free memory (3 GB stay free) and the processors. Their output is
 in the logs; the window shows what starts and ends. Use `--one-at-a-time` to run them one after the
-other. With `PYAPP_STARTUP_BASELINE` set, the Windows guest runs without other checks beside it, so
-its startup time stays comparable.
+other.
 
 On GitHub, the run's summary page shows the result on each Python, the failed tests with their
 reasons and which other check failed (`src/_github_summary.py`).
@@ -125,8 +124,14 @@ new report and works for `check_slow.bat`, too.
 | Nothing changed: same commit, same uncommitted changes | The checks that failed or did not run. Passed results and their logs are taken over and marked "earlier run". Of the Windows VMs only the failed ones run. | A complete run |
 | The code changed | The same checks. The others are listed as "not repeated". | Exit code 2, incomplete. `--failed` again then runs the others. |
 
-Results are not taken over if the code changed while the checks ran, if Pyrefly warnings were allowed then and are not
-now, or, for Windows, if `PYAPP_STARTUP_BASELINE` is another one.
+Results are not taken over if the code changed while the checks ran, or if Pyrefly warnings were allowed then and are not
+now.
+
+### Windows Defender blocks a test program
+
+Windows Defender sometimes takes the unsigned programs of the compilation checks for a virus. Such a check is listed as
+"blocked by Windows Defender" with the name of the alarm, not as "failed". It is not passed either, because the rest of it
+did not run: repeat it with `--failed`.
 
 ### Using the PC during the checks
 
@@ -268,7 +273,8 @@ the `Automated-Testing` snapshot. Steps 2 to 6 below are then done.
 When Hyper-V is on (Memory integrity, WSL 2 or Docker), VirtualBox runs on top of it ("NEM" in the
 VM's `VBox.log`). Guests are slower then and have frozen during tests: the test reports "The guest
 froze" after three minutes without a change on the guest's screen, keeps its evidence in
-`<mode>-froze` and starts a new guest once. Windows 10 then even stops while it starts if it has two
+`<mode>-froze` (`-froze-2`, ...) and starts a new guest: up to three times if the tests had not begun, because the
+launcher cannot be the reason then, and once after a freeze during the tests. Windows 10 then even stops while it starts if it has two
 processors, so its VM has one (`-Processors` changes that).
 
 **1. Prepare the host**
@@ -487,11 +493,12 @@ The guest's files (`results.txt`, one text per step, a screenshot) are in the pr
 report under `windows\company`. Not covered: Windows Defender Application Control, a proxy that asks for a
 password, and companies that also block batch files, where the launcher cannot start.
 
-The median of three warm GUI starts must be at most 30 seconds. Save
-`windows\online\startup.json` with each release. For comparison set
-`$env:PYAPP_STARTUP_BASELINE` to the absolute path of the previous release's file on the
-same VM. The allowed increase is the larger of 25% and 0.5 seconds. Without a baseline
-the log says that only the absolute limit ran.
+The check `startup-time` starts a small app 10 times with this launcher and 10 times with the last release (the newest
+version tag), in turn in the same guest, so whatever slows the PC down hits both. All times are in
+`online\startup.json`. It fails if the median is more than 30 seconds, or if the new version is clearly slower: its median
+by more than 0.2 seconds and 10%, and its start the slower one in at least 81% of all pairs. By chance that happens about
+once in 100 tests. Without version tags only the 30 seconds count, and the log says so. To measure only this:
+`test_clean_windows.bat --vm PyApp-Windows11 --steps startup-time`.
 
 A full versioned release defers the VM test until the new ZIP is ready. Failure restores
 the version, changelog and compatibility baseline and keeps any previous ZIP. A standalone
@@ -513,7 +520,7 @@ desktop checks in the [release checklist](../docs/RELEASE_CHECKLIST.md).
 | `maintain/setup_test_pc.bat` | Prepares a new PC for all checks and says what you have to do yourself. See [A new PC](#a-new-pc). |
 | `maintain/setup_windows_vm.bat` | Opens the VM setup menu. Also accepts `-WindowsIso PATH`, `-Guest` or `-Snapshot` for [clean Windows testing](#prepare-the-guest-once). |
 | `maintain/release.bat [patch\|minor\|major\|X.Y.Z]` | Checks that a release is possible, runs `check_all` (including the [clean Windows test](#clean-windows-11) on the candidate ZIP for a full release. `--quick` runs only the quick checks), sets `LAUNCHER_VERSION`, saves the `PROTECTED_*` lists of `pyapp_settings.py` in `data/protected_baseline.json` (until the next MAJOR version the tests refuse to take an entry off), turns the `## unreleased` changelog section into `## <version> - <date>` and writes a zip of the tracked `DONT_CHANGE` files to `pyapp_tools/maintain/zip_releases` (ignored by Git except its `.gitignore`). Without a version it only checks. It refuses uncommitted changes unless you pass `--allow-dirty`, and commits nothing. It does not offer to run again. Also available as `link - release.cmd` in `pyapp_tools`. |
-| `maintain/update_project_files.bat [--check]` | Makes `data/project_files` (what `Create missing project files.cmd` copies) match the files Git tracks outside `DONT_CHANGE`, without the `.ico` files: adds, replaces and removes files. Also rewrites `code/pyapp/DEVELOPER_SETTINGS_EXPLANATION.md`, the table of all settings, from `data/developer_settings_default.py`. Run it after changing a file outside `DONT_CHANGE` or the settings and commit both together. `--check` only lists the differences (exit code 1), as the `check_all` step "Project files copy" does. Does nothing in an app made from the template. |
+| `maintain/update_project_files.bat [--check]` | Makes `data/files` (what `Create missing project files.cmd` copies) match the files Git tracks outside `DONT_CHANGE`, without the `.ico` files: adds, replaces and removes files. Also rewrites `code/pyapp/DEVELOPER_SETTINGS_EXPLANATION.md`, the table of all settings, from `data/developer_settings_default.py`. Run it after changing a file outside `DONT_CHANGE` or the settings and commit both together. `--check` only lists the differences (exit code 1), as the `check_all` step "Project files copy" does. Does nothing in an app made from the template. |
 | `maintain/regenerate_jump_list_icons.bat` | Rebuilds the bundled jump list ICOs from the dedicated jump list PNGs and shared overlay PNGs using the standard icon renderer. |
 | `maintain/make_import_map.bat` | Regenerates `data/import_to_package.txt`, the import name to PyPI project list that `find_imports` uses for packages that aren't installed yet. Needs internet and takes a few minutes; progress is cached in `DONT_CHANGE/tmp`, so an interrupted run continues. Cached projects older than 30 days are read again. Options: `--count` (default 8000), `--workers`, `--output`, `--cache`, `--max-age-days`, `--refresh` (read every project again). |
 | `maintain/enable_git_hooks.bat [--off]` | Turns both hooks on (or off) for this clone and for every later clone of the same repository on this PC: it sets `core.hooksPath` here and adds an `includeIf "hasconfig:remote.*.url:<this origin>**"` to your global Git configuration that points to `~/.gitconfig-pyapp-hooks` (Git 2.36+). Clones of other repositories and other PCs are not affected; Setup never changes Git settings, so people who clone the template do not get the hooks. In VS Code, the popup shows the hook's leading summary; full diagnostics are under **Show Command Output** (or View → Output → Git). |
@@ -527,7 +534,7 @@ through the `git_hooks` setting (`../data/git_hooks/`), which Setup turns on.
 
 | File | What it does |
 | --- | --- |
-| `src/git_hooks/pre-commit` | Stops a commit whose staged changes contain secrets or personal data, so nothing has to be taken out of a commit later, or whose staged launcher files fail Ruff's lint or format check (`src/check_staged_ruff.py`; checks what is staged, not the files on disk), or whose staged template settings differ from staged fallback defaults (`../scripts/settings_defaults.py --staged`), or that would break what existing projects rely on (`src/check_protected.py`: runs `test_template_contract.py` when `code/pyapp` changes; the `PROTECTED_*` lists of `pyapp_settings.py` must match the code and keep every entry until a MAJOR version). Runs all four checks from an isolated checkout of the index, including staged checker code, Ruff configuration, exclusions and compatibility tests. Leaves the original index and working files alone; when everything passes it is silent in editors and shows one `✓` line in a terminal. `git commit --no-verify` skips it once. |
+| `src/git_hooks/pre-commit` | Stops a commit whose staged changes contain secrets or personal data, so nothing has to be taken out of a commit later, or whose staged launcher files fail Ruff's lint or format check (`src/check_staged_ruff.py`; checks what is staged, not the files on disk), or whose staged template settings differ from staged fallback defaults (`../scripts/settings/settings_defaults.py --staged`), or that would break what existing projects rely on (`src/check_protected.py`: runs `test_template_contract.py` when `code/pyapp` changes; the `PROTECTED_*` lists of `pyapp_settings.py` must match the code and keep every entry until a MAJOR version). Runs all four checks from an isolated checkout of the index, including staged checker code, Ruff configuration, exclusions and compatibility tests. Leaves the original index and working files alone; when everything passes it is silent in editors and shows one `✓` line in a terminal. `git commit --no-verify` skips it once. |
 | `src/git_hooks/pre-push` | Stops a push whose commits contain secrets or personal data, including private commit emails: the last check before publishing, also for commits made with `--no-verify`. A push to `main` that changes launcher files without changing `CHANGELOG.md` is stopped too. Runs repository checks, `verify_launcher` and [branch-specific tests](#faster-development-pushes), in an isolated checkout of each distinct submitted commit tip (including non-HEAD branches). All checker code, configuration and tested files come from that commit; original refs/history remain available for leak and changelog checks. In a terminal each step is listed as it finishes, with its time. If Pyrefly 1.5.0 or newer is unavailable even through uv, verification fails. Missing Ruff still skips verification with a note. Git runs it during a push, not you; `git push --dry-run` tests it and `git push --no-verify` skips it once. |
 
 The code these files run is in `src`.
@@ -602,8 +609,8 @@ run locally. Merges on GitHub use the repository's own checks.
 ## GitHub Actions
 
 The template's own workflows (`.github/workflows/pyapp-template-launcher-tests.yml` and
-`pyapp-template-fresh-clone.yml`) run only for pushes and pull requests to `main`, on purpose: work on
-`dev` is checked by the pre-push hook and reaches CI through a pull request into `main`. The launcher tests run in one
+`pyapp-template-fresh-clone.yml`) run for pushes to `main` and `dev` and for pull requests to `main`, so problems show
+before the release pull request. The launcher tests run in one
 job per Python. The job `tests` collects their results, because the ruleset of `main` requires a check of that name. Their actions
 are pinned by commit SHA, with the release in a comment; change both together. Changing a workflow
 also needs its new digest in

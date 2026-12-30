@@ -14,7 +14,7 @@ from project_location import CODE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import settings_defaults as check
+from pyapp.DONT_CHANGE.scripts.settings import settings_defaults as check
 
 
 @unittest.skipUnless(shutil.which("git"), "Git required for snapshot regressions")
@@ -101,9 +101,9 @@ class SettingsSnapshotTests(unittest.TestCase):
 
     def test_cli_inspects_index_without_executing_or_changing_settings(self):
         self.prepare()
-        script = self.root / "code/pyapp/DONT_CHANGE/scripts/settings_defaults.py"
+        script = self.root / "code/pyapp/DONT_CHANGE/scripts/settings/settings_defaults.py"
         script.parent.mkdir(parents=True, exist_ok=True)
-        script.write_bytes((CODE / "pyapp/DONT_CHANGE/scripts/settings_defaults.py").read_bytes())
+        script.write_bytes((CODE / "pyapp/DONT_CHANGE/scripts/settings/settings_defaults.py").read_bytes())
         self.write(check.PROJECT_SETTINGS, True)
         import sys
 

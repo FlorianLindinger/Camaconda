@@ -20,7 +20,7 @@ import re
 from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
-from pyapp.DONT_CHANGE.scripts.config import REQUIREMENT_START, requirement_key
+from pyapp.DONT_CHANGE.scripts.settings.config import REQUIREMENT_START, requirement_key
 
 
 class ProjectDetails(NamedTuple):
@@ -279,9 +279,9 @@ class Offer(NamedTuple):
 
 def settings_offers(details: ProjectDetails, s: object, known_packages: Sequence[str]) -> List[Offer]:
     """The questions worth asking for this pyproject.toml, given the current settings."""
-    from pyapp.DONT_CHANGE.scripts.config import python_version_problem
     from pyapp.DONT_CHANGE.scripts.env.pythons import read_python_version_file
-    from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
+    from pyapp.DONT_CHANGE.scripts.settings.config import python_version_problem
+    from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings
 
     offers: List[Offer] = []
     current = version_tuple(read_python_version_file())

@@ -34,8 +34,7 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Python 3.10:** the GitHub checks also run all tests on it, with the newest packages that `packages`
   allows (`test_python_versions`), because users may run the app in their own environment. Keep the
   README's `pip install` line in step with `packages`. On your PC: `run-tests --python 3.10`.
-- **Launcher, checked 2026-12-29:** the build from PyApp-Template commit `c67960f` differed from the released 2.5.0 in
-  85 files, so the released files were installed. `code/pyapp/DONT_CHANGE` is identical to tag `v2.5.0`.
+- **Launcher:** `code/pyapp/DONT_CHANGE` is identical to PyApp-Template's tag `v2.6.0` (checked 2026-12-30).
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
   display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
@@ -133,6 +132,8 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 - Prefer `import pyapp_api` for Windows integration, shutdown (`on_stop`), dialogs, tray,
   progress, feedback, updates and the folder for saved files (`data_folder()`). [Helpers](code/pyapp/DONT_CHANGE/app_api.py) are safe
   without the launcher. In GUIs run `notify` and package operations on a background thread.
+- Import only `pyapp_api`, `settings` and the toolkit from the launcher, also in tests. `DONT_CHANGE/scripts` is internal
+  and can move in any version.
 - For PySide6 GUIs, check [what the optional toolkit offers](code/pyapp/DONT_CHANGE/toolkit/README.md#what-it-offers) before writing windows,
   sidebars, value fields or worker threads; its `demo.py` has an example of each. Import it as `pyapp.DONT_CHANGE.toolkit.<module>`. Change its widgets by
   subclassing them in the app, never in its folder.

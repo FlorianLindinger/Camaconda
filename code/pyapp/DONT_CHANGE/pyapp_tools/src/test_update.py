@@ -69,15 +69,18 @@ def last_release(tags: List[str]) -> str:
     return max(released, key=lambda tag: tuple(int(part) for part in tag[1:].split(".")), default="")
 
 
-def build_candidate(target: Path) -> None:
-    """The committed launcher as a release ZIP with a version newer than every release."""
+def build_candidate(target: Path, commit: str = "HEAD", version: str = NEW_VERSION) -> None:
+    """The launcher of a commit as a release ZIP; by default the newest one, newer than every release.
+
+    With ``version=""`` it keeps its own version.
+    """
     source = target.with_name("launcher-source.zip")
-    _git.output(PROJECT_ROOT, "archive", "--format=zip", "-o", str(source), "HEAD", LAUNCHER, readable_paths=False)
+    _git.output(PROJECT_ROOT, "archive", "--format=zip", "-o", str(source), commit, LAUNCHER, readable_paths=False)
     with zipfile.ZipFile(source) as old, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as new:
         for name in old.namelist():
             data = old.read(name)
-            if name == LAUNCHER + "/pyapp_settings.py":
-                data = VERSION_LINE.sub(f'LAUNCHER_VERSION = "{NEW_VERSION}"'.encode(), data)
+            if version and name == LAUNCHER + "/pyapp_settings.py":
+                data = VERSION_LINE.sub(f'LAUNCHER_VERSION = "{version}"'.encode(), data)
             if not name.endswith("/"):
                 new.writestr(name[len("code/pyapp/") :], data)
 

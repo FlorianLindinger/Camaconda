@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING, cast
 import pytest
 from cameras.base import Source
 from cameras.simulated import SimulatedBeamCamera
+from pyapp.DONT_CHANGE.toolkit.threads import collect_garbage_in_gui_thread
 from PySide6.QtCore import QObject, Signal
 from src.core.state import Settings
-from src.gui.garbage import collect_garbage_in_gui_thread
 from src.gui.window.camera import CameraManager
 from src.gui.window.camera_install import CameraInstaller
 from src.gui.window.camera_search import CameraSearch

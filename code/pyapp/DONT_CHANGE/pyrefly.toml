@@ -7,10 +7,10 @@ project-includes = ["**/*.py"]
 # A copy of the app's files outside DONT_CHANGE (code/main.py, ...): checked as those, with the app's settings.
 # toolkit and tests/qt need PySide6: they have their own settings, see pyapp_tools/src/test_toolkit.py.
 # Setting this replaces Pyrefly's default excludes, so they are repeated first.
-project-excludes = ["**/node_modules", "**/__pycache__", "**/venv/**", "**/.[!/.]*/**", "data/project_files/**", "toolkit/**", "pyapp_tools/tests/qt/**"]
+project-excludes = ["**/node_modules", "**/__pycache__", "**/venv/**", "**/.[!/.]*/**", "data/files/**", "toolkit/**", "pyapp_tools/tests/qt/**"]
 # The launcher imports itself as "pyapp.DONT_CHANGE...", from the code folder.
-# runtime: script_wrapper.py imports "_pyapp" from its own folder; bootstrap: resolve_runtime.py,
-# which its tests import by plain name; pyapp_tools/tests/src and pyapp_tools/src: their shared helper modules;
+# runtime: script_wrapper.py imports "_pyapp" from its own folder; bootstrap: resolve_runtime.py and
+# its two helper modules, imported by plain name; pyapp_tools/tests/src and pyapp_tools/src: their shared helper modules;
 # browser_terminal: its modules import each other by plain name when the folder runs on its own.
 search-path = ["../..", "scripts/bootstrap", "scripts/runtime", "pyapp_tools/tests/src", "pyapp_tools/src", "pyapp_tools/cli", "browser_terminal"]
 # It runs on every Python uv can install on Windows, from 3.8 on, with the standard library only

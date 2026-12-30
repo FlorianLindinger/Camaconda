@@ -7,7 +7,6 @@ import http.server
 import json
 import os
 import shutil
-import statistics
 import subprocess
 import threading
 import time
@@ -106,21 +105,17 @@ def exercise(project: Path, output: Path, steps: Steps) -> None:
             raise RuntimeError("Orphan launcher registration or tray window.")
 
     def window_and_tray() -> None:
-        samples: List[float] = []
         policy("allow")
-        for run in range(4):
-            started = time.monotonic()
+        for run in range(2):
             start()
             wait_for_count(1)
             pid = int(tickets()[0].stem)
             window = _wait_for_window(pid)
-            if run:
-                samples.append(time.monotonic() - started)
-                if not fresh.wait_until(lambda window=window: _at_position(window, 100, 120), 5):
-                    rect = _bounds(window)
-                    saved = project / "code/pyapp/generated/app_window_placement.json"
-                    placement = saved.read_text(encoding="utf-8") if saved.is_file() else "(missing)"
-                    raise RuntimeError(f"Window placement was not restored: {rect.left}, {rect.top}; saved {placement}")
+            if run and not fresh.wait_until(lambda window=window: _at_position(window, 100, 120), 5):
+                rect = _bounds(window)
+                saved = project / "code/pyapp/generated/app_window_placement.json"
+                placement = saved.read_text(encoding="utf-8") if saved.is_file() else "(missing)"
+                raise RuntimeError(f"Window placement was not restored: {rect.left}, {rect.top}; saved {placement}")
             if not USER.SendMessageW(window, 0x7F, 1, 0) or not USER.GetWindowLongW(window, -20) & 8:
                 raise RuntimeError("Expected a window icon and WS_EX_TOPMOST.")
             USER.MoveWindow(window, 100, 120, 420, 300, True)
@@ -149,9 +144,7 @@ def exercise(project: Path, output: Path, steps: Steps) -> None:
                     raise RuntimeError("Windows rejected the notification.")
                 _capture(project, output, "notification", window)
             stop()
-        metrics = {"median": statistics.median(samples), "seconds": samples}
-        print("PASS Window title, icon, placement, topmost, tray, Stop and child cleanup", metrics)
-        (output / "startup.json").write_text(json.dumps(metrics), encoding="utf-8")
+        print("PASS Window title, icon, placement, topmost, tray, Stop and child cleanup")
 
     def instances() -> None:
         policy("allow")
@@ -245,7 +238,7 @@ def _check_process_name(pid: int) -> None:
 
 def controlled_example(project: Path) -> str:
     """The template's example app, which also does what _request asks for."""
-    demo = (project / "code/pyapp/DONT_CHANGE/data/project_files/code/main.py").read_text(encoding="utf-8")
+    demo = (project / "code/pyapp/DONT_CHANGE/data/files/code/main.py").read_text(encoding="utf-8")
     if demo.count("    root.mainloop()") != 1:
         raise RuntimeError("Update the guest probe for the example's new event loop.")
     return demo.replace("    root.mainloop()", CONTROLS)

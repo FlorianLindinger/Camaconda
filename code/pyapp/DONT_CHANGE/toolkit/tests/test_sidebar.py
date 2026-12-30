@@ -10,11 +10,13 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel, QVBoxLayout, QWidget
 
+from .. import sidebar
 from ..choices import Checkbox, ChoiceHeader, ChoiceRow
 from ..number_fields import FloatSelector
 from ..sidebar import CollapsibleSection
 from ..testing import run_events_for, run_events_until
 from ..windows import SidebarWindow
+from .helpers import returns
 
 
 class Window(SidebarWindow):
@@ -123,6 +125,34 @@ def test_the_wheel_scrolls_the_column_and_never_changes_a_field(window: Window):
     run_events_until(lambda: bar.value() == 0)
     window.sidebar.wheelEvent(wheel(-0.25, -30))  # a touchpad: at once
     assert bar.value() > 0
+
+
+def test_a_clicked_section_slides_open_and_closed(
+    window: Window, monkeypatch: pytest.MonkeyPatch
+):
+    section = CollapsibleSection("Slides", *map(QLabel, "ABCDEFGHIJ"), expanded=True)
+    window.sidebar.add(section)
+    window.show()
+    run_events_for(0.05)
+    full = section.content.height()
+    monkeypatch.setattr(sidebar, "animations_enabled", returns(True))
+    section.toggle.click()
+    assert not section.get() and section.content.height() == full
+    run_events_until(section.content.isHidden)
+    section.toggle.click()
+    assert section.get() and section.content.isVisible()
+    assert section.content.height() < full
+    section.toggle.click()  # again while it still opens
+    section.toggle.click()
+    run_events_for(0.3)
+    assert section.content.height() == full
+    section.toggle.click()
+    section.set(True)  # by the app: at once
+    run_events_for(0.05)
+    assert section.content.height() == full
+    section.add(QLabel("K"))
+    run_events_for(0.05)
+    assert section.content.height() > full  # can still grow
 
 
 def test_an_opened_section_scrolls_into_sight(window: Window):

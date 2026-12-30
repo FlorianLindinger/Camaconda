@@ -89,8 +89,8 @@ def remove_copy(copy_root: Path, wait_seconds: float = 15) -> bool:
 def app_id_for(copy_root: Path) -> str:
     """The argument the copy's shortcuts would pass (its per-copy taskbar identity)."""
     sys.path.insert(0, str(CODE_DIR))
-    from pyapp.DONT_CHANGE.scripts.config import settings
     from pyapp.DONT_CHANGE.scripts.desktop.shortcuts import project_app_id
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
     return project_app_id(settings().program_name, str(copy_root))
 
@@ -98,7 +98,7 @@ def app_id_for(copy_root: Path) -> str:
 def main_script_in(copy_root: Path) -> Path:
     """Where the copy's main file is (main_script_path in developer_settings.py)."""
     sys.path.insert(0, str(CODE_DIR))
-    from pyapp.DONT_CHANGE.scripts.config import main_script_path
+    from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path
 
     return copy_root / "code" / Path(main_script_path()).relative_to(CODE_DIR)
 

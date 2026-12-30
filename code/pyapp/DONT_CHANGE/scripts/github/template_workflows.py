@@ -40,6 +40,7 @@ KNOWN_TEMPLATE_WORKFLOWS: Dict[str, FrozenSet[str]] = {
     ),
     "pyapp-template-fresh-clone.yml": frozenset(
         {
+            "8b1a9f0f04c8a00da9ddc804e14cb32c2d4efefe366ac93efaa98b4ad3445c70",
             "f82ee082a50b88b62c3e21ab0bac3071ec2a3c4fb161f3259afa2018ecdefe9e",
             "c3b666298677ba0fe3c8d0db1aa146c9515b5c329f238480f60855a05b6b6e1c",
             "aa4672d2f525b7727bfa730431056672b3f0e6d78dd4749a5da69e87d5bb1810",
@@ -47,6 +48,7 @@ KNOWN_TEMPLATE_WORKFLOWS: Dict[str, FrozenSet[str]] = {
     ),
     "pyapp-template-launcher-tests.yml": frozenset(
         {
+            "bb7ec92f4b026b4a9e41cdceceddacedc53536dc7c836cd552a47f2a1ee1acd2",
             "1f46bbf56e1823be12f41fef3b19211a610433f36691da716a53f69c83eed142",
             "eaa87bbe6d8bd9d189e76f98c6dab0d108112b1f6a3d8ea778f0132a0bf87b66",
             "05b535a6541bf85ae59d9bbd5ff1217102b1f008d7f75cd204e9e882ce3df14c",

@@ -26,7 +26,7 @@ class SnapshotCase(unittest.TestCase):
         self.write(".gitattributes", "*.txt text eol=crlf\n")
         for name in ("check_git_leaks", "check_staged_ruff", "check_protected"):
             self.write(f"code/pyapp/DONT_CHANGE/pyapp_tools/src/{name}.py", "raise SystemExit(0)\n")
-        self.write("code/pyapp/DONT_CHANGE/scripts/settings_defaults.py", "raise SystemExit(0)\n")
+        self.write("code/pyapp/DONT_CHANGE/scripts/settings/settings_defaults.py", "raise SystemExit(0)\n")
         self.write("code/pyapp/DONT_CHANGE/pyapp_tools/src/check_all.py", "raise SystemExit(0)\n")
         self.git("add", ".")
         self.commit()
@@ -56,7 +56,7 @@ class SnapshotCase(unittest.TestCase):
             "pyapp_tools/src/_github_summary.py",
             "pyapp_settings.py",
             "data/developer_settings_default.py",
-            "scripts/config.py",
+            "scripts/settings/config.py",
             "scripts/dev_tools/pytest_support.py",
             "scripts/env/uv.py",
             "scripts/diagnostics.py",

@@ -20,10 +20,10 @@ from project_location import DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config, settings_validation
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
 from pyapp.DONT_CHANGE.scripts.github import package_updates_issue
 from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
+from pyapp.DONT_CHANGE.scripts.settings import config, settings_validation
 
 
 class SyncTests(unittest.TestCase):
@@ -239,7 +239,7 @@ class SettingTests(unittest.TestCase):
         self.assertIn("gh release upload", text)
         self.assertIn('tags: ["v*"]', text)
         # Nuitka gets permission to download in CI only, where nobody can answer its questions.
-        from pyapp.DONT_CHANGE.scripts.dev_tools import compilation
+        from pyapp.DONT_CHANGE.scripts.dev_tools.compiling import compilation
 
         def command() -> List[str]:
             return compilation.build_command("python", Path("main.py"), True, [], Path("out"))
@@ -257,6 +257,31 @@ class SettingTests(unittest.TestCase):
         self.assertNotIn(": write", build)
         self.assertIn("id-token: write", publish)
         self.assertNotIn("run.bat", publish)
+
+    @unittest.skipUnless(shutil.which("powershell"), "needs Windows PowerShell")
+    def test_license_texts_beside_the_program_are_released_with_it(self):
+        workflow = (DONT_CHANGE / "data/workflows/compile.yml").read_text(encoding="utf-8")
+        step = workflow.split("- name: Package the build", 1)[1].split("run: |\n", 1)[1]
+        script = textwrap.dedent(step.split("\n      - uses:", 1)[0])
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for preset, files in (("1-menu", ["App.exe"]), ("2-plain", ["App.exe", "licenses.txt"])):
+                onefile = root / "code/pyapp/compilation/output/github-windows" / preset / "onefile"
+                onefile.mkdir(parents=True)
+                for name in files:
+                    (onefile / name).write_text(name, encoding="utf-8")
+            (root / "package.ps1").write_text(script, encoding="utf-8")
+            environment = {
+                **os.environ,
+                "GITHUB_REPOSITORY": "me/app",
+                "GITHUB_REF_NAME": "v1.0",
+                "GITHUB_OUTPUT": str(root / "output.txt"),
+            }
+            command = ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / "package.ps1")]
+            subprocess.run(command, cwd=root, env=environment, capture_output=True, check=True)  # noqa: S603
+            released = sorted(path.name for path in (root / "dist").iterdir())
+        start = "app-v1.0-windows"
+        self.assertEqual(released, [f"{start}-1-menu.exe", f"{start}-2-plain-licenses.txt", f"{start}-2-plain.exe"])
 
     @unittest.skipUnless(shutil.which("powershell"), "needs Windows PowerShell")
     def test_a_release_is_published_only_after_its_files_are_uploaded(self):

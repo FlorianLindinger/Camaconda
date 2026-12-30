@@ -194,7 +194,7 @@ class UserStateTests(unittest.TestCase):
         with ExitStack() as stack:
             stack.enter_context(mock.patch.object(app_api, "_compiled_program", return_value=None))
             stack.enter_context(mock.patch("pyapp.DONT_CHANGE.pyapp_settings.GENERATED_DIR", str(generated)))
-            stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=settings))
+            stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=settings))
             state = app_api.open_user_state(defaults={"units": "mm"})
             if state is None:
                 self.fail("The source app unexpectedly has no state profile.")
@@ -225,7 +225,7 @@ class UserStateTests(unittest.TestCase):
             stack.enter_context(mock.patch.object(app_api, "_launched", True))
             stack.enter_context(mock.patch.object(app_api, "_launch", {"data_mode": "portable"}))
             stack.enter_context(mock.patch("pyapp.DONT_CHANGE.pyapp_settings.GENERATED_DIR", str(generated)))
-            stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=settings))
+            stack.enter_context(mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=settings))
             stack.enter_context(mock.patch.object(Path, "read_text", read))
             state = app_api.open_user_state()
             if state is None:

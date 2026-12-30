@@ -68,7 +68,7 @@ def start(program: Path, name: str, policy: str, stop_timeout: float) -> Tuple[s
     if os.environ.pop(_REPLACE, ""):
         policy = "replace"
 
-    from ..app_api_support import forward_start
+    from ..app_api.app_api_support import forward_start
     from ..desktop.windows_focus import focus_instance
     from ..instance_policy import decide
 
@@ -121,7 +121,7 @@ def manage_windows(
     stop_request: str,
 ) -> None:
     """Apply the folder launcher's GUI defaults to windows owned by the frozen program."""
-    from ..app_api_support import close_to_tray
+    from ..app_api.app_api_support import close_to_tray
     from ..desktop.app_window_settings import manage_app_windows
     from ..desktop.windows_focus import app_windows
 

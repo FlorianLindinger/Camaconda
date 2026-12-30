@@ -36,7 +36,7 @@ DEFAULT = ("leaks",)  # when developer_settings.py cannot be read: never skip th
 def wanted_checks() -> Sequence[str]:
     """git_hooks from developer_settings.py."""
     try:
-        from pyapp.DONT_CHANGE.scripts.config import settings
+        from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
         value = getattr(settings(), "git_hooks", DEFAULT)
         return [name for name in value if isinstance(name, str)] if isinstance(value, (list, tuple)) else DEFAULT
@@ -78,7 +78,7 @@ def launcher_uv() -> str:
 
 def test_plan(hook: str, runs: Mapping[str, Optional[str]], refs: str) -> Tuple[Optional[str], str]:
     """Choose one suite for the submitted destinations, regardless of the checked-out branch."""
-    from pyapp.DONT_CHANGE.scripts.config import event_suite
+    from pyapp.DONT_CHANGE.scripts.settings.config import event_suite
 
     if hook == "pre-commit":
         if not (runs.get("commit") or runs.get("commit_main")):
@@ -178,7 +178,7 @@ def main(arguments: Sequence[str]) -> int:
     uv = environment.get("PYAPP_UV") or launcher_uv()
     if uv:
         environment["PYAPP_UV"] = uv
-    from pyapp.DONT_CHANGE.scripts.config import settings, valid_test_runs
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings, valid_test_runs
 
     wanted = wanted_checks()
     queue = commands(hook, wanted)

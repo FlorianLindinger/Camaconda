@@ -94,6 +94,10 @@ class ShutdownWait:
         return True
 
 
+# What waiting for a mutex and releasing it needs: SYNCHRONIZE and MUTEX_MODIFY_STATE.
+_MUTEX_RIGHTS = 0x00100001
+
+
 class ProcessRegistry:
     """One atomic identity record per running launcher (watchdog)."""
 
@@ -107,12 +111,13 @@ class ProcessRegistry:
         from ctypes import wintypes
 
         kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-        kernel.CreateMutexW.argtypes = [
+        kernel.CreateMutexExW.argtypes = [
             ctypes.c_void_p,
-            wintypes.BOOL,
             wintypes.LPCWSTR,
+            wintypes.DWORD,
+            wintypes.DWORD,
         ]
-        kernel.CreateMutexW.restype = wintypes.HANDLE
+        kernel.CreateMutexExW.restype = wintypes.HANDLE
         kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         kernel.WaitForSingleObject.restype = wintypes.DWORD
         kernel.ReleaseMutex.argtypes = [wintypes.HANDLE]
@@ -121,9 +126,12 @@ class ProcessRegistry:
         # A named mutex is a lock that Windows keeps in memory, shared by every process that opens the same
         # name; the name comes from this project's folder, so different projects never block each other.
         name = "Global\\PyAppTemplateRegistry-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()
-        handle = kernel.CreateMutexW(None, False, name)
+        # Another Windows user, or the same one as administrator, may hold it: ask only for the rights needed.
+        with _shared_with_all_users() as security:
+            handle = kernel.CreateMutexExW(security, name, 0, _MUTEX_RIGHTS)
+            error = ctypes.get_last_error()
         if not handle:
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise ctypes.WinError(error)
         owned = False
         try:
             # Wait for the mutex: 0 = got it, 128 = got it from a process that ended without releasing it,
@@ -304,6 +312,37 @@ class ProcessRegistry:
                         failures.append(str(error))
             self._cleanup_empty()
         return stopped, stale, failures
+
+
+@contextlib.contextmanager
+def _shared_with_all_users() -> Generator[object, None, None]:
+    """A SECURITY_ATTRIBUTES pointer that gives every signed-in user _MUTEX_RIGHTS.
+
+    By default only the user who created a mutex may open it, and as administrator not even the same user without.
+    """
+    from ctypes import wintypes
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [
+            ("length", wintypes.DWORD),
+            ("descriptor", ctypes.c_void_p),
+            ("inherit", wintypes.BOOL),
+        ]
+
+    advapi = ctypes.WinDLL("advapi32", use_last_error=True)
+    convert = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+    convert.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p]
+    convert.restype = wintypes.BOOL
+    descriptor = ctypes.c_void_p()
+    # Allow (A) these rights to authenticated users (AU).
+    if not convert(f"D:(A;;{_MUTEX_RIGHTS:#x};;;AU)", 1, ctypes.byref(descriptor), None):
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield ctypes.byref(SecurityAttributes(ctypes.sizeof(SecurityAttributes), descriptor, False))
+    finally:
+        kernel = ctypes.WinDLL("kernel32")
+        kernel.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel.LocalFree(descriptor)
 
 
 def _still_running(record: Dict[str, Any]) -> bool:

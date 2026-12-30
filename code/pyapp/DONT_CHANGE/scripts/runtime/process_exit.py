@@ -42,8 +42,7 @@ def _fail_while_loading(error: BaseException) -> NoReturn:
 sys.path.append(os.path.normpath(str((Path(__file__).parent / ".." / ".." / ".." / "..").absolute())))
 try:
     from pyapp.DONT_CHANGE import pyapp_settings as paths
-    from pyapp.DONT_CHANGE.scripts.app_data import installed_data
-    from pyapp.DONT_CHANGE.scripts.config import main_script_path, settings
+    from pyapp.DONT_CHANGE.scripts.app_api.app_data import installed_data
     from pyapp.DONT_CHANGE.scripts.console_tools import (
         ANSI_BOLD,
         ask,
@@ -76,6 +75,7 @@ try:
         variable_dump,
     )
     from pyapp.DONT_CHANGE.scripts.runtime_state import unique_log_path
+    from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path, settings
     from pyapp.DONT_CHANGE.scripts.standalone.clipboard import copy_to_clipboard
     from pyapp.DONT_CHANGE.scripts.standalone.processes import exit_code_looks_like_interpreter_crash
     from pyapp.DONT_CHANGE.scripts.traceback_render import clickable_uri, editor_linker, hyperlink, render, rule_line
@@ -324,7 +324,7 @@ def save_and_open_variables(report: Dict[str, Any], crash_log: Optional[str] = N
 def shareable_report(report: Dict[str, Any]) -> str:
     """The report as plain text for sending to the developer: no variable values, no colors.
 
-    With the versions, and cleaned of secrets, personal data and what the app hides, like pyapp_api.report_issue's text.
+    With the versions, and cleaned of recognized secrets, personal data and what the app hides, like pyapp_api.report_issue's text.
     """
     from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
 
@@ -385,15 +385,20 @@ def crash_options(report: Optional[Dict[str, Any]], crash_log: Optional[str] = N
         options.append(("copy_variables", "Copy the variable values to the clipboard"))
     has_error = bool(report and report.get("chain"))  # something worth sending
     if has_error:
-        options.append(("copy_report", "Copy the report for the developer (without variable values)"))
+        options.append(
+            ("copy_report", "Copy the report for the developer (without variable values; check the text for passwords)")
+        )
     if has_error and report and issue_form_url(s, report):
-        options.append(("issue", "Report the problem on the issue page (you see the text before sending)"))
+        options.append(("issue", "Report the problem on the issue page (check the text for passwords before sending)"))
     if has_error and report:
         from pyapp.DONT_CHANGE.scripts.github.issues import is_launcher_error
 
         if is_launcher_error(report):
             options.append(
-                ("template_issue", "Report it to PyApp-Template (the error is in the launcher, not the app)")
+                (
+                    "template_issue",
+                    "Report it to PyApp-Template (the error is in the launcher, not the app; check the text for passwords)",
+                )
             )
     if _launch[1]:  # started from a shortcut: it can be started the same way again
         options.append(("restart", f"Restart {s.program_name}"))
@@ -446,16 +451,18 @@ def run_crash_option(action: str, report: Dict[str, Any], crash_log: Optional[st
             print_error("Could not copy the variable values.")
     elif action == "copy_report":
         if copy_to_clipboard(shareable_report(report)):
-            print_success("The report is on the clipboard: paste it into an email or message.")
+            print_success(
+                "The report is on the clipboard: check it for passwords, then paste it into an email or message."
+            )
         else:
             print_error("Could not copy the report; the crash log has the same text.")
     elif action in ("issue", "template_issue"):
         import webbrowser
 
         webbrowser.open(issue_form_url(s, report, template=action == "template_issue"))
-        print_info("The issue form opened in the browser. Check the text, then submit it there.")
+        print_info("The issue form opened in the browser. Check the text for passwords, then submit it there.")
     elif action == "restart":
-        from pyapp.DONT_CHANGE.scripts.app_api_support import start_after_exit
+        from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import start_after_exit
 
         print_info(f"Restarting {s.program_name} ...")
         start_after_exit(*_launch)
@@ -471,10 +478,10 @@ def handle_missing_module(
     crash_log: Optional[str] = None,
 ) -> None:
     """Offer to install the distribution behind a ModuleNotFoundError, then restart."""
-    from pyapp.DONT_CHANGE.scripts.config import project_source
     from pyapp.DONT_CHANGE.scripts.env import venv
     from pyapp.DONT_CHANGE.scripts.errors import SetupError
     from pyapp.DONT_CHANGE.scripts.import_finder import distribution_for_import
+    from pyapp.DONT_CHANGE.scripts.settings.config import project_source
 
     top = missing.split(".", maxsplit=1)[0]
     if local_module_exists(top):
@@ -708,7 +715,7 @@ def restart_after_crash(s: Any, log_path: Optional[str]) -> bool:
                 log.write(note + "\n")
         except OSError:
             note_ignored("note the crash restart in the log")
-    from pyapp.DONT_CHANGE.scripts.app_api_support import start_after_exit
+    from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import start_after_exit
 
     os.environ[CRASH_RESTARTS_ENV] = str(done + 1)  # inherited by the new start
     start_after_exit(*_launch)

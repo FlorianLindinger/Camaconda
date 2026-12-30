@@ -22,9 +22,10 @@ from project_location import CODE, DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config, entrypoint, settings_edit, settings_validation
+from pyapp.DONT_CHANGE.scripts import entrypoint
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
-from pyapp.DONT_CHANGE.scripts.settings_defaults import comparison_revisions, settings_difference
+from pyapp.DONT_CHANGE.scripts.settings import config, settings_edit, settings_validation
+from pyapp.DONT_CHANGE.scripts.settings.settings_defaults import comparison_revisions, settings_difference
 
 
 def append(lines: Iterable[str]) -> Callable[[str], str]:
@@ -463,8 +464,8 @@ class ValidationTests(unittest.TestCase):
 
 class SetupUserSettingsTests(unittest.TestCase):
     def setUp(self):  # pyrefly: ignore[missing-override-decorator]
-        from pyapp.DONT_CHANGE.scripts import app_data
         from pyapp.DONT_CHANGE.scripts.actions import setup
+        from pyapp.DONT_CHANGE.scripts.app_api import app_data
 
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -780,7 +781,8 @@ class DefaultsTests(unittest.TestCase):
             self.assertIn("\r\n", path.read_bytes().decode("utf-8")[-20:])
 
     def test_bootstrap_defaults_match_the_defaults_file(self):
-        script = (DONT_CHANGE / "scripts" / "bootstrap" / "resolve_runtime.py").read_text(encoding="utf-8")
+        scripts = (DONT_CHANGE / "scripts" / "bootstrap").glob("*.py")
+        script = "\n".join(path.read_text(encoding="utf-8") for path in scripts)
         found = re.findall(r'setting\(settings, "(\w+)", ("[^"]*"|True|False)\)', script)
         self.assertGreaterEqual(len(found), 8)
         expressions = config.default_setting_expressions(str(self.DEFAULTS))
@@ -789,7 +791,7 @@ class DefaultsTests(unittest.TestCase):
             expression = expressions[name]
             if not isinstance(expression, ast.Constant):
                 self.fail(f"The bootstrap default of {name} must be a literal.")
-            self.assertEqual(expression.value, expected, f"default of {name} in resolve_runtime.py")
+            self.assertEqual(expression.value, expected, f"default of {name} in scripts/bootstrap")
 
 
 class MainScriptTests(unittest.TestCase):

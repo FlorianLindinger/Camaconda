@@ -218,7 +218,7 @@ Do not edit this page: Setup replaces it with the one of the installed launcher.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| `issue_log_lines` | `300` | How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and personal data. Kept in memory only, also when logs are off. 0: none. |
+| `issue_log_lines` | `300` | How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of recognized secrets and personal data. Kept in memory only, also when logs are off. 0: none. |
 | `check_for_launcher_updates` | `False` | Tell you in Setup and the developer menu when a newer PyApp-Template release exists. Asks GitHub at most once a day and never updates anything by itself. |
 
 ## Icons

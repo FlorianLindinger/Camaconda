@@ -12,7 +12,7 @@ from ctypes import wintypes
 from typing import Any, Dict, List
 
 from pyapp.DONT_CHANGE.pyapp_settings import PROCESS_REGISTRY_DIR, TRAY_REQUEST_EVENT_NAME
-from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
 fail_message = "Failed to minimize to the system tray: {e}"
 pause_on_success = False

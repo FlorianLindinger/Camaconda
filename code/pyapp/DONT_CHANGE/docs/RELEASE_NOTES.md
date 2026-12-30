@@ -74,11 +74,11 @@ Download `PyApp-Template-X.Y.Z.zip`, extract it and run
 ## Release of an app
 
 The tag must be newer than `app_version` in `developer_settings.py`: `check_for_app_updates`
-compares the two. The developer tool `release-app` sets `app_version`, dates the changelog entry,
-commits, tags the same number (`v1.2.0`) and shows a first release text. The steps:
-[Release your app](../data/project_files/code/pyapp/MANUAL.md#release-your-app).
+compares the two. The developer tool `release-app` sets `app_version`, dates the changelog entry
+and `CITATION.cff`, commits, tags the same number (`v1.2.0`) and shows a first release text. The steps:
+[Release your app](../data/files/code/pyapp/MANUAL.md#release-your-app).
 
-For apps using [versioned user state](../data/project_files/code/pyapp/README.md#versioned-user-state),
+For apps using [versioned user state](../data/files/code/pyapp/README.md#versioned-user-state),
 tell readers what will carry over. Installed settings stay with the stable app ID.
 Portable users have their data in the app folder: `code/settings.py`, `code/pyapp/generated/app-data/`, `logs/`,
 `crash logs/` and any folder of your own. `update-app` keeps all of it. By hand, they extract the ZIP over the

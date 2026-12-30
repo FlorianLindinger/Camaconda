@@ -24,7 +24,7 @@ rem                     its value. Quoting the whole assignment keeps stray spac
 rem   if not defined X  True when the variable X does not exist yet.
 rem   %~dp0             The folder this .bat file is in, ending with a backslash (d = drive,
 rem                     p = path, 0 = this file). Paths built from it work wherever the project is.
-rem   ..                The parent folder, so "%~dp0..\actions" is DONT_CHANGE\actions.
+rem   ..                The parent folder, so "%~dp0..\scripts\actions" is DONT_CHANGE\scripts\actions.
 rem   %CD%              The current folder; for a shortcut, the "Start in" folder Windows chose.
 rem   %*                All arguments this file received, passed on unchanged.
 rem   call "x.bat"      Runs another batch file and continues here when it ends.

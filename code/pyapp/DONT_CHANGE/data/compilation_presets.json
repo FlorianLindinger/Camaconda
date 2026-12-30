@@ -13,6 +13,7 @@
     "jump_list": true,
     "logs": true,
     "start_test": true,
+    "open_folder": true,
     "extra_args": []
   },
   "all-linux-builds": {
@@ -26,6 +27,7 @@
     "include_package_data": [],
     "include_data_files": [],
     "include_data_dirs": [],
+    "open_folder": true,
     "extra_args": []
   },
   "pyinstaller-exe": {

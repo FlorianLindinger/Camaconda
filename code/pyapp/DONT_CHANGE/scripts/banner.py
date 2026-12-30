@@ -14,8 +14,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence
 
 from pyapp.DONT_CHANGE.pyapp_settings import BANNER_COLORS, BANNER_FONT_PATH
-from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import ANSI_RESET, enable_ansi, use_color
+from pyapp.DONT_CHANGE.scripts.settings.config import app_version_text, settings
 
 _shown = False
 # The console window that shows the banner already. Child processes inherit it: one in the same

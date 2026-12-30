@@ -2,7 +2,7 @@
 
 The repository is the release: GitHub offers the files of a tag as "Source code (zip)". This tool
 does what is easily forgotten before that: no uncommitted changes, app_version and an empty
-github_repository set, changelog entry dated, all committed and tagged. Pushing and publishing
+github_repository set, changelog entry and CITATION.cff dated, all committed and tagged. Pushing and publishing
 stay with the developer.
 """
 
@@ -19,7 +19,6 @@ from typing import Dict, List, NamedTuple, Optional, Union
 from urllib.parse import quote
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import all_packages, app_version_text, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     finish_tool,
@@ -36,9 +35,11 @@ from pyapp.DONT_CHANGE.scripts.errors import SetupError, git_missing
 from pyapp.DONT_CHANGE.scripts.github.issues import URL_LIMIT, detected_repository, issue_target
 from pyapp.DONT_CHANGE.scripts.github.template_workflows import is_template_repository
 from pyapp.DONT_CHANGE.scripts.github.update_check import version_key
-from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
+from pyapp.DONT_CHANGE.scripts.settings.config import all_packages, app_version_text, settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings
 
 CHANGELOG = "CHANGELOG.md"
+CITATION = "CITATION.cff"  # optional: how to cite the app
 SETTINGS_FILE = "code/pyapp/developer_settings.py"
 VERSION = re.compile(r"\d+\.\d+(?:\.\d+)?")
 COMMITS_SHOWN = 20
@@ -59,7 +60,7 @@ class Entry(NamedTuple):
 
 
 def cmd_release_app(arguments: List[str]) -> None:
-    """Prepare a release: version, changelog, commit, tag and release text."""
+    """Prepare a release: version, changelog, citation file, commit, tag and release text."""
     root = Path(paths.SHORTCUT_OUTPUT_DIR)
     s = settings()
     print_heading("Release the app")
@@ -82,6 +83,14 @@ def cmd_release_app(arguments: List[str]) -> None:
     if repository:
         changes["github_repository"] = repository
         fields.append(("github_repository", f"empty -> {repository}"))
+    today = datetime.date.today().isoformat()
+    texts = {CHANGELOG: f"{text[: entry.start]}## {version} - {today}{text[entry.end :]}"}
+    dated = f"dates the entry in {CHANGELOG}"
+    citation = root / CITATION
+    if citation.is_file():
+        texts[CITATION] = cite_version(citation.read_bytes().decode("utf-8"), version, today)
+        fields.append((CITATION, f"version {version}, {today}"))
+        dated += f" and the version in {CITATION}"
     print_fields(fields)
     print_heading("Changes")
     print(entry.notes)
@@ -89,9 +98,7 @@ def cmd_release_app(arguments: List[str]) -> None:
     if packages:
         show_newer_versions(packages)
     print()
-    print_info(
-        f"This sets {' and '.join(changes)}, dates the entry in {CHANGELOG}, commits both files and adds the tag."
-    )
+    print_info(f"This sets {' and '.join(changes)}, {dated}, commits these files and adds the tag.")
     merge_first = _must_merge_first(root, s)
     if merge_first:
         print_warn(
@@ -102,8 +109,7 @@ def cmd_release_app(arguments: List[str]) -> None:
         finish_tool("CANCELLED")
         print_info("Nothing was changed.")
         return
-    heading = f"## {version} - {datetime.date.today().isoformat()}"
-    _commit_and_tag(root, changes, text[: entry.start] + heading + text[entry.end :])
+    _commit_and_tag(root, changes, texts)
     print_success(f"{tag} is ready.")
     _show_next_steps(s, tag, entry.notes, merge_first)
 
@@ -143,6 +149,21 @@ def find_entry(changelog: str, version: str) -> Optional[Entry]:
         return None
     notes = changelog[newest.end() : end].strip().replace("\r\n", "\n")
     return Entry(newest.start(), newest.end(), notes)
+
+
+def cite_version(citation: str, version: str, date: str) -> str:
+    """The text of a CITATION.cff with the version and date of the release, where it names them.
+
+    Only the app's own ``version`` and ``date-released`` count, not the indented ones of references.
+    """
+    for key, value in (("version", version), ("date-released", date)):
+        citation = re.sub(
+            rf"""^({key}:)(?:[ \t]*(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s"'#][^\s#]*))?(?=[ \t]*(?:#[^\r\n]*)?\r?$)""",
+            rf'\g<1> "{value}"',
+            citation,
+            flags=re.MULTILINE,
+        )
+    return citation
 
 
 def release_page(repository: str, tag: str, body: str) -> str:
@@ -230,23 +251,31 @@ def _missing_entry(root: Path, version: str) -> str:
     return message
 
 
-def _commit_and_tag(root: Path, changes: Dict[str, str], changelog_text: str) -> None:
-    """Write both files, commit only them and tag the commit; put the files back if the commit fails."""
+def _commit_and_tag(root: Path, changes: Dict[str, str], texts: Dict[str, str]) -> None:
+    """Write the settings and texts, commit only them and tag the commit; put the files back if that fails."""
     version = changes["app_version"]
-    changelog, settings_file = root / CHANGELOG, Path(paths.DEV_SETTINGS_PATH)
-    before = {path: path.read_bytes() for path in (changelog, settings_file)}
+    files = [root / name for name in texts]
+    before = {path: path.read_bytes() for path in (*files, Path(paths.DEV_SETTINGS_PATH))}
     try:
         edit_settings(changes)
-        changelog.write_bytes(changelog_text.encode("utf-8"))
+        for path, text in zip(files, texts.values()):
+            _overwrite(path, text.encode("utf-8"))
         # Nothing to commit when version and date were already written by hand.
-        if _git(root, "status", "--porcelain", "--", CHANGELOG, SETTINGS_FILE):
+        if _git(root, "status", "--porcelain", "--", *texts, SETTINGS_FILE):
             _git(root, "add", "--", CHANGELOG)  # a new changelog is not tracked yet
-            _git(root, "commit", "-m", f"Release {version}", "--", CHANGELOG, SETTINGS_FILE)
+            _git(root, "commit", "-m", f"Release {version}", "--", *texts, SETTINGS_FILE)
     except BaseException:
         for path, content in before.items():
-            path.write_bytes(content)
+            _overwrite(path, content)
         raise
     _git(root, "tag", "v" + version)
+
+
+def _overwrite(path: Path, content: bytes) -> None:
+    """Replace the content of an existing file; Windows refuses "wb" for files hidden by hide_root_items."""
+    with path.open("r+b") as file:
+        file.write(content)
+        file.truncate()
 
 
 def _must_merge_first(root: Path, s: Union[ModuleType, SimpleNamespace]) -> bool:

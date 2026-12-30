@@ -23,6 +23,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     enable_ansi,
     menu_operation,
+    opens_result,
     print_choices,
     print_error,
     print_heading,
@@ -36,16 +37,26 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_checks import cmd_check_pyrefly, cmd_check_ruff, cmd_check_ruff_pyrefly
 from pyapp.DONT_CHANGE.scripts.dev_tools.app_tests import cmd_run_tests, cmd_test_preview
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import clear_tool_result, run_menu_action, show_tool_result
-from pyapp.DONT_CHANGE.scripts.dev_tools.compilation import (
-    cmd_clean_compilation,
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling.build_output import cmd_clean_compilation, cmd_compilation_rebuild
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling.compilation import (
     cmd_compilation_edit,
     cmd_compilation_help,
     cmd_compilation_presets,
-    cmd_compilation_rebuild,
     cmd_compile_app,
     cmd_validate_syntax,
 )
-from pyapp.DONT_CHANGE.scripts.dev_tools.compile_presets import LINUX_CONFIG, configured_preset, preset_menu_groups
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling.compile_presets import (
+    LINUX_CONFIG,
+    configured_preset,
+    preset_menu_groups,
+)
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling.linux_build import (
+    cmd_compile_linux,
+    cmd_run_linux_build,
+    cmd_setup_linux,
+    cmd_test_linux,
+    linux_menu_groups,
+)
 from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
     cmd_clean,
     cmd_remove_shortcuts,
@@ -54,13 +65,6 @@ from pyapp.DONT_CHANGE.scripts.dev_tools.housekeeping import (
     cmd_test,
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.import_times import cmd_import_times
-from pyapp.DONT_CHANGE.scripts.dev_tools.linux_build import (
-    cmd_compile_linux,
-    cmd_run_linux_build,
-    cmd_setup_linux,
-    cmd_test_linux,
-    linux_menu_groups,
-)
 from pyapp.DONT_CHANGE.scripts.dev_tools.migration import cmd_check_migration
 from pyapp.DONT_CHANGE.scripts.dev_tools.package_files import cmd_package_files
 from pyapp.DONT_CHANGE.scripts.dev_tools.package_list import cmd_list_packages
@@ -223,7 +227,7 @@ def cmd_request_feature(_arguments: List[str]) -> None:
 def cmd_check_for_updates(_arguments: List[str]) -> None:
     """Check GitHub for a newer release of the app."""
     from pyapp.DONT_CHANGE.scripts.actions.check_for_updates import update_message
-    from pyapp.DONT_CHANGE.scripts.config import settings
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
     title, message, url = update_message(settings())
     print_heading(title)
@@ -523,8 +527,11 @@ def main() -> None:
             and sys.stdin.isatty()
             and os.environ.get("PYAPP_ENTRYPOINT_NO_PAUSE") != "1"
         ):
-            _offer_output_folder(folder, "q = close")
-            pause_on_success = False
+            if opens_result():
+                _open_output_folder(folder)  # the usual pause follows
+            else:
+                _offer_output_folder(folder, "q = close")
+                pause_on_success = False
     except (LaunchCancelled, EOFError):
         raise
     except (Exception, SystemExit) as error:
@@ -675,7 +682,9 @@ def _run_menu(
         # The menu would otherwise push the result out of sight.
         print()
         folder = result_folder()
-        if folder is None:
+        if folder is None or opens_result():
+            if folder is not None:
+                _open_output_folder(folder)
             wait_for_enter("Press Enter to return to the menu.")
         else:
             _offer_output_folder(folder, "b = back")
@@ -690,13 +699,22 @@ def _offer_output_folder(folder: Path, leave: str) -> None:
     """Open the folder of a result on Enter; any other key leaves, as ``leave`` says."""
     try:
         if ask(f"Open the output folder? (Enter = open, {leave}):").strip().lower() in ("", "y", "yes"):
-            from pyapp.DONT_CHANGE.scripts.app_api_support import show_in_explorer
-
-            parent, selected = (folder.parent, str(folder)) if folder.is_file() else (folder, "")
-            if not show_in_explorer(str(parent), selected, new_window=True):
-                print_error(f"Could not open {folder}.")
+            _open_output_folder(folder)
     except (EOFError, KeyboardInterrupt):
         pass
+
+
+def _open_output_folder(folder: Path) -> None:
+    """Open the folder of a result in Explorer, with the file selected if it is one."""
+    from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import show_in_explorer
+
+    parent, selected = (folder.parent, str(folder)) if folder.is_file() else (folder, "")
+    try:
+        opened = show_in_explorer(str(parent), selected, new_window=True)
+    except OSError:  # the build is fine, only Explorer did not start
+        opened = False
+    if not opened:
+        print_error(f"Could not open {folder}.")
 
 
 def _set_window_title_and_icon(command: str) -> None:
@@ -707,7 +725,7 @@ def _set_window_title_and_icon(command: str) -> None:
     title = os.environ.get("PYAPP_TERMINAL_TITLE")
     if not title:
         try:
-            from pyapp.DONT_CHANGE.scripts.config import settings
+            from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
             name = settings().program_name
         except Exception:
@@ -721,8 +739,8 @@ def _set_window_title_and_icon(command: str) -> None:
 def _tell_about_launcher_update() -> None:
     """check_for_launcher_updates: mention a newer launcher release when the menu opens (once a day online)."""
     try:
-        from pyapp.DONT_CHANGE.scripts.config import settings
         from pyapp.DONT_CHANGE.scripts.github.update_check import tell_about_update
+        from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
         tell_about_update(settings().check_for_launcher_updates)
     except Exception:

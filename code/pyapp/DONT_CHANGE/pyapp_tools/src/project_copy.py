@@ -1,4 +1,4 @@
-"""Keep data/project_files, the copy of the template's files outside DONT_CHANGE, up to date.
+"""Keep data/files, the copy of the template's files outside DONT_CHANGE, up to date.
 
     update_project_files.bat           update the copy (adds, replaces and removes files)
     update_project_files.bat --check   only report differences; exit code 1 when there are any
@@ -25,7 +25,7 @@ import _ui
 import settings_table
 from _paths import DONT_CHANGE_DIR, PROJECT_ROOT
 
-COPY_DIR = DONT_CHANGE_DIR / "data" / "project_files"
+COPY_DIR = DONT_CHANGE_DIR / "data" / "files"
 LAUNCHER_FOLDER = "code/pyapp/DONT_CHANGE/"
 
 
@@ -92,15 +92,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     rows = [("Missing", found.missing), ("Changed", found.changed), ("Not tracked", found.extra)]
     for label, names in rows:
         for name in names:
-            _ui.info(f"{label + ':':12} data/project_files/{name}")
+            _ui.info(f"{label + ':':12} data/files/{name}")
     if table_changed:
         _ui.info(f"Changed:     code/pyapp/{settings_table.TABLE.name}")
     if not table_changed and not any(names for _label, names in rows):
-        _ui.success(f"data/project_files and {settings_table.TABLE.name} are up to date.")
+        _ui.success(f"data/files and {settings_table.TABLE.name} are up to date.")
         return 0
     if arguments.check:
         _ui.error(
-            f"data/project_files or {settings_table.TABLE.name} is out of date. "
+            f"data/files or {settings_table.TABLE.name} is out of date. "
             "Run pyapp_tools/maintain/update_project_files.bat."
         )
         return 1

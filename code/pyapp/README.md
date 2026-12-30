@@ -374,16 +374,21 @@ updates* and *Change version* in the taskbar menu. Both titles show the installe
 It compares the files of the installed release with those of the new one, so no folder has to be declared:
 
 - Files your app shipped are added, replaced or removed. Everything else in the folder stays: settings, window
-  layout, logs, saved files and packages for one PC.
+  layout, logs, saved files and packages for one PC. The configured settings file and `generated/app-data/` are
+  protected even if a release ships files there.
 - A shipped file that was changed on this PC is listed, saved in the backup and replaced. List files that users are
-  meant to edit in `keep_on_update`, for example `["code/presets"]`. If a new version no longer has a changed file, it stays.
+  meant to edit in `keep_on_update`, for example `["code/presets"]`: they stay even if a release ships
+  a new one. If a new version no longer has a changed file, it stays.
 - If the files of the installed release cannot be found on GitHub, nothing is removed.
+- The download is compared with the checksums of the release's files on GitHub. If they differ, nothing is changed. A
+  ZIP given with `--zip` is not compared.
 
 If the app is running, it is closed once you confirm. A new window changes the files after this one closes, then runs
 Setup. From the taskbar menu, this window closes by itself. If a file cannot be written, all files are put
 back. Each update keeps `generated/backups/app-<time>/` with the previous files, a copy of the settings and window
 layout, and `Restore this version.cmd`, which also works after a power cut or when the new version does not start. The
-folder can be deleted. An older version may not read settings saved by a newer one.
+folder can be deleted. After an update that worked, only the newest three stay, so copy your own edits out of an older one in
+time. An older version may not read settings saved by a newer one.
 
 ### Startup timing
 
@@ -406,7 +411,7 @@ function that uses it. Modules that open a device or a window while they are imp
 | `report-problem` | Opens the app's configured problem report form with version details. |
 | `request-feature` | Opens the app's configured feature request form. |
 | `check-for-updates` | Checks GitHub for a newer release of the app and prints the result. |
-| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, commits both, adds the tag and shows the release text. Before it asks to continue, it lists packages with newer versions for the app's Python. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release your app](MANUAL.md#release-your-app). |
+| `release-app [version]` | Prepares a release: refuses uncommitted changes, sets `app_version` and an empty `github_repository`, dates the `## unreleased` entry in `CHANGELOG.md`, updates `version` and `date-released` in an existing `CITATION.cff`, commits these files, adds the tag and shows the release text. Before it asks to continue, it lists packages with newer versions for the app's Python. `version` is `patch`, `minor`, `major` or e.g. `1.2.0`. Never pushes. See [Release your app](MANUAL.md#release-your-app). |
 
 **App checks.** The menu asks for the levels on each run; Enter uses `project`. On the command
 line `project` is the default too:
@@ -562,7 +567,7 @@ The launcher creates and maintains this folder. Change packages and the Python v
 | `pythons/` | Python installed for this project when `python_source = "local"` | Ignored |
 | `self_contained_undo.json` | The settings from before `make-self-contained`, for `undo-self-contained` | Ignored |
 | `uv-cache/` | Local download cache when `uv_cache = "local"` | Ignored |
-| `backups/` | The previous launcher after `update-launcher` and the previous app files after `update-app` | Ignored |
+| `backups/` | The previous launcher after `update-launcher` and the previous app files after `update-app`. Keeps the newest three of each; an update that worked deletes older ones, but never the backup of an interrupted update. | Ignored |
 | `app_files.json` | The files of the installed release after `update-app` | Ignored |
 | `update/` | Temporary: what `update-launcher` or `update-app` downloaded; safe to delete when no update is running | Ignored |
 | `shortcuts_created_by_setup.json` | Shortcuts Setup created on this PC, so it can remove old ones | Ignored |

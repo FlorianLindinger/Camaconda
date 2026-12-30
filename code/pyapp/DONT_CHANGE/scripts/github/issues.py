@@ -161,7 +161,7 @@ def system_lines(
     """
     import platform
 
-    from pyapp.DONT_CHANGE.scripts.config import app_version_text
+    from pyapp.DONT_CHANGE.scripts.settings.config import app_version_text
 
     lines = {
         "App": f"{s.program_name} {app_version_text(s)}".strip(),

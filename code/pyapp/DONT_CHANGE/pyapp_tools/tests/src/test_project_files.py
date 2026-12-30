@@ -1,5 +1,5 @@
 """Turning a launcher-only download into a project: "Create missing project files.cmd", its Python
-tool, and data/project_files, the copy of the template's files it uses (pyapp_tools/src/project_copy.py)."""
+tool, and data/files, the copy of the template's files it uses (pyapp_tools/src/project_copy.py)."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ import support  # noqa: F401 - first: makes the template importable
 
 from project_location import DONT_CHANGE
 from pyapp.DONT_CHANGE.scripts.actions import create_project_files as tool
-from pyapp.DONT_CHANGE.scripts.config import default_setting_expressions
+from pyapp.DONT_CHANGE.scripts.settings.config import default_setting_expressions
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
     import project_copy
@@ -41,7 +41,7 @@ class CreateMissingFilesTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = write_files(Path(folder) / "project", {"code/main.py": b"mine"})
             source = write_files(
-                Path(folder) / "project_files",
+                Path(folder) / "files",
                 {"code/main.py": b"template", "code/tests/test_example.py": b"test", "Setup.cmd": b"@echo off\r\n"},
             )
             result = tool.create_missing_files(source, root)
@@ -182,13 +182,13 @@ class ProjectCopyTests(unittest.TestCase):
         self.assertEqual(
             project_copy.differences(),
             ([], [], []),
-            "data/project_files is out of date: run pyapp_tools/maintain/update_project_files.bat",
+            "data/files is out of date: run pyapp_tools/maintain/update_project_files.bat",
         )
 
 
 @unittest.skipUnless(os.name == "nt", "Windows batch file")
 class MovingTests(unittest.TestCase):
-    """Only the move: without data/project_files the batch file stops before starting Python."""
+    """Only the move: without data/files the batch file stops before starting Python."""
 
     def run_batch(self, launcher: Path) -> Tuple[int, str]:
         launcher.mkdir(parents=True)
@@ -213,7 +213,7 @@ class MovingTests(unittest.TestCase):
             code, output = self.run_batch(root / start)
             self.assertFalse((root / start).exists(), output)
             self.assertTrue((root / expected / BATCH.name).is_file(), output)
-            self.assertIn("project_files", output)  # the moved copy ran and found no project files
+            self.assertIn("data\\files", output)  # the moved copy ran and found no project files
             self.assertEqual(code, 1, output)
 
     def test_a_loose_folder_moves_into_a_new_code_pyapp(self):
@@ -231,7 +231,7 @@ class MovingTests(unittest.TestCase):
             code, output = self.run_batch(launcher)
             self.assertTrue((launcher / BATCH.name).is_file(), output)
             self.assertNotIn("Moving", output)
-            self.assertIn("project_files", output)
+            self.assertIn("data\\files", output)
             self.assertEqual(code, 1, output)
 
     def test_an_existing_launcher_is_not_replaced(self):

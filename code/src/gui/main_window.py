@@ -14,7 +14,7 @@ from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from pyapp.DONT_CHANGE.toolkit.recent_settings import ImportantSettings, RecentSettings
 from pyapp.DONT_CHANGE.toolkit.saved_profile import SavedProfile
 from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
-from pyapp.DONT_CHANGE.toolkit.threads import LoopThread
+from pyapp.DONT_CHANGE.toolkit.threads import LoopThread, collect_garbage_in_gui_thread
 from PySide6.QtCore import QEvent, QLocale, QObject, QPoint, Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QAction,
@@ -26,7 +26,6 @@ from PySide6.QtGui import (
     QResizeEvent,
 )
 from PySide6.QtWidgets import (
-    QApplication,
     QBoxLayout,
     QDockWidget,
     QHBoxLayout,
@@ -47,7 +46,6 @@ from src.gui.camera_chooser import CameraChooser
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.camera_test import CameraTestDialog
 from src.gui.feedback import open_issue_page
-from src.gui.garbage import collect_garbage_in_gui_thread
 from src.gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView
 from src.gui.panels.alignment import AlignmentPanel
 from src.gui.panels.diff import DiffPanel
@@ -164,10 +162,6 @@ class MainWindow(ImageWindow):
             | QLocale.NumberOption.RejectGroupSeparator
         )
         QLocale.setDefault(locale)
-        # Qt rolls down a picture of an opening list, then shows an empty frame before
-        # the real list: it seems to open twice. Remove this with launcher 2.6.0: its lists
-        # fade in (then use its PopupComboBox in label_field.py too).
-        QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
         collect_garbage_in_gui_thread()  # before the worker threads start
         # QObjects of the GUI thread: the worker threads' signals reach them queued
         self.state = WindowState()

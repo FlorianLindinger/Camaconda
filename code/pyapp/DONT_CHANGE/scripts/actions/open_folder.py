@@ -11,10 +11,10 @@ import sys
 from pathlib import Path
 
 from pyapp.DONT_CHANGE.pyapp_settings import DEV_SETTINGS_PATH
-from pyapp.DONT_CHANGE.scripts.app_data import installed_data
-from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.app_api.app_data import installed_data
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
 from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 from pyapp.DONT_CHANGE.scripts.standalone.app_logs import documents_folder
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import make_abs_path_relative_to_file
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
