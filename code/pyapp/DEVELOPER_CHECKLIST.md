@@ -644,8 +644,19 @@ Something is wrong? Fix it on `dev` and start again at step 1. Nothing is public
   ```
 
 - [ ] Write both checksums into `SHA256SUMS.txt`, one line per file: `<checksum> *<file name>`.
-- [ ] In the GitHub release form, attach the `.exe`, the ZIP and `SHA256SUMS.txt`. Use the text of the
-      [last release](https://github.com/FlorianLindinger/Camaconda/releases/latest) as a pattern. Publish.
+- [ ] Write the release text into `release-notes.md`. Use the text of the
+      [last release](https://github.com/FlorianLindinger/Camaconda/releases/latest) as a pattern: **Which download?**
+      comes first and recommends the ZIP. The `.exe` is the backup.
+- [ ] Make a draft with labels, which GitHub shows instead of the file names (only possible with this command, in Git Bash
+      in the folder with the files). Look at the draft on GitHub, then publish it there:
+
+  ```bash
+  gh release create v1.5.0 --draft --verify-tag --title "Camaconda 1.5.0" --notes-file release-notes.md \
+    "Camaconda-1.5.0.zip#Recommended: Camaconda folder (extract, then run Setup)" \
+    "Camaconda-1.5.0-windows.exe#Backup: single .exe without Setup" \
+    "SHA256SUMS.txt#Checksums of both files"
+  ```
+
 - [ ] Open the release page, download the ZIP and run its Setup once, best on another PC.
 - [ ] Look at the README on GitHub: the pictures load.
 - [ ] `git switch dev`
