@@ -54,6 +54,8 @@ nuitka-crash-report.xml
 captures/
 # vendor files a camera type needs on this PC only, e.g. a downloaded wheel
 /code/cameras/*/not_synced_sdk/
+# the README's pictures and videos: a Git worktree of the branch "media"
+/code/readme_media/not_synced_media/
 
 
 # shortcuts in this folder:

@@ -2,13 +2,13 @@
 setlocal EnableExtensions DisableDelayedExpansion
 if not defined PYAPP_TERMINAL_TITLE title %~n0
 rem Makes the pictures and videos of the main README with a simulated beam and opens their folder:
-rem Camaconda-media beside the repository, a Git worktree of the branch "media". Nothing is committed.
+rem not_synced_media beside this file, a Git worktree of the branch "media". Nothing is committed.
 rem Close other programs first, or the videos may stutter. It takes about two minutes.
-rem Arguments go to src/readme_media.py, e.g. --only camaconda.png, or --help.
-rem Batch basics: see pyapp/DONT_CHANGE/B/W.bat.
+rem Arguments go to make_media.py, e.g. --only camaconda.png, or --help.
+rem Batch basics: see ../pyapp/DONT_CHANGE/B/W.bat.
 set "PYTHONUTF8=1"
-set "venv_python=%~dp0pyapp\generated\.venv\Scripts\python.exe"
-for %%i in ("%~dp0..\..\Camaconda-media") do set "media_folder=%%~fi"
+set "venv_python=%~dp0..\pyapp\generated\.venv\Scripts\python.exe"
+set "media_folder=%~dp0not_synced_media"
 set "media_exit_code=1"
 if not exist "%venv_python%" (
     echo Camaconda's Python environment is missing. Run "Setup" in the main folder first.
@@ -20,8 +20,8 @@ if not exist "%media_folder%\" (
     goto :end
 )
 rem Python finds the packages "cameras" and "src" from the code folder.
-pushd "%~dp0"
-"%venv_python%" -m src.readme_media "%media_folder%" %*
+pushd "%~dp0.."
+"%venv_python%" -m readme_media.make_media "%media_folder%" %*
 set "media_exit_code=%ERRORLEVEL%"
 popd
 if "%media_exit_code%"=="0" (

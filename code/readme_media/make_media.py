@@ -1,7 +1,7 @@
 """Make the pictures and videos of the README, always with the same simulated beam.
 
-Run it from the ``code`` folder: ``python -m src.readme_media <folder>``. It takes about two
-minutes, opens Camaconda without taking the keyboard focus and replaces the files in the
+Run it from the ``code`` folder: ``python -m readme_media.make_media <folder>``. It takes
+about two minutes, opens Camaconda without taking the keyboard focus and replaces the files in the
 folder. The videos show real time, so the noise and the last digits differ from run to run.
 """
 
@@ -23,7 +23,6 @@ if TYPE_CHECKING:
     from PySide6.QtCore import QPoint
     from PySide6.QtGui import QImage, QPainter
     from PySide6.QtWidgets import QWidget
-
     from src.gui.main_window import MainWindow
 
 VIDEO_FPS = 10
@@ -49,7 +48,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error(f"{args.folder} is not a folder")
     if args.only is None:
         # one process each: a second window in the same one has an empty 3D view
-        command = [sys.executable, "-m", "src.readme_media", str(args.folder)]
+        command = [sys.executable, "-m", "readme_media.make_media", str(args.folder)]
         return max(
             subprocess.run([*command, "--only", name], check=False).returncode
             for name in makers
@@ -58,7 +57,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     from pyapp.DONT_CHANGE.toolkit.log import setup_logging
     from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication
-
     from src import config
 
     setup_logging()
@@ -89,7 +87,6 @@ class _Stage:
     ) -> None:
         from cameras.simulated import camera
         from PySide6.QtCore import Qt
-
         from src.gui.main_window import MainWindow
 
         def scene(t: float, width: int = 0, height: int = 0) -> list["Beam"]:

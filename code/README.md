@@ -10,7 +10,6 @@ version in the [developer checklist](pyapp/DEVELOPER_CHECKLIST.md#camaconda-rele
 code/
   README.md            this file
   main.py              application entry point
-  Make README media.cmd  makes the main README's pictures and videos (src/readme_media.py)
   cameras/             one folder per camera type (camera.py, settings.py);
                        check.py tests a camera, simulated/ provides the test beam
   src/
@@ -22,13 +21,14 @@ code/
                        message_image
     analysis/          Gaussian fit, ISO 11146 moments, processing, stability, comparison
     performance_test.py  command: what limits the frame rate on this computer
-    readme_media.py    command: makes the pictures and videos of the main README
     licenses/          license texts that the packages do not include
     gui/               main window, image view, docks, power bar, test dialogs,
                        panels/ (one module per tab, and their plots),
                        window/ (the main window's parts: camera with its search and
                        installations, bars, image, captures, status; what they share is in state.py),
                        sidebar/ (one module per sidebar section)
+  readme_media/        Make README media.cmd makes the main README's pictures and videos
+                       in not_synced_media/ (ignored by Git)
   tests/               pytest suite and run_all_tests.cmd
   pyapp/               PyApp-Template launcher; DONT_CHANGE/ is replaced on launcher updates.
                        DONT_CHANGE/toolkit has the reusable Qt widgets, docks, threads, log messages
@@ -40,8 +40,8 @@ code/
 
 They are on the `media` branch, not in the release ZIP. To replace them:
 
-1. Double-click [Make README media.cmd](Make%20README%20media.cmd). In about two minutes it makes all four files with the
-   simulated beam and opens their folder, `Camaconda-media` beside the repository (a Git worktree of that branch).
+1. Double-click [Make README media.cmd](readme_media/Make%20README%20media.cmd). In about two minutes it makes all four files with the
+   simulated beam and opens their folder, `readme_media/not_synced_media` (a Git worktree of that branch).
 2. Look at each file. You can also save a file of your own there, under the same name.
 3. Open a terminal in that folder and publish them:
 

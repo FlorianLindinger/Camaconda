@@ -601,7 +601,7 @@ Camaconda's own steps, in order. Example version: `1.5.0`.
   | `CITATION.cff` | `version` and `date-released` |
   | `CHANGELOG.md` | `## unreleased` becomes `## 1.5.0 - <date>` |
 
-- [ ] If the interface changed: double-click `code/Make README media.cmd`, look at the files and push the `media` branch.
+- [ ] If the interface changed: double-click `code/readme_media/Make README media.cmd`, look at the files and push the `media` branch.
 - [ ] If packages changed: the license part of `README.md`, `THIRD_PARTY_NOTICES.md` and **Advanced → Licenses…**
       name all of them.
 - [ ] Commit and push. Wait until the GitHub checks are green.

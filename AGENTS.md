@@ -23,9 +23,10 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
   `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests
   redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
 - **README pictures and videos** are on the `media` branch, not in the release ZIP. After a visible change of the
-  interface, make them again in a worktree of that branch beside the repository
-  (`git worktree add ../Camaconda-media media`). People double-click `code/Make README media.cmd`. From `code`, run
-  `pyapp\generated\.venv\Scripts\python.exe -m src.readme_media ..\..\Camaconda-media`. Look at each file before you
+  interface, make them again in `code/readme_media/not_synced_media`, a worktree of that branch that Git ignores here
+  (`git worktree add code/readme_media/not_synced_media media`). People double-click
+  `code/readme_media/Make README media.cmd`. From `code`, run
+  `pyapp\generated\.venv\Scripts\python.exe -m readme_media.make_media readme_media\not_synced_media`. Look at each file before you
   commit it there. Push only when asked: the README on GitHub shows the new files at once.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
