@@ -1,18 +1,23 @@
 """Parts of the main window, each without the window."""
 
+import threading
+import time
+import weakref
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, cast
 
 import pytest
 from cameras.base import Source
 from cameras.simulated import SimulatedBeamCamera
+from PySide6.QtCore import QObject, Signal
 from src.core.state import Settings
+from src.gui.garbage import collect_garbage_in_gui_thread
 from src.gui.window.camera import CameraManager
 from src.gui.window.camera_install import CameraInstaller
 from src.gui.window.camera_search import CameraSearch
 from src.gui.window.state import WindowState
 
-from tests.helpers import records
+from tests.helpers import records, run_events_for
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -69,3 +74,35 @@ def test_each_install_entry_opens_its_own_question(
         monkeypatch.setattr(installer, method, records(opened.setdefault(name, [])))
     installer.open_entry(source)
     assert [name for name, calls in opened.items() if calls] == [expected]
+
+
+@pytest.mark.usefixtures("qapp")
+def test_garbage_of_qt_objects_is_never_collected_in_a_worker_thread():
+    # there it can freeze the app: see collect_garbage_in_gui_thread
+    class Part(QObject):
+        changed = Signal()
+
+        def react(self) -> None: ...
+
+    collect_garbage_in_gui_thread()
+    collected_in: list[threading.Thread] = []
+    for _ in range(20):
+        part = Part()
+        part.changed.connect(part.react)
+        vars(part)["itself"] = part  # a cycle: only the collector frees it
+        weakref.finalize(part, lambda: collected_in.append(threading.current_thread()))
+        del part
+
+    kept: list[list[int]] = []
+
+    def work() -> None:
+        kept.extend([number] for number in range(200_000))  # Python would collect now
+
+    worker = threading.Thread(target=work)
+    worker.start()
+    worker.join()
+    assert not collected_in
+    deadline = time.monotonic() + 10
+    while len(collected_in) < 20 and time.monotonic() < deadline:
+        run_events_for(0.05)
+    assert collected_in == [threading.main_thread()] * 20

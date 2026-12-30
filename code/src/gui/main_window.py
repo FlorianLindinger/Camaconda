@@ -47,6 +47,7 @@ from src.gui.camera_chooser import CameraChooser
 from src.gui.camera_preferences import CameraPreferences
 from src.gui.camera_test import CameraTestDialog
 from src.gui.feedback import open_issue_page
+from src.gui.garbage import collect_garbage_in_gui_thread
 from src.gui.image_view import THEME_REFRESH_EVENT_TYPES, ImageView
 from src.gui.panels.alignment import AlignmentPanel
 from src.gui.panels.diff import DiffPanel
@@ -167,6 +168,7 @@ class MainWindow(ImageWindow):
         # the real list: it seems to open twice. Remove this with launcher 2.6.0: its lists
         # fade in (then use its PopupComboBox in label_field.py too).
         QApplication.setEffectEnabled(Qt.UIEffect.UI_AnimateCombo, False)
+        collect_garbage_in_gui_thread()  # before the worker threads start
         # QObjects of the GUI thread: the worker threads' signals reach them queued
         self.state = WindowState()
         self.bars = Bars(self)

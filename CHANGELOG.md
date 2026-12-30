@@ -42,6 +42,7 @@
 - If the separate process for the fit ends, Camaconda starts it again. Before, fits stayed slow until a restart.
 - The comparison report describes the D4σ method correctly. The numbers were right.
 - **M²** opens its files after Excel has saved them, also with semicolons and decimal commas.
+- Fixed a possible, very rare freeze of the window while a measurement runs.
 - A change of the PC clock no longer causes a reconnect or delays the self-correction of thermal cameras.
 - **Alignment**, **Diff**, **Long-term** and **M²** say what to do first while they are empty, most with a button for it.
 

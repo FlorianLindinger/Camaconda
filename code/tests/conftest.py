@@ -1,5 +1,6 @@
 """Shared test setup: make the app importable and run Qt without a screen."""
 
+import gc
 import os
 import sys
 from pathlib import Path
@@ -78,3 +79,4 @@ def window(qapp: "QApplication", tmp_path: Path):
         # Qt's connections still refer to the Python object, which would keep about
         # 30 MB of images and plot data for each test
         vars(win).update(dict.fromkeys(vars(win)))
+        gc.collect()  # not at random during the next test

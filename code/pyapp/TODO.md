@@ -2,7 +2,7 @@
 
 Smart App Control 
 
-optimize the default gui prsentaiton. also on half laptop screen
+optimize the default gui presentation. also on half laptop screen
 look at gui and improve
 
 is everything in important section?
@@ -53,4 +53,4 @@ ask 6.3 to make good readme
 - Send to KL.
 - flir stuff with profile against line and square and circle? or just power in circle and so:
   Several measuring shapes (circle, box, line), each with its own mean, max and sum. FLIR has spot, box, line and ellipse tools. A circle for power in an aperture and a profile along a tilted line fit your TODO.
-  FLIR kind of needed circle roi. maybe have roi as circle option where in roi image view it is square wiht circle in where the cbar ignroes stuff outside but renders
+  FLIR kind of needed circle roi. maybe have roi as circle option where in roi image view it is square with circle in where the cbar ignores stuff outside but renders
