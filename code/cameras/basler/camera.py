@@ -17,7 +17,7 @@ class BaslerCamera(SdkCamera):
 
     type_name = "Basler"
     sdk_module = "pypylon"
-    pip_requirements = (("pypylon", "pypylon"),)
+    pip_requirements = (("pypylon", "pypylon==26.11"),)
     install_hint = "pip install pypylon"
     usb_vendor_ids = (0x2676,)
     setup_url = "https://www.baslerweb.com/en/software/pylon/"

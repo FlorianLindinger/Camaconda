@@ -16,7 +16,11 @@ from cameras.sdk_camera import SdkCamera, float_pair
 # The single .exe can only install wheels. pylablib needs pyft232, which has none, so its
 # installer would take pylablib 0.4.2 of 2020, which fails with today's NumPy. The
 # lightweight package has the same cameras without that requirement.
-_PACKAGE = "pylablib-lightweight" if getattr(sys, "frozen", False) else "pylablib"
+_PACKAGE = (
+    "pylablib-lightweight==1.4.3"
+    if getattr(sys, "frozen", False)
+    else "pylablib==1.4.5"
+)
 
 
 class PylablibCamera(SdkCamera):

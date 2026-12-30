@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     Qt,
     QTimer,
+    QVariantAnimation,
 )
 from PySide6.QtGui import QIcon, QPainter, QPixmap, QWheelEvent
 from PySide6.QtWidgets import (
@@ -36,12 +37,14 @@ from PySide6.QtWidgets import (
 )
 from shiboken6 import isValid
 
-from .base import ValueWidget, literal_ampersands
+from .base import ValueWidget, animations_enabled, literal_ampersands
 from .choices import ChoiceHeader, ChoiceRow
 from .terminal import OutputTerminal
 
 if TYPE_CHECKING:
     from .windows import SidebarWindow
+
+_NO_MAXIMUM = 16777215  # Qt's QWIDGETSIZE_MAX
 
 
 class CollapsibleSection(ValueWidget[bool, QToolButton]):
@@ -63,6 +66,7 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
     """
 
     FIXED_MAX_ENTRIES = 3
+    SLIDE_MS = 120
 
     def __init__(
         self,
@@ -87,10 +91,8 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
         if tooltip:
             self.toggle.setToolTip(tooltip)
         self.toggle.toggled.connect(self._apply_expanded)
-        # only for the user's clicks, and once the opened content has its size
-        self.toggle.clicked.connect(
-            lambda: QTimer.singleShot(0, self, self._scroll_into_view)
-        )
+        self.toggle.clicked.connect(self._on_clicked)
+        self._slide: QVariantAnimation | None = None  # made when first needed
         self.widget = self.toggle
         self.fixed = False  # always open, see the class docstring
         self.content = QWidget()
@@ -161,11 +163,62 @@ class CollapsibleSection(ValueWidget[bool, QToolButton]):
         )
 
     def _apply_expanded(self, expanded: bool) -> None:
+        self._end_slide()
         if not self.fixed:
             self.toggle.setArrowType(
                 Qt.ArrowType.DownArrow if expanded else Qt.ArrowType.RightArrow
             )
         self.content.setVisible(expanded)
+
+    def _on_clicked(self) -> None:
+        if self.fixed:
+            return
+        expanded = self.toggle.isChecked()
+        if animations_enabled() and self.isVisible():
+            self._start_slide(expanded)
+        elif expanded:
+            # once the opened content has its size
+            QTimer.singleShot(0, self, self._scroll_into_view)
+
+    def _start_slide(self, expanded: bool) -> None:
+        """Uncover the content from the top, or cover it again."""
+        self.content.show()
+        width = self.width()
+        height = self.content_layout.totalHeightForWidth(width)
+        if height < 0:  # nothing in it wraps
+            height = self.content_layout.totalSizeHint().height()
+        # the entries keep their places meanwhile instead of being squeezed
+        self.content.resize(width, height)
+        self.content_layout.activate()
+        self.content_layout.setEnabled(False)
+        if self._slide is None:
+            self._slide = QVariantAnimation(self)
+            self._slide.setDuration(self.SLIDE_MS)
+            self._slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._slide.valueChanged.connect(self._show_slide)
+            self._slide.finished.connect(self._end_slide)
+        self._slide.setStartValue(0 if expanded else height)
+        self._slide.setEndValue(height if expanded else 0)
+        self._show_slide(self._slide.startValue())
+        self._slide.start()
+
+    def _show_slide(self, height: int) -> None:
+        if self.content_layout.isEnabled():
+            return  # ended meanwhile
+        self.content.setFixedHeight(height)
+        if self.toggle.isChecked():
+            self._scroll_into_view()
+
+    def _end_slide(self) -> None:
+        if self.content_layout.isEnabled():
+            return
+        self.content_layout.setEnabled(True)
+        if self._slide is not None:
+            self._slide.stop()
+        self.content.setMinimumHeight(0)
+        self.content.setMaximumHeight(_NO_MAXIMUM)
+        self.content.setVisible(self.get())
+        self.content_layout.activate()
 
     def _scroll_into_view(self) -> None:
         """Scroll down to show the start of the opened content if it is out of sight."""

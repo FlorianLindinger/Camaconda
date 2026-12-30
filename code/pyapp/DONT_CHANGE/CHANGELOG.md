@@ -4,6 +4,54 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 ## unreleased
 
+## 2.6.0 - 2026-12-30
+
+- **Fixed: toolkit apps with background threads could freeze**, very rarely. [Details](toolkit/CHANGELOG.md).
+- **Old backups are deleted after an update that worked.** `generated/backups` keeps the newest three of the launcher and the
+  newest three of the app. The backup of an interrupted update always stays. Before, all of them stayed.
+- **Windows builds are now in `compilation/output/<preset>`**, without the folder `windows` between them. Linux builds stay in
+  `output/linux`. Builds in the old `output/windows` stay there: delete them when you no longer need them. A preset named like
+  a folder with several builds, such as `linux`, builds into `linux-build`, so a rebuild cannot delete the others.
+- **The output folder opens when a build has finished**, with the new file selected. For the question as before, set
+  `"open_folder": false` in `all-windows-builds` or `all-linux-builds` of `compilation/modifiable_presets.json`.
+- `DONT_CHANGE/data/project_files` is now `data/files`, which shortens the longest path by 8 characters. Nothing to do. If VS
+  Code reports problems in that folder, change the name in your `.vscode/settings.json` too.
+- **Some internal scripts moved:** in `DONT_CHANGE/scripts`, the settings scripts are now in `settings/`, the helpers of
+  `pyapp_api` in `app_api/` and the build scripts in `dev_tools/compiling/`. Nothing to do unless your code or tests import
+  them. Import only `pyapp_api`, `settings` and the toolkit: everything in `scripts` is internal and can move in any version.
+- **Shared reports hide more secrets:** tokens such as `token=...`, tokens in addresses, `DB_PASS=...`, cookies, JSON Web
+  Tokens and Hugging Face tokens. Still look at a report before you send it.
+- **`update-app` compares the downloaded release with the checksums of its files on GitHub** and changes nothing if they
+  differ or cannot be read. This finds damaged or mixed-up downloads. It does not protect against somebody who controls
+  the repository. A ZIP given with `--zip` is not compared.
+- **Fixed: `update-launcher` could replace files that an open window still used**, if that window stayed open for more
+  than 10 minutes. The update now stops, also if the app was started meanwhile.
+- **Fixed: Setup named a backup folder that does not exist** when it explains how to repair an interrupted launcher update.
+- **Fixed: a browser terminal page that stopped reading**, for example paused in the browser's developer tools, stopped
+  the app and the other pages. The page now catches up when it reads again.
+- **Fixed: "access denied" when two Windows users start the app from the same folder**, or one user starts it both with
+  and without administrator rights.
+- **The crash window reminds people to check the text for passwords** before they share a report, also in compiled apps.
+- Fixed: a download that ended early during Setup showed a traceback instead of what to do.
+- `licenses.txt` recognizes the old name of the LGPL ("GNU Library General Public License") and license expressions with
+  brackets, such as `(MIT OR GPL-3.0-only) AND LGPL-2.1-only`. It also names LGPL packages with exceptions, such as `psycopg2`.
+- **`release-app` updates `CITATION.cff`:** if the project has one, the tool sets `version` and `date-released` in the
+  release commit. Before, you had to do it by hand.
+- The [developer checklist](../DEVELOPER_CHECKLIST.md#8-for-each-release) says in which order to build, test, tag and
+  publish an `.exe`, has a place for your app's own steps and explains what to do if a release goes wrong.
+- **New: `licenses.txt` in a compiled app names its LGPL libraries**, such as PySide6 or FFmpeg in `opencv-python`, where
+  to get their source code and how to use the program with your own version of them. With `github_repository` set, it
+  sends people to your app's source code. `compile-app` tells you what these libraries ask for.
+- **New: `compile-app` warns about packages that are only under the GPL**, such as PyQt6: a program that contains one may
+  be shared only under the GPL, with its source code. The build continues.
+- **New: without a taskbar menu, `compile-app` saves `licenses.txt` beside the `.exe`** and reminds you to share it,
+  because nothing in the program opens it then. GitHub builds add it to the release. If you compile on GitHub, run
+  Setup and commit the updated workflow file.
+- The [developer checklist](../DEVELOPER_CHECKLIST.md#7-before-you-share-it) has a sentence for your README about the
+  licenses in the `.exe`. [For each release](../DEVELOPER_CHECKLIST.md#8-for-each-release), it reminds you to check your
+  license texts after a package change.
+- **Toolkit: lists fade in** and no longer seem to open twice, and sidebar sections slide open and closed. [Details](toolkit/CHANGELOG.md).
+
 ## 2.5.0 - 2026-12-29
 
 - **New: a monthly GitHub issue with newer package versions.** Add `"updates-monthly"` to `github_actions`, run Setup
@@ -121,10 +169,10 @@ What changed for people who update their apps. [Versions](README.md#versions) ex
 
 **What to do:** run `update-launcher`, then Setup. If GitHub builds your `.exe`, commit the changed workflow.
 
-The [developer checklist](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#secure-the-repository-on-github)
+The [developer checklist](data/files/code/pyapp/DEVELOPER_CHECKLIST.md#secure-the-repository-on-github)
 explains step by step which security settings to turn on in your GitHub repository, and why.
-It also explains how to [sign your `.exe` with SignPath](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--sign-the-windows-executable),
-which is free for open-source apps, and how to [get a DOI from Zenodo](data/project_files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--make-your-app-citable-with-a-doi),
+It also explains how to [sign your `.exe` with SignPath](data/files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--sign-the-windows-executable),
+which is free for open-source apps, and how to [get a DOI from Zenodo](data/files/code/pyapp/DEVELOPER_CHECKLIST.md#optional--make-your-app-citable-with-a-doi),
 so that papers can cite your app.
 
 - **Works with immutable releases:** the build workflow creates a draft, adds the files and publishes it last.
@@ -138,7 +186,7 @@ so that papers can cite your app.
 **Clearer default icon:** the three cubes have dark outlines. Apps without their own `icon.png` get it
 with `code/pyapp/icons/regenerate icons.cmd`, then Setup.
 
-The [README](data/project_files/README.md) now walks you through the demo, your first GitHub release
+The [README](data/files/README.md) now walks you through the demo, your first GitHub release
 and updating an app while preserving user data. It also explains every developer setting.
 A 14-second animation shows the same demo crashing under `pythonw.exe` and PyApp-Template.
 The animation and terminal screenshot now load from GitHub, keeping both out of app and

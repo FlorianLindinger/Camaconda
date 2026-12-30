@@ -16,6 +16,8 @@ from src.core.saving import (
     unique_path,
 )
 
+from tests.helpers import returns
+
 RAW = np.full((4, 5), 30000, dtype=np.uint16)
 MINUS = RAW.astype(np.int32) - 29000
 RGB = np.zeros((4, 5, 3), np.uint8)
@@ -805,10 +807,115 @@ def test_after_an_encoder_failure_the_suggested_format_records(
     record(fmt)
     assert recorder.error is not None and other.label in recorder.error
     assert existing.read_bytes() == b"an earlier recording"
-    assert list(tmp_path.iterdir()) == [existing]
+    if fmt.raw and silent:  # only the video is bad
+        kept = tmp_path / "rec_0.tif"
+        assert recorder.kept == recorder.path == kept and kept.name in recorder.error
+        assert len(tifffile.imread(kept)) == 3
+        timing = tmp_path / "rec_0.tif.frames.csv"
+        assert set(tmp_path.iterdir()) == {existing, kept, timing}
+    else:
+        assert recorder.kept is None and list(tmp_path.iterdir()) == [existing]
     record(other)
     assert recorder.error is None and recorder.frames_written == 3
     assert (tmp_path / f"rec{other.ending}").stat().st_size > 100
+
+
+@pytest.mark.parametrize(
+    "fmt", [RecordingFormat.RAW_TIFF, RecordingFormat.RAW_TIFF_MP4]
+)
+def test_a_full_disk_keeps_the_raw_frames_written_so_far(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: RecordingFormat
+):
+    import csv
+
+    write = tifffile.FileHandle.write
+    room = 60_000
+
+    def write_until_full(handle: tifffile.FileHandle, data: bytes) -> int:
+        nonlocal room
+        part = memoryview(data).cast("B")
+        if len(part) <= room:
+            room -= len(part)
+            return write(handle, part)
+        write(handle, part[:room])
+        room = 0
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(tifffile.FileHandle, "write", write_until_full)
+    existing = tmp_path / "rec.tif"
+    existing.write_bytes(b"an earlier recording")
+    finished: list[Path] = []
+    recorder = VideoRecorder(finished.append)
+    recorder.start(tmp_path / "rec", fmt, PowerScale(0, 65535), 30, overwrite=True)
+    noise = np.random.default_rng(0).integers(0, 4096, (30, 64, 64), np.uint16)
+    for frame in noise:
+        recorder.add(frame, np.zeros((64, 64, 3), np.uint8))
+    recorder.stop()
+    count = recorder.frames_written
+    kept = tmp_path / "rec_incomplete.tif"
+    timing = tmp_path / "rec_incomplete.tif.frames.csv"
+    assert 0 < count < 30 and finished == [kept] and recorder.kept == kept
+    assert "No space left" in (recorder.error or "")
+    assert f"up to frame {count} is kept: {kept.name}" in (recorder.error or "")
+    with tifffile.TiffFile(kept) as tif:  # without the half-written page
+        assert len(tif.pages) == count
+        np.testing.assert_array_equal(tif.asarray(), noise[:count])
+    with timing.open(encoding="utf-8") as stream:
+        assert len(list(csv.DictReader(stream))) == count
+    assert set(tmp_path.iterdir()) == {existing, kept, timing}
+    assert existing.read_bytes() == b"an earlier recording"
+
+
+def test_a_recording_that_cannot_replace_a_file_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    original_replace = Path.replace
+
+    def replace(source: Path, target: Path) -> Path:
+        if target.name == "rec.tif.frames.csv":  # open in Excel
+            raise PermissionError("locked")
+        return original_replace(source, target)
+
+    monkeypatch.setattr(Path, "replace", replace)
+    existing = tmp_path / "rec.tif"
+    existing.write_bytes(b"an earlier recording")
+    recorder = VideoRecorder()
+    recorder.start(
+        tmp_path / "rec",
+        RecordingFormat.RAW_TIFF,
+        PowerScale(0, 65535),
+        30,
+        overwrite=True,
+    )
+    recorder.add(RAW, None)
+    recorder.stop()
+    assert "is complete: rec_0.tif" in (recorder.error or "")
+    np.testing.assert_array_equal(tifffile.imread(tmp_path / "rec_0.tif"), RAW)
+    assert existing.read_bytes() == b"an earlier recording"
+
+
+def test_a_recording_ends_normally_before_the_disk_is_full(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    from types import SimpleNamespace
+
+    from src import config
+
+    usage = SimpleNamespace(free=config.RECORDING_RESERVE_BYTES - 1)
+    monkeypatch.setattr("src.core.saving.shutil.disk_usage", returns(usage))
+    recorder = VideoRecorder()
+    path = recorder.start(
+        tmp_path / "rec", RecordingFormat.RAW_TIFF, PowerScale(0, 65535), 30
+    )
+    recorder.add(RAW, None)
+    deadline = time.monotonic() + 3
+    while recorder.is_recording and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not recorder.is_recording
+    recorder.stop()
+    assert recorder.error is None and not recorder.completed
+    np.testing.assert_array_equal(tifffile.imread(path), RAW)
+    assert "of disk space left" in capsys.readouterr().out
 
 
 def test_failure_installing_a_companion_rolls_back_both_files(

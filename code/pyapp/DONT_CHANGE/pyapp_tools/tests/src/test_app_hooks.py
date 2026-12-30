@@ -16,8 +16,8 @@ from project_location import DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.github import app_hooks
+from pyapp.DONT_CHANGE.scripts.settings import config
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
     import check_app
@@ -209,7 +209,7 @@ class HookChecksTests(unittest.TestCase):
                 self.assertEqual(run_app_hooks.launcher_uv(), "", "a uv that is gone is not used")
 
     def test_unreadable_settings_still_run_the_leak_check(self):
-        with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", side_effect=ValueError("broken")):
+        with mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.settings", side_effect=ValueError("broken")):
             self.assertEqual(tuple(run_app_hooks.wanted_checks()), ("leaks",))
 
     def test_staged_app_files_skip_the_launcher_generated_files_and_excluded_folders(self):

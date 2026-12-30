@@ -4,22 +4,26 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import itertools
 import json
 import os
 import re
 import shutil
+import statistics
 import subprocess
 import tempfile
 import time
 import uuid
 import zipfile
+from functools import partial
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple, TypeVar
 
 import _background
 import _ui
 from _paths import PROJECT_ROOT, check_temp_dir
 
+T = TypeVar("T")
 DEFAULT_VM = "PyApp-Windows11"
 # Tested as well once it exists (setup_windows_vm.bat, choice 5).
 WINDOWS_10_VM = "PyApp-Windows10"
@@ -29,9 +33,19 @@ SCRIPT_REPORT_SECONDS = 300
 # for three minutes means the whole VM stopped (seen with VirtualBox on Hyper-V), not the launcher.
 FREEZE_CHECK_SECONDS = 60
 FREEZE_SECONDS = 180
+# A guest that freezes before its tests begin says nothing about the launcher, so more new guests are allowed then.
+TRIES_BEFORE_TESTS = 4
+TRIES_DURING_TESTS = 2
+# A new launcher counts as slower only if both are exceeded: the medians differ by this much ...
+SLOWER_SECONDS, SLOWER_SHARE = 0.2, 0.1
+# ... and its start is the slower one in this share of all pairs of starts. For 10 starts of each version, chance
+# alone gets there about once in 100 tests (Mann-Whitney test).
+SLOWER_PAIRS = 0.81
+STARTUP_LIMIT_SECONDS = 30.0
 GUEST_SCRIPTS = (
     "windows_probe.py",
     "windows_steps.py",
+    "windows_startup.py",
     "windows_desktop.py",
     "windows_situations.py",
     "windows_ui.ps1",
@@ -42,6 +56,7 @@ STEPS = (
     "interrupted-install",
     "package-recovery",
     "portable-copy",
+    "startup-time",
     "window-and-tray",
     "instances",
     "download",
@@ -173,7 +188,7 @@ def check_zip(
             raise RuntimeError(f"Missing guest input: {package}")
         started = time.monotonic()
         try:
-            _boot_again_after_freeze(binary, vm, package, output, timeout, steps)
+            boot_again_after_freeze(partial(_boot, binary, vm, package, output, timeout, steps), output)
         except GuestFailure as error:
             _show_results(output, vm)
             portable = output / "offline.zip"
@@ -193,12 +208,11 @@ def check_zip(
         raise RuntimeError("The ZIP changed during the Windows test.")
     if desktop_failure is not None:
         raise desktop_failure
+    if not steps or "startup-time" in steps:
+        compare_startup(folder / "online/startup.json")
     if steps:
         _ui.success(f"Passed, but only these checks ran: {', '.join(steps)}")
         return
-    # The baseline is a time measured on the Windows 11 VM.
-    baseline = None if vm == WINDOWS_10_VM else os.environ.get("PYAPP_STARTUP_BASELINE")
-    compare_startup(folder / "online/startup.json", baseline)
     _ui.success(f"Clean Windows passed online and offline. SHA-256 {digest}")
 
 
@@ -263,21 +277,76 @@ def vm_exists(name: str) -> bool:
     return any(line.startswith(f'"{name}" ') for line in listed.splitlines())
 
 
-def compare_startup(current: Path, baseline: Optional[str]) -> None:
-    """Compare median warm shortcut starts with the previous release on this VM."""
-    seconds = float(json.loads(current.read_text(encoding="utf-8"))["median"])
-    limit = 30.0
-    if baseline:
-        previous = float(json.loads(Path(baseline).read_text(encoding="utf-8"))["median"])
-        if not 0 < previous <= limit:
-            raise RuntimeError("Invalid previous release startup median.")
-        limit = min(limit, previous + max(0.5, previous * 0.25))
-        _ui.info(f"Previous release median {previous:.2f} s")
-    else:
-        _ui.warn("No previous release supplied. Only the absolute startup limit is checked.")
-    _ui.info(f"Median shortcut startup {seconds:.2f} s, limit {limit:.2f} s")
-    if not 0 < seconds <= limit:
-        raise RuntimeError("Startup outside the allowed range.")
+def compare_startup(measured: Path) -> None:
+    """Raise if apps start clearly slower than with the last release, both measured in turn (windows_startup.py).
+
+    The starts of one version differ by more than a second in a VM, so a slower median alone proves nothing.
+    """
+    seconds = json.loads(measured.read_text(encoding="utf-8"))
+    current, previous = seconds["current"], seconds.get("previous", [])
+    median = statistics.median(current)
+    _ui.info(f"Startup {median:.2f} s (median of {len(current)})")
+    if not 0 < median <= STARTUP_LIMIT_SECONDS:
+        raise RuntimeError(f"Apps need {median:.2f} s to start, more than {STARTUP_LIMIT_SECONDS:.0f} s.")
+    if not previous:
+        _ui.warn("Not compared with the last release: this copy has no version tags. Get them with: git fetch --tags")
+        return
+    before = statistics.median(previous)
+    slower = sum(new > old for new in current for old in previous) / (len(current) * len(previous))
+    _ui.info(
+        f"Last release {before:.2f} s (median of {len(previous)}); this one was slower in {slower:.0%} of all pairs"
+    )
+    if median - before > max(SLOWER_SECONDS, before * SLOWER_SHARE) and slower >= SLOWER_PAIRS:
+        raise RuntimeError(
+            f"Apps start clearly slower than with the last release: {median:.2f} s, before {before:.2f} s."
+        )
+
+
+def boot_again_after_freeze(boot: Callable[[], T], output: Path) -> T:
+    """The result of ``boot``, which runs again in a new clone if the guest froze.
+
+    Parameters
+    ----------
+    boot
+        Runs one guest. It raises GuestFrozen for a frozen one.
+    output
+        Its evidence folder. The one of a frozen guest moves to <name>-froze, -froze-2 and so on.
+        Once the tests begin it has a bootstrap.log; fewer new guests are allowed after such a freeze.
+    """
+    during_tests = 0
+    for number in itertools.count(1):
+        try:
+            return boot()
+        except GuestFrozen as error:
+            during_tests += (output / "bootstrap.log").exists()
+            if during_tests >= TRIES_DURING_TESTS or number >= TRIES_BEFORE_TESTS:
+                raise
+            _ui.warn(f"{error} Starting a new guest ({number + 1} of at most {TRIES_BEFORE_TESTS}).")
+            output.rename(output.with_name(f"{output.name}-froze" + (f"-{number}" if number > 1 else "")))
+            output.mkdir()
+    raise AssertionError("unreachable")
+
+
+class ScreenWatch:
+    """Notices that a guest froze, from pictures of its screen."""
+
+    def __init__(self, screen: Callable[[], bytes], output: Path) -> None:
+        self._screen, self._output = screen, output
+        self._picture, self._changed, self._next_look = b"", time.monotonic(), 0.0
+
+    def look(self, now: float) -> None:
+        """Take a picture if it is time for one; raises GuestFrozen after three minutes without a change."""
+        if now < self._next_look:
+            return
+        picture = self._screen()
+        if picture != self._picture:
+            self._picture, self._changed = picture, now
+        elif now - self._changed >= FREEZE_SECONDS:
+            raise GuestFrozen(
+                f"The guest froze: its screen has not changed for {FREEZE_SECONDS // 60} minutes "
+                f"(see desktop.png and VBox.log in {self._output})."
+            )
+        self._next_look = now + FREEZE_CHECK_SECONDS
 
 
 def main() -> int:
@@ -325,9 +394,9 @@ def main() -> int:
 def _write_template_zip(launcher: Path, target: Path) -> None:
     """The ZIP a new user downloads: the whole template, made from the launcher ZIP under test.
 
-    data/project_files in the launcher holds every template file outside DONT_CHANGE but the icons.
+    data/files in the launcher holds every template file outside DONT_CHANGE but the icons.
     """
-    root, copies = "PyApp-Template-main/", "DONT_CHANGE/data/project_files/"
+    root, copies = "PyApp-Template-main/", "DONT_CHANGE/data/files/"
     with zipfile.ZipFile(launcher) as source, zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as template:
         for name in source.namelist():
             if name.endswith("/"):
@@ -337,6 +406,17 @@ def _write_template_zip(launcher: Path, target: Path) -> None:
                 template.writestr(root + name[len(copies) :], source.read(name))
         for icon in sorted((PROJECT_ROOT / "code/pyapp/icons").glob("*.ico")):
             template.write(icon, f"{root}code/pyapp/icons/{icon.name}")
+
+
+def _write_last_release(target: Path) -> None:
+    """The launcher of the last release, to compare the startup time with; nothing in a copy without tags."""
+    import test_fresh_clone
+    import test_update
+
+    release = test_update.last_release(test_fresh_clone.git("tag", "--list", "v*").split())
+    if release:
+        _ui.info(f"Startup is compared with {release}")
+        test_update.build_candidate(target, release, version="")
 
 
 def _registered_virtualbox_folder() -> str:
@@ -432,6 +512,8 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int, step
             (source / "offline.txt").write_text(digest, encoding="ascii")
         else:
             _write_template_zip(waiting, source / "template.zip")
+            if not steps or "startup-time" in steps:
+                _write_last_release(source / "previous.zip")
         clone_vm(run, vm, clone, base)
         try:
             details = run("showvminfo", clone, "--machinereadable")
@@ -499,19 +581,6 @@ def _boot(binary: Path, vm: str, archive: Path, output: Path, timeout: int, step
             raise RuntimeError("The ZIP changed during the Windows test.")
 
 
-def _boot_again_after_freeze(
-    binary: Path, vm: str, package: Path, output: Path, timeout: int, steps: Sequence[str] = ()
-) -> None:
-    """_boot, and once more in a new clone when the first guest froze; its evidence moves to <mode>-froze."""
-    try:
-        _boot(binary, vm, package, output, timeout, steps)
-    except GuestFrozen as error:
-        _ui.warn(f"{error} Starting a new guest once more.")
-        output.rename(output.with_name(output.name + "-froze"))
-        output.mkdir()
-        _boot(binary, vm, package, output, timeout, steps)
-
-
 def _wait_for_guest(
     output: Path,
     digest: str,
@@ -522,19 +591,11 @@ def _wait_for_guest(
     deadline = time.monotonic() + timeout
     users = ""
     script_deadline = 0.0
-    picture, changed, next_look = b"", time.monotonic(), 0.0
+    watch = ScreenWatch(screen, output) if screen is not None else None
     while not (output / "done").is_file():
         now = time.monotonic()
-        if screen is not None and now >= next_look:
-            current = screen()
-            if current != picture:
-                picture, changed = current, now
-            elif now - changed >= FREEZE_SECONDS:
-                raise GuestFrozen(
-                    f"The guest froze: its screen has not changed for {FREEZE_SECONDS // 60} minutes "
-                    f"(see desktop.png and VBox.log in {output})."
-                )
-            next_look = now + FREEZE_CHECK_SECONDS
+        if watch is not None:
+            watch.look(now)
         if not users:
             users = signed_in()
             if users:

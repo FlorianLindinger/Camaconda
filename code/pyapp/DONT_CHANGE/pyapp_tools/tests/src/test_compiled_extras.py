@@ -23,7 +23,7 @@ import project_location
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import app_api_support
+from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 from pyapp.DONT_CHANGE.scripts.compiled import console, extras, lifecycle, update
 from pyapp.DONT_CHANGE.scripts.standalone import app_update_hint, text_dialog
 

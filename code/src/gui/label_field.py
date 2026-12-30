@@ -3,12 +3,12 @@
 from collections.abc import Callable, Iterable
 
 from pyapp.DONT_CHANGE.toolkit.base import ValueWidget
+from pyapp.DONT_CHANGE.toolkit.choices import PopupComboBox
 from PySide6.QtCore import QSignalBlocker, QSize
-from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import QComboBox, QCompleter, QHBoxLayout, QLabel
 
 
-class LabelField(ValueWidget[str, QComboBox]):
+class LabelField(ValueWidget[str, PopupComboBox]):
     """Editable list of recent labels; Enter calls ``on_enter``."""
 
     def __init__(
@@ -17,7 +17,7 @@ class LabelField(ValueWidget[str, QComboBox]):
         super().__init__()
         self.trigger_function = on_change
         self._extra_width = 0
-        self.widget = _LabelBox()
+        self.widget = PopupComboBox()
         self.widget.setEditable(True)
         self.widget.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         # completing would turn a typed "beam_1" into a recent "beam_10" on Enter
@@ -79,8 +79,3 @@ class LabelField(ValueWidget[str, QComboBox]):
 # --- Private helpers ---
 
 _WIDTH_STEP = 40  # [px]
-
-
-class _LabelBox(QComboBox):
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        event.ignore()  # scrolling past it must never change the label

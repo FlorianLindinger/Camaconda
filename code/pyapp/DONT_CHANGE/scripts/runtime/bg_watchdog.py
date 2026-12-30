@@ -23,9 +23,7 @@ from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Union
 # Last, so app modules named like standard-library modules (code/random.py, ...) cannot shadow them.
 sys.path.append(str(Path(__file__).resolve().parents[4]))
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.app_data import installed_data
-from pyapp.DONT_CHANGE.scripts.config import main_script_path
-from pyapp.DONT_CHANGE.scripts.config import settings as load_settings
+from pyapp.DONT_CHANGE.scripts.app_api.app_data import installed_data
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     print_info,
     set_terminal_app_id,
@@ -64,6 +62,8 @@ from pyapp.DONT_CHANGE.scripts.runtime.run_setup import (
     wrapper_config,
 )
 from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry, unique_log_path
+from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path
+from pyapp.DONT_CHANGE.scripts.settings.config import settings as load_settings
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import atomic_json, make_abs_path_relative_to_file
 from pyapp.DONT_CHANGE.scripts.standalone.processes import (
     create_own_job,

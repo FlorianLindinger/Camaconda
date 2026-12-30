@@ -458,7 +458,7 @@ def test_power_episodes_merge_short_dips_and_keep_their_limit(
     loop, _settings, _shared = make_loop(monkeypatch, [])
     clock = [0.0]
     monkeypatch.setattr(
-        power_watch, "time", types.SimpleNamespace(time=lambda: clock[0])
+        power_watch, "time", types.SimpleNamespace(monotonic=lambda: clock[0])
     )
 
     def frame(percent: float, limit: float, at: float) -> None:
@@ -1219,6 +1219,101 @@ def test_symmetric_worker_fit_stays_circular_with_uneven_downsampling(
     assert result[5] == 0
 
 
+@pytest.mark.parametrize(
+    ("shape", "diameters", "angle"),
+    [
+        ((1200, 1920), (20, 20), 0),
+        ((3000, 4096), (20, 20), 0),  # below one pixel of the shrunk image
+        ((1200, 1920), (60, 30), 40),
+        ((64, 1600), (38.4, 19.2), 30),  # a long, thin region
+        ((40, 1600), (24, 12), 30),
+    ],
+)
+def test_small_beams_in_large_images_keep_their_size_and_angle(
+    monkeypatch: pytest.MonkeyPatch,
+    shape: tuple[int, int],
+    diameters: tuple[float, float],
+    angle: float,
+):
+    center = (shape[1] * 0.43, shape[0] * 0.52)
+    image = _beam(shape, center, diameters, angle)
+    image += np.random.default_rng(1).normal(0, 3, shape).astype(np.float32)
+    settings, shared = Settings(), SharedData()
+    loop = FitLoop(settings, shared)
+    monkeypatch.setattr(loop, "_run", _fit_in_process)
+    region = (image, 100, 50)
+    full = (shape[0] + 100, shape[1] + 200)
+    job = present(
+        fit_loop.make_fit_job(full, region, settings, PowerScale(0, 4095), False)
+    )
+    fit = present(loop.fit(job))
+    assert fit[1:3] == pytest.approx((center[0] + 100, center[1] + 50), abs=0.1)
+    assert sorted(fit[3:5], reverse=True) == pytest.approx(diameters, rel=0.01)
+    if angle:
+        from src.analysis.processing import FitSummary
+
+        summary = FitSummary.from_fit(fit, None)
+        assert summary.angle_deg == pytest.approx(180 - angle, abs=0.5)
+
+
+def test_a_second_beam_outside_the_refined_crop_still_counts_as_an_error(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    shape = (1200, 1920)
+    image = _beam(shape, (500, 600), (40, 40)) + _beam(shape, (1200, 600), (40, 40))
+    loop = FitLoop(Settings(), SharedData())
+    monkeypatch.setattr(loop, "_run", _fit_in_process)
+    fit = present(loop.fit(FitJob(0, image)))
+    assert fit[3] == pytest.approx(40, rel=0.01) and fit[7] > 0.4
+
+
+def test_the_fit_process_is_started_again_after_a_pause(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    from concurrent.futures import Future
+    from concurrent.futures.process import BrokenProcessPool
+
+    clock = types.SimpleNamespace(now=100.0)
+    monkeypatch.setattr(fit_loop.time, "monotonic", lambda: clock.now)
+    pools: list[object] = []
+    outcome: BaseException | str = BrokenProcessPool("ended")
+
+    class Pool:
+        def __init__(self, **_options: object) -> None:
+            pools.append(self)
+
+        def submit(self, *_args: object) -> Future[object]:
+            future: Future[object] = Future()
+            if isinstance(outcome, BaseException):
+                future.set_exception(outcome)
+            else:
+                future.set_result(outcome)
+            return future
+
+        def shutdown(self, **_options: object) -> None:
+            pass
+
+    monkeypatch.setattr(fit_loop, "ProcessPoolExecutor", Pool)
+    monkeypatch.setattr(fit_loop, "call_by_name", returns("in this process"))
+    loop = FitLoop(Settings(), SharedData())
+    assert loop._run(()) == loop._run(()) == "in this process"
+    assert len(pools) == 1  # no new process during the pause
+    clock.now += config.FIT_WORKER_RESTART_S
+    outcome = "in the worker"
+    assert loop._run(()) == "in the worker" and len(pools) == 2
+    outcome = ValueError("an error of one fit")
+    with pytest.raises(ValueError, match="one fit"):
+        loop._run(())
+    outcome = "in the worker"
+    assert loop._run(()) == "in the worker" and len(pools) == 2
+
+    outcome = BrokenProcessPool("ended")
+    for _ in range(config.FIT_WORKER_MAX_FAILURES + 3):
+        assert loop._run(()) == "in this process"
+        clock.now += config.FIT_WORKER_RESTART_S
+    assert len(pools) == 1 + config.FIT_WORKER_MAX_FAILURES
+
+
 def test_contours_are_reused_up_to_the_chosen_rate(
     monkeypatch: pytest.MonkeyPatch, qapp: QApplication
 ):
@@ -1303,6 +1398,10 @@ def test_fit_limits_follow_the_job_that_produced_the_result(
         loop.step()
         assert shared.fit_result.get() is result
         assert shared.fit_limit_result.get() == (result, reasons)
+        # the image is small enough to be fitted as it is
+        assert shared.fitted_beam_px.get() == (result, result[3:5])
+    shared.invalidate_fit()
+    assert shared.fitted_beam_px.get() is None
 
 
 def test_fit_width_job_distinguishes_roi_and_micrometer_caps(
@@ -1933,6 +2032,19 @@ def test_untested_camera_types_warn_on_connect(
 
 
 # --- Private helpers ---
+
+
+def _beam(
+    shape: tuple[int, int],
+    center: tuple[float, float],
+    diameters: tuple[float, float],
+    angle_deg: float = 0,
+) -> np.ndarray:
+    y, x = np.mgrid[: shape[0], : shape[1]]
+    c, s = np.cos(np.radians(angle_deg)), np.sin(np.radians(angle_deg))
+    x, y = x - center[0], y - center[1]
+    along, across = (x * c + y * s) / diameters[0], (y * c - x * s) / diameters[1]
+    return (1000 * np.exp(-8 * (along**2 + across**2))).astype(np.float32)
 
 
 def _fit_in_process(args: tuple[Any, ...]) -> FitResult | None:  # fit arguments

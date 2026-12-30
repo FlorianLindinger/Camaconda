@@ -155,6 +155,7 @@ class Session:
         self.lock = threading.Lock()
         self.clients: Set[WebSocket] = set()
         self.history = bytearray()
+        self.output_end = 0  # bytes of output so far, also those no longer in the history
         self.ever_connected = threading.Event()
         self.last_disconnect = time.monotonic()
         self.output_done = threading.Event()
@@ -181,15 +182,22 @@ class Session:
                     break
                 with self.lock:
                     self.history.extend(data)
+                    self.output_end += len(data)
+                    end = self.output_end
                     if len(self.history) > HISTORY_LIMIT:
                         # Cut after a line break, so the replay does not start inside an escape sequence.
                         cut = self.history.find(b"\n", len(self.history) - HISTORY_LIMIT)
                         del self.history[: cut + 1 if cut >= 0 else len(self.history) - HISTORY_LIMIT]
                     clients = list(self.clients)
                 for client in clients:
-                    self._send(client, lambda c=client, d=data: c.send(0x2, d))
+                    self._send(client, lambda c=client, d=data, e=end: c.send_output(d, e))
         finally:
             self.output_done.set()
+
+    def replay(self) -> Tuple[bytes, int]:
+        """The history and the position where it ends, for a page that fell behind."""
+        with self.lock:
+            return bytes(self.history), self.output_end
 
     def broadcast(self, message: Dict[str, Any]) -> None:
         with self.lock:

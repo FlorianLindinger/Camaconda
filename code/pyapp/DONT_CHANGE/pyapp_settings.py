@@ -29,7 +29,7 @@ def make_abs(x: str) -> str:
 #   MINOR: new features, nothing breaks; replace DONT_CHANGE (new settings fall back to their
 #          defaults, new optional files outside it may be copied)
 #   MAJOR: something breaks; replace DONT_CHANGE and follow the steps in CHANGELOG.md
-LAUNCHER_VERSION = "2.5.0"
+LAUNCHER_VERSION = "2.6.0"
 # Where new launcher versions are published (scripts/github/update_check.py asks its latest release).
 TEMPLATE_REPOSITORY = "FlorianLindinger/PyApp-Template"
 MINIMUM_PYTHON = (3, 8)                             # oldest Python the launcher code supports
@@ -54,7 +54,7 @@ traceback_lines_after: int = 3
 
 # ------------------------
 # folders
-# The batch bootstrap (DONT_CHANGE/bootstrap/*.bat) uses the same fixed
+# The batch bootstrap (DONT_CHANGE/scripts/bootstrap/*.bat) uses the same fixed
 # relative locations. UPDATE those files and code/pyapp/.gitignore when moving one.
 
 DONT_CHANGE_DIR = make_abs(".")
@@ -422,7 +422,7 @@ POWERSHELL_EXE = WINDOWS_DIR + "\\System32\\WindowsPowerShell\\v1.0\\powershell.
 
 LOCAL_UV_DIR = GENERATED_DIR + "\\uv"                 # uv.exe when installed locally
 LOCAL_UV_EXE = LOCAL_UV_DIR + "\\uv.exe"
-# Per-user uv, not on PATH: fetched when the usual uv is too old for a Python. UPDATE scripts/bootstrap/resolve_runtime.* too.
+# Per-user uv, not on PATH: fetched when the usual uv is too old for a Python. UPDATE scripts/bootstrap/runtime_uv.py too.
 SHARED_UV_EXE = (os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) + "\\PyApp-Template\\uv\\uv.exe"
 LOCAL_PYTHONS_DIR = GENERATED_DIR + "\\pythons"       # uv-managed Pythons when python_source = "local"
 SELF_CONTAINED_UNDO_PATH = GENERATED_DIR + "\\self_contained_undo.json"  # settings before make-self-contained

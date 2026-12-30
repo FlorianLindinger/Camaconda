@@ -18,7 +18,7 @@ from project_location import DONT_CHANGE
 
 def launcher_python_files(root: Path = DONT_CHANGE) -> List[Path]:
     # Skip temporary work before descending into it. The app copy runs on the app's own Python.
-    excluded = {root / "tmp", root / "data" / "project_files"}
+    excluded = {root / "tmp", root / "data" / "files"}
     sources = []
     for folder, directories, files in os.walk(root):
         path = Path(folder)
@@ -31,7 +31,7 @@ class SourceTests(unittest.TestCase):
     def test_source_scan_skips_temporary_files_and_the_app_copy(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            for name in ("app_api.py", "scripts/tool.py", "tmp/run/probe.py", "data/project_files/code/main.py"):
+            for name in ("app_api.py", "scripts/tool.py", "tmp/run/probe.py", "data/files/code/main.py"):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()

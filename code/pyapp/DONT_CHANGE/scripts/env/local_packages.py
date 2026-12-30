@@ -10,10 +10,10 @@ from types import ModuleType, SimpleNamespace
 from typing import Dict, List, Optional, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import requirement_key
 from pyapp.DONT_CHANGE.scripts.console_tools import print_warn
 from pyapp.DONT_CHANGE.scripts.env.uv import run_uv_captured
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings.config import requirement_key
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import atomic_json
 
 

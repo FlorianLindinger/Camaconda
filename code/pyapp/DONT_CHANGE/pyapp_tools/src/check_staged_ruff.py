@@ -61,7 +61,7 @@ def app_excluded_folders() -> List[str]:
     """app_check_exclude_folders from developer_settings.py ([] when it cannot be read)."""
     sys.path.insert(0, str(PROJECT_ROOT / "code"))
     try:
-        from pyapp.DONT_CHANGE.scripts.config import app_check_excludes, settings
+        from pyapp.DONT_CHANGE.scripts.settings.config import app_check_excludes, settings
 
         return app_check_excludes(getattr(settings(), "app_check_exclude_folders", [])) or []
     except Exception as error:  # a broken settings file must not skip the Ruff check

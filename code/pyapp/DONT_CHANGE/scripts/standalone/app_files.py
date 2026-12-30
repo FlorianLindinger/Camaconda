@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import posixpath
+import re
 import shutil
 import stat
 import sys
@@ -62,17 +63,50 @@ class Release:
             roots = [name[: -len(MARKER)] for name in names if name == MARKER or name.endswith("/" + MARKER)]
             if not roots:
                 raise OSError(f"{archive.name} is not a release of an app: it has no {MARKER}.")
-            self._root = min(roots, key=len)
-            self.names = [name[len(self._root) :] for name in names if name.startswith(self._root)]
+            self.root = min(roots, key=len)  # the ZIP's own top folder
+            self.names = [name[len(self.root) :] for name in names if name.startswith(self.root)]
             for name in self.names:
                 _require_safe(name)
             if len({name.casefold() for name in self.names}) != len(self.names):
                 raise OSError(f"{archive.name} has file names that differ only in upper and lower case.")
-            self.files = {name: hashlib.sha256(bundle.read(self._root + name)).hexdigest() for name in self.names}
+            self.files = {name: hashlib.sha256(bundle.read(self.root + name)).hexdigest() for name in self.names}
 
     def read(self, name: str) -> bytes:
         with zipfile.ZipFile(self.archive) as bundle:
-            return bundle.read(self._root + name)
+            return bundle.read(self.root + name)
+
+
+def differing_from_git(release: Release, entries: Dict[str, str]) -> List[str]:
+    """The files of a source archive that are not those of its Git commit.
+
+    Parameters
+    ----------
+    release
+        The archive, as GitHub or "git archive" makes it.
+    entries
+        Every file of the commit with its Git object ID (SHA-1).
+
+    Notes
+    -----
+    A .gitattributes file can make the archive differ on purpose. CRLF line endings count as equal. Files that
+    export-ignore, export-subst or a filter such as Git LFS may have left out or changed are not reported.
+    """
+    roots = [path[: -len(MARKER)] for path in entries if path == MARKER or path.endswith("/" + MARKER)]
+    root = min(roots, key=len, default="")
+    expected = {path[len(root) :]: digest for path, digest in entries.items() if path.startswith(root)}
+    different: List[str] = []
+    rules = b""
+    with zipfile.ZipFile(release.archive) as bundle:
+        for name in release.names:
+            content = bundle.read(release.root + name)
+            if expected.get(name) not in (_git_id(content), _git_id(content.replace(b"\r\n", b"\n"))):
+                different.append(name)
+            elif posixpath.basename(name) == ".gitattributes":
+                rules += content  # only of a file that is itself the one in Git
+    missing = sorted(expected.keys() - set(release.names))
+    if re.search(rb"export-subst|filter=|working-tree-encoding|\bident\b", rules):
+        different = [name for name in different if name not in expected]
+    return different + ([] if b"export-ignore" in rules else missing)
 
 
 def plan_update(root: Path, shipped: Optional[Dict[str, str]], new: Dict[str, str], keep: Sequence[str] = ()) -> Plan:
@@ -250,6 +284,11 @@ def _require_safe(name: str) -> None:
     parts = PurePosixPath(name).parts
     if not parts or name.startswith("/") or "\\" in name or ":" in name or ".." in parts or parts[0].lower() == ".git":
         raise OSError(f"Unsafe path in the release: {name}")
+
+
+def _git_id(content: bytes) -> str:
+    """The ID that Git gives a file with this content; Git defines it as SHA-1."""
+    return hashlib.sha1(b"blob %d\0" % len(content) + content).hexdigest()  # noqa: S324
 
 
 def _same_text(path: Path, local: str, digests: Sequence[str]) -> bool:

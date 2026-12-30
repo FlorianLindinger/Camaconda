@@ -6,8 +6,8 @@ from unittest import mock
 
 import project_location  # noqa: F401 - make this checkout's code importable
 from pyapp.DONT_CHANGE.pyapp_settings import CMD_EXE
-from pyapp.DONT_CHANGE.scripts.config import fill_missing_settings
 from pyapp.DONT_CHANGE.scripts.console_tools import set_terminal_colors
+from pyapp.DONT_CHANGE.scripts.settings.config import fill_missing_settings
 
 
 class ConsoleColorTests(unittest.TestCase):

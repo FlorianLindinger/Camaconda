@@ -16,11 +16,12 @@ from types import ModuleType, SimpleNamespace
 from typing import Dict, Iterable, Iterator, List, NamedTuple, Optional, Sequence, Set, Tuple, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts import app_data, import_finder
-from pyapp.DONT_CHANGE.scripts.config import main_script_path, settings
+from pyapp.DONT_CHANGE.scripts import import_finder
+from pyapp.DONT_CHANGE.scripts.app_api import app_data
 from pyapp.DONT_CHANGE.scripts.console_tools import finish_tool, print_heading, print_info, print_warn
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import prepare
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings.config import main_script_path, settings
 
 PYTHON_ITSELF = "Python's own modules"
 LAUNCHER = "PyApp-Template"

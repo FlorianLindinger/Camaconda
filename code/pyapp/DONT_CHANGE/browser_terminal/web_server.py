@@ -13,8 +13,9 @@ import json
 import socket
 import struct
 import threading
+from collections import deque
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, Optional, Set, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Deque, Dict, Optional, Set, Tuple
 
 if TYPE_CHECKING:
     from .terminal_session import Session
@@ -33,6 +34,10 @@ ICON_TYPES = {".ico": "image/x-icon", ".png": "image/png"}
 
 # Largest WebSocket message accepted from the page (a big paste); larger ones close the socket.
 MAX_MESSAGE_BYTES = 8_000_000
+# A page that has this much output waiting slows the program down, as a console does ...
+QUEUE_BYTES = 1_000_000
+# ... but one that takes nothing for this long is left behind, so that it cannot stop the program.
+STALL_SECONDS = 5.0
 WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
@@ -44,11 +49,24 @@ class WebSocketClosed(Exception):
 
 
 class WebSocket:
-    """The server end of one WebSocket connection: whole messages in, frames out."""
+    """The server end of one WebSocket connection: whole messages in, frames out.
 
-    def __init__(self, connection: socket.socket) -> None:
+    A thread of its own sends the frames, so a page that stops reading (e.g. paused in the browser's developer
+    tools) holds up neither the program nor other pages. It stays connected: once it reads again, it is cleared and
+    gets the output of ``replay``, which returns the history and the position in the output where that ends.
+    """
+
+    def __init__(self, connection: socket.socket, replay: Callable[[], Tuple[bytes, int]]) -> None:
         self._socket = connection
-        self._send_lock = threading.Lock()
+        self._replay = replay
+        self._changed = threading.Condition()
+        self._queue: Deque[Tuple[int, bytes]] = deque()
+        self._waiting = 0  # bytes in the queue and in the frame being sent
+        self._position = 0  # output up to here came with the last replay
+        self._behind = False
+        self._closed = False
+        self._sender = threading.Thread(target=self._send_queue, daemon=True)
+        self._sender.start()
 
     def _receive_exactly(self, count: int) -> bytes:
         data = bytearray()
@@ -103,15 +121,68 @@ class WebSocket:
         return value.to_bytes(len(payload), "little")
 
     def send(self, opcode: int, payload: bytes) -> None:
-        length = len(payload)
+        """Queue a message; OSError once the connection is closed."""
+        with self._changed:
+            self._put(opcode, payload)
+
+    def send_output(self, data: bytes, end: int) -> None:
+        """Queue output that ends at the position ``end``. Waits for a slow page, at most STALL_SECONDS."""
+        with self._changed:
+            if not self._behind and not self._changed.wait_for(
+                lambda: self._closed or self._waiting < QUEUE_BYTES, STALL_SECONDS
+            ):
+                self._behind = True
+                kept = [item for item in self._queue if item[0] != 0x2]
+                self._waiting -= sum(len(payload) for _, payload in self._queue) - sum(len(item[1]) for item in kept)
+                self._queue = deque(kept)
+            if not self._behind and end > self._position:
+                self._put(0x2, data)
+
+    def _put(self, opcode: int, payload: bytes) -> None:
+        if self._closed:
+            raise ConnectionAbortedError("The page is not connected any more.")
+        self._queue.append((opcode, payload))
+        self._waiting += len(payload)
+        self._changed.notify_all()
+
+    def _send_queue(self) -> None:
+        try:
+            while True:
+                with self._changed:
+                    self._changed.wait_for(lambda: self._queue or self._behind or self._closed)
+                    if self._behind and not self._closed:
+                        self._catch_up()
+                    if not self._queue:
+                        return
+                    opcode, payload = self._queue.popleft()
+                self._socket.sendall(self._header(opcode, len(payload)) + payload)
+                with self._changed:
+                    self._waiting -= len(payload)
+                    self._changed.notify_all()
+        except OSError:
+            with self._changed:
+                self._closed = True
+                self._queue.clear()
+                self._changed.notify_all()
+            with contextlib.suppress(OSError):
+                self._socket.shutdown(socket.SHUT_RDWR)  # ends receive() too
+
+    def _catch_up(self) -> None:
+        """The page reads again: clear it and show the history, before the other messages it still gets."""
+        clear = json.dumps({"t": "clear"}).encode("utf-8")
+        history, self._position = self._replay()
+        others = [item for item in self._queue if item != (0x1, clear)]
+        self._queue = deque([(0x1, clear), (0x2, history), *others])
+        self._waiting = sum(len(payload) for _, payload in self._queue)
+        self._behind = False
+
+    @staticmethod
+    def _header(opcode: int, length: int) -> bytes:
         if length < 126:
-            header = struct.pack("!BB", 0x80 | opcode, length)
-        elif length < 65536:
-            header = struct.pack("!BBH", 0x80 | opcode, 126, length)
-        else:
-            header = struct.pack("!BBQ", 0x80 | opcode, 127, length)
-        with self._send_lock:
-            self._socket.sendall(header + payload)
+            return struct.pack("!BB", 0x80 | opcode, length)
+        if length < 65536:
+            return struct.pack("!BBH", 0x80 | opcode, 126, length)
+        return struct.pack("!BBQ", 0x80 | opcode, 127, length)
 
     def send_json(self, message: Dict[str, Any]) -> None:
         self.send(0x1, json.dumps(message).encode("utf-8"))
@@ -119,6 +190,10 @@ class WebSocket:
     def close(self) -> None:
         with contextlib.suppress(OSError):
             self.send(0x8, struct.pack("!H", 1000))
+        with self._changed:
+            self._closed = True
+            self._changed.notify_all()
+        self._sender.join(1)  # what is still queued; a page that does not read gets no more time
         with contextlib.suppress(OSError):
             self._socket.shutdown(socket.SHUT_RDWR)
 
@@ -225,7 +300,7 @@ def make_handler(session: Session, token: str, hosts: Set[str]) -> type:
             self.wfile.flush()
             self.close_connection = True
             self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-            client = WebSocket(self.connection)
+            client = WebSocket(self.connection, session.replay)
             try:
                 session.connect(client)
                 while True:

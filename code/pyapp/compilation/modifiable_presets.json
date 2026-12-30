@@ -22,6 +22,7 @@
     "jump_list": true,
     "logs": true,
     "start_test": true,
+    "open_folder": true,
     "extra_args": []
   },
   "all-linux-builds": {
@@ -35,6 +36,7 @@
     "include_package_data": [],
     "include_data_files": [],
     "include_data_dirs": [],
+    "open_folder": true,
     "extra_args": []
   },
   "custom-pyinstaller-exe": {
@@ -49,10 +51,7 @@
       "--recursive-copy-metadata=pyqtgraph",
       "--recursive-copy-metadata=PyOpenGL",
       "--recursive-copy-metadata=numpy",
-      "--recursive-copy-metadata=scipy",
-      "--recursive-copy-metadata=numba",
       "--recursive-copy-metadata=opencv-python",
-      "--recursive-copy-metadata=matplotlib",
       "--recursive-copy-metadata=tifffile",
       "--recursive-copy-metadata=pyserial",
       "--recursive-copy-metadata=comtypes"
@@ -88,14 +87,12 @@
     "unbuffered": false,
     "extra_args": [
       "--enable-plugin=pyside6",
+      "--include-module=src.analysis.fitting",
       "--include-distribution-metadata=PySide6-Essentials",
       "--include-distribution-metadata=pyqtgraph",
       "--include-distribution-metadata=PyOpenGL",
       "--include-distribution-metadata=numpy",
-      "--include-distribution-metadata=scipy",
-      "--include-distribution-metadata=numba",
       "--include-distribution-metadata=opencv-python",
-      "--include-distribution-metadata=matplotlib",
       "--include-distribution-metadata=tifffile",
       "--include-distribution-metadata=pyserial",
       "--include-distribution-metadata=comtypes"

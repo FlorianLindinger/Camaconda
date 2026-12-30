@@ -342,10 +342,3 @@ def _try(function: Callable[[], _T], default: _D | None = None) -> _T | _D | Non
         return function()
     except Exception:  # noqa: BLE001
         return default
-
-
-def _first_not_none(*values: _T | None) -> _T | None:
-    for value in values:
-        if value is not None:
-            return value
-    return None

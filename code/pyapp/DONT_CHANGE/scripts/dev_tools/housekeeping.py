@@ -11,15 +11,6 @@ from pathlib import Path
 from typing import Dict, List, Optional, Pattern, Tuple, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import (
-    all_packages,
-    describe_python_request,
-    display_path,
-    package_entries,
-    requirements_file_entries,
-    requirements_file_path,
-    settings,
-)
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     finish_tool,
@@ -45,7 +36,16 @@ from pyapp.DONT_CHANGE.scripts.env.uv import uv_exe, uv_succeeds, uv_version
 from pyapp.DONT_CHANGE.scripts.env.venv import read_venv_config, venv_home_valid, venv_version
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
 from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
-from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.settings.config import (
+    all_packages,
+    describe_python_request,
+    display_path,
+    package_entries,
+    requirements_file_entries,
+    requirements_file_path,
+    settings,
+)
+from pyapp.DONT_CHANGE.scripts.settings.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.clipboard import copy_to_clipboard
 from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
 
@@ -109,7 +109,7 @@ def _owned_logs(folder: Optional[str], configured: Optional[str]) -> List[Path]:
 
 def cmd_clean(_arguments: List[str]) -> None:
     """Delete logs or run diagnostics."""
-    from pyapp.DONT_CHANGE.scripts.app_data import installed_data
+    from pyapp.DONT_CHANGE.scripts.app_api.app_data import installed_data
     from pyapp.DONT_CHANGE.scripts.launcher_ui import get_log_folder_path
     from pyapp.DONT_CHANGE.scripts.standalone.file_tools import remove_tree_inside
 
@@ -244,7 +244,11 @@ def cmd_settings_diff(_arguments: List[str]) -> None:
     """Show developer settings that differ from their defaults."""
     from types import SimpleNamespace
 
-    from pyapp.DONT_CHANGE.scripts.config import SHORTCUT_NAME_SETTINGS, fill_missing_settings, with_folder_name
+    from pyapp.DONT_CHANGE.scripts.settings.config import (
+        SHORTCUT_NAME_SETTINGS,
+        fill_missing_settings,
+        with_folder_name,
+    )
 
     current = settings()
     defaults = SimpleNamespace()

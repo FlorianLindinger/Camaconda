@@ -36,6 +36,8 @@ class RealDownloadTest(unittest.TestCase):
             archive = work / f"{version}.zip"
             update_app._download(paths.TEMPLATE_REPOSITORY, tags[version], archive)
             found[version] = update_app._open_release(archive)
+            entries = update_app._git_files(paths.TEMPLATE_REPOSITORY, tags[version])
+            self.assertEqual(app_files.differing_from_git(found[version], entries or {}), [])
             settings = found[version].read("code/pyapp/DONT_CHANGE/pyapp_settings.py").decode("utf-8")
             self.assertIn(f'LAUNCHER_VERSION = "{version}"', settings)
 

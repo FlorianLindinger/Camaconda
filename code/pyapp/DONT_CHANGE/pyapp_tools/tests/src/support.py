@@ -14,8 +14,8 @@ from project_location import DONT_CHANGE
 
 # isort: split
 
-from pyapp.DONT_CHANGE.scripts import config, settings_validation
 from pyapp.DONT_CHANGE.scripts.env import pyproject, pythons, uv, venv
+from pyapp.DONT_CHANGE.scripts.settings import config, settings_validation
 
 
 def load_settings_file(path: Path):

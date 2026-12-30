@@ -94,7 +94,7 @@ class SessionControls:
         if session.active_session() is None:
             return
         window = self._window
-        camera = window._camera
+        camera = window.state.camera
         version = pyapp_api.runtime_info().app_version
         try:
             session.update_session(None, {"camaconda_version": version})
@@ -136,7 +136,11 @@ class SessionControls:
         if folder is None:
             return
         path = folder / session.NOTES_FILE
-        path.touch()
+        try:
+            path.touch()
+        except OSError as error:  # the folder was deleted or its drive is gone
+            log.log(PROBLEM, f"Could not open the notes: {error}")
+            return
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
 
     def _show(self) -> None:

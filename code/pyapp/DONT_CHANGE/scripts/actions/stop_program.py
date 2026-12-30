@@ -7,7 +7,6 @@ close_countdown_on_success_s: int = 3
 close_countdown_when_nothing_runs_s: int = 5
 import time
 
-from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     enable_unminimize_and_foreground_terminal_on_first_print,
@@ -19,6 +18,7 @@ from pyapp.DONT_CHANGE.scripts.launcher_ui import (
     delete_finished_run_folders,
     stop_running_instances,
 )
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
 
 def print_close_countdown(seconds: int) -> None:

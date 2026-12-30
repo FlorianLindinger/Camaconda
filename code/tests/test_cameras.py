@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 from cameras import Camera, create_camera, list_sources
-from cameras.base import camera_type_for_device, to_grayscale
+from cameras.base import camera_type_for_device, package_name, to_grayscale
 from cameras.flir_boson import BosonCamera
 from cameras.flir_boson.control import BosonControl
 from cameras.flir_pointgrey import PointGreyCamera
@@ -442,7 +442,6 @@ def test_dataray_accepts_identical_frames_the_control_announced(
         time.sleep(0.001)
 
     monkeypatch.setattr(backend, "_wait_for_events", wait)
-    monkeypatch.setattr(settings, "FRAME_TIMEOUT_S", 0.05)
     data = iter([None])  # the first frame is not there yet
     camera._control = types.SimpleNamespace(
         GetWinCamDataAsVariant=lambda: next(data, (1.0, 2.0, 3.0, 4.0)),
@@ -451,9 +450,11 @@ def test_dataray_accepts_identical_frames_the_control_announced(
         CaptureIsFullResolution=returns(True),
     )
     assert camera.read() is not None
-    second = camera.read()  # the same counts again
-    assert (second is not None) == events
-    assert camera.read() is None  # no further event
+    if events:
+        assert camera.read() is not None  # the same counts again
+    # short only where no frame may come: a busy PC can pause the test for longer
+    monkeypatch.setattr(settings, "FRAME_TIMEOUT_S", 0.05)
+    assert camera.read() is None  # nothing announced
 
 
 # --- FLIR Boson serial commands ---
@@ -628,6 +629,8 @@ def test_damaged_aravis_files_are_unpacked_again(tmp_path: Path):
     assert unpacked() == files
     (target / "a.dll").unlink()
     (target / "b.dll").write_bytes(b"oth")
+    assert unpacked() == files
+    (target / "a.dll").write_bytes(b"changed")  # the same size
     assert unpacked() == files
 
 
@@ -1005,10 +1008,14 @@ def test_missing_camera_packages_get_one_install_entry_per_package_set(
     installs = {s.key: s for s in list_sources(all_installs=True) if s.install_packages}
     assert "install:pypylon" not in installs
     pylablib = installs["install:pylablib"]
-    assert pylablib.install_packages == ("pylablib",)
+    assert [package_name(p) for p in pylablib.install_packages] == ["pylablib"]
     assert "Hamamatsu (DCAM), PCO" in pylablib.description  # merged into one entry
     assert pylablib.description.endswith("[untested]")
-    assert installs["install:pyusb+libusb"].install_packages == ("pyusb", "libusb")
+    seek = installs["install:pyusb+libusb"].install_packages
+    assert [package_name(p) for p in seek] == ["pyusb", "libusb"]
+    for source in installs.values():  # a new release does not reach users untested
+        for package in source.install_packages:
+            assert "==" in package or package.endswith(".whl")
 
 
 def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(
@@ -1031,7 +1038,7 @@ def test_installs_and_setup_steps_are_offered_for_connected_cameras_only(
     thorlabs = sources["setup:Thorlabs scientific"]  # pip can't: show the steps
     assert thorlabs.setup_for == "Thorlabs scientific"
     assert "ThorCam" in thorlabs.description
-    assert not any(s.install_packages == ("pylablib",) for s in sources.values())
+    assert "install:pylablib" not in sources
     # offered for every type on request, also without a camera
     dataray = {s.key: s for s in list_sources(all_installs=True)}[
         "setup:DataRay WinCam"
@@ -1620,7 +1627,8 @@ def test_seek_gets_one_entry_for_its_driver_and_packages(
     entries = [s for s in list_sources() if s.install_packages or s.driver_for]
     assert len(entries) == 1
     assert entries[0].driver_for == seek.instance
-    assert entries[0].install_packages == ("pyusb", "libusb")
+    names = [base.package_name(p) for p in entries[0].install_packages]
+    assert names == ["pyusb", "libusb"]
     monkeypatch.setattr(base, "module_available", returns(True))
     entries = [s for s in list_sources() if s.install_packages or s.driver_for]
     assert [s.install_packages for s in entries] == [()]

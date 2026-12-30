@@ -59,6 +59,9 @@ jobs:
             $single = @(Get-ChildItem -LiteralPath $onefile -File -Filter *.exe)
             if ($single.Count -ne 1) { throw "Expected one executable in $onefile." }
             Copy-Item -LiteralPath $single[0].FullName "dist/$artifact.exe"
+            # Only there if the program's taskbar menu does not open the license texts.
+            $licenses = Join-Path $onefile licenses.txt
+            if (Test-Path -LiteralPath $licenses) { Copy-Item -LiteralPath $licenses "dist/$artifact-licenses.txt" }
           }
           Get-ChildItem dist | ForEach-Object { "$($_.Name)  $((Get-FileHash $_.FullName).Hash)" }
           "built=true" >> $env:GITHUB_OUTPUT

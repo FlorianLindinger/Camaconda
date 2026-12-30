@@ -244,7 +244,7 @@ class PerformanceTest(QObject):
         self._replies.stop()
         window.performance._set(self._rates)
         if window.settings.source == self._key:
-            window._restore_background_on_connect = self._subtract_background
+            window.state.restore_background_on_connect = self._subtract_background
             window.camera_manager._apply_camera_selection(self._source)
             window.camera_manager.update_connect_button()
 
@@ -446,7 +446,7 @@ def _same(first: Sequence[float], second: Sequence[float]) -> bool:
 
 def _connected_format(window: MainWindow) -> tuple[tuple[int, int], int, float]:
     """Image size, bit depth and frame rate of the live camera, or the defaults."""
-    frame, camera = window.acquisition.frame_info, window._camera
+    frame, camera = window.acquisition.frame_info, window.state.camera
     if frame is None or camera is None or not window.settings.source:
         return DEFAULT_SIZE, 8, DEFAULT_FPS
     height, width = frame.shape[:2]

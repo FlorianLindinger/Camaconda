@@ -199,9 +199,7 @@ class FallbackStartTests(unittest.TestCase):
 
     def test_linux_shell_can_import_the_launcher_paths_and_settings(self):
         # Part of the Linux checks (test_linux.py runs every test_linux_shell_*); the example app needs both.
-        code = (
-            "from pyapp.DONT_CHANGE import pyapp_settings as p; from pyapp.DONT_CHANGE.scripts.config import settings; "
-        )
+        code = "from pyapp.DONT_CHANGE import pyapp_settings as p; from pyapp.DONT_CHANGE.scripts.settings.config import settings; "
         code += "assert settings().program_name; print(p.GENERATED_DIR)"
         result = subprocess.run(  # noqa: S603
             [sys.executable, "-B", "-c", code],

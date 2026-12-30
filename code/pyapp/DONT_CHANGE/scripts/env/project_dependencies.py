@@ -7,7 +7,7 @@ import re
 import sys
 from typing import Dict, List, Mapping, Tuple
 
-from pyapp.DONT_CHANGE.scripts.config import REQUIREMENT_START, requirement_key
+from pyapp.DONT_CHANGE.scripts.settings.config import REQUIREMENT_START, requirement_key
 
 
 def dependencies(text: str, selected: List[str]) -> List[str]:

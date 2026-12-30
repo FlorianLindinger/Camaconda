@@ -384,7 +384,7 @@ def close_first_window_to_tray(program_name: str, stop_request: str, notify: boo
 
     def wait_and_apply() -> None:
         from pyapp.DONT_CHANGE import pyapp_settings as paths
-        from pyapp.DONT_CHANGE.scripts import app_api_support as support
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support as support
 
         while True:
             hwnd = support.own_gui_window()
@@ -418,7 +418,7 @@ def record_recent_output(lines: int) -> None:
     """issue_log_lines: keep the last printed lines in memory for pyapp_api.report_issue()."""
     if not lines:
         return
-    from pyapp.DONT_CHANGE.scripts import app_api_support
+    from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 
     app_api_support.record_output_lines(lines)
     output.record_output = app_api_support.record_output

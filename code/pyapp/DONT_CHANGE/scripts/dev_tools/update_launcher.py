@@ -18,9 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.request
 import zipfile
-from http.client import HTTPException
 from pathlib import Path
 from typing import Dict, List, NamedTuple, Optional, Set
 
@@ -35,6 +33,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 )
 from pyapp.DONT_CHANGE.scripts.dev_tools.common import confirm
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.github.downloads import open_download
 from pyapp.DONT_CHANGE.scripts.github.update_check import fetch_latest, version_key
 from pyapp.DONT_CHANGE.scripts.standalone.launcher_swap import UpdateTransaction, file_hashes, fingerprint
 
@@ -42,7 +41,6 @@ from pyapp.DONT_CHANGE.scripts.standalone.launcher_swap import UpdateTransaction
 # Short names: every launcher file is copied below them, and check_path_lengths counts those paths.
 UPDATE_DIR = Path(paths.GENERATED_DIR) / "update"
 BACKUP_DIR = Path(paths.GENERATED_DIR) / "backups"
-DOWNLOAD_TIMEOUT_SECONDS = 60
 SHOWN = 15
 
 
@@ -78,7 +76,7 @@ def cmd_update_launcher(arguments: List[str]) -> None:
         before, after = file_hashes(old), file_hashes(launcher)
         _show_changes(old, launcher, current, compare_hashes(before, after))
         if not options.check:
-            _refuse_while_running()
+            refuse_while_running()
         if options.check or not confirm(f"\nReplace DONT_CHANGE {current} with {new}?"):
             if not options.check:
                 finish_tool("CANCELLED")
@@ -95,6 +93,15 @@ def cmd_update_launcher(arguments: List[str]) -> None:
     finally:
         if not handed_off:
             shutil.rmtree(stage, ignore_errors=True)
+
+
+def refuse_while_running() -> None:
+    """A running app keeps files in DONT_CHANGE open (the swap would fail) and loads more of them later."""
+    from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
+
+    records, _ = ProcessRegistry(paths.PROCESS_REGISTRY_DIR).records()
+    if records:
+        raise SetupError("The app is running and uses DONT_CHANGE. Close it, then run update-launcher again.")
 
 
 def backup_folder(when: Optional[float] = None) -> Path:
@@ -211,28 +218,14 @@ def _download_latest(target: Path) -> Path:
             "Download its .zip yourself and run update-launcher --zip PATH."
         )
     print_info(f"Downloading {latest['version']} from {latest['zip']} ...")
-    # The release address GitHub's API returned for the template's fixed repository.
-    request = urllib.request.Request(latest["zip"], headers={"User-Agent": "PyApp-Template-update"})  # noqa: S310
-    try:
-        with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT_SECONDS) as response:  # noqa: S310
-            data = response.read()
-    except (OSError, HTTPException) as error:  # HTTPException: the connection ended early
-        raise SetupError(f"The download failed, nothing was changed: {error}") from error
+    with open_download(latest["zip"], "The download failed, nothing was changed") as response:
+        data = response.read()
     if not latest.get("sha256"):
         print_warn("GitHub reports no checksum for this file, so the download could not be compared with it.")
     elif hashlib.sha256(data).hexdigest() != latest["sha256"]:
         raise SetupError("The downloaded file is damaged (wrong checksum); nothing was changed. Try again.")
     target.write_bytes(data)
     return target
-
-
-def _refuse_while_running() -> None:
-    """A running app keeps files in DONT_CHANGE open (the swap would fail) and loads more of them later."""
-    from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
-
-    records, _ = ProcessRegistry(paths.PROCESS_REGISTRY_DIR).records()
-    if records:
-        raise SetupError("The app is running and uses DONT_CHANGE. Close it, then run update-launcher again.")
 
 
 def _show_changes(old: Path, new: Path, current: str, changes: Changes) -> None:
@@ -271,8 +264,9 @@ def _start_swap(transaction: UpdateTransaction) -> None:
     start = (
         "import sys; sys.path.insert(0, sys.argv.pop(1)); "
         "from pyapp.DONT_CHANGE.scripts.console_tools import enable_ansi, show_tool_result; "
+        "from pyapp.DONT_CHANGE.scripts.dev_tools.update_launcher import refuse_while_running; "
         "from pyapp.DONT_CHANGE.scripts.standalone.launcher_swap import main; "
-        "enable_ansi(); sys.exit(main(status=show_tool_result))"
+        "enable_ansi(); sys.exit(main(status=show_tool_result, refuse_if_running=refuse_while_running))"
     )
     subprocess.Popen(  # noqa: S603
         [

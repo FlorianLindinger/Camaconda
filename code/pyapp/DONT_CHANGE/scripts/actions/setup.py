@@ -19,9 +19,13 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     LAUNCHER_VERSION,
     SHORTCUT_OUTPUT_DIR,
 )
-from pyapp.DONT_CHANGE.scripts.app_data import prepare_settings, select_storage, settings_defaults, settings_file
+from pyapp.DONT_CHANGE.scripts.app_api.app_data import (
+    prepare_settings,
+    select_storage,
+    settings_defaults,
+    settings_file,
+)
 from pyapp.DONT_CHANGE.scripts.banner import print_banner, version_label
-from pyapp.DONT_CHANGE.scripts.config import app_version_text, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     ANSI_GOOD,
@@ -62,7 +66,8 @@ from pyapp.DONT_CHANGE.scripts.github.app_hooks import HOOKS_PATH, sync_git_hook
 from pyapp.DONT_CHANGE.scripts.github.app_workflows import sync_app_workflows, wanted_workflows
 from pyapp.DONT_CHANGE.scripts.github.template_workflows import remove_template_guides, remove_template_workflows
 from pyapp.DONT_CHANGE.scripts.launcher_ui import delete_finished_run_folders
-from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.settings.config import app_version_text, settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import sanitize_filename
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import PROMPT_MODES, UserStateCancelled
 
@@ -259,7 +264,7 @@ def _prepare_environment() -> None:
 
 def _refresh_settings_explanation(folder: Path = Path(DEV_SETTINGS_PATH).parent) -> None:
     """Put this launcher version's table of all settings next to developer_settings.py."""
-    source = Path(DATA_DIR) / "project_files" / "code" / "pyapp" / "DEVELOPER_SETTINGS_EXPLANATION.md"
+    source = Path(DATA_DIR) / "files" / "code" / "pyapp" / "DEVELOPER_SETTINGS_EXPLANATION.md"
     target = folder / source.name
     try:
         text = source.read_text(encoding="utf-8")

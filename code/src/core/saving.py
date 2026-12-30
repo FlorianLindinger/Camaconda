@@ -11,7 +11,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, closing
 from datetime import datetime
 from enum import Enum
 from html import escape
@@ -26,6 +26,12 @@ import tifffile
 from src import config
 from src.analysis.processing import PowerScale, RollingAverage
 from src.core.diff_reference import open_tiff
+from src.core.recording_recovery import (
+    INCOMPLETE,
+    RunningRecording,
+    end_tiff_after,
+    is_video,
+)
 from src.core.session import captures_folder
 from src.outputs import Overwrite, publish_numbered, staged_outputs, unique_path
 
@@ -500,6 +506,8 @@ class VideoRecorder:
         self.frames_written = 0
         self.frames_dropped = 0
         self.error: str | None = None  # why the last recording failed, if it did
+        self.kept: Path | None = None  # main file of a failed recording, if usable
+        self._good_drafts = 0  # finished files, the main one first
         #: the last recording reached its maximum length (not stopped early)
         self.completed = False
         self._fmt = RecordingFormat.RAW_TIFF
@@ -597,6 +605,8 @@ class VideoRecorder:
         self.frames_written = 0
         self.frames_dropped = 0
         self.error = None
+        self.kept = None
+        self._good_drafts = 0
         self.completed = False
         self._queue = queue.Queue(maxsize=config.RECORDING_QUEUE_FRAMES)
         self._stopping = threading.Event()
@@ -775,10 +785,20 @@ class VideoRecorder:
             paired = fmt is RecordingFormat.RAW_TIFF_MP4
             targets = _recording_paths(path, fmt)
             publish = None if self._overwrite is True else self._publish_new
-            with staged_outputs(*targets, publish=publish) as drafts:
+            with (
+                closing(RunningRecording()) as running,
+                staged_outputs(
+                    *targets, publish=publish, rescue=self._keep_usable
+                ) as drafts,
+            ):
+                running.note(
+                    drafts, self._base, (fmt.ending, *fmt.companions), raw=fmt.raw
+                )
                 self._encode(drafts, fmt, scale, fps, info)
                 if self.error or not self.frames_written:
                     raise OSError(self.error or "No frames recorded")
+                if fmt.raw:
+                    self._good_drafts = 2
                 if paired or not fmt.raw:
                     try:
                         _verify_video(
@@ -786,8 +806,19 @@ class VideoRecorder:
                         )
                     except OSError as error:
                         raise OSError(f"{error} {_other_format(fmt)}") from error
+                self._good_drafts = len(drafts)
         except Exception as e:  # noqa: BLE001
             self.error = str(e) or type(e).__name__
+            if self.kept is not None:
+                what = "The raw recording" if fmt.raw else "The video"
+                state = (
+                    "is complete"
+                    if self._good_drafts
+                    else f"up to frame {self.frames_written} is kept"
+                )
+                self.error = (
+                    f"{self.error.rstrip('.')}. {what} {state}: {self.kept.name}"
+                )
         finally:
             self.stop(wait=False)
             with self._producer_lock:
@@ -807,6 +838,24 @@ class VideoRecorder:
             self._overwrite,
         )
 
+    def _keep_usable(self, drafts: list[Path]) -> None:
+        """Save what a failed recording has written, never over an existing file."""
+        if not self.frames_written:
+            return
+        name = self._base
+        if not self._good_drafts:
+            if self._fmt.raw:
+                usable = end_tiff_after(drafts[0], self.frames_written)
+            else:
+                usable = is_video(drafts[0])
+            if not usable:
+                return
+            name = name.with_name(name.name + INCOMPLETE)
+        kept = [d for d in drafts[: self._good_drafts or 2] if d.is_file()]
+        self.kept = self.path = publish_numbered(
+            kept, name, (self._fmt.ending, *self._fmt.companions), False
+        )
+
     def _encode(
         self,
         drafts: list[Path],
@@ -818,7 +867,8 @@ class VideoRecorder:
         with ExitStack() as resources:
             timing = csv.writer(
                 resources.enter_context(
-                    drafts[1].open("w", newline="", encoding="utf-8")
+                    # written line by line, for a crash
+                    drafts[1].open("w", buffering=1, newline="", encoding="utf-8")
                 )
             )
             timing.writerow(
@@ -912,11 +962,20 @@ class VideoRecorder:
         self._disk_check = now + 5
         try:
             free = shutil.disk_usage(drafts[0].parent).free
-            size = sum(p.stat().st_size for p in drafts)
+            size = sum(p.stat().st_size for p in drafts if p.exists())
         except OSError:
             return
         self._disk_status = f"  {free / 1024**3:.1f} GiB free"
-        if size and now - self._start_time >= 1:
+        elapsed = now - self._start_time
+        # what the next 10 s write; the reserve holds the queue and the end of the files
+        needed = 10 * size / elapsed if elapsed >= 1 else 0
+        if self._accepting and free < config.RECORDING_RESERVE_BYTES + needed:
+            log.warning(
+                f"Recording stopped: only {free / 1024**3:.1f} GiB of disk space left"
+            )
+            self.stop(wait=False)
+            return
+        if size and elapsed >= 1:
             seconds = free * (now - self._start_time) / size
             self._disk_status += f" (~{seconds / 60:.0f} min)"
             remaining = self._max_seconds - (now - self._start_time)

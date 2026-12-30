@@ -16,8 +16,9 @@ from unittest import mock
 
 import project_location  # also makes this checkout's code importable
 from pyapp.DONT_CHANGE.scripts import console_tools
-from pyapp.DONT_CHANGE.scripts.dev_tools import app_checks, app_tests, common, compilation, compile_presets, linux_build
+from pyapp.DONT_CHANGE.scripts.dev_tools import app_checks, app_tests, common
 from pyapp.DONT_CHANGE.scripts.dev_tools import main as dev_tools
+from pyapp.DONT_CHANGE.scripts.dev_tools.compiling import compilation, compile_presets, linux_build
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
 
 
@@ -128,24 +129,41 @@ class MenuTests(unittest.TestCase):
         with mock.patch.object(dev_tools, "ask", side_effect=["1", "", "b"]), mock.patch.object(
             dev_tools, "run_command", side_effect=finish
         ), mock.patch.object(dev_tools, "wait_for_enter") as pause, mock.patch(
-            "pyapp.DONT_CHANGE.scripts.app_api_support.show_in_explorer", return_value=True
+            "pyapp.DONT_CHANGE.scripts.app_api.app_api_support.show_in_explorer", return_value=True
         ) as explorer, contextlib.redirect_stdout(io.StringIO()):
             dev_tools.cmd_linux_compilation_menu([])
         pause.assert_not_called()
         explorer.assert_called_once_with(str(folder), "", new_window=True)
 
+    def test_a_build_opens_its_output_folder_without_a_question(self):
+        def finish(_name: str, _arguments: List[str]) -> None:
+            console_tools.finish_tool("DONE", folder=Path("build output"), open_folder=True)
+
+        for result in (True, False, OSError()):
+            with self.subTest(result=result), mock.patch.object(
+                dev_tools, "ask", side_effect=["1", "b"]
+            ), mock.patch.object(dev_tools, "run_command", side_effect=finish), mock.patch.object(
+                dev_tools, "wait_for_enter"
+            ) as pause, mock.patch(
+                "pyapp.DONT_CHANGE.scripts.app_api.app_api_support.show_in_explorer", side_effect=[result]
+            ) as explorer, contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                dev_tools.cmd_linux_compilation_menu([])
+                explorer.assert_called_once_with("build output", "", new_window=True)
+                pause.assert_called_once()  # the result stays readable
+                self.assertFalse(console_tools.opens_result())
+
     def test_b_and_q_leave_the_output_folder_closed(self):
         for answer in ("b", "q", "n", EOFError()):
             with self.subTest(answer=answer), mock.patch.object(
                 dev_tools, "ask", side_effect=[answer]
-            ) as ask, mock.patch("pyapp.DONT_CHANGE.scripts.app_api_support.show_in_explorer") as explorer:
+            ) as ask, mock.patch("pyapp.DONT_CHANGE.scripts.app_api.app_api_support.show_in_explorer") as explorer:
                 dev_tools._offer_output_folder(Path("build output"), "b = back")
                 self.assertEqual(ask.call_args.args[0], "Open the output folder? (Enter = open, b = back):")
                 explorer.assert_not_called()
 
     def test_a_generated_file_is_selected_in_explorer(self):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(dev_tools, "ask", return_value=""), mock.patch(
-            "pyapp.DONT_CHANGE.scripts.app_api_support.show_in_explorer", return_value=True
+            "pyapp.DONT_CHANGE.scripts.app_api.app_api_support.show_in_explorer", return_value=True
         ) as explorer:
             program = Path(folder) / "app.exe"
             program.touch()
@@ -250,7 +268,7 @@ class MenuTests(unittest.TestCase):
         pause.assert_called_once()
 
     def test_settings_diff_uses_app_name_and_hides_sensitive_values(self):
-        from pyapp.DONT_CHANGE.scripts.config import fill_missing_settings, with_folder_name
+        from pyapp.DONT_CHANGE.scripts.settings.config import fill_missing_settings, with_folder_name
 
         app = types.SimpleNamespace(
             program_name="Example", open_folder_path="photos", main_environment={"KEY": "secret"}
@@ -301,7 +319,7 @@ class MenuTests(unittest.TestCase):
         with mock.patch.object(dev_tools, "ask", side_effect=["check-for-updates", ""]), mock.patch.object(
             dev_tools, "wait_for_enter"
         ), mock.patch("builtins.print"), mock.patch(
-            "pyapp.DONT_CHANGE.scripts.config.settings", return_value=settings
+            "pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=settings
         ), mock.patch.object(
             check_for_updates, "update_message", return_value=("App 2.0 is available", "You have version 1.0.", url)
         ) as check, mock.patch.object(dev_tools, "print_info") as info:

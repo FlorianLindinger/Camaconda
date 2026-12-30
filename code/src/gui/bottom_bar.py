@@ -88,8 +88,8 @@ DEFAULT_READOUT_PLACES = {
     "roi_sum": _BOTTOM,
     "fps": _BOTTOM,
 }
-#: start placements of the bar buttons: the camera, averaging, background and saving
-#: controls on top
+#: start placements of the bar buttons: the camera, averaging, background, saving,
+#: centering and zoom controls on top
 DEFAULT_BUTTON_PLACES = {
     "help": _BOTTOM,
     "report": _BOTTOM,
@@ -103,6 +103,8 @@ DEFAULT_BUTTON_PLACES = {
     "captures": _TOP,
     "exposure": _TOP,
     "visual_gain": _TOP,
+    "center_peak": _TOP,
+    "zoom": _TOP,
 }
 MODEL_FREE_SIZES = (
     "d4s_minor",
@@ -137,8 +139,8 @@ BOTTOM_BUTTONS = {
     "visual_gain": "Visual gain",
     "conditions": "Check conditions",
     "measure": "Measure distance",
-    "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
     "center_peak": "Center ROI or view on the peak (hidden in Full mode)",
+    "zoom": "Zoom ROI or view (+/−; hidden in Full mode)",
     "performance": "Performance preset (click for the next one)",
 }
 #: object names of the sidebar settings the bar buttons stand for: the Important
@@ -305,6 +307,7 @@ def readout_segments(
     dimmed: Mapping[str, str] | None = None,
     fps_limit: str = "",
     quality_details: str = "",
+    fitted_beam_px: tuple[float, float] | None = None,
 ) -> ReadoutSegments:
     """Text, color, hover text and group of each enabled readout, in ``order``.
 
@@ -326,6 +329,8 @@ def readout_segments(
         What limits the camera frame rate; "processing ..." colors the FPS red.
     quality_details
         Hover text of the measurement quality readout.
+    fitted_beam_px
+        `Status.fitted_beam_px`, for the hover text of the fit error.
 
     Notes
     -----
@@ -384,6 +389,12 @@ def readout_segments(
         elif key.startswith("d4s_") and "d4s_peak_noise" in values:
             contrast = _displayed(key, values["d4s_peak_noise"][1])
             tooltip += f"\nPeak/noise: {contrast}"
+        if key == "fit_error" and fitted_beam_px is not None:
+            d_x, d_y = fitted_beam_px
+            tooltip += (
+                f"\nBeam in the fitted image: about {d_x:.0f} × {d_y:.0f} pixels. "
+                "Large images are shrunk for the fit."
+            )
         color = None
         if key == "fit_error" and isinstance(value, (int, float)):
             color = fit_error_color(value, thresholds)

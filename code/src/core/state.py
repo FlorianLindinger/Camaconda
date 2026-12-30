@@ -192,6 +192,7 @@ class Status:
     fit_fps: float | None = None
     fit_summary: FitSummary | None = None
     fit_limits: tuple[str, ...] = ()
+    fitted_beam_px: tuple[float, float] | None = None  # both diameters, see fit_loop
     image_range_percent: tuple[float, float] | None = (
         None  # displayed data min/max before colormap clipping
     )
@@ -291,6 +292,10 @@ class SharedData:
     fit_limit_result: LockedValue[tuple[FitResult, tuple[str, ...]] | None] = field(
         default_factory=_box
     )
+    #: with the fit it belongs to: the beam diameters in pixels of the fitted image
+    fitted_beam_px: LockedValue[tuple[FitResult, tuple[float, float]] | None] = field(
+        default_factory=_box
+    )
     fit_result_time: LockedValue[float] = field(
         default_factory=lambda: LockedValue(float("-inf"))
     )
@@ -321,6 +326,7 @@ class SharedData:
             self.fit_source.set(None)
             self.fit_result.set(None)
             self.fit_limit_result.set(None)
+            self.fitted_beam_px.set(None)
             self.fit_result_time.set(float("-inf"))
 
 
@@ -332,6 +338,7 @@ class AppSignals(QObject):
     source_changed = Signal(object)  # the connected Camera or None
     connection_lost = Signal(str)  # key of the source that dropped
     action_finished = Signal(str)  # "snapshot" or "recording"
+    snapshot_saved = Signal()  # before action_finished; not after an error
     background_finished = Signal(object, bool)  # BackgroundRequest, saved successfully
     background_switched_off = Signal()
     averaging_over_budget = Signal(object)

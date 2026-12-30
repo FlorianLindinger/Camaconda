@@ -7,12 +7,11 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, TypedDict
+from typing import TYPE_CHECKING, Any, TypedDict
 
 import pyapp_api
 import pytest
 from pyapp.DONT_CHANGE.scripts.actions.open_folder import open_folder
-from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.toolkit.testing import run_events_until
 from src import config
 from src.core import licenses, packages
@@ -32,7 +31,12 @@ def test_license_text_covers_qt_python_and_the_packages():
         "GNU LESSER GENERAL PUBLIC LICENSE",
         "GNU GENERAL PUBLIC LICENSE",
         "PYTHON SOFTWARE FOUNDATION LICENSE",
+        "https://code.qt.io",
+        "https://ffmpeg.org/download.html",
+        "FFmpeg is redistributed within",  # OpenCV's notice, before the LGPL 2.1
+        "Version 2.1, February 1999",
         "Chris Liechti",  # pyserial's wheel has no license file
+        "SciPy Developers",  # part of the fit is adapted from SciPy
         "NumPy Developers",  # the years depend on the version
     ):
         assert expected in text, expected
@@ -84,16 +88,26 @@ def test_the_build_includes_the_licenses_of_every_package(preset: str, option: s
         assert (config.CODE_DIR / item.split("=")[0]).exists()
 
 
-def test_the_build_includes_modules_that_are_imported_by_name():
+def test_the_builds_include_modules_that_are_imported_by_name():
     from src.core.fit_loop import _FIT_FUNCTION
 
-    build = _build_settings("custom-pyinstaller-exe")
-    assert f"--hidden-import={_FIT_FUNCTION[0]}" in build["extra_args"]
+    (release,) = _developer_settings()["github_compilation_preset"]
+    assert "nuitka" in release
+    for preset, option in (
+        (release, "--include-module"),
+        ("custom-pyinstaller-exe", "--hidden-import"),
+    ):
+        arguments = _build_settings(preset)["extra_args"]
+        assert f"{option}={_FIT_FUNCTION[0]}" in arguments, preset
 
 
 def test_the_captures_shortcut_opens_the_folder_the_app_saves_to():
     captures = Path(runpy.run_path(config.__file__)["CAPTURES_DIR"])
-    assert Path(open_folder(settings().open_folder_path)) == captures
+    settings = _developer_settings()
+    folder = settings["open_folder_path"].replace(
+        "{program_name}", settings["program_name"]
+    )
+    assert Path(open_folder(folder)) == captures
 
 
 def test_nuitka_build_uses_persistent_data_folders():
@@ -145,13 +159,17 @@ def test_the_exe_asks_for_a_pylablib_that_has_only_wheels():
         text=True,
         check=True,
     )
-    assert done.stdout.strip() == "pylablib-lightweight"
+    assert done.stdout.strip().startswith("pylablib-lightweight==")
 
 
 class _BuildSettings(TypedDict):
     extra_args: list[str]
     include_data_files: list[str]
     include_data_dirs: list[str]
+
+
+def _developer_settings() -> dict[str, Any]:
+    return runpy.run_path(str(PYAPP / "developer_settings.py"))
 
 
 def _build_settings(preset: str) -> _BuildSettings:

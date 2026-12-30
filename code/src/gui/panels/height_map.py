@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 from src import config
-from src.analysis.processing import colormap_indices, colormap_lut
+from src.analysis.processing import colormap_indices, colormap_lut, round_ticks
 from src.core.state import FitResult
 
 if TYPE_CHECKING:
@@ -247,6 +247,11 @@ class HeightMapPanel(QWidget):
         layout.addWidget(self.canvas, 1)
         self._set_view(*self.DEFAULT_VIEW)
         self.apply_theme()
+
+    @property
+    def native_window(self) -> QWindow | None:
+        """The 3D view's own system window; None before it is loaded or without OpenGL."""
+        return self._gl_view
 
     def load_3d_view(self) -> None:
         """Build the 3D view in place of the empty canvas; later calls do nothing.
@@ -612,9 +617,9 @@ class HeightMapPanel(QWidget):
             self._update_axis_visibility()
             return
         self._axes_key = key
-        x_ticks = _ticks(0, width)
-        y_ticks = _ticks(0, height)
-        z_ticks = _ticks(low, high)
+        x_ticks = round_ticks(0, width)
+        y_ticks = round_ticks(0, height)
+        z_ticks = round_ticks(low, high)
         x0, y0, _ = self._to_world(0, height, low)  # front left floor corner
         x1, y1, _ = self._to_world(width, 0, low)  # back right
         _, _, z1 = self._to_world(0, 0, high)
@@ -718,8 +723,6 @@ def _gaussian_fit_wire(
     ylim: tuple[float, float],
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Line segments of the fit; which are above the surface, and which central."""
-    from scipy.ndimage import map_coordinates  # slow to import: only when drawn
-
     if fit is None or not np.isfinite(fit[:7]).all() or min(fit[3:5]) <= 0:
         return np.empty((0, 2, 3)), np.empty(0, dtype=bool), np.empty(0, dtype=bool)
     amplitude, center_x, center_y, width_x, width_y, angle, offset = fit[:7]
@@ -757,16 +760,29 @@ def _gaussian_fit_wire(
     within_surface = (
         (x >= columns[0]) & (x <= columns[-1]) & (y >= rows[0]) & (y <= rows[-1])
     )
-    measured = map_coordinates(
-        surface,
-        (
-            np.interp(y, rows, np.arange(len(rows))),
-            np.interp(x, columns, np.arange(len(columns))),
-        ),
-        order=1,
-    )
+    measured = _heights_at(surface, columns, rows, x, y)
     segments[:, :, 2] = to_percent(segments[:, :, 2])
     return segments, ~within_surface | (height >= measured), central
+
+
+def _heights_at(
+    surface: np.ndarray,
+    columns: np.ndarray,
+    rows: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+) -> np.ndarray:
+    """Height of the surface at each ``x``, ``y``, linear between its points."""
+    column = np.interp(x, columns, np.arange(len(columns)))
+    row = np.interp(y, rows, np.arange(len(rows)))
+    left = np.minimum(column.astype(np.intp), max(0, len(columns) - 2))
+    top = np.minimum(row.astype(np.intp), max(0, len(rows) - 2))
+    right = np.minimum(left + 1, len(columns) - 1)
+    bottom = np.minimum(top + 1, len(rows) - 1)
+    across, down = column - left, row - top
+    upper = (1 - across) * surface[top, left] + across * surface[top, right]
+    lower = (1 - across) * surface[bottom, left] + across * surface[bottom, right]
+    return (1 - down) * upper + down * lower
 
 
 def _contours_on_surface(
@@ -776,20 +792,11 @@ def _contours_on_surface(
     rows: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Closed outlines as segments at the height of the surface, and their colors."""
-    from scipy.ndimage import map_coordinates  # slow to import: only when drawn
-
     if not contours:
         return np.empty((0, 2, 3)), np.empty((0, 4))
     outlines = [outline.reshape(-1, 2) for _color, outline in contours]
     points = np.concatenate(outlines).astype(np.float64)
-    height = map_coordinates(
-        np.nan_to_num(heights),
-        (
-            np.interp(points[:, 1], rows, np.arange(len(rows))),
-            np.interp(points[:, 0], columns, np.arange(len(columns))),
-        ),
-        order=1,
-    )
+    height = _heights_at(np.nan_to_num(heights), columns, rows, *points.T)
     start = np.column_stack((points, height))
     lengths = [len(outline) for outline in outlines]
     end = np.concatenate(
@@ -851,15 +858,6 @@ def _hillshade(
     return _AMBIENT + (1.0 - _AMBIENT) * np.clip(diffuse, 0.0, 1.0)
 
 
-def _ticks(low: float, high: float) -> list[float]:
-    """About five round tick values within ``low``..``high``."""
-    from matplotlib.ticker import MaxNLocator  # slow import: not while starting
-
-    values = MaxNLocator(nbins=5).tick_values(low, high)
-    span = max(high - low, 1e-12)
-    return [v for v in values if low - 1e-9 * span <= v <= high + 1e-9 * span]
-
-
 def _format_tick(value: float) -> str:
     # Python formatting: independent of the Qt locale (always a decimal point)
     return f"{value:.4g}"
@@ -875,6 +873,7 @@ def _missing_gl_widget(on_install: Callable[[], object] | None) -> QWidget:
         else "The 3D view needs OpenGL, which this display doesn't provide."
     )
     label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    label.setWordWrap(True)
     label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
     layout = QVBoxLayout(widget)
     layout.addStretch()

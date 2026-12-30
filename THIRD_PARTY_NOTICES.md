@@ -1,7 +1,7 @@
 # Third-party notices
 
 Camaconda is released under the MIT License in [LICENSE](LICENSE). It covers all files in this repository
-except those described in Sections 2 and 3. This file names the parts that have other authors or licenses.
+except the adapted code named in Section 1 and those described in Sections 2 and 3. This file names the parts that have other authors or licenses.
 
 ## 1. Main project files
 
@@ -12,6 +12,10 @@ except those described in Sections 2 and 3. This file names the parts that have 
 ```text
 Copyright (c) 2017 Eavise Research Group
 ```
+
+### Adapted code in the beam fit
+
+`code/src/analysis/least_squares.py` is a shortened version of `scipy.optimize.least_squares` from [SciPy](https://github.com/scipy/scipy). It stays under SciPy's BSD-3-Clause license; its text is in [SciPy.txt](code/src/licenses/SciPy.txt).
 
 ### Camera manufacturer software
 
@@ -46,3 +50,17 @@ Each Python distribution and third-party package remains governed by its own lic
 The repository's current `.gitignore` rules exclude all directories listed in Section 3. The intended Git repository therefore contains the project source and PyApp-Template backend files, but not installed or generated Python distributions and packages.
 
 `.gitignore` controls which files Git normally tracks; it does not change the license of any file. If you force-add an excluded file, change the ignore rules, or distribute a populated project folder by another method, you are responsible for complying with the license terms of every included Python distribution and third-party package.
+
+## 5. The `.exe`
+
+The single `.exe` contains Camaconda's own code under the MIT License, the parts named in Sections 1 and 2, and the
+Python runtime and packages described in Section 3. Each part keeps its own license, so the `.exe` as a whole is not
+only under the MIT License.
+
+You may use the `.exe` for free, also commercially, and share it. If you share it, follow the licenses of all parts:
+
+* Keep the license texts. The `.exe` includes them: **Advanced → Licenses…**.
+* Qt and PySide6 (LGPL-3.0), FFmpeg inside OpenCV and Aravis (both LGPL-2.1-or-later) also require that people can get the source
+  code of these libraries and use the `.exe` with their own version of them. **Advanced → Licenses…** and Section 3 say how.
+
+The same applies to a project folder after Setup, which contains Python and the packages.

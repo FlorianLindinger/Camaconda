@@ -8,7 +8,7 @@ from numpy.typing import ArrayLike
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPalette
 from PySide6.QtWidgets import QApplication
-from src.gui.panels.live_plot import LivePlot
+from src.gui.panels.live_plot import DASHED, DOTTED, LivePlot
 
 
 class ProfilePlot(LivePlot):
@@ -69,14 +69,14 @@ class ProfilePlot(LivePlot):
         colors = iter(
             self._DARK_COLORS if base.lightness() < 128 else self._LIGHT_COLORS
         )
-        for lines, style in (
-            (self.curves, Qt.PenStyle.SolidLine),
-            (self.fit_curves, Qt.PenStyle.DashLine),
-            (self._pins, Qt.PenStyle.DashLine),
-            (self._max_lines, Qt.PenStyle.DotLine),
+        for lines, dash in (
+            (self.curves, None),
+            (self.fit_curves, DASHED),
+            (self._pins, DASHED),
+            (self._max_lines, DOTTED),
         ):
             for line in lines:
-                line.setPen(pg.mkPen(next(colors), width=1.5, style=style))
+                line.setPen(pg.mkPen(next(colors), width=1.5, dash=dash))
         for points, curve in zip(self.fit_e2_points, self.fit_curves):
             color = curve.opts["pen"].color()
             points.setPen(pg.mkPen(color))

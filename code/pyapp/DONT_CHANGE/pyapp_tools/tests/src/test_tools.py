@@ -19,13 +19,14 @@ import types
 import unittest
 import zipfile
 from pathlib import Path
-from typing import List, Set, Tuple
+from typing import Iterator, List, Optional, Set, Tuple
 from unittest import mock
 
 from project_location import DONT_CHANGE
-from pyapp.DONT_CHANGE.scripts import config
+from pyapp.DONT_CHANGE.scripts.settings import config
 
 with mock.patch.object(sys, "path", [str(DONT_CHANGE / "pyapp_tools" / "src"), *sys.path]):
+    import _defender
     import _git
     import _hidden_desktop
     import _ui
@@ -116,7 +117,7 @@ class CleanWindowsTests(unittest.TestCase):
             launcher, template = Path(folder, "launcher.zip"), Path(folder, "template.zip")
             with zipfile.ZipFile(launcher, "w") as archive:
                 archive.writestr("DONT_CHANGE/B/run.bat", "tested")
-                archive.writestr("DONT_CHANGE/data/project_files/code/main.py", "print()")
+                archive.writestr("DONT_CHANGE/data/files/code/main.py", "print()")
             windows_tool._write_template_zip(launcher, template)
             with zipfile.ZipFile(template) as archive:
                 names = set(archive.namelist())
@@ -185,18 +186,34 @@ class CleanWindowsTests(unittest.TestCase):
             ), mock.patch.object(windows_tool, "_registered_virtualbox_folder", return_value=""):
                 self.assertEqual(windows_tool.vboxmanage(), binary)
 
-    def test_startup_baseline_has_noise_margin_and_absolute_limit(self):
-        with tempfile.TemporaryDirectory() as folder, mock.patch("builtins.print"):
-            previous, current = Path(folder) / "old.json", Path(folder) / "new.json"
-            previous.write_text('{"median": 2}', encoding="utf-8")
-            current.write_text('{"median": 2.4}', encoding="utf-8")
-            windows_tool.compare_startup(current, str(previous))
-            current.write_text('{"median": 2.6}', encoding="utf-8")
-            with self.assertRaises(RuntimeError):
-                windows_tool.compare_startup(current, str(previous))
-            current.write_text('{"median": 31}', encoding="utf-8")
-            with self.assertRaises(RuntimeError):
-                windows_tool.compare_startup(current, None)
+    def test_startup_fails_only_if_clearly_slower_than_the_last_release(self):
+        # Real starts of 2.4.0 in the Windows 11 VM; the new ones are these with a change.
+        usual = [1.67, 2.02, 2.07, 1.88, 1.49, 1.51, 1.88, 2.21, 2.17, 2.50]
+        for case, current, previous, problem in (
+            ("the same", usual, usual, ""),
+            ("slow starts among usual ones", [2.79, 3.11, 3.25, *usual[:7]], usual, ""),
+            ("certain but tiny", [2.0] * 10, [1.9] * 10, ""),
+            ("a second slower", [value + 1 for value in usual], usual, "clearly slower"),
+            ("faster", usual, [value + 1 for value in usual], ""),
+            ("more than the limit", [31.0] * 10, [31.0] * 10, "more than 30 s"),
+        ):
+            with self.subTest(case=case), tempfile.TemporaryDirectory() as folder, mock.patch("builtins.print"):
+                measured = Path(folder, "startup.json")
+                measured.write_text(json.dumps({"current": current, "previous": previous}), encoding="utf-8")
+                if problem:
+                    with self.assertRaisesRegex(RuntimeError, problem):
+                        windows_tool.compare_startup(measured)
+                else:
+                    windows_tool.compare_startup(measured)
+
+    def test_startup_without_a_last_release_has_only_the_absolute_limit(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("builtins.print"), mock.patch.object(
+            windows_tool._ui, "warn"
+        ) as warned:
+            measured = Path(folder, "startup.json")
+            measured.write_text('{"current": [9, 9, 9]}', encoding="utf-8")
+            windows_tool.compare_startup(measured)
+            self.assertIn("Not compared", warned.call_args.args[0])
 
     def test_windows_10_is_tested_after_windows_11_once_its_vm_exists(self):
         for listed, expected in (
@@ -377,7 +394,42 @@ class CleanWindowsTests(unittest.TestCase):
                 if users and not log:
                     self.assertLess(next(clock), 1800)
 
-    def test_a_guest_whose_screen_stops_changing_counts_as_frozen_and_gets_one_more_try(self):
+    def test_a_frozen_guest_gets_more_tries_if_its_tests_had_not_begun(self):
+        # Each letter is a guest: frozen before its tests, frozen during them, or fine.
+        for guests, tries, passes in (
+            ("ok", 1, True),
+            ("before before before ok", 4, True),
+            ("before before before before ok", 4, False),
+            ("during ok", 2, True),
+            ("during during ok", 2, False),
+            ("before during ok", 3, True),
+        ):
+            with self.subTest(guests=guests), tempfile.TemporaryDirectory() as folder, mock.patch("builtins.print"):
+                output = Path(folder, "online")
+                output.mkdir()
+                left = iter(guests.split())
+                booted: List[str] = []
+
+                def boot(output: Path = output, left: Iterator[str] = left, booted: List[str] = booted) -> str:
+                    self.assertEqual(list(output.iterdir()), [])  # every guest starts with an empty folder
+                    booted.append(next(left))
+                    if booted[-1] == "ok":
+                        return "result"
+                    (output / "VBox.log").write_text(booted[-1], encoding="utf-8")
+                    if booted[-1] == "during":
+                        (output / "bootstrap.log").write_text("probe", encoding="utf-8")
+                    raise windows_tool.GuestFrozen("The guest froze.")
+
+                if passes:
+                    self.assertEqual(windows_tool.boot_again_after_freeze(boot, output), "result")
+                else:
+                    with self.assertRaises(windows_tool.GuestFrozen):
+                        windows_tool.boot_again_after_freeze(boot, output)
+                self.assertEqual(len(booted), tries)
+                kept = sorted(path.name for path in Path(folder).glob("online-froze*"))
+                self.assertEqual(kept, ["online-froze", "online-froze-2", "online-froze-3"][: tries - 1])
+
+    def test_a_guest_whose_screen_stops_changing_counts_as_frozen(self):
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder, "online")
             output.mkdir()
@@ -390,17 +442,6 @@ class CleanWindowsTests(unittest.TestCase):
                 windows_tool._wait_for_guest(output, "digest", 1800, lambda: "Jürgen Test", lambda: next(pictures))
             # Found after three unchanged minutes, not at the end of the 30-minute limit.
             self.assertLess(next(clock), 600)
-
-            def boot(*args: object) -> None:
-                if not Path(folder, "online-froze").exists():
-                    (output / "VBox.log").write_text("frozen", encoding="utf-8")
-                    raise windows_tool.GuestFrozen("The guest froze.")
-
-            with mock.patch.object(windows_tool, "_boot", side_effect=boot) as booted, mock.patch("builtins.print"):
-                windows_tool._boot_again_after_freeze(Path("VBoxManage.exe"), "VM", Path("x.zip"), output, 1800)
-            self.assertEqual(booted.call_count, 2)
-            self.assertEqual(Path(folder, "online-froze", "VBox.log").read_text(encoding="utf-8"), "frozen")
-            self.assertEqual(list(output.iterdir()), [])  # the second guest starts with an empty folder
 
     def check_clone(self, case: str, root: Path) -> None:
         package = root / "launch test.zip"
@@ -444,7 +485,7 @@ class CleanWindowsTests(unittest.TestCase):
             if op == "startvm" and case != "timeout":
                 if output.name == "online":
                     (output / "offline.zip").write_bytes(b"offline")
-                    (output / "startup.json").write_text('{"median": 2}', encoding="ascii")
+                    (output / "startup.json").write_text('{"current": [2], "previous": [2]}', encoding="ascii")
                     digest = hashlib.sha256(package.read_bytes()).hexdigest()
                 else:
                     self.assertEqual(disabled, {"--nic1", "--nic3"})
@@ -469,9 +510,9 @@ class CleanWindowsTests(unittest.TestCase):
             windows_tool.subprocess, "run", side_effect=fake_vbox
         ), mock.patch.object(windows_tool, "tempfile", wraps=tempfile) as temp, mock.patch.object(
             temp, "mkdtemp", return_value=str(root)
-        ), mock.patch.object(windows_tool.time, "monotonic", side_effect=lambda: next(clock)), mock.patch(
-            "builtins.print"
-        ):
+        ), mock.patch.object(windows_tool.time, "monotonic", side_effect=lambda: next(clock)), mock.patch.object(
+            windows_tool, "_write_last_release"
+        ), mock.patch("builtins.print"):
             if case == "pass":
                 windows_tool.check_zip(package, "Source VM", timeout=1)
             else:
@@ -506,6 +547,41 @@ class CleanWindowsTests(unittest.TestCase):
         else:
             self.assertEqual(calls[-2:], [("controlvm", clone, "poweroff"), ("unregistervm", clone, "--delete")])
             self.assertTrue(any(call[:3] == ("controlvm", clone, "screenshotpng") for call in calls))
+
+
+class DefenderTests(unittest.TestCase):
+    EVENT = (
+        "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System><EventID>1116</EventID></System>"
+        "<EventData><Data Name='Threat Name'>Trojan:Win32/Bearfoos.B!ml</Data><Data Name='Unused'></Data>"
+        "<Data Name='Path'>file:_C:\\Temp\\pyapp_exe_1\\program\\PyApp exe test 5a8c0201.exe; process:_pid:115</Data>"
+        "</EventData></Event>"
+    )
+
+    def test_only_alarms_about_files_of_this_test_count(self):
+        cases: Tuple[Tuple[str, List[str]], ...] = (
+            (r"C:\Temp\pyapp_exe_1", ["Trojan:Win32/Bearfoos.B!ml"]),
+            (r"c:\temp\PYAPP_EXE_1\program", ["Trojan:Win32/Bearfoos.B!ml"]),
+            (r"C:\Temp\pyapp_exe_", []),
+            (r"C:\Temp\pyapp_exe_1\console", []),
+        )
+        for folder, expected in cases:
+            with self.subTest(folder=folder):
+                self.assertEqual(_defender.threats_in(self.EVENT * 2, Path(folder)), expected)
+        self.assertEqual(_defender.threats_in("not XML <", Path("C:\\Temp")), [])
+
+    def test_a_blocked_program_is_not_reported_as_a_failure(self):
+        virus = OSError(22, "The file contains a virus", None, 225)
+        cases: Tuple[Tuple[List[str], Optional[Exception], str], ...] = (
+            (["Trojan:A"], None, "blocked by Windows Defender: Trojan:A (failed: no window)"),
+            ([], virus if os.name == "nt" else None, "blocked by Windows Defender" if os.name == "nt" else "failed"),
+            ([], RuntimeError("no window"), "failed: no window"),
+        )
+        for names, error, expected in cases:
+            with self.subTest(names=names, error=error), mock.patch.object(
+                _defender, "threats", return_value=names
+            ), mock.patch.object(_defender, "EVENT_SECONDS", 0):
+                found = _defender.describe("failed: no window", Path("x"), error)
+                self.assertTrue(found.startswith(expected), found)
 
 
 class LinuxTests(unittest.TestCase):

@@ -335,8 +335,8 @@ test_python_versions: List[str] = []
 app_check_exclude_folders: List[str] = []
 
 # --- Problem reports and launcher updates ---
-# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and
-# personal data. Kept in memory only, also when logs are off. 0: none.
+# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of recognized
+# secrets and personal data. Kept in memory only, also when logs are off. 0: none.
 issue_log_lines = 300
 # Tell you in Setup and the developer menu when a newer PyApp-Template release exists. Asks GitHub at most once
 # a day and never updates anything by itself.

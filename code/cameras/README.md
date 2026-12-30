@@ -106,8 +106,11 @@ A type's packages are declared once, in its `camera.py`:
 
 ```python
 # (module to import, package to install)
-pip_requirements = (("usb", "pyusb"), ("libusb", "libusb"))
+pip_requirements = (("usb", "pyusb==1.3.1"), ("libusb", "libusb==1.0.29.post7"))
 ```
+
+Give each package a fixed version that runs on every Python version Camaconda supports (3.10 and
+later). A new release of the package then reaches users only after someone has changed the number here.
 
 They are not in `code/pyapp/developer_settings.py`, so users only get the packages of the
 cameras they have. *Install support: ...* installs the missing ones into Camaconda's

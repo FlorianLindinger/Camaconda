@@ -24,7 +24,7 @@ terminal_title = f"{program_name}"
 # The app's version, e.g. "1.2.0": shown below the name banner and on the splash screen, given to
 # the app as APP_VERSION, and needed for check_for_app_updates. Raise it with each release.
 # None: no version is shown.
-app_version = "1.3.0"
+app_version = "1.4.0"
 
 # --- Saved data ---
 # Where logs, crash logs, the GUI state and camera calibrations go. Camaconda has no user settings file.
@@ -61,10 +61,7 @@ PySide6-Essentials  # Camaconda uses no Qt add-on module (WebEngine, Charts, ...
 pyqtgraph
 PyOpenGL<4  # 3D height map. The release build (Nuitka 4.4.4) stops with an error at PyOpenGL 4
 numpy
-scipy
-numba
 opencv-python
-matplotlib
 tifffile
 pyserial
 comtypes
@@ -202,8 +199,8 @@ problem_reports = True
 feature_requests = True
 
 # --- Problem reports ---
-# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of secrets and
-# personal data. Kept in memory only (at most 1000 characters per line), also when logs are off. 0: none.
+# How many of the app's last printed lines pyapp_api.report_issue() can include, cleaned of recognized
+# secrets and personal data. Kept in memory only (at most 1000 characters per line), also when logs are off. 0: none.
 issue_log_lines = 300
 
 # --- Updates ---
@@ -266,7 +263,7 @@ test_runs = {
 # How many app tests run at the same time, with pytest only; 1 runs them one after another. This also
 # applies to GitHub Actions, whose slower PCs gain less. Tests that share files, hardware or exact
 # timing (often GUI tests) can fail in parallel, so try it first: dev run-tests --workers 4
-app_test_workers = 1
+app_test_workers = 3
 # Also run the app tests on these Python versions in the GitHub checks, with the newest packages that
 # "packages" allows: people use Camaconda in their own Python 3.10 too (README "Existing Python
 # environment"). Try it first: dev run-tests --python 3.10

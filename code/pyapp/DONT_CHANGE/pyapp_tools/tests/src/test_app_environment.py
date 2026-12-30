@@ -15,7 +15,7 @@ from unittest import mock
 import project_location
 from project_location import DONT_CHANGE
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts import app_data
+from pyapp.DONT_CHANGE.scripts.app_api import app_data
 from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog as watchdog
 from pyapp.DONT_CHANGE.scripts.runtime import run_control, run_outcome, run_setup
 

@@ -3,7 +3,7 @@
 Which window and when, from the settings; the taskbar calls themselves (ITaskbarList3 progress,
 FlashWindowEx) are in standalone/taskbar.py. The stored window owner is checked before a
 completion subprocess reuses its handle. Without a terminal, the animation goes on the app's own
-windows instead (scripts/desktop/no_terminal_windows.py).
+windows instead (scripts/runtime/bg_watchdog.py).
 """
 
 from __future__ import annotations

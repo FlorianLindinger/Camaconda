@@ -411,15 +411,11 @@ def colormap_lut(name: str) -> np.ndarray:
         palette = COLORMAPS.get(name, cv2.COLORMAP_JET)
         if isinstance(palette, tuple):
             anchors = np.linspace(0, 255, len(palette))
-            from matplotlib.colors import to_rgb  # slow import: not while starting
-
-            stops = np.array([to_rgb(color) for color in palette])
+            stops = np.array([list(bytes.fromhex(color[1:])) for color in palette])
             channels = [
                 np.interp(gray_ramp[:, 0], anchors, channel) for channel in stops.T
             ]
-            lut = np.rint(np.stack(channels, axis=-1)[:, None, :] * 255).astype(
-                np.uint8
-            )
+            lut = np.rint(np.stack(channels, axis=-1)[:, None, :]).astype(np.uint8)
         elif isinstance(palette, bytes):
             lut = np.frombuffer(palette, dtype=np.uint8).reshape(256, 1, 3).copy()
         elif palette is None:
@@ -509,18 +505,42 @@ def log_color_levels(levels: np.ndarray) -> np.ndarray:
 def parse_color_to_rgb(
     color_value: _Color, fallback: _Color = "gray"
 ) -> tuple[int, int, int]:
-    """Named/hex/matplotlib color -> RGB tuple (0-255)."""
-    if isinstance(color_value, str) and color_value in _START_COLORS:
-        return _START_COLORS[color_value]
-    from matplotlib.colors import to_rgb
+    """CSS color name, "#rrggbb" or fractions (0-1) -> RGB tuple (0-255)."""
+    if not isinstance(color_value, str):
+        r, g, b = (round(c * 255) for c in color_value[:3])
+        return r, g, b
+    from PySide6.QtGui import QColor  # not needed by the fit process
 
-    try:
-        rgb = to_rgb(color_value)
-    except ValueError:
-        rgb = to_rgb(fallback)
+    color = QColor.fromString(color_value)
+    if not color.isValid():
         log.warning(f'Invalid color "{color_value}", using "{fallback}".')
-    r, g, b = (round(c * 255) for c in rgb)
-    return r, g, b
+        return parse_color_to_rgb(fallback)
+    return color.red(), color.green(), color.blue()
+
+
+def round_ticks(low: float, high: float, intervals: int = 5) -> list[float]:
+    """Round values within ``low``..``high``, at most ``intervals`` steps apart.
+
+    Parameters
+    ----------
+    low, high
+        Ends of the axis.
+    intervals
+        Largest number of steps; round steps often give fewer.
+    """
+    span = high - low
+    if not np.isfinite(span) or span <= 0:
+        return [low]
+    smallest = span / intervals
+    decade = 10.0 ** np.floor(np.log10(smallest))
+    step = next(
+        factor * decade
+        for factor in (1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10, 15)
+        if factor * decade >= smallest * (1 - 1e-9)
+    )
+    first = int(np.ceil(low / step - 1e-9))
+    last = int(np.floor(high / step + 1e-9))
+    return [float(index * step) for index in range(first, last + 1)]
 
 
 def beam_contours(
@@ -1117,12 +1137,6 @@ def invert_marker_inplace(
 # --- Private helpers ---
 
 _lut_cache: dict[str, np.ndarray] = {}
-#: The colors every start needs, without importing matplotlib (about 0.3 s) for them.
-_START_COLORS: dict[str, _RGB] = {
-    "black": (0, 0, 0),
-    "gray": (128, 128, 128),
-    "white": (255, 255, 255),
-}
 
 
 def _smoothed(image: ArrayLike) -> tuple[np.ndarray, int]:

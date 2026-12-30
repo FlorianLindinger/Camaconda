@@ -28,18 +28,6 @@ from types import ModuleType, SimpleNamespace
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import (
-    DEV_SETTINGS_PATH,
-    all_packages,
-    package_entries,
-    parse_requirements,
-    project_source,
-    require_editable_packages,
-    requirement_key,
-    requirements_file_entries,
-    requirements_file_path,
-    settings,
-)
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     finish_tool,
@@ -52,7 +40,19 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
 from pyapp.DONT_CHANGE.scripts.dev_tools import pyproject_import as project
 from pyapp.DONT_CHANGE.scripts.env.project_dependencies import legacy_array
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
-from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings, set_list_setting
+from pyapp.DONT_CHANGE.scripts.settings.config import (
+    DEV_SETTINGS_PATH,
+    all_packages,
+    package_entries,
+    parse_requirements,
+    project_source,
+    require_editable_packages,
+    requirement_key,
+    requirements_file_entries,
+    requirements_file_path,
+    settings,
+)
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings, set_list_setting
 
 # Where to look, and for which names (exact names, then requirements*.txt).
 SEARCH_FOLDERS = (paths.PYTHON_SCRIPTS_DIR, paths.SHORTCUT_OUTPUT_DIR)  # code/ and the project folder
@@ -425,7 +425,7 @@ def check_package_files(*, always: bool = False, answer: Optional[Callable[[str]
 
     always: also when the files were dismissed before (the dev tool); Setup passes False.
     """
-    from pyapp.DONT_CHANGE.scripts.config import package_index_problem
+    from pyapp.DONT_CHANGE.scripts.settings.config import package_index_problem
 
     s = settings()
     if project_source(s):

@@ -17,14 +17,17 @@ Apps made before launcher 1.2.0 have `settings.json` and `linux_settings.json` i
 These files keep working and are used as long as they exist. To migrate, move the content of `settings.json` into
 `all-windows-builds` and of `linux_settings.json` into `all-linux-builds`, then delete the old files.
 
-The builds go to `code/pyapp/compilation/output/windows/<preset>/` and `code/pyapp/compilation/output/linux/<preset>/`,
-which Git ignores. When a preset's output already exists, Compilation Tools can replace it,
-build into a numbered folder (for example `nuitka-exe-2`), or cancel. Save a choice for each preset or
+The builds go to `code/pyapp/compilation/output/<preset>/` and `code/pyapp/compilation/output/linux/<preset>/`,
+which Git ignores. A Windows preset named like a folder that holds several builds, such as `linux`, gets
+`linux-build`. When a preset's output already exists, Compilation Tools can replace it, build into a numbered folder (for example `nuitka-exe-2`), or cancel. Save a choice for each preset or
 change it back to **Ask each time** under **When a build exists** in the menu.
 Saved choices are local to this checkout and apply to both Windows and Linux builds of that preset.
 
 Direct commands replace existing builds by default. Use `--on-existing prompt`, `--on-existing number`,
 or `--on-existing cancel` to change that. On Windows, `--keep` still creates a dated build folder.
+
+When a build has finished, its folder opens in Explorer. To be asked first, set `open_folder` to `false` in
+`all-windows-builds` or `all-linux-builds`. Nothing opens on GitHub or when a script starts the build.
 
 - [Nuitka or PyInstaller](#nuitka-or-pyinstaller)
 - [Presets](#presets)
@@ -154,6 +157,7 @@ These go into `all-windows-builds` or `all-linux-builds`:
 | `jump_list` | `true` (default) gives the program a right-click menu in the taskbar, see [below](#taskbar-menu); `false` leaves it out |
 | `logs` | `true` (default) lets the program write logs and crash reports, see [below](#logs-and-crash-reports); `false` leaves them out |
 | `start_test` | For GitHub builds and local `--release` builds: `true` (default) starts the finished program once for up to 30 seconds. The build fails when it crashes or ends with an error. If a module or file is missing in the `.exe`, the message names the line to add here. Use `false` if your app cannot start there, e.g. without its hardware. |
+| `open_folder` | `true` (default) opens the folder in Explorer when a build that you started has finished, with the new file selected; `false` asks first |
 | `extra_args` | Additional arguments for the preset's compiler; leave empty until a specific need appears |
 
 Resource source paths start at `code`; destinations are inside the distribution. With
@@ -220,7 +224,7 @@ additive: preset, structured options, then the settings' extra arguments.
 4. Make the preset's compiler available temporarily, then run it. Nuitka analyzes imports,
    generates native code and invokes a C compiler; PyInstaller analyzes imports and bundles them.
    Plugins and explicit inclusions help find dynamically loaded packages and resource files.
-5. Write artifacts (with Nuitka also an XML report) to `code/pyapp/compilation/output/windows/<preset>/` (a changed mode
+5. Write artifacts (with Nuitka also an XML report) to `code/pyapp/compilation/output/<preset>/` (a changed mode
    or console is added to the folder name, e.g. `nuitka-exe-optimized-terminal`).
    Remove temporary compiler packages on completion or failure. The app is **not launched**
    automatically; test it on a clean target machine.
@@ -424,10 +428,24 @@ A build contains other people's software, and most licenses ask you to pass thei
 collects the texts of Python and of every package in the app's environment. The program saves them as
 `licenses.txt` beside its logs, with the program's version and compiler at the top, and the last entry of
 the taskbar menu opens them. The file starts with the address of `github_repository`, if set, and your own
-license: the `LICENSE` file in the project folder, once you have replaced its placeholder. The MIT license of
-PyApp-Template follows, because the program contains its code. Check the result: a
-package without a text is listed with the name of its license only, and some licenses ask for more. For
-example, the LGPL of PySide6 asks you to say that you use it and to let people replace it.
+license: the `LICENSE` file in the project folder, once you have replaced its placeholder.
+`THIRD_PARTY_NOTICES.md` follows, where you list code and files from others. Then comes the MIT license of
+PyApp-Template, because the program contains its code. Check the result: a
+package without a text is listed with the name of its license only, and some licenses ask for more:
+
+- **LGPL**, for example PySide6 and FFmpeg in `opencv-python`: people must be able to use the program with their own
+  version of the library. `licenses.txt` names these libraries and where to get their source code. With
+  `github_repository` set, it tells people to change the library in your source code and build again, so your source
+  code must be there. If you don't share it, you need another way, such as a build in a folder whose library files
+  can be replaced.
+- **GPL only**, for example PyQt6: you may share a program that contains such a package only under the GPL, with its
+  source code. *compile-app* warns about it and builds anyway.
+
+These are hints from what the packages say about themselves, not legal advice.
+
+If you turn off the taskbar menu (`"jump_list": false`, or all its entries), nothing in the program opens `licenses.txt`. *compile-app* then also
+saves it beside the `.exe` and says so. Share both files if a license asks for its text, as most do, unless your app
+shows the texts itself. GitHub builds add the file to the release as `<name of the .exe>-licenses.txt`.
 
 ## Where your app saves its files
 

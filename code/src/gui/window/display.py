@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 from cameras.file_source import FileCamera
 from numpy.typing import ArrayLike
-from PySide6.QtCore import QObject, QRectF
+from PySide6.QtCore import QObject, QRectF, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from src import config
 from src.analysis.processing import (
@@ -19,7 +19,8 @@ from src.analysis.processing import (
     gaussian_image,
 )
 from src.gui.bottom_bar import BarPlacement
-from src.gui.panels.metrics import SIZE_PLOT_LABELS, MaxOnExposure
+from src.gui.panels.metric_names import SIZE_PLOT_LABELS
+from src.gui.panels.metrics import MaxOnExposure
 from src.gui.sidebar.display import RoiMode
 
 if TYPE_CHECKING:
@@ -37,14 +38,39 @@ class Drawing(QObject):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
         self.window = window
+        self._committed_colormap: str | None = None
+        self._colormap_preview_changed = False
+        self._recent_colormaps: list[str] = []
+        self._grid_lines = 0
+        self._last_interaction_display_t = 0.0
+        self._last_interaction_aux_t = 0.0
+        self._last_profile_plot_t: dict[str, float] = {}
+        self._last_height_map_t = 0.0
+        self._last_metrics_plot_draw_t = 0.0
+        self._metrics_fps: float | None = None
+        self._metrics_fps_shown_t = 0.0
+        self._metrics_draws = 0  # redraws since the shown rate was measured
+
+    def load_state(self) -> None:
+        """Read the recent colormaps, once the window has its settings."""
+        self._recent_colormaps = [
+            name
+            for name in self.window.gui_state.string_list(
+                "display/recent_colormaps", []
+            )
+            if name in COLORMAPS
+        ]
+        self._colormap_history_timer = QTimer(self.window, singleShot=True)
+        self._colormap_history_timer.setInterval(config.COLORMAP_HISTORY_DELAY_MS)
+        self._colormap_history_timer.timeout.connect(self.commit_recent_colormap)
 
     def on_colormap_change(self, name: str) -> None:
         if name not in COLORMAPS:
             return
         self.window.settings.colormap = name
-        if name != self.window._committed_colormap:
-            self.window._committed_colormap = name
-            self.window._colormap_history_timer.start()
+        if name != self._committed_colormap:
+            self._committed_colormap = name
+            self._colormap_history_timer.start()
 
     def preview_colormap(self, name: str) -> None:
         if (
@@ -53,40 +79,40 @@ class Drawing(QObject):
             and name != self.window.settings.colormap
         ):
             self.window.settings.colormap = name
-            self.window._colormap_preview_changed = True
-            self.window._colormap_history_timer.stop()
+            self._colormap_preview_changed = True
+            self._colormap_history_timer.stop()
 
     def finish_colormap_preview(self, selected: str) -> None:
         self.on_colormap_change(selected)
-        if self.window._colormap_preview_changed:
-            self.window._colormap_preview_changed = False
-            self.window._colormap_history_timer.start()
+        if self._colormap_preview_changed:
+            self._colormap_preview_changed = False
+            self._colormap_history_timer.start()
 
     def colormap_entries(self):
         return list(
             dict.fromkeys(
-                (config.DEFAULT_COLORMAP, *self.window._recent_colormaps, *COLORMAPS)
+                (config.DEFAULT_COLORMAP, *self._recent_colormaps, *COLORMAPS)
             )
         )
 
     def commit_recent_colormap(self):
-        name = self.window._committed_colormap
+        name = self._committed_colormap
         if name in (None, config.DEFAULT_COLORMAP):
             return
-        self.window._recent_colormaps = list(
-            dict.fromkeys((name, *self.window._recent_colormaps))
-        )
+        self._recent_colormaps = list(dict.fromkeys((name, *self._recent_colormaps)))
         if not self.window.gui_state.do_not_save_on_next_close:
             self.window.gui_state.setValue(
-                "display/recent_colormaps", self.window._recent_colormaps
+                "display/recent_colormaps", self._recent_colormaps
             )
             self.window.gui_state.sync()
 
     def sync_fit_demand(self, *_signal_args: object) -> None:
-        if not self.window._ui_built:
+        if not self.window.state.ui_built:
             return
         settings = self.window.settings
-        visible = set() if settings.window_minimized else self.window._visible_docks
+        visible = (
+            set() if settings.window_minimized else self.window.state.visible_docks
+        )
         settings.image_shown = bool(visible.intersection((*SCENE_DOCKS, "roi")))
         image_overlay = bool(visible.intersection(("full", "roi"))) and (
             settings.show_fit
@@ -116,7 +142,7 @@ class Drawing(QObject):
             or fit_readout
             or ("alignment" in visible and self.window.alignment_panel.uses_fit)
             or (
-                "stability" in self.window._active_operations
+                "stability" in self.window.state.active_operations
                 and any(key.startswith("fit_") for key in settings.stability_quantities)
             )
         )
@@ -126,8 +152,12 @@ class Drawing(QObject):
 
     def invalidate_fit(self):
         self.window.shared.invalidate_fit()
-        self.window._last_status = replace(
-            self.window._last_status, fit_summary=None, fit_limits=(), fit_fps=None
+        self.window.state.last_status = replace(
+            self.window.state.last_status,
+            fit_summary=None,
+            fit_limits=(),
+            fitted_beam_px=None,
+            fit_fps=None,
         )
         self.window.bars.refresh_bottom_bar()
 
@@ -147,8 +177,14 @@ class Drawing(QObject):
 
     def on_metrics_history_change(self, seconds: float) -> None:
         self.window.settings.metrics_history_s = float(seconds)
-        if self.window._ui_built:
+        if self.window.state.ui_built:
             self.window.roi_metrics_plot_widget.set_history_window(seconds)
+
+    def restart_metrics_plot(self) -> None:
+        """Draw Metrics at the next chance and measure its redraw rate anew."""
+        self._last_metrics_plot_draw_t = 0.0
+        self._metrics_fps = None
+        self.show_metrics_fps()
 
     def show_metrics_fps(self, *, drawn: bool = False) -> None:
         """The Metrics redraw rate in its tab and next to its limit in the sidebar.
@@ -158,21 +194,19 @@ class Drawing(QObject):
         """
         now = time.monotonic()
         if not drawn:
-            self.window._metrics_draws = 0
-            self.window._metrics_fps_shown_t = now
+            self._metrics_draws = 0
+            self._metrics_fps_shown_t = now
         else:
-            self.window._metrics_draws += 1
-            elapsed = now - self.window._metrics_fps_shown_t
+            self._metrics_draws += 1
+            elapsed = now - self._metrics_fps_shown_t
             if elapsed < 1 / self.window.bar_controls.rate.get():
                 return  # each update repaints its widgets
-            self.window._metrics_fps = self.window._metrics_draws / elapsed
-            self.window._metrics_draws = 0
-            self.window._metrics_fps_shown_t = now
-        if self.window._ui_built:
-            self.window.roi_metrics_plot_widget.show_redraw_rate(
-                self.window._metrics_fps
-            )
-            self.window.metrics_controls.show_redraw_rate(self.window._metrics_fps)
+            self._metrics_fps = self._metrics_draws / elapsed
+            self._metrics_draws = 0
+            self._metrics_fps_shown_t = now
+        if self.window.state.ui_built:
+            self.window.roi_metrics_plot_widget.show_redraw_rate(self._metrics_fps)
+            self.window.metrics_controls.show_redraw_rate(self._metrics_fps)
 
     def on_metrics_background_change(self, active: bool) -> None:
         was_collecting = self.window.settings.metrics_history_active
@@ -184,7 +218,7 @@ class Drawing(QObject):
         if was_collecting is None:
             was_collecting = self.window.settings.metrics_history_active
         self.window.settings.metrics_enabled = (
-            "metrics" in self.window._visible_docks
+            "metrics" in self.window.state.visible_docks
             or self.window.settings.metrics_in_background
         )
         if was_collecting and not self.window.settings.metrics_history_active:
@@ -250,12 +284,12 @@ class Drawing(QObject):
 
     def sync_display_modes(self) -> None:
         """Banner and Active modes section for the display modes that are on."""
-        if not self.window._ui_built:
+        if not self.window.state.ui_built:
             return  # _finish_build calls it once the widgets exist
         self.window.active_modes.sync()
         warning_disabled = (
             not self.window.status_reports.power_warning_enabled()
-            and not isinstance(self.window._camera, FileCamera)
+            and not isinstance(self.window.state.camera, FileCamera)
         )
         modes = [
             text
@@ -264,7 +298,10 @@ class Drawing(QObject):
                     self.window.settings.two_photon_correction,
                     "TWO-PHOTON CORRECTION ON: values show √power",
                 ),
-                (isinstance(self.window._camera, FileCamera), "OFFLINE · Saved TIFF"),
+                (
+                    isinstance(self.window.state.camera, FileCamera),
+                    "OFFLINE · Saved TIFF",
+                ),
                 (
                     self.window.settings.colormap_log,
                     "LOG COLORS ON: 1000:1 color range",
@@ -285,26 +322,29 @@ class Drawing(QObject):
         if self.window.current_image is None:
             return
         now = time.perf_counter()
-        interacting = self.window._ui_interaction_active()
+        interacting = self.window.ui_interaction_active()
         # dragging the 3D view: its redraws come first, so only a visible full image
         # updates, and rarely (side panels redrawing in between made the drag stutter)
         dragging_3d = self.window.height_map_panel.dragging
         if dragging_3d and (
-            "full" not in self.window._visible_docks
-            or now - self.window._last_interaction_display_t
-            < config.DRAG_3D_IMAGE_REFRESH_S
+            "full" not in self.window.state.visible_docks
+            or now - self._last_interaction_display_t < config.DRAG_3D_IMAGE_REFRESH_S
         ):
             return
         if (
             interacting
-            and now - self.window._last_interaction_display_t
+            and now - self._last_interaction_display_t
             < config.INTERACTIVE_DISPLAY_REFRESH_S
         ):
             return
-        self.window._last_interaction_display_t = now
+        self._last_interaction_display_t = now
         rgb = self.window.current_image
         rows, columns, ch = rgb.shape
         frame = self.window.shared.display_frame.get()
+        if frame is None:  # a message like "No Camera Selected" replaces the image
+            if self.window.state.camera_image_shown:
+                self.window.camera_views.save_camera_view()
+            self.window.image_view.set_message_shown(True)
         # small images come with every pixel doubled, for finer lines
         doubled = frame is not None and (rows, columns) == (
             2 * frame.shape[0],
@@ -313,7 +353,7 @@ class Drawing(QObject):
         scale = 2 if doubled else 1
         h, w = rows // scale, columns // scale
         # a hidden image needs no new pixmap, unless its size (the ROI's frame) changes
-        if self.window._visible_docks.intersection(
+        if self.window.state.visible_docks.intersection(
             SCENE_DOCKS
         ) or self.window.image_view.sceneRect() != QRectF(0.0, 0.0, float(w), float(h)):
             pixmap = QPixmap.fromImage(
@@ -323,12 +363,18 @@ class Drawing(QObject):
             )
             pixmap.setDevicePixelRatio(scale)
             self.window.image_view.setPixmap(pixmap)
-        self.window._camera_image_shown = frame is not None and frame.shape[:2] == (
+        self.window.state.camera_image_shown = frame is not None and frame.shape[
+            :2
+        ] == (
             h,
             w,
         )
-        if self.window._camera_view_pending and self.window._camera_image_shown:
-            self.window.camera_views.restore_camera_view()
+        if self.window.state.camera_image_shown:
+            pending = self.window.state.camera_view_pending
+            self.window.image_view.set_message_shown(False, keep_zoom=not pending)
+            if pending:
+                self.window.camera_views.restore_camera_view()
+        self.window.camera_views.sync_image_title()
         visible = self.window.image_view.visible_image_rect()
         self.window.settings.visible_shape = (
             int(visible.height()),
@@ -347,44 +393,44 @@ class Drawing(QObject):
             if self.window.settings.use_roi and self.window.settings.fit_enabled:
                 self.invalidate_fit()
         self.window.settings.roi_image_shape = (
-            (h, w) if self.window._camera_image_shown else (0, 0)
+            (h, w) if self.window.state.camera_image_shown else (0, 0)
         )
 
         # Refresh the selected panel less often during layout interaction.
         if dragging_3d or (
             interacting
-            and now - self.window._last_interaction_aux_t
+            and now - self._last_interaction_aux_t
             < (
                 config.ZOOM_SIDE_PANEL_REFRESH_S
-                if now < self.window._view_moving_until
+                if now < self.window.state.view_moving_until
                 else config.INTERACTIVE_SIDE_PANEL_REFRESH_S
             )
         ):
             return
-        self.window._last_interaction_aux_t = now
-        visible = self.window._visible_docks
+        self._last_interaction_aux_t = now
+        visible = self.window.state.visible_docks
         if "roi" in visible:
             self._update_roi_view(rgb[::scale, ::scale])
         profiles = {
             key
             for key in visible & self.window.profile_panels.keys()
-            if now - self.window._last_profile_plot_t.get(key, 0.0)
+            if now - self._last_profile_plot_t.get(key, 0.0)
             >= _redraw_period(self.window.profile_panels[key].redraw_rate.get())
         }
         if profiles:
             for key in self._update_profile_plots(profiles):
-                self.window._last_profile_plot_t[key] = now
+                self._last_profile_plot_t[key] = now
         if (
             "metrics" in visible
             and not self.window.roi_metrics_plot_widget.is_resizing()
-            and now - self.window._last_metrics_plot_draw_t
+            and now - self._last_metrics_plot_draw_t
             >= _redraw_period(self.window.metrics_controls.redraw_rate.get())
         ):
             series = self.window.shared.metrics_series.get()
             if series is not None and len(series["t"]):
-                if self.window._last_metrics_plot_draw_t:
+                if self._last_metrics_plot_draw_t:
                     self.show_metrics_fps(drawn=True)
-                self.window._last_metrics_plot_draw_t = now
+                self._last_metrics_plot_draw_t = now
                 self.window.roi_metrics_plot_widget.set_fit_angle_dimmed(
                     self.window.settings.symmetric_fit
                 )
@@ -403,12 +449,12 @@ class Drawing(QObject):
         if (
             "height_map" in visible
             and self.window.height_map_panel.ready_for_frame
-            and now - self.window._last_height_map_t >= period
+            and now - self._last_height_map_t >= period
         ):
             # Counted from when it was due, not from now: images come at their own
             # times, and waiting a full period after each would miss the set rate.
-            self.window._last_height_map_t = max(
-                self.window._last_height_map_t + period, now - period
+            self._last_height_map_t = max(
+                self._last_height_map_t + period, now - period
             )
             self._update_height_map()
 
@@ -473,7 +519,7 @@ class Drawing(QObject):
         self.window.roi_view_image.update_view(
             rgb,
             same_colors=self.window.display_controls.roi_same_cmap_checkbox.get(),
-            grid_lines=self.window._grid_lines,
+            grid_lines=self._grid_lines,
             edge_numbers=self.window.display_controls.edge_numbers_checkbox.get(),
             ruler=self.window.display_controls.ruler_checkbox.get(),
         )
@@ -522,7 +568,7 @@ class Drawing(QObject):
         )
 
     def use_current_range(self, *, roi: bool = False) -> None:
-        status = self.window._last_status
+        status = self.window.state.last_status
         image_range = status.roi_range_percent if roi else status.image_range_percent
         if image_range is not None:
             self.window.display_controls.cmap_min_selector.set(image_range[0])
@@ -541,8 +587,8 @@ class Drawing(QObject):
         self.window.image_view.set_ruler(state, self.window.settings.pixel_size_um)
 
     def set_grid_lines(self, value: int) -> None:
-        self.window._grid_lines = max(0, value)
-        self.window.image_view.set_grid_line_count(self.window._grid_lines)
+        self._grid_lines = max(0, value)
+        self.window.image_view.set_grid_line_count(self._grid_lines)
 
     def _to_percent(self, raw: ArrayLike) -> np.ndarray:
         scale = self.window.shared.power_scale.get()

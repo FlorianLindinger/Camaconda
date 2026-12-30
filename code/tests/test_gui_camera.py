@@ -9,16 +9,23 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
-from pyapp.DONT_CHANGE.toolkit.choices import SourceDropdown
+from pyapp.DONT_CHANGE.toolkit.choices import PopupComboBox, SourceDropdown
 from pyapp.DONT_CHANGE.toolkit.sidebar import CollapsibleSection
-from PySide6.QtCore import QCoreApplication, QEvent, QPoint, Qt
+from PySide6.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QPushButton, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QLabel,
+    QMessageBox,
+    QPushButton,
+    QWidget,
+)
 from src import config
 from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.bottom_bar import BarPlacement
-from src.gui.sidebar.display import RoiMode, StartZoom
+from src.gui.sidebar.display import RoiMode
 
 from tests.helpers import (
     present,
@@ -27,6 +34,7 @@ from tests.helpers import (
     run_events_for,
     save_values,
     saved_in,
+    show_camera_image,
 )
 
 if TYPE_CHECKING:
@@ -38,20 +46,25 @@ def test_simulated_source_runs_with_fit(window: "MainWindow"):
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.bar_controls.readout_places["fit_minor"].set_and_trigger(BarPlacement.BOTTOM)
     window.docks["profile"].raise_()
+    label = window.bars.status_readouts
+    hover = ""
     deadline = time.monotonic() + 15.0
-    while window._last_status.fit_summary is None and time.monotonic() < deadline:
-        run_events_for(0.1)
+    while "Beam in the fitted image" not in hover and time.monotonic() < deadline:
+        run_events_for(0.1)  # the bar shows a new fit a little later
+        hover = "\n".join(s[3] for s in label.fit_segments + label.general_segments)
     assert window.acquisition.camera.connected
     assert window.windowTitle() == f"{config.APP_NAME}   [NOT A REAL CAMERA]"
     assert window.shared.fit_result.get() is not None
-    label = window.bars.status_readouts
-    hover = "\n".join(s[3] for s in label.fit_segments + label.general_segments)
     assert "Fit error" in hover
+    assert "Beam in the fitted image: about" in hover
     assert "Limited by camera" in hover  # paced
     assert window.bars.status_readouts.text()
 
 
 def test_power_warning_banner_and_label(window: "MainWindow"):
+    run_events_for(0.2)
+    image_before = window.image_view.mapTo(window, QPoint())
+    size_before = window.image_view.size()
     sidebar_before = window.sidebar.column.mapTo(window, QPoint())
     window.status_reports.on_status(Status(max_percent=100.0))
     assert window.get_banner_showing_state()
@@ -59,15 +72,21 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     window.status_reports.on_status(Status(max_percent=120.0))
     assert window.get_banner_showing_state()
     present(present(window.centralWidget()).layout()).activate()
-    assert (
-        window.top_banner.geometry().bottom()
-        <= window.workspace.mapTo(present(window.centralWidget()), QPoint()).y()
-    )
-    # above the image only: the sidebar stays where it was and stays clickable
+    run_events_for(0.1)
+    # drawn over the top of all panels, below their tabs: nothing moves
+    assert window.image_view.mapTo(window, QPoint()) == image_before
+    assert window.image_view.size() == size_before
+    banner = window.top_banner
+    assert banner.mapTo(window, QPoint()).y() == image_before.y()
+    assert banner.width() == window.workspace.width()
+    # the mouse reaches the image below it
+    center = banner.mapTo(window, banner.rect().center())
+    assert window.childAt(center) is window.image_view.viewport()
+    # over the panels only: the sidebar stays where it was and stays clickable
     assert window.sidebar.column.mapTo(window, QPoint()) == sidebar_before
     banner_left = window.top_banner.mapTo(window, QPoint()).x()
     assert banner_left >= sidebar_before.x() + window.sidebar.column.width()
-    assert window.power_label.text() == "120.0"  # real value, bar stops at 100 %
+    assert window.power_label.text() == "120"  # real value, bar stops at 100 %
     assert window.power_bar.get_fill_percent() == 100.0
     window.status_reports.on_status(Status(max_percent=50.0))
     assert not present(window.centralWidget()).autoFillBackground()
@@ -78,6 +97,31 @@ def test_power_warning_banner_and_label(window: "MainWindow"):
     assert window.get_banner_showing_state()  # the dip restarted the wait
     run_events_for(config.BANNER_HOLD_S * 0.6)
     assert not window.get_banner_showing_state()
+
+
+def test_warning_covers_every_tab_and_is_cut_out_of_the_3d_window(
+    window: "MainWindow",
+):
+    from PySide6.QtGui import QWindow
+
+    window.status_reports.on_status(Status(max_percent=120.0))
+    banner = window.top_banner
+    area = present(banner.parentWidget())
+    for key in ("profile", "alignment", "full"):
+        window.docks[key].raise_()
+        run_events_for(0.1)
+        assert banner.isVisible()
+        # in front of the workspace, also after a panel in it was raised
+        order = area.children()
+        assert order.index(banner) > order.index(window.workspace)
+    # the 3D view is a window of its own, which the system draws over the banner
+    native = QWindow()
+    native.setGeometry(QRect(banner.mapToGlobal(QPoint(0, 30)), QSize(200, 300)))
+    window.warning_banner.cut_out_of(native)
+    left = banner.height() - 30
+    assert native.mask().boundingRect() == QRect(0, left, 200, 300 - left)
+    window.set_banner_showing_state(False)
+    assert native.mask().isEmpty()
 
 
 def test_power_warning_toggle_confirms_and_restores_per_camera(
@@ -108,7 +152,7 @@ def test_power_warning_toggle_confirms_and_restores_per_camera(
     assert not present(window.centralWidget()).autoFillBackground()
     assert window.mode_banner.isVisible()
     assert "HIGH POWER BANNER DISABLED" in window.mode_banner.text()
-    assert window.power_label.text() == "110.0"
+    assert window.power_label.text() == "110"
     window.settings.source = "first"
     window.camera_manager.on_connection_lost("first")
     assert window.get_banner_showing_state()
@@ -152,7 +196,7 @@ def test_open_source_list_keeps_all_entries_without_the_selected_camera(
     from cameras import Source
 
     monkeypatch.setattr(
-        "src.gui.window.camera.list_sources",
+        "src.gui.window.camera_search.list_sources",
         lambda all_installs=False, network=None: [
             Source("video:0", "Webcam", "0"),
             Source("video:1", "Integrated Camera", "1", integrated=True),
@@ -162,7 +206,7 @@ def test_open_source_list_keeps_all_entries_without_the_selected_camera(
     original = window.camera_controls.source_dropdown
     copy = next(
         dropdown
-        for dropdown in window.findChildren(SourceDropdown)
+        for dropdown in window.sidebar.findChildren(SourceDropdown)
         if dropdown is not original and dropdown.isVisible()
     )
     original.set("gone")  # selected, but unplugged
@@ -185,13 +229,13 @@ def test_dead_pixel_ctrl_click_maps_to_raw(
     deadline = time.monotonic() + 15  # looking for real cameras can take seconds
     # a frame too: its size tells which camera pixel a click means
     while (
-        window._camera is None or window.shared.display_frame.get() is None
+        window.state.camera is None or window.shared.display_frame.get() is None
     ) and time.monotonic() < deadline:
         run_events_for(0.1)
     window.dead_pixel_controls.toggle_pixel(10, 20)  # x, y in the shown image
-    assert (20, 10) in present(window._camera).dead_pixels
+    assert (20, 10) in present(window.state.camera).dead_pixels
     window.dead_pixel_controls.toggle_pixel(10, 20)
-    assert (20, 10) not in present(window._camera).dead_pixels
+    assert (20, 10) not in present(window.state.camera).dead_pixels
 
 
 def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
@@ -207,7 +251,7 @@ def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
     assert frame is not None
     background = np.random.default_rng(0).normal(1000, 5, frame.shape)
     background[20, 10] = 5000
-    save_background_image(background, present(window._camera))
+    save_background_image(background, present(window.state.camera))
     window.settings.rotation_deg = 0
     window.settings.mirror = False
     window.dead_pixel_controls.toggle_pixel(
@@ -226,19 +270,19 @@ def test_detected_dead_pixels_are_previewed_confirmed_and_undoable(
     window.dead_pixel_controls.detect()
     assert shown == [[(10, 20)]]  # circled at (x, y) while asking
     assert window.image_view._highlighted_pixels == []
-    assert present(window._camera).dead_pixels == ((4, 3),)
+    assert present(window.state.camera).dead_pixels == ((4, 3),)
 
     monkeypatch.setattr(QMessageBox, "question", answer(QMessageBox.StandardButton.Yes))
     window.dead_pixel_controls.detect()
-    assert present(window._camera).dead_pixels == ((4, 3), (20, 10))
+    assert present(window.state.camera).dead_pixels == ((4, 3), (20, 10))
     window.dead_pixel_controls.clear()
-    assert present(window._camera).dead_pixels == ()
+    assert present(window.state.camera).dead_pixels == ()
     window.dead_pixel_controls.undo_dead_button.widget.click()
-    assert present(window._camera).dead_pixels == ((4, 3), (20, 10))
+    assert present(window.state.camera).dead_pixels == ((4, 3), (20, 10))
     window.dead_pixel_controls.undo_dead_button.widget.click()
-    assert present(window._camera).dead_pixels == ((4, 3),)
+    assert present(window.state.camera).dead_pixels == ((4, 3),)
     window.dead_pixel_controls.undo_dead_button.widget.click()
-    assert present(window._camera).dead_pixels == ()
+    assert present(window.state.camera).dead_pixels == ()
     assert not window.dead_pixel_controls.undo_dead_button.isEnabled()
 
 
@@ -251,7 +295,7 @@ def test_new_camera_type_starts_at_minimum_exposure(
     monkeypatch.setattr(SimulatedBeamCamera, "set_exposure", returns(None))
     monkeypatch.setattr(SimulatedBeamCamera, "exposure_limits", returns((4.0, 30000.0)))
     camera = SimulatedBeamCamera()
-    window._camera = camera
+    window.state.camera = camera
     window.camera_manager._load_camera_settings(camera)
     assert window.settings.exposure == 4.0
     assert window.camera_controls.exposure_selector.get() == 0.004
@@ -264,7 +308,7 @@ def test_new_camera_type_starts_at_minimum_exposure(
 def test_picking_a_camera_ends_the_simulation(window: "MainWindow"):
     from cameras.simulated import SIMULATED_KEY
 
-    assert SIMULATED_KEY not in dict(window.camera_manager.source_entries())
+    assert SIMULATED_KEY not in dict(window.camera_search.source_entries())
     window.camera_controls.source_dropdown.set_and_trigger("video:7")
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     assert (
@@ -276,7 +320,7 @@ def test_picking_a_camera_ends_the_simulation(window: "MainWindow"):
         window.camera_controls.source_dropdown.widget.currentText()
         == "Debug: Simulated beam"
     )
-    assert SIMULATED_KEY in dict(window.camera_manager.source_entries())
+    assert SIMULATED_KEY in dict(window.camera_search.source_entries())
     assert window.camera_controls.source_dropdown.isEnabled()
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(False)
     assert (
@@ -284,7 +328,7 @@ def test_picking_a_camera_ends_the_simulation(window: "MainWindow"):
         == window.camera_controls.source_dropdown.get()
         == "video:7"
     )
-    assert SIMULATED_KEY not in dict(window.camera_manager.source_entries())
+    assert SIMULATED_KEY not in dict(window.camera_search.source_entries())
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.camera_controls.source_dropdown.set_and_trigger("video:7")
     assert not window.advanced_controls.simulated_beam_checkbox.get()
@@ -305,25 +349,25 @@ def test_camera_menu_usb_and_success_order(
         Source("video:4", "Newer USB camera", "usb-newer", 200),
     ]
     monkeypatch.setattr(
-        "src.gui.window.camera.list_sources",
+        "src.gui.window.camera_search.list_sources",
         lambda all_installs=False, network=None: sources.copy(),
     )
     assert not window.advanced_controls.hide_integrated_camera.get()  # shown by default
     window.advanced_controls.hide_integrated_camera.set_and_trigger(True)
-    window.camera_manager.source_entries()
+    window.camera_search.source_entries()
     window.settings.source = window.acquisition.camera.source = "video:3"
     window.camera_manager.on_source_changed(Camera())
     assert window.gui_state.value("camera/recent_successes", type=list) == [
         "last-successful"
     ]
-    assert list(dict(window.camera_manager.source_entries())) == [
+    assert list(dict(window.camera_search.source_entries())) == [
         "video:4",
         "video:1",
         "video:3",
         "video:2",
     ]
     window.advanced_controls.hide_integrated_camera.set_and_trigger(False)
-    assert window.camera_manager.source_entries()[-1][0] == "video:0"
+    assert window.camera_search.source_entries()[-1][0] == "video:0"
     window.settings.source = window.acquisition.camera.source = ""
 
 
@@ -336,7 +380,7 @@ def test_new_pointgrey_starts_at_minimum_exposure_and_zero_gain(
     camera = PointGreyCamera()
     monkeypatch.setattr(camera, "exposure_limits", returns((20.0, 30_000.0)))
     monkeypatch.setattr(camera, "gain_limits", returns((0.0, 20.0)))
-    monkeypatch.setattr(window, "_camera", camera)
+    monkeypatch.setattr(window.state, "camera", camera)
 
     window.camera_manager._load_camera_settings(camera)
 
@@ -345,6 +389,7 @@ def test_new_pointgrey_starts_at_minimum_exposure_and_zero_gain(
 
 
 def test_exposure_and_gain_sliders(window: "MainWindow"):
+    window._sidebar_sections["Camera"].set(True)  # starts folded
     selector = window.camera_controls.exposure_selector
     selector.set_slider_range((10.0, 10000.0), logarithmic=True)
     assert present(selector.slider).isVisibleTo(window)
@@ -387,11 +432,11 @@ def test_check_conditions_follows_the_camera(window: "MainWindow"):
     from src.gui.readiness import readiness_checks
 
     window.status_reports.check_conditions()
-    dialog = present(window._readiness_dialog)
+    dialog = present(window.status_reports._readiness_dialog)
     assert "1 to look at" in dialog.summary.text()  # no camera
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     deadline = time.monotonic() + 10
-    while window._camera is None and time.monotonic() < deadline:
+    while window.state.camera is None and time.monotonic() < deadline:
         run_events_for(0.1)
     window.camera_manager._set_pixel_size(None)
     window.settings.gain = 1.0
@@ -431,7 +476,7 @@ def test_check_conditions_follows_the_camera(window: "MainWindow"):
         "D80": ["D80 circle reaches ROI edge — enlarge ROI"],
     }
     window.settings.fit_enabled = True
-    checks = readiness_checks(flags, window._camera, window.settings, ["d80_px"])
+    checks = readiness_checks(flags, window.state.camera, window.settings, ["d80_px"])
     listed = sorted(problem for check in checks for problem in check.problems)
     assert listed == sorted(problem for found in flags.values() for problem in found)
 
@@ -443,7 +488,7 @@ def test_camera_source_restores_after_debug_is_turned_off(
 
     # Preserve the prior selection even when the physical camera is unplugged.
     monkeypatch.setattr(
-        "src.gui.window.camera.list_sources",
+        "src.gui.window.camera_search.list_sources",
         lambda all_installs=False, network=None: [],
     )
     monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", returns(False))
@@ -489,7 +534,7 @@ def test_start_looks_for_the_camera_in_the_background(
         connected.append(search_may_end.is_set())
         return False
 
-    monkeypatch.setattr("src.gui.window.camera.list_sources", slow_search)
+    monkeypatch.setattr("src.gui.window.camera_search.list_sources", slow_search)
     monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", connect)
     selection = {"active": "video:7", "last_camera": "video:7"}
     save_values(tmp_path, {"camera/source_selection": selection})
@@ -500,7 +545,7 @@ def test_start_looks_for_the_camera_in_the_background(
         window.show()
         run_events_for(0.6)  # the copies of the dropdown appear meanwhile
         assert dropdown.widget.currentText() == "Looking for the camera…"
-        assert dict(window.camera_manager.source_entries()) == {}  # no second search
+        assert dict(window.camera_search.source_entries()) == {}  # no second search
         assert threads == ["camera-search"] and not connected
         search_may_end.set()
         run_events_for(0.6)
@@ -538,7 +583,7 @@ def test_camera_connects_although_the_search_hangs(
         return False
 
     monkeypatch.setattr(config, "CAMERA_SEARCH_WAIT_MS", 200)
-    monkeypatch.setattr("src.gui.window.camera.list_sources", hang)
+    monkeypatch.setattr("src.gui.window.camera_search.list_sources", hang)
     monkeypatch.setattr("src.core.camera_handler.CameraHandler.connect", connect)
     selection = {"active": "video:7", "last_camera": "video:7"}
     save_values(tmp_path, {"camera/source_selection": selection})
@@ -623,35 +668,91 @@ def test_disconnect_warning_uses_top_banner_and_clears_on_reconnection(
     assert window.top_banner.styleSheet() == red_style
 
 
-def test_start_zoom_is_asked_and_remembered_per_camera(window: "MainWindow"):
+def test_start_zoom_is_kept_or_undone_per_camera(window: "MainWindow"):
     from cameras import Camera
 
     window.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ZOOMED)
-    view, banner = window.image_view, window.start_zoom_banner
+    view = window.image_view
+    show_camera_image(window)
     title = window.docks["full"].windowTitle
 
     def start() -> None:  # like the first frames of a camera after a start of the app
         camera = Camera()
-        window._camera = camera
+        window.state.camera = camera
         view.zoom_by(4)
-        window._start_zoom_checked.clear()
+        window.camera_views._start_zoom_checked.clear()
         window.camera_views.load_start_zoom(camera)
-        window._last_status = Status(max_percent=50)
+        window.state.last_status = Status(max_percent=50)
         window.status_reports.refresh_health()
 
     start()
-    assert not banner.isHidden() and title() == "Zoomed Image"
-    window.camera_views._answer_start_zoom(None, True)
-    assert banner.isHidden() and not window.camera_views.zoomed_in()
+    assert window.camera_views.zoomed_in() and title() == "Zoomed Image"
+    dropdown = window.display_controls.start_zoom_dropdown
+    assert dropdown.get() == "Keep the zoom"
+    dropdown.set_and_trigger("Zoom out")
+    start()
+    assert not window.camera_views.zoomed_in()
     assert title() == "Full Image"  # in Zoomed mode with the whole image shown
+    dropdown.set_and_trigger("Keep the zoom")
     start()
-    assert not banner.isHidden()  # not remembered
-    window.camera_views._answer_start_zoom(StartZoom.ZOOM_OUT, True)
-    start()
-    assert banner.isHidden() and not window.camera_views.zoomed_in()
-    window.display_controls.start_zoom_dropdown.set_and_trigger("Keep the zoom")
-    start()
-    assert banner.isHidden() and window.camera_views.zoomed_in()
+    assert window.camera_views.zoomed_in()
+
+
+def test_zoom_without_a_camera_and_at_the_start_of_each_camera(window: "MainWindow"):
+    from cameras import Camera
+
+    window.threads[0].pause()  # the frames come from this test
+    run_events_for(0.3)
+    window.resize(1400, 900)
+    view, acquisition = window.image_view, window.acquisition
+    window.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ZOOMED)
+
+    def connect(serial: str) -> None:
+        camera = Camera()
+        camera.serial_number = serial
+        window.camera_manager.on_source_changed(None)
+        window.camera_manager.on_source_changed(camera)
+        window.state.last_status = Status(max_percent=50)
+
+    def show_message() -> None:
+        acquisition.reset_display("Camera Disconnected")
+        run_events_for(0.2)
+        view.zoom_by(4)
+        assert view.visible_fraction() > 0.99 and view.zoom_enabled
+        assert window.docks["full"].windowTitle() == "Full Image"
+
+    show_message()  # no camera yet: whole message, not the default ROI
+    connect("A")
+    show_camera_image(window)  # as large as the message
+    assert not view.zoomed_in  # new camera
+    view.zoom_by(4)
+    zoomed = view.get_zoom_state()
+
+    show_message()  # an interruption, the camera object stays
+    show_camera_image(window)
+    assert view.get_zoom_state() == zoomed
+
+    show_message()  # the message comes before the camera is reported as gone
+    connect("A")
+    show_camera_image(window)
+    assert view.get_zoom_state() == zoomed
+
+    connect("B")  # without a message in between
+    show_camera_image(window)
+    assert not view.zoomed_in
+    connect("A")
+    show_camera_image(window)
+    assert view.get_zoom_state() == zoomed  # known camera
+
+    show_message()  # also with an image of another size than the message
+    connect("C")
+    show_camera_image(window, (300, 400))
+    assert not view.zoomed_in
+    view.zoom_by(3)
+    zoomed = view.get_zoom_state()
+    show_message()
+    show_camera_image(window, (300, 400))
+    assert view.get_zoom_state() == zoomed
 
 
 def test_orientation_and_color_range_are_remembered_per_camera(window: "MainWindow"):
@@ -669,7 +770,7 @@ def test_orientation_and_color_range_are_remembered_per_camera(window: "MainWind
         camera.serial_number = serial
         window.camera_manager.on_source_changed(None)
         window.camera_manager.on_source_changed(camera)
-        window._last_status = Status(max_percent=50)
+        window.state.last_status = Status(max_percent=50)
 
     def show(rotation: int) -> None:
         shape = (300, 200) if rotation % 180 else (200, 300)
@@ -705,9 +806,9 @@ def test_orientation_and_color_range_are_remembered_per_camera(window: "MainWind
     connect("A")
     assert image_settings() == first
     show(0)  # read before the rotation applied: no place for the ROI yet
-    assert window._camera_view_pending
+    assert window.state.camera_view_pending
     show(90)
-    assert not window._camera_view_pending
+    assert not window.state.camera_view_pending
     assert view.get_roi_rect() == (20, 220, 60, 70)
     connect("B")
     assert image_settings() == (0, True, ColormapMode.ABSOLUTE, (0, 100))
@@ -929,12 +1030,12 @@ def test_auto_exposure_lowers_bright_frames_once_and_uses_the_black_arrow(
         Status(max_percent=95.0)
     )  # waits for frames with the new value
     assert window.settings.exposure == pytest.approx(736.84)
-    window._auto_exposure_hold_until = 0.0
+    window.camera_manager._auto_exposure_hold_until = 0.0
     window.status_reports.on_status(Status(max_percent=100.0))  # clipped: halve
     assert window.settings.exposure == pytest.approx(368.42)
     window.camera_controls.auto_exposure_checkbox.set_and_trigger(False)
     assert progress.draggable_level("exposure") is None
-    window._auto_exposure_hold_until = 0.0
+    window.camera_manager._auto_exposure_hold_until = 0.0
     window.status_reports.on_status(Status(max_percent=100.0))
     assert window.settings.exposure == pytest.approx(368.42)
 
@@ -950,7 +1051,7 @@ def test_power_scale_override_is_saved_and_resets(
     monkeypatch.setattr(saving.config, "CAMERA_DATA_DIR", tmp_path)
     camera = Camera()
     saving.load_camera_limits(camera)
-    window._camera = camera
+    window.state.camera = camera
     window.camera_manager.load_camera_limits(camera)
     window.camera_controls.full_scale_selector.set_and_trigger(4095.0)
     assert camera.full_scale == 4095.0
@@ -975,9 +1076,11 @@ def test_install_entries_ask_and_install_instead_of_connecting(
     from src.core.packages import install_description
 
     source = Source(
-        "install:pypylon", "Install support: Basler", install_packages=("pypylon",)
+        "install:pypylon",
+        "Install support: Basler",
+        install_packages=("pypylon==26.11",),
     )
-    window._camera_sources = {source.key: source}
+    window.state.camera_sources = {source.key: source}
     previous = window.settings.source
     started: list[tuple[str, ...]] = []
     questions: list[str] = []
@@ -991,13 +1094,13 @@ def test_install_entries_ask_and_install_instead_of_connecting(
     window.camera_manager.on_source_selected(source.key)
     assert window.settings.source == previous and not started
     # the command depends on the environment (pip, uv or the PyApp launcher)
-    assert install_description(("pypylon",)) in questions[0]
+    assert install_description(("pypylon==26.11",)) in questions[0]
     assert "Basler" in questions[0]
     monkeypatch.setattr(
         QMessageBox, "question", returns(QMessageBox.StandardButton.Yes)
     )
     window.camera_manager.on_source_selected(source.key)
-    assert started == [("pypylon",)] and window.settings.source == previous
+    assert started == [("pypylon==26.11",)] and window.settings.source == previous
 
 
 def test_setup_entries_explain_vendor_software_instead_of_connecting(
@@ -1008,7 +1111,7 @@ def test_setup_entries_explain_vendor_software_instead_of_connecting(
     source = Source(
         "setup:Thorlabs scientific", "Set up", setup_for="Thorlabs scientific"
     )
-    window._camera_sources = {source.key: source}
+    window.state.camera_sources = {source.key: source}
     previous = window.settings.source
     shown = []
 
@@ -1025,11 +1128,13 @@ def test_setup_entries_explain_vendor_software_instead_of_connecting(
 
 def test_install_note_explains_the_drivers_with_links():
     from cameras.base import Source
-    from src.gui.window.camera import _camera_install_note, _with_links
+    from cameras.pylablib_scientific import PcoCamera
+    from src.gui.window.camera_install import _camera_install_note, _with_links
 
-    note = _camera_install_note(Source("x", "x", install_packages=("pyusb", "libusb")))
+    note = _camera_install_note(Source("x", "x", install_packages=("pyusb==1.3.1",)))
     assert "Zadig" in note and "289D:0011" in note
-    note = _camera_install_note(Source("x", "x", install_packages=("pylablib",)))
+    pylablib = PcoCamera.pip_requirements[0][1]
+    note = _camera_install_note(Source("x", "x", install_packages=(pylablib,)))
     for expected in ("ThorCam", "IDS Software Suite", "pco.sdk", "Andor SDK3"):
         assert expected in note
     link = "https://zadig.akeo.ie/"
@@ -1067,7 +1172,7 @@ def test_setup_dialog_buttons_open_the_download_page_and_the_sdk_folder(
         return 0
 
     monkeypatch.setattr(QMessageBox, "exec", click)
-    window.camera_manager._show_camera_setup(PointGreyCamera.type_name)
+    window.camera_installer._show_camera_setup(PointGreyCamera.type_name)
     assert len(urls) == 1 and opened in urls[0].toString().lower()
     assert sdk_folder.is_dir() == (button == "Open SDK Folder")
     assert f"Python {sys.version_info.major}.{sys.version_info.minor}" in texts[0]
@@ -1183,7 +1288,9 @@ def test_camera_pairing_requires_confirmation_and_remembers_serial(
     from PySide6.QtWidgets import QMessageBox
 
     key = "boson:COM5:serial:path"
-    window._camera_sources[key] = Source(key, "COM5 and video 2", confirm_pairing=True)
+    window.state.camera_sources[key] = Source(
+        key, "COM5 and video 2", confirm_pairing=True
+    )
     question = Mock(
         side_effect=[QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes]
     )
@@ -1297,7 +1404,7 @@ def test_driver_entry_asks_first_and_keeps_the_current_camera(
     from cameras.base import Source
 
     source = Source("driver:X", "Install USB driver: FLIR / Point Grey", driver_for="X")
-    window._camera_sources = {source.key: source}
+    window.state.camera_sources = {source.key: source}
     previous = window.settings.source
     changes: list[tuple[str, str]] = []
     warnings: list[str] = []
@@ -1340,13 +1447,17 @@ def test_opening_the_list_adds_network_cameras_when_they_are_found(
         searches.append(None)
         return found
 
-    monkeypatch.setattr("src.gui.window.camera.list_network_sources", search)
-    monkeypatch.setattr("src.gui.window.camera._has_wired_network", returns(False))
+    monkeypatch.setattr("src.gui.window.camera_search.list_network_sources", search)
+    monkeypatch.setattr(
+        "src.gui.window.camera_search._has_wired_network", returns(False)
+    )
     dropdown = window.camera_controls.source_dropdown
     dropdown.widget.showPopup()
     dropdown.widget.hidePopup()
     assert not searches
-    monkeypatch.setattr("src.gui.window.camera._has_wired_network", returns(True))
+    monkeypatch.setattr(
+        "src.gui.window.camera_search._has_wired_network", returns(True)
+    )
     dropdown.widget.showPopup()
     deadline = time.monotonic() + 5
     while dropdown.widget.findData("aravis:net") < 0 and time.monotonic() < deadline:
@@ -1355,6 +1466,73 @@ def test_opening_the_list_adds_network_cameras_when_they_are_found(
     assert dropdown.widget.view().isVisible()
     dropdown.widget.hidePopup()
     assert len(searches) == 1  # adding the camera to the list didn't search again
+
+
+def test_an_open_list_does_not_drop_down_again_if_no_network_camera_is_found(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras import AravisCamera
+
+    monkeypatch.setattr(
+        "src.gui.window.camera_search.list_network_sources", returns({AravisCamera: []})
+    )
+    monkeypatch.setattr(
+        "src.gui.window.camera_search._has_wired_network", returns(True)
+    )
+    dropdown = window.camera_controls.source_dropdown
+    refreshed: list[tuple[object, ...]] = []
+    monkeypatch.setattr(type(dropdown), "refresh_if_open", records(refreshed))
+    dropdown.widget.showPopup()
+    manager = window.camera_search
+    deadline = time.monotonic() + 5
+    while manager._network_search_running and time.monotonic() < deadline:
+        run_events_for(0.05)
+    dropdown.widget.hidePopup()
+    assert not manager._network_search_running
+    assert not refreshed
+
+
+def test_every_list_fades_in_instead_of_opening_twice(window: "MainWindow"):
+    boxes = window.findChildren(QComboBox)
+    assert boxes
+    assert not [box for box in boxes if not isinstance(box, PopupComboBox)]
+
+
+def test_choose_camera_on_the_image_while_none_is_selected(
+    window: "MainWindow", monkeypatch: pytest.MonkeyPatch
+):
+    from cameras.base import Source
+
+    sources = [
+        Source("install:x", "Install support", install_packages=("x",)),
+        Source("video:7", "7: Lab camera", "7"),
+    ]
+    installs: list[tuple[object, ...]] = []
+    monkeypatch.setattr("src.gui.window.camera_search.list_sources", returns(sources))
+    monkeypatch.setattr(window.camera_installer, "install_packages", records(installs))
+    window.resize(1200, 800)
+    run_events_for(0.1)
+    dropdown, view = window.camera_chooser.dropdown, window.image_view
+    assert dropdown.isVisible() and view.rect().contains(dropdown.geometry())
+    assert abs(dropdown.geometry().center().x() - view.rect().center().x()) <= 1
+
+    def choose(key: str) -> None:
+        dropdown.widget.showPopup()
+        index = dropdown.widget.findData(key)
+        dropdown.widget.hidePopup()
+        dropdown.widget.setCurrentIndex(index)
+        dropdown.widget.activated.emit(index)
+
+    for count in (1, 2):  # selects no camera, and can be chosen again
+        choose("install:x")
+        assert len(installs) == count
+        assert dropdown.isVisible() and dropdown.get() == window.settings.source == ""
+    choose("video:7")
+    assert window.settings.source == "video:7"
+    assert window.camera_controls.source_dropdown.get() == "video:7"
+    assert not dropdown.isVisible()
+    window.camera_manager.toggle_connection()  # Disconnect
+    assert dropdown.isVisible()
 
 
 def test_switching_the_driver_warns_and_disconnects_the_camera(
@@ -1366,7 +1544,7 @@ def test_switching_the_driver_warns_and_disconnects_the_camera(
 
     device = UsbDriver("X", "PGRUSBCam", 0, 0x1E10)
     entry = Source("driver:X", "Use without", driver_for="X", replaces_driver=True)
-    window._camera_sources = {entry.key: entry}
+    window.state.camera_sources = {entry.key: entry}
     changes: list[tuple[str, str]] = []
     texts: list[str] = []
 
@@ -1382,14 +1560,16 @@ def test_switching_the_driver_warns_and_disconnects_the_camera(
     monkeypatch.setattr(usb_driver, "cameras_to_switch", returns([device]))
     monkeypatch.setattr(QMessageBox, "warning", answer)
     monkeypatch.setattr(QMessageBox, "information", answer)
-    window.camera_manager.switch_usb_driver((0x2676,))  # another manufacturer
+    window.camera_installer.switch_usb_driver((0x2676,))  # another manufacturer
     assert "No connected" in texts.pop()
     window.settings.source = "pointgrey:sn:1"
     window.camera_manager.on_source_selected(entry.key)
     assert window.settings.source == ""
     assert "FLIR / Point Grey" in texts[0] and "no longer find" in texts[0]
     deadline = time.monotonic() + 8
-    while window.camera_manager._driver_change_running and time.monotonic() < deadline:
+    while (
+        window.camera_installer._driver_change_running and time.monotonic() < deadline
+    ):
         run_events_for(0.05)
     assert changes == [(usb_driver.SWITCH, "X")]
 

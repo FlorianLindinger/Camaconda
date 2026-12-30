@@ -15,9 +15,9 @@ from unittest import mock
 
 import project_location  # also makes this checkout's code importable
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import fill_missing_settings
 from pyapp.DONT_CHANGE.scripts.runtime import bg_watchdog, process_exit, run_outcome
 from pyapp.DONT_CHANGE.scripts.runtime._pyapp import ExitMode
+from pyapp.DONT_CHANGE.scripts.settings.config import fill_missing_settings
 
 SETTINGS = types.SimpleNamespace(
     enable_crash_log=True,

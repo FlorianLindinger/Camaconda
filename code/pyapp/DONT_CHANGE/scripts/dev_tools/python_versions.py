@@ -6,7 +6,6 @@ import tempfile
 from pathlib import Path
 from typing import List, Optional
 
-from pyapp.DONT_CHANGE.scripts.config import describe_python_request, python_version_problem, settings
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ask,
     finish_tool,
@@ -39,7 +38,8 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
     switch_python,
 )
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
-from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
+from pyapp.DONT_CHANGE.scripts.settings.config import describe_python_request, python_version_problem, settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import loose_clauses, uv_request
 
 CANCEL_WORDS = ("q", "quit", "n", "no", "cancel")

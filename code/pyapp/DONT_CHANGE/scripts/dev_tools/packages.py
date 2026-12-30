@@ -7,16 +7,6 @@ from pathlib import Path
 from typing import List
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts.config import (
-    all_packages,
-    display_path,
-    package_entries,
-    require_editable_packages,
-    requirement_key,
-    requirements_file_entries,
-    requirements_file_path,
-    settings,
-)
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     ANSI_GOOD,
@@ -47,8 +37,18 @@ from pyapp.DONT_CHANGE.scripts.env.venv import (
     sync,
 )
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
-from pyapp.DONT_CHANGE.scripts.settings_edit import set_list_setting
-from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.settings.config import (
+    all_packages,
+    display_path,
+    package_entries,
+    require_editable_packages,
+    requirement_key,
+    requirements_file_entries,
+    requirements_file_path,
+    settings,
+)
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import set_list_setting
+from pyapp.DONT_CHANGE.scripts.settings.settings_validation import validate
 
 
 def cmd_add(arguments: List[str]) -> None:

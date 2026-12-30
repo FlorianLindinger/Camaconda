@@ -15,10 +15,10 @@ from typing import Dict, List, Optional, Tuple, Union
 
 from pyapp.DONT_CHANGE.pyapp_settings import MINIMUM_PYTHON, PYTHON_VERSION_FILE, RUNTIME_CACHE_PATH
 from pyapp.DONT_CHANGE.scripts.banner import show_setup_window
-from pyapp.DONT_CHANGE.scripts.config import settings
 from pyapp.DONT_CHANGE.scripts.console_tools import print_step
 from pyapp.DONT_CHANGE.scripts.env.uv import install_newer_uv, run_uv, run_uv_captured
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import allows, recorded_request, uv_request
 
 
@@ -48,7 +48,7 @@ def interpreter_version(exe: str) -> Tuple[int, ...]:
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         # Blocked by a policy, crashed, hung, or printed something else: a message, not a traceback.
         if isinstance(error, OSError):
-            from pyapp.DONT_CHANGE.scripts.bootstrap.resolve_runtime import explain_start_failure
+            from pyapp.DONT_CHANGE.scripts.bootstrap.runtime_base import explain_start_failure
 
             raise SetupError(explain_start_failure(exe, error)) from None
         raise SetupError(f'The Python at "{exe}" could not be started or did not report its version: {error}') from None

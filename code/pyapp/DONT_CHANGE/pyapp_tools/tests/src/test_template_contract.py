@@ -21,8 +21,8 @@ from project_location import CODE, DONT_CHANGE, PROJECT_ROOT
 # isort: split
 
 from pyapp.DONT_CHANGE import pyapp_settings
-from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.dev_tools import main as dev_tools
+from pyapp.DONT_CHANGE.scripts.settings import config
 
 # What existing projects rely on is listed in pyapp_settings (PROTECTED_*); these tests check
 # that the code still provides all of it, and that files outside DONT_CHANGE use nothing else.

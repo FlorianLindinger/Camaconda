@@ -14,7 +14,6 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     PROCESS_REGISTRY_DIR,
     RUNS_DIR,
 )
-from pyapp.DONT_CHANGE.scripts.config import settings, terminal_color_code
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     enable_ansi,
@@ -28,6 +27,7 @@ from pyapp.DONT_CHANGE.scripts.console_tools import (
     set_terminal_colors as _set_terminal_colors,
 )
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
+from pyapp.DONT_CHANGE.scripts.settings.config import settings, terminal_color_code
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import (
     remove_tree_inside,
 )

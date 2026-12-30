@@ -212,7 +212,12 @@ def commit_checks(root: Path = PROJECT_ROOT) -> int:
         commands = (
             [sys.executable, "-B", str(source / "check_git_leaks.py"), "--committing"],
             [sys.executable, "-B", str(source / "check_staged_ruff.py")],
-            [sys.executable, "-B", str(snapshot / LAUNCHER / "scripts" / "settings_defaults.py"), "--staged"],
+            [
+                sys.executable,
+                "-B",
+                str(snapshot / LAUNCHER / "scripts" / "settings" / "settings_defaults.py"),
+                "--staged",
+            ],
             [sys.executable, "-B", str(source / "check_protected.py")],
         )
         if app_checks is not None:

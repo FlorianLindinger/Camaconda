@@ -29,7 +29,7 @@ BAR_FONT_SIZE_PT = 11
 class BarControls:
     """Where each button, readout and the messages show: top bar, bottom bar or off.
 
-    Every change calls ``window._on_bottom_settings_change``.
+    Every change calls ``window.bars.on_bottom_settings_change``.
     """
 
     def __init__(self, window: MainWindow) -> None:

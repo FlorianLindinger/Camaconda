@@ -72,7 +72,7 @@ STATIC_STEPS = (
     # Only for pushes to main (releases come from there); a no-op for other branches.
     Step("Changelog", [sys.executable, "-B", str(SOURCE / "check_changelog.py"), "--pushing"], reads_refs=True),
     Step("Repository check", [sys.executable, "-B", str(SOURCE / "check_repository.py")]),
-    # data/project_files must match the files outside DONT_CHANGE (in the template only).
+    # data/files must match the files outside DONT_CHANGE (in the template only).
     Step("Project files copy", [sys.executable, "-B", str(SOURCE / "project_copy.py"), "--check"]),
     VERIFY_LAUNCHER,
 )
@@ -373,8 +373,6 @@ def run_step(step: Step, refs: str, *, hook: bool = False) -> int:
             env.pop("PYAPP_SETTINGS_PUSH_REFS", None)
         if step.standalone:
             env = {key: value for key, value in env.items() if not key.upper().startswith("PYAPP_")}
-        if step.label == WINDOWS_STEP.label and "PYAPP_STARTUP_BASELINE" in os.environ:
-            env["PYAPP_STARTUP_BASELINE"] = os.environ["PYAPP_STARTUP_BASELINE"]
         env.update(step.env)
         if step.label == COMPILE_STEPS[0].label:
             # Include compiler installs, compiler subprocesses and onefile extraction.
@@ -607,7 +605,6 @@ def _conditions(*, allow_warnings: bool) -> Dict[str, str]:
     return {
         "code": check_report.code_state(),
         "allow_warnings": str(allow_warnings),
-        "startup_baseline": os.environ.get("PYAPP_STARTUP_BASELINE", ""),
     }
 
 
@@ -626,8 +623,6 @@ def _earlier_results(folder: Path, conditions: Dict[str, str]) -> Tuple[Path, Di
             continue
         if label in (VERIFY_LAUNCHER.label, LATEST.label) and not strict:
             continue  # it may have passed with warnings
-        if label == WINDOWS_STEP.label and before.get("startup_baseline", "") != conditions["startup_baseline"]:
-            continue
         passed[label] = (number, duration if EARLIER in duration else f"{duration} ({EARLIER})")
     _ui.info(f"Continues: {found}")
     if same_code:
@@ -650,11 +645,7 @@ def _run_long_steps(
     """
 
     def needs(step: Step) -> Tuple[float, int]:
-        memory, processors = step.beside or (0.0, 1)
-        if step.label == WINDOWS_STEP.label and "PYAPP_STARTUP_BASELINE" in os.environ:
-            # A release compares the guest's startup time with the previous one: nothing may disturb it.
-            processors = _background.processors()
-        return memory, processors
+        return step.beside or (0.0, 1)
 
     def running(step: Step) -> Callable[[], int]:
         return lambda: run_step(step._replace(quiet=True), refs)

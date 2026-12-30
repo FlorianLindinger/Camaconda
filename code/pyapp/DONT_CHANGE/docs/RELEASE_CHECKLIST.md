@@ -40,8 +40,7 @@ $releaseTools = '.\code\pyapp\DONT_CHANGE\pyapp_tools\src'
 - [ ] Commit the intended files. Record `git rev-parse HEAD` and `git status --short`.
   Run the release checks from a clean checkout of that commit, so local preferences cannot
   affect the evidence. Keep experimental settings changes in a disposable copy.
-- [ ] Set `$env:PYAPP_STARTUP_BASELINE` to the last release's `windows\online\startup.json`
-  on the same VM if available. For the first release save the measured baseline.
+- [ ] Run `git fetch --tags`: the Windows test compares the startup time with the newest version tag.
 - [ ] Run `& $releasePython "$releaseTools\check_all.py"` and save the complete HTML report
   directory. Require no failed or omitted stages.
   This includes Ruff lint/format, strict Pyrefly, repository/leak/changelog checks, regressions,
@@ -182,6 +181,15 @@ Afterwards delete the folder and the "Release Test" entries in the Start Menu.
   release. Attach the launcher ZIP and the full template ZIP.
 - [ ] Record remaining limitations and every **not run** item before publishing the exact
   tested commit and artifact. Any subsequent code change creates a new candidate.
+- [ ] After the pull request is merged into `main`, and before the next commit on `dev`, move `dev` forward. Otherwise
+  GitHub shows it as behind by the merge commit of every release:
+
+  ```bash
+  git switch dev
+  git fetch origin
+  git merge --ff-only origin/main
+  git push origin dev
+  ```
 
 ### Smart App Control step by step
 

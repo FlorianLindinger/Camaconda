@@ -436,7 +436,7 @@ and prompts from external programs manage their own UI.
 | `README.md` | This document. |
 | `CHANGELOG.md` | Changes per version; the newest heading matches `LAUNCHER_VERSION`. |
 | `TODO.md` | Open items and ideas. |
-| `Create missing project files.cmd` | For a download of only this folder (the launcher release zip): moves the folder to `code\pyapp\DONT_CHANGE` if it is elsewhere (`X\DONT_CHANGE` and `X\code\DONT_CHANGE` become `X\code\pyapp\DONT_CHANGE`; an existing `DONT_CHANGE` there stops it), then creates every project file outside `DONT_CHANGE` that is missing, copied from `data\project_files` (the same files as in GitHub's download). Existing files are listed as skipped, never replaced; an existing `.gitignore` or `.gitattributes` is compared rule by rule, and only the template rules it lacks are shown as a warning. With Git installed, it then asks Git (`git check-ignore`) whether the project's ignore rules would leave out any project file, icon or kept `generated` file, and names the rule that does. The `.ico` files are not in the copy (nine tenths of its size): missing ones are built from `icon.png`, as `regenerate icons.cmd` does. It copies `developer_settings.py` first, because the bootstrap needs it; `scripts\actions\create_project_files.py` does the rest. |
+| `Create missing project files.cmd` | For a download of only this folder (the launcher release zip): moves the folder to `code\pyapp\DONT_CHANGE` if it is elsewhere (`X\DONT_CHANGE` and `X\code\DONT_CHANGE` become `X\code\pyapp\DONT_CHANGE`; an existing `DONT_CHANGE` there stops it), then creates every project file outside `DONT_CHANGE` that is missing, copied from `data\files` (the same files as in GitHub's download). Existing files are listed as skipped, never replaced; an existing `.gitignore` or `.gitattributes` is compared rule by rule, and only the template rules it lacks are shown as a warning. With Git installed, it then asks Git (`git check-ignore`) whether the project's ignore rules would leave out any project file, icon or kept `generated` file, and names the rule that does. The `.ico` files are not in the copy (nine tenths of its size): missing ones are built from `icon.png`, as `regenerate icons.cmd` does. It copies `developer_settings.py` first, because the bootstrap needs it; `scripts\actions\create_project_files.py` does the rest. |
 | `LICENSE.md` | License of this folder (MIT), which also covers the bundled banner font. |
 | `app_api.py` | What main.py gets with `import pyapp_api`: notifications, `on_stop`, taskbar progress and badge, dialogs, `keep_awake`, `report_error`, `restart`, forwarded starts, package changes. Standard library only, Python 3.8+, no-ops without the launcher; the names are `PROTECTED_APP_API_NAMES`. The wrapper registers it as `pyapp_api`. |
 | `pyapp_settings.py` | Every internal path and constant (`LAUNCHER_VERSION`, folders, icon paths, file names, defaults, the `PROTECTED_*` lists). Imported by almost everything; changes nothing on import. |
@@ -472,7 +472,9 @@ The shortcut targets (short names keep the shortcut command line short) and `run
 | `run.bat` | Runs `%PYAPP_ENTRY_SCRIPT%` through `entrypoint.py` with the launcher Python; pauses on bootstrap failures. |
 | `ensure_runtime.bat` | Creates `tmp\`, loads the cached uv/Python paths or calls `resolve_runtime.py`; sets `PYAPP_UV` and `PYAPP_PYTHON`. |
 | `resolve_runtime.bat` | Gets any working uv and Python with tools built into Windows (`curl`, `tar`), then runs `resolve_runtime.py`. No PowerShell script, so policies that block those don't matter. |
-| `resolve_runtime.py` | Reads the `[bootstrap]` settings, finds/installs uv and the project's Python, writes `tmp\runtime.cmd`. |
+| `resolve_runtime.py` | Reads the `[bootstrap]` settings, finds/installs uv (`runtime_uv.py`) and the project's Python, writes `tmp\runtime.cmd`. |
+| `runtime_uv.py` | Finds, chooses, downloads and checks uv. |
+| `runtime_base.py` | What the two share: folders, messages, reading the settings, version rules, running programs, downloads, the lock. |
 
 ### `scripts/actions/`: entry tools
 
@@ -511,8 +513,6 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | --- | --- |
 | `startup_profile.py` | Measures one terminal launch from bootstrap to the first observed app window. |
 | `entrypoint.py` | Runs every tool with one error, exit-code and "Press Enter" policy (`fail_message`, `pause_on_success`). |
-| `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings) and answers questions about its values. |
-| `settings_validation.py` | Checks every setting (all problems at once, with allowed values) and the `[bootstrap]` rules. |
 | `errors.py` | `SettingsError`, `SetupError`, `LaunchCancelled`, and the message for a missing Git. |
 | `diagnostics.py` | Records deliberately ignored errors in `tmp/diagnostics.log`. |
 | `console_tools.py` | Message styles, prompts, console title/icon/colors/taskbar identity, minimize/foreground, opening files in the editor. |
@@ -522,15 +522,29 @@ Each has a `main()`, run by `entrypoint.py`, except `start_without_launcher.py`.
 | `runtime_state.py` | The instance registry (one record per running copy), stop requests and graceful close, the app's clean environment, unique log names. |
 | `instance_policy.py` | What to do when the app is already running: the dialog with the choices `instance_policy` allows (show, open another one, restart). |
 | `browser_links.py` | The browser terminal's stable address and its start link (`<name>://start`). |
-| `settings_defaults.py` | Compare template settings in working files, the staged Git index or pushed commit tips without executing or modifying settings. |
-| `app_api_support.py` | The machinery behind `app_api.py`: finding the app's window, the taskbar (ITaskbarList3), the restart helper, forwarded starts. Not part of the public contract. |
-| `app_api_jobs.py` | The longer jobs behind `app_api.py`: notifications, crash logs of caught errors, the places of saved files. Not part of the public contract. |
 | `hidden_caches.py` | Gives `__pycache__`, `.ruff_cache`, `.pytest_cache` and `.mypy_cache` in the project root, `code`, `code/pyapp` and the test folders the hidden attribute; run by Setup, every start and after each run. |
 | `import_finder.py` | `standalone/find_imports.py` with the launcher's defaults: the app's code folder (not `pyapp/`), the project environment, `data/import_to_package.txt`. |
 
+### `scripts/settings/`: the settings
+
+| File | Purpose |
+| --- | --- |
+| `config.py` | Loads `developer_settings.py` (filling in defaults for missing settings) and answers questions about its values. |
+| `settings_validation.py` | Checks every setting (all problems at once, with allowed values) and the `[bootstrap]` rules. |
+| `settings_defaults.py` | Compare template settings in working files, the staged Git index or pushed commit tips without executing or modifying settings. |
+| `settings_edit.py` | Changes single values in `developer_settings.py` and keeps the rest of the file. |
+
+### `scripts/app_api/`: behind `app_api.py`
+
+| File | Purpose |
+| --- | --- |
+| `app_api_support.py` | The machinery behind `app_api.py`: finding the app's window, the taskbar (ITaskbarList3), the restart helper, forwarded starts. Not part of the public contract. |
+| `app_api_jobs.py` | The longer jobs behind `app_api.py`: notifications, crash logs of caught errors, the places of saved files. Not part of the public contract. |
+| `app_data.py` | Where the app's settings and saved files are, and which shipped defaults they start from. |
+
 ### `scripts/compiled/`: inside a compiled app
 
-These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes the code that calls them (`build_code.py`).
+These modules are part of every Windows EXE; `dev_tools/compiling/build_parts.py` writes the code that calls them (`build_code.py`).
 
 | File | Purpose |
 | --- | --- |
@@ -563,6 +577,7 @@ These modules are part of every Windows EXE; `dev_tools/build_parts.py` writes t
 | `issues.py` | `github_repository`: the app's GitHub repository (found in the git remote `origin` when empty) or issue form; the address of a prefilled problem report or feature request (none when `problem_reports` / `feature_requests` is off); the repository for update checks. |
 | `template_workflows.py` | Removes the template's own `.github/workflows/pyapp-template-*.yml`, `.github/CONTRIBUTING.md` and `.github/SECURITY.md` from an app, each only when unchanged; the workflows also only while the app has added none. |
 | `app_update.py` | `check_for_app_updates`: in the app's process, on a background thread, asks GitHub at most once a day for a release newer than `app_version` and shows one Windows notification per version (a click opens the release page); state in `tmp/app_update_check.json`. |
+| `downloads.py` | Opens a file or an answer from GitHub for `update-app` and `update-launcher`, with one clear error message. |
 | `update_check.py` | `check_for_launcher_updates`: asks GitHub at most once a day for a newer launcher release and tells the developer in Setup and the developer menu; choices are stored in `tmp/update_check.json`, never in the settings. |
 
 ### `scripts/standalone/`: copyable modules
@@ -587,7 +602,7 @@ wiring lives in the module that uses them.
 | `clipboard.py` | Puts text on the Windows clipboard (the crash window's copy, `pyapp_api.report_issue`). |
 | `leak_patterns.py` | Secrets and personal data in text, and text with them removed; shared by the leak check and issue reports. |
 | `jump_list.py` | The tasks in a taskbar button's right-click menu (jump list) for one AppUserModelID, via COM. |
-| `app_jump_list.py` | Lets a program write its own jump list when it starts; compiled apps get it through `dev_tools/build_parts.py`. |
+| `app_jump_list.py` | Lets a program write its own jump list when it starts; compiled apps get it through `dev_tools/compiling/build_parts.py`. |
 | `app_logs.py` | Logs, crash logs and the crash message of a program without the launcher, e.g. a compiled app. |
 | `app_update_hint.py` | Finds a newer GitHub release of a compiled app and offers to install it or to open its page; also the version comparison of all update checks. |
 | `app_splash.py` | Closes the start picture of a compiled single-file app when its first window shows. |
@@ -616,20 +631,29 @@ wiring lives in the module that uses them.
 | `suite_runner.py` | Selects pytest markers or unittest methods in the app interpreter and writes the failed tests to GitHub's summary page. |
 | `pytest_plugin/pyapp_test_suite.py` | The same selection in the worker processes of parallel tests. |
 | `migration.py` | check-migration, also once from Setup. |
-| `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, owned-output cleanup. |
-| `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
-| `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
-| `build_size.py` | The largest packages in a finished build, from the compilers' own reports. |
-| `build_hints.py` | The line for the build settings if a compiled app misses a module or file. |
 | `import_times.py` | import-times: the slowest imports at the app's start. |
-| `build_code.py` | The code that `build_parts.py` fills in and adds to the build: the package started before the main script, and compiler hooks. |
 | `named_modules.py` | Finds the app's own modules that its code loads by name, which compilers miss. |
-| `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |
-| `license_texts.py` | Collects the license texts of Python and the packages for a build; runs in the app's Python. |
-| `linux_build.py`, `linux_worker.py` | Linux builds and test-linux in WSL Ubuntu; the worker runs inside Linux and imports nothing of the launcher. |
 | `update_app.py` | update-app: another release of the app, newer or older, and undo. |
 | `update_launcher.py` | update-launcher: download, compare and swap in a newer `DONT_CHANGE`. |
 | `housekeeping.py` | clean, remove-shortcuts, status, test. |
+
+### `scripts/dev_tools/compiling/`: builds
+
+Not named `build`: Ruff skips folders with that name.
+
+| File | Purpose |
+| --- | --- |
+| `compilation.py` | Managed-Python app syntax validation, explicit Nuitka and PyInstaller build variants, the start test. |
+| `build_output.py` | The folders of the builds: names, what happens when a build already exists, cleanup of the launcher's own output only. |
+| `build_tools.py` | Installs Nuitka or PyInstaller for one build outside the app's environment; makes LTO work with zig. |
+| `compile_presets.py` | Reads, validates and lists the compilation presets and build settings. |
+| `build_parts.py` | What a compiled app gets from the launcher: logs, splash screen, license texts, taskbar menu, console window, end actions and updates. |
+| `build_code.py` | The code that `build_parts.py` fills in and adds to the build: the package started before the main script, and compiler hooks. |
+| `build_jump_list.py` | The entries of a compiled app's taskbar menu (`jump_list` in `compilation/modifiable_presets.json`). |
+| `build_size.py` | The largest packages in a finished build, from the compilers' own reports. |
+| `build_hints.py` | The line for the build settings if a compiled app misses a module or file. |
+| `license_texts.py` | Collects the license texts of Python and the packages for a build; runs in the app's Python. |
+| `linux_build.py`, `linux_worker.py` | Linux builds and test-linux in WSL Ubuntu; the worker runs inside Linux and imports nothing of the launcher. |
 
 ### `scripts/env/`: uv, Python and the environment
 
@@ -647,7 +671,7 @@ wiring lives in the module that uses them.
 | --- | --- |
 | `data/developer_settings_default.py` | The settings file this version ships with: defaults for settings a project's `developer_settings.py` lacks (see [Versions](#versions)). Read with `ast`, never imported. |
 | `data/import_to_package.txt` | Import name → PyPI name for about 2,500 packages whose names differ; generated by `pyapp_tools/maintain/make_import_map.bat`. Your own pairs can be added at the end. |
-| `data/project_files/` | A copy of every file Git tracks outside `DONT_CHANGE` except the `.ico` files, for `Create missing project files.cmd`. Generated by `pyapp_tools/maintain/update_project_files.bat`; `check_all` and `test_project_files.py` fail in the template when it is out of date. Not checked by Ruff or Pyrefly. Do not edit by hand. |
+| `data/files/` | A copy of every file Git tracks outside `DONT_CHANGE` except the `.ico` files, for `Create missing project files.cmd`. Generated by `pyapp_tools/maintain/update_project_files.bat`; `check_all` and `test_project_files.py` fail in the template when it is out of date. Not checked by Ruff or Pyrefly. Do not edit by hand. |
 | `data/protected_baseline.json` | The `PROTECTED_*` lists of `pyapp_settings.py` as of the last release, saved by `pyapp_tools/release`. Until the next MAJOR version, `pyapp_tools/tests/src/test_template_contract.py` (also run before each commit) refuses to take an entry off. Do not edit by hand. |
 | `data/workflows/` | The GitHub Actions an app can switch on with `github_actions` or scheduled `test_runs`. |
 | `data/gitleaks.toml` | Gitleaks settings of the leak check workflow: skips three launcher files with sample keys. An app's own `.gitleaks.toml` in the project folder replaces it. |

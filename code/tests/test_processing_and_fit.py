@@ -1,4 +1,3 @@
-import inspect
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -823,6 +822,39 @@ def test_fit_caustic_rejects_too_few_points_and_curves_without_waist(tmp_path: P
     assert load_csv(path) == (points, 1030.0)
 
 
+@pytest.mark.parametrize("german", [False, True])
+def test_m2_files_saved_again_by_excel_open(tmp_path: Path, german: bool):
+    import csv
+
+    from src.analysis.m2 import M2Point, load_csv, save_csv, saved_beam_axes
+
+    points = [M2Point(1.5, 50.25, 60.0, 2.0, "z.tif", 90, True, "a; b")]
+    path = save_csv(
+        tmp_path / "m2.csv", points, {"Horizontal": None}, 1030.5, beam_axes=True
+    )
+    for file in (path, tmp_path / "m2_fit.csv"):
+        with file.open(newline="", encoding="utf-8") as stream:
+            rows = list(csv.reader(stream))
+        if german:
+            rows = [
+                [
+                    "WAHR"
+                    if c == "True"
+                    else c
+                    if "z.tif" in c
+                    else c.replace(".", ",")
+                    for c in row
+                ]
+                for row in rows
+            ]
+        else:
+            rows = [[c.upper() if c == "True" else c for c in row] for row in rows]
+        with file.open("w", newline="", encoding="utf-8-sig") as stream:
+            csv.writer(stream, delimiter=";" if german else ",").writerows(rows)
+    assert load_csv(path) == (points, 1030.5)
+    assert saved_beam_axes(path) is True
+
+
 def test_m2_results_flag_impossible_values_and_iso_coverage():
     from src.analysis.m2 import aperture_notes, fit_caustic, results_text
     from src.analysis.second_moments import SecondMoments
@@ -1056,20 +1088,29 @@ def test_partial_backup_batch_is_rolled_back_before_retry(
 
 def test_fit_derivatives_match_numeric_ones():
     """A wrong derivative only slows the fit down or stops it early: check it directly."""
-    from src.analysis.fitting import _model_and_jacobian
+    from src.analysis.fitting import _derivatives, _model
 
     rows, cols = np.mgrid[0:24, 0:30].astype(np.float64)
     point = np.array([40.0, 14.2, 11.7, 13.0, 8.0, 0.4, 3.0])
-    # as compiled, and as plain Python: both must agree with the numbers
-    for function in (_model_and_jacobian, inspect.unwrap(_model_and_jacobian)):
-        _model, *derivatives = function(cols, rows, *point)
-        for index, derivative in enumerate(derivatives):
-            step = np.zeros(7)
-            step[index] = 1e-5
-            above, below = (
-                function(cols, rows, *(point + sign * step))[0] for sign in (1, -1)
-            )
-            assert derivative == pytest.approx((above - below) / 2e-5, abs=1e-5)
+    for index, derivative in enumerate(_derivatives(cols, rows, *point[:6])):
+        step = np.zeros(7)
+        step[index] = 1e-5
+        above, below = (_model(cols, rows, *(point + sign * step)) for sign in (1, -1))
+        assert derivative == pytest.approx((above - below) / 2e-5, abs=1e-5)
+
+
+@pytest.mark.parametrize(
+    ("low", "high", "expected"),
+    [
+        (0, 640, [0, 150, 300, 450, 600]),
+        (0, 512, [0, 150, 300, 450]),
+        (-0.3, 0.31, [-0.3, -0.15, 0, 0.15, 0.3]),
+        (99.2, 103.9, [100, 101, 102, 103]),
+        (7, 7, [7]),
+    ],
+)
+def test_round_ticks(low: float, high: float, expected: list[float]):
+    assert processing.round_ticks(low, high) == pytest.approx(expected)
 
 
 @pytest.mark.parametrize("factor", [1, 3])

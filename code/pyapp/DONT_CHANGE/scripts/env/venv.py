@@ -30,12 +30,6 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     VENV_PYTHON_EXE,
 )
 from pyapp.DONT_CHANGE.scripts.banner import show_setup_window
-from pyapp.DONT_CHANGE.scripts.config import (
-    describe_python_request,
-    project_source,
-    require_editable_packages,
-    settings,
-)
 from pyapp.DONT_CHANGE.scripts.console_tools import (
     ANSI_DIM,
     ANSI_GOOD,
@@ -79,8 +73,14 @@ from pyapp.DONT_CHANGE.scripts.env.uv import (
     uv_succeeds,
 )
 from pyapp.DONT_CHANGE.scripts.errors import LaunchCancelled, NeedsVisibleConsole, SetupError
-from pyapp.DONT_CHANGE.scripts.settings_edit import edit_settings
-from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.settings.config import (
+    describe_python_request,
+    project_source,
+    require_editable_packages,
+    settings,
+)
+from pyapp.DONT_CHANGE.scripts.settings.settings_edit import edit_settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.file_tools import FileLock
 from pyapp.DONT_CHANGE.scripts.standalone.python_request import recorded_request, request_matches
 

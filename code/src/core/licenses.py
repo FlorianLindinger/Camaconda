@@ -19,7 +19,12 @@ They keep their own licenses.
 
 Camaconda uses Qt and PySide6 under the GNU Lesser General Public License, version 3, whose text is
 below with the GNU General Public License it refers to. Their source code: https://code.qt.io.
-You may replace them with your own version, also in the single .exe: change the package in
+
+OpenCV contains FFmpeg under the GNU Lesser General Public License, version 2.1 or later, whose text
+is with OpenCV's licenses below. Its source code: https://ffmpeg.org/download.html. OpenCV's build of
+it, with the versions and scripts: https://github.com/opencv/opencv_3rdparty (branches ffmpeg/...).
+
+You may replace these libraries with your own version, also in the single .exe: change the package in
 Camaconda's public source code and build the .exe again with the compilation tools in code/pyapp.
 """
 

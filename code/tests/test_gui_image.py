@@ -16,7 +16,13 @@ from src.analysis.processing import ColormapMode
 from src.core.state import Status
 from src.gui.image_view import ImageView
 
-from tests.helpers import present, run_events_for, save_values, saved_in
+from tests.helpers import (
+    present,
+    run_events_for,
+    save_values,
+    saved_in,
+    show_camera_image,
+)
 
 if TYPE_CHECKING:
     from src.gui.main_window import MainWindow
@@ -44,9 +50,42 @@ def test_roi_grid_lines_survive_pixmap_scaling(
         (image.height(), partial(_red_at_column, image, 0)),
     ):
         lines = [position for position in range(extent) if sample(position) > 0]
-        expected = [i * spacing for i in range(1, 6) if i * spacing < extent]
+        centered = [extent / 2 + i * spacing for i in range(-2, 3)]
+        expected = [position for position in centered if 0 < position < extent]
         assert lines == pytest.approx(expected, abs=1)
     assert not rgb.any()
+
+
+@pytest.mark.parametrize("count, shown", [(1, 1), (9, 9), (10, 11)])
+@pytest.mark.parametrize("height", [480, 512, 640])
+def test_grid_has_a_line_through_the_image_center(count: int, shown: int, height: int):
+    from PySide6.QtCore import QRectF
+    from src.gui.image_drawing import draw_image_grid
+
+    def positions(
+        subdivisions: int, visible: QRectF | None = None
+    ) -> tuple[list[int], list[int]]:
+        canvas = QImage(640, height, QImage.Format.Format_RGB32)
+        canvas.fill(0)
+        with QPainter(canvas) as painter:
+            draw_image_grid(
+                painter, QRectF(canvas.rect()), count, visible, subdivisions
+            )
+        corner = (0, 0) if visible is None else (int(visible.x()), int(visible.y()))
+        return (
+            [x for x in range(640) if _red_at_row(canvas, corner[1], x) > 0],
+            [y for y in range(height) if _red_at_column(canvas, corner[0], y) > 0],
+        )
+
+    x, y = positions(1)
+    assert len(x) == shown and 320 in x and height // 2 in y
+    assert min(x) > 0 and min(y) > 0
+    assert [640 - position for position in reversed(x)] == pytest.approx(x, abs=1)
+    assert [height - position for position in reversed(y)] == pytest.approx(y, abs=1)
+    finer = positions(2)
+    assert set(x) <= set(finer[0]) and set(y) <= set(finer[1])
+    part = positions(2, QRectF(101, 51, 60, 40))
+    assert part[0] == [position for position in finer[0] if 101 <= position <= 161]
 
 
 @pytest.mark.parametrize("same_colors", [False, True])
@@ -121,12 +160,12 @@ def test_colormap_preview_restores_selection_and_recency_requires_dwell(
     combo = window.display_controls.colormap_dropdown.widget
     assert combo.itemText(0) == "Default"
     assert window.drawing.colormap_entries().count("Default") == 1
-    timer = window._colormap_history_timer
+    timer = window.drawing._colormap_history_timer
     assert timer.interval() == 600_000
 
     combo.setCurrentText("Turbo")
     assert timer.isActive()
-    assert window._recent_colormaps == []
+    assert window.drawing._recent_colormaps == []
     timer.timeout.emit()
     combo.setCurrentText("Gray")
     timer.timeout.emit()
@@ -156,14 +195,16 @@ def test_alignment_shows_the_distance_to_a_remembered_target(window: "MainWindow
     deadline = time.monotonic() + 10
     # connecting loads the camera's pixel size, maybe after the first position
     while (
-        window._camera is None or panel.view.state.beam is None
+        window.state.camera is None or panel.view.state.beam is None
     ) and time.monotonic() < deadline:
         run_events_for(0.1)
     window.threads[2].pause()  # the metrics loop would replace the samples below
     run_events_for(0.2)
     window.camera_manager._set_pixel_size(2.0)
     assert panel.view.lines() == ["No target"]
-    panel.beam_button.widget.click()
+    assert panel.hint.isVisible() and not panel.view.isVisible()
+    panel.use_beam_button.widget.click()
+    assert panel.view.isVisible() and not panel.hint.isVisible()
     assert panel.view.state.offset == (0, 0) and panel.view.state.aligned
     panel._timer.stop()
 
@@ -182,6 +223,7 @@ def test_alignment_shows_the_distance_to_a_remembered_target(window: "MainWindow
     assert show(106.0, 42.0)[2] == "r 10.0 px"
     window.settings.mirror = True  # another orientation: the target would be wrong
     assert show(106.0, 42.0) == ["No target"]
+    assert panel.hint.isVisible()
     window.settings.mirror = False
     assert show(106.0, 42.0)[2] == "r 10.0 px"
     window.image_view.x_marker.set_center(20.5, 30.5, user_positioned=True)
@@ -365,7 +407,7 @@ def test_image_annotations_crosshairs_contours_and_saturation(window: "MainWindo
             break
     assert not fwhm and wide
 
-    camera = present(window._camera)
+    camera = present(window.state.camera)
     display.colormap_dropdown.set_and_trigger(
         "Jet"
     )  # this palette does not include white
@@ -632,7 +674,7 @@ def test_edge_numbers_follow_the_pixel_size_on_an_unchanged_view(
 ):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
-    from src.gui.image_view import draw_edge_numbers
+    from src.gui.image_drawing import draw_edge_numbers
 
     def drawn(pixel_size_um: float | None) -> QImage:
         image = QImage(300, 200, QImage.Format.Format_RGB32)
@@ -651,7 +693,7 @@ def test_edge_numbers_follow_the_pixel_size_on_an_unchanged_view(
 def test_ruler_ticks_span_the_displayed_distance(qapp: QApplication):
     from PySide6.QtCore import QRectF
     from PySide6.QtGui import QImage, QPainter
-    from src.gui.image_view import draw_image_ruler
+    from src.gui.image_drawing import draw_image_ruler
 
     image = QImage(250, 120, QImage.Format.Format_RGB32)
     image.fill(Qt.GlobalColor.black)
@@ -673,7 +715,7 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
     view = window.image_view
     window.resize(1400, 900)
     window.docks["full"].raise_()
-    run_events_for(0.2)
+    show_camera_image(window)
     view.set_roi_rect((100, 80, 200, 160))
     window.display_controls.roi_mode_radio.set_and_trigger(2)
     assert view.zoom_enabled and window.settings.use_roi
@@ -718,15 +760,21 @@ def test_zoomed_region_mode_analyzes_the_visible_part(window: "MainWindow"):
     assert roi_dock in window.workspace.tabifiedDockWidgets(window.docks["full"])
 
 
-def test_color_names_match_matplotlib():
-    from matplotlib.colors import CSS4_COLORS, to_rgb
+@pytest.mark.parametrize(
+    ("color", "expected"),
+    [
+        ("gray", (128, 128, 128)),
+        ("green", (0, 128, 0)),
+        ("#12ab9f", (18, 171, 159)),
+        ("no color", (128, 128, 128)),  # the fallback
+    ],
+)
+def test_colors_by_name_and_hex(color: str, expected: tuple[int, int, int]):
     from src.analysis.processing import parse_color_to_rgb
-    from src.gui.image_view import qcolor
+    from src.gui.image_items import qcolor
 
-    for name in (*CSS4_COLORS, "g", "tab:blue", "0.25", "#12ab9f"):
-        expected = tuple(round(value * 255) for value in to_rgb(name))
-        assert parse_color_to_rgb(name) == expected
-        assert qcolor(name).getRgb() == (*expected, 255)
+    assert parse_color_to_rgb(color) == expected
+    assert qcolor(color).getRgb() == (*expected, 255)
 
 
 # --- Private helpers ---

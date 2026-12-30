@@ -54,7 +54,7 @@ in [`developer_settings.py`](developer_settings.py).
 
 - [GitHub releases](#release-your-app): `release-app` sets the version, dates the changelog and creates the tag.
 - [ZIP files](#send-a-zip-without-git) without Git or a GitHub account.
-- [Windows executables](compilation/README.md) with Nuitka or PyInstaller, built on your PC or on GitHub.
+- [Windows executables](compilation/README.md) with Nuitka or PyInstaller, built on your PC or on GitHub, with the license texts of all packages.
 
 **Development**
 
@@ -306,8 +306,8 @@ To show a demo without adding it to every download, follow the optional guide to
 2. Double-click [`code/pyapp/Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Menu.cmd).
    Type `release-app` and choose a version such as `1.0.0`.
 3. Review the proposed changes. On confirmation, the tool sets `app_version`, fills in a blank
-   `github_repository` when it can detect your GitHub project, dates the changelog entry and
-   commits both files. It creates a **tag**, such as `v1.0.0`, that identifies that exact commit.
+   `github_repository` when it can detect your GitHub project, dates the changelog entry,
+   updates `CITATION.cff` if you have one and commits these files. It creates a **tag**, such as `v1.0.0`, that identifies that exact commit.
    Everything is still local.
 4. Run the push command the tool shows. Then let it open the GitHub release form, check the
    tag and release text, and publish. If you enabled [GitHub builds](compilation/README.md#building-on-github-with-proof-of-origin),
@@ -386,15 +386,8 @@ a matching executable after checking GitHub’s checksum and asking before the r
 
 ### Which files survive an update?
 
-The folder updater compares the files shipped in each release with the files on this PC.
-
-| File on the user’s PC | What the updater does |
-| --- | --- |
-| Editable settings and portable profile data | Protects the configured settings file and `code/pyapp/generated/app-data/`. Installed data normally lives outside the project. |
-| A saved result or log whose path the release never ships | Leaves it in place. |
-| A shipped file with a new version | Replaces it. A local edit is listed and backed up before replacement. |
-| A file removed from the release | Removes an unchanged copy and keeps a locally modified copy. If the previous file list is unknown, it removes nothing. |
-| An existing file covered by `keep_on_update` | Keeps it even if a release ships a replacement. |
+Settings, saved files, logs and everything else that your releases never ship stay in place. Files that a release ships
+are replaced, and local edits to them are backed up first. The README lists [the exact rules](README.md#update-the-app).
 
 If users edit presets you supply, set `keep_on_update = ["code/presets"]` **before** shipping
 the version they will update from. These paths start at the project root. Reserve a separate
@@ -411,23 +404,22 @@ the demo, you can check the whole process.
 
 ### Preview, install from a ZIP or go back
 
-From the project folder, open PowerShell. The first command shows proposed changes.
-The second example previews a local ZIP. Remove `--check` to request installation.
+From the project folder, open PowerShell. This shows what an update would change, without changing anything.
+The [README](README.md#update-the-app) has the options to install, use a downloaded ZIP or go back.
 
 ```powershell
 & ".\code\pyapp\Open Developer Tools Menu.cmd" update-app --check
-& ".\code\pyapp\Open Developer Tools Menu.cmd" update-app --zip "C:\Downloads\My App.zip" --check
 ```
 
 A local ZIP works without GitHub. Setup may still need internet for new packages.
 If you replace files manually, back up the old folder first and keep portable settings,
 profiles and saved files. A fresh extraction elsewhere starts with its own portable data.
 
-To undo the last update, replace `--check` in the first command with `--undo`. If the
+To undo the last update, use `update-app --undo`. If the
 app cannot start, open the relevant `code/pyapp/generated/backups/app-…/` folder and run
 **Restore this version.cmd**. Undo restores the app files. Current user settings stay in
 place. An older version may be unable to read newer data. The backup also contains copies of
-the settings and GUI profile available before the update. [Updater details](README.md#update-the-app)
+the settings and GUI profile available before the update.
 
 ### Update PyApp-Template itself
 
@@ -442,17 +434,16 @@ Open [`code/pyapp/Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Men
 and type a tool name or select it by number. Choose **All tools** to see the full menu.
 Close the app before changing Python or packages.
 
-| Task | What to use |
+The [README of this folder](README.md#developer-tools) explains every command and its options.
+
+| I want to | See |
 | --- | --- |
-| Inspect the installation | `status` shows the environment and shortcuts. `settings-diff` compares settings with the template defaults. |
-| Find dependencies | `find-imports` scans your source and suggests packages. Review optional imports before accepting. |
-| Add or remove a package | With the default package list, use `add` or `remove`. For a linked `pyproject.toml`, edit that file and run `sync`. |
-| Check package versions | `list-packages` shows differences from the lock. `sync` restores locked versions and removes temporary packages. |
-| Switch Python | `change-python` offers to keep or upgrade package versions. Test the app after switching. |
-| Check the code | `check-ruff-pyrefly` checks lint, formatting and types. By default, type warnings are shown and errors block the check. |
-| Find out why the app starts slowly | `import-times` lists the slowest imports. `startup-profile` measures the whole start. |
-| Report a problem | `status --copy` copies the state of the installation without names and folders. |
-| Run your tests | `test-preview` shows which tests would run. `run-tests` runs them. |
+| Add, remove, upgrade or inspect packages, or find what my code imports | [Packages](README.md#packages) |
+| Switch Python, check the code, or see the state of the installation | [Python, checks and the project](README.md#python-checks-and-the-project) |
+| Find out why the app starts slowly | [Startup timing](README.md#startup-timing) |
+| Run my tests, or choose when they run | [The app's tests](README.md#the-apps-tests-codetests) |
+| Install another release of the app, or go back | [Update the app](README.md#update-the-app) |
+| Publish a release, or report a problem | [GitHub](README.md#github) |
 
 You can also run tools from PowerShell in the project folder. For example,
 check the installation with this command.
@@ -482,6 +473,9 @@ being committed or pushed.
 
 The demo imports `pyapp_api`. You can use the same helpers in a console script or another
 GUI framework. They are optional.
+
+Import only `pyapp_api`, `settings` and the toolkit in your app and its tests. Everything in `DONT_CHANGE/scripts` is
+internal and can move or change in any version.
 
 For a PySide6 app, the optional [toolkit](DONT_CHANGE/toolkit/README.md) includes:
 

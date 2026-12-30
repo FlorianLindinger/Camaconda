@@ -894,10 +894,11 @@ class AcquisitionLoop:
         self._display_shape = None
         if self.settings.roi_image_shape is not None:  # else: no window sets it
             self.settings.roi_image_shape = (0, 0)
+        # before the message: the window tells by it that no camera image follows
+        self.shared.display_frame.set(None)
         self.shared.display_rgb.set(no_camera_image(title, detail))
         self.shared.analysis_frame.set(None)
         self.shared.beam_sizes.set(None)
-        self.shared.display_frame.set(None)
         self.shared.diff_frame.set(None)
         self.shared.profiles.set(None)
         self._profile_averages.clear()
@@ -981,6 +982,7 @@ class AcquisitionLoop:
                     request.overwrite,
                     shown,
                 )
+                self.signals.snapshot_saved.emit()
                 self.signals.print_html.emit(saved_path_html(path))
             except Exception:
                 log.exception("Error saving the snapshot")
@@ -1508,13 +1510,15 @@ class AcquisitionLoop:
         )
         if recorder.error is not None:
             log.error(
-                f"Recording failed after {recorder.frames_written} frames"
+                f"Recording {'failed' if recorder.kept is None else 'incomplete'} "
+                f"after {recorder.frames_written} frames"
                 f"{dropped}: {recorder.error}"
             )
         else:
             log.info(f"Recorded {recorder.frames_written} frames{dropped}")
         self._warn_about_lost_frames()
-        if recorder.error is None and recorder.frames_written and path.is_file():
+        usable = recorder.error is None or recorder.kept is not None
+        if usable and recorder.frames_written and path.is_file():
             self.signals.print_html.emit(saved_path_html(path))
         # a system notification only for a recording that ended by itself (max length)
         if (

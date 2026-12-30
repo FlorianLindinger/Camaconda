@@ -16,9 +16,9 @@ import support  # first: makes the template importable
 # isort: split
 
 from pyapp.DONT_CHANGE import pyapp_settings as paths
-from pyapp.DONT_CHANGE.scripts import config, settings_edit, settings_validation
 from pyapp.DONT_CHANGE.scripts.env import local_packages, pyproject, uv, venv
 from pyapp.DONT_CHANGE.scripts.errors import NeedsVisibleConsole, SettingsError, SetupError
+from pyapp.DONT_CHANGE.scripts.settings import config, settings_edit, settings_validation
 from pyapp.DONT_CHANGE.scripts.standalone import python_request
 
 

@@ -14,6 +14,11 @@ PLOT_HELP = (
     "the 'A' button: automatic limits"
 )
 
+#: dash patterns of the plots' lines, in line widths: a dash and the gap after it. The round
+#: numbers of Qt's own styles leave half as much gap, because a dash's ends add one width.
+DASHED = (5, 7)
+DOTTED = (1, 3)
+
 pg.setConfigOptions(antialias=False)
 
 

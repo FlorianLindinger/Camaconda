@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+from pyapp.DONT_CHANGE.toolkit.buttons import Button
 from pyapp.DONT_CHANGE.toolkit.choices import Dropdown
 from pyapp.DONT_CHANGE.toolkit.live_label import LiveLabel
 from pyapp.DONT_CHANGE.toolkit.number_fields import FloatSelector
@@ -30,6 +31,7 @@ from src.core.diff_reference import (
 )
 from src.gui.image_view import ImageView
 from src.gui.panels.comparison_dialog import ComparisonDialog
+from src.gui.panels.empty_hint import EmptyHint
 
 _TIFF_ERRORS = (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError)
 
@@ -114,6 +116,18 @@ class DiffPanel(QWidget):
         self.image.set_grid_line_count(0)
         self.image.set_zoom_enabled(True)
 
+        self.hint_live_button = Button(
+            self._use_live, "Use live image", tooltip=self.use_live_button.toolTip()
+        )
+        self.hint_load_button = Button(
+            self._choose_file, "Load TIFF…", tooltip=self.load_button.toolTip()
+        )
+        self.hint = EmptyHint(
+            "Compare the live image with a reference.",
+            self.hint_live_button,
+            self.hint_load_button,
+        )
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(2, 2, 2, 2)
         layout.setSpacing(2)
@@ -135,6 +149,7 @@ class DiffPanel(QWidget):
         layout.addWidget(self.notice)
         layout.addWidget(self.summary)
         layout.addWidget(self.image, 1)
+        layout.addWidget(self.hint, 1)
 
         self._live_timer = QTimer(self, interval=100)
         self._live_timer.timeout.connect(self._update_live)
@@ -230,8 +245,11 @@ class DiffPanel(QWidget):
             self.source_label.setText(
                 f"Reference: live capture ({count} {'frame' if count == 1 else 'frames'})"
                 if reference is not None
-                else "Capture a live reference or load a TIFF."
+                else ""
             )
+        self.source_label.setVisible(reference is not None)
+        self.summary.setVisible(reference is not None)
+        self.hint.setVisible(reference is None)
         plain = reference is not None and reference.plain_tiff
         self.plain_corrected.blockSignals(True)
         self.plain_corrected.setVisible(plain)
@@ -339,6 +357,8 @@ class DiffPanel(QWidget):
             and self._acquisition.shared.diff_frame.get() is not None
         )
         self.load_button.setEnabled(not self._capturing)
+        self.hint_live_button.setEnabled(self.use_live_button.isEnabled())
+        self.hint_load_button.setEnabled(self.load_button.isEnabled())
         self.reload_button.setEnabled(
             not self._capturing
             and reference is not None

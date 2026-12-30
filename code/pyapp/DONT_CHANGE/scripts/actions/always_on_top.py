@@ -14,7 +14,7 @@ import ctypes
 from typing import Any, Dict, List, Tuple
 
 from pyapp.DONT_CHANGE.pyapp_settings import PROCESS_REGISTRY_DIR
-from pyapp.DONT_CHANGE.scripts.config import settings
+from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
 fail_message = "Failed to switch always on top: {e}"
 pause_on_success = False

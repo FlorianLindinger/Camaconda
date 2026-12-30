@@ -11,7 +11,7 @@ from typing import Dict, List, Set
 from project_location import CODE, DONT_CHANGE, PROJECT_ROOT
 
 # A copy of the files outside DONT_CHANGE: its relative paths are only right once it is copied there.
-PROJECT_FILES_COPY = DONT_CHANGE / "data" / "project_files"
+PROJECT_FILES_COPY = DONT_CHANGE / "data" / "files"
 
 
 def batch_files(root: Path = PROJECT_ROOT):
@@ -60,6 +60,9 @@ class LauncherFileTests(unittest.TestCase):
                 "scripts/compiled",
                 "scripts/standalone",
                 "scripts/dev_tools",
+                "scripts/dev_tools/compiling",
+                "scripts/settings",
+                "scripts/app_api",
                 "scripts/env",
                 "B",
                 "data",
@@ -83,6 +86,38 @@ class LauncherFileTests(unittest.TestCase):
         listed = set(re.findall(r"(?m)^\| `(test_\w+\.py)`", readme))
         self.assertEqual(listed, {path.name for path in all_test_files()}, "tests/README.md file table")
 
+    def test_messages_and_comments_name_existing_files_and_folders(self):
+        """Setup once told people to restore a backup folder by a name that no backup has."""
+        name = re.compile(r"(?<![\w.%\\/-])((?:code[\\/]+pyapp|DONT_CHANGE|scripts)[\\/][\w.\\/-]*\w)")
+        code = DONT_CHANGE.parent.parent
+        roots = (code.parent, DONT_CHANGE.parent, DONT_CHANGE)
+        shipped = [
+            path
+            for pattern in ("scripts/**/*.py", "scripts/**/*.bat", "B/*.bat", "*.py")
+            for path in DONT_CHANGE.glob(pattern)
+        ] + list(code.parent.glob("*.cmd"))
+        # Files made on the user's PC: a batch file or a Python path has to name them, e.g. DIR / "backups".
+        batch = "\n".join(path.read_text(encoding="utf-8") for path in shipped if path.suffix == ".bat")
+        python = "\n".join(path.read_text(encoding="utf-8") for path in shipped if path.suffix == ".py")
+        made = {part.lower() for part in re.findall(r"\\([\w.-]+)", batch)}
+        made.update(re.findall(r'/ "([\w.-]+)"', python))
+        made.update(re.findall(r'"(?:[\w.]*\\\\)*([\w.-]+)"', (DONT_CHANGE / "pyapp_settings.py").read_text("utf-8")))
+        problems = []
+        for path in shipped:
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if line.startswith("OLD_"):  # where an earlier launcher had it
+                    continue
+                for found in name.findall(line):
+                    relative = re.sub(r"[\\/]+", "/", found)
+                    # The pattern stops at a space, as in "Open Developer Tools Menu.cmd".
+                    shipped_name = any(
+                        (root / relative).exists() or any((root / relative).parent.glob((root / relative).name + " *"))
+                        for root in roots
+                    )
+                    if not shipped_name and relative.rsplit("/", 1)[-1] not in made:
+                        problems.append(f"{path.name}:{number}: {found}")
+        self.assertEqual(problems, [])
+
     def test_runner_and_every_tool_have_a_main(self):
         self.assertIn(
             "..\\entrypoint.py", (DONT_CHANGE / "scripts" / "bootstrap" / "run.bat").read_text(encoding="utf-8")
@@ -96,19 +131,19 @@ class LauncherFileTests(unittest.TestCase):
     def test_bootstrap_and_launcher_agree_on_the_environment_folder(self):
         settings = (DONT_CHANGE / "pyapp_settings.py").read_text(encoding="utf-8")
         self.assertIn('GENERATED_DIR = make_abs("..\\\\generated")', settings)
-        script = (DONT_CHANGE / "scripts" / "bootstrap" / "resolve_runtime.py").read_text(encoding="utf-8")
+        script = (DONT_CHANGE / "scripts" / "bootstrap" / "runtime_base.py").read_text(encoding="utf-8")
         self.assertIn('GENERATED_DIR = BACKEND_DIR / "generated"', script)
         batch = (DONT_CHANGE / "scripts" / "bootstrap" / "ensure_runtime.bat").read_text(encoding="utf-8")
         self.assertIn("..\\..\\generated\\.python-version", batch)
 
     def test_the_runtime_cache_stamp_names_every_bootstrap_setting(self):
-        from pyapp.DONT_CHANGE.scripts.config import BOOTSTRAP_SETTINGS
+        from pyapp.DONT_CHANGE.scripts.settings.config import BOOTSTRAP_SETTINGS
 
         batch = (DONT_CHANGE / "scripts" / "bootstrap" / "ensure_runtime.bat").read_text(encoding="utf-8")
         self.assertEqual(sorted(re.findall(r'if "%%A"=="(\w+)"', batch)), sorted(BOOTSTRAP_SETTINGS))
 
     def test_the_bootstrap_avoids_what_antivirus_programs_distrust(self):
-        for name in ("resolve_runtime.py", "ensure_runtime.bat", "run.bat"):
+        for name in ("resolve_runtime.py", "runtime_base.py", "runtime_uv.py", "ensure_runtime.bat", "run.bat"):
             text = (DONT_CHANGE / "scripts" / "bootstrap" / name).read_text(encoding="utf-8").lower()
             for pattern in ("| iex", "invoke-expression", "certutil.exe -", "dllimport"):
                 self.assertNotIn(pattern, text, f"{name} uses {pattern}")

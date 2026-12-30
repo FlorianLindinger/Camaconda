@@ -3,17 +3,43 @@
 from __future__ import annotations
 
 import functools
+import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Generic, TypeVar
 
-from PySide6.QtCore import QSignalBlocker, QTimer
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QHBoxLayout,
+    QLabel,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
 
 if TYPE_CHECKING:  # not in Python 3.8
     from typing import Concatenate, ParamSpec
 
     P = ParamSpec("P")
+
+
+_SPI_GETCLIENTAREAANIMATION = 0x1042
+
+
+def animations_enabled() -> bool:
+    """False if animations are off in Windows (Accessibility > Visual effects)."""
+    if not QApplication.isEffectEnabled(Qt.UIEffect.UI_General):
+        return False  # also without a screen, as in tests
+    if sys.platform != "win32":
+        return True
+    import ctypes
+
+    enabled = ctypes.c_int(1)
+    ctypes.windll.user32.SystemParametersInfoW(
+        _SPI_GETCLIENTAREAANIMATION, 0, ctypes.byref(enabled), 0
+    )
+    return bool(enabled.value)
 
 
 def refresh_widget_style(widget: QWidget) -> None:

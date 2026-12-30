@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import logging
+import sys
 from collections.abc import Callable, Iterable, Sequence
 from typing import Optional
 
-from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, QSignalBlocker, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QCheckBox,
     QComboBox,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from .base import ValueWidget, block_widget_signals, place_label
 from .layouts import FlowLayout
+from .threads import run_once
 
 log = logging.getLogger(__name__)
 
@@ -84,7 +87,51 @@ class Checkbox(ValueWidget[bool, QCheckBox]):
         return Checkbox(self.set_and_trigger, label)
 
 
-class Dropdown(ValueWidget[str, "_PopupComboBox"]):
+class PopupComboBox(QComboBox):
+    """QComboBox whose open list fades in, and that ignores the mouse wheel.
+
+    ``Dropdown`` and ``SourceDropdown`` use it. Use it instead of QComboBox in your own widgets.
+    ``before_popup`` is called before the list opens, e.g. to refresh its entries.
+    """
+
+    FADE_MS = 120
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.before_popup: Callable[[], object] | None = None
+        self._fade: QPropertyAnimation | None = None
+
+    def showPopup(self) -> None:
+        if self.before_popup is not None:
+            self.before_popup()
+        # Qt's own animation rolls down a picture of the list, then shows an empty frame
+        # before the real list: it seems to open twice. Other systems may not support a
+        # window's opacity.
+        effect = Qt.UIEffect.UI_AnimateCombo
+        if sys.platform != "win32" or not QApplication.isEffectEnabled(effect):
+            super().showPopup()
+            return
+        popup = self.view().window()
+        if self._fade is None:
+            self._fade = QPropertyAnimation(popup, b"windowOpacity", self)
+            self._fade.setDuration(self.FADE_MS)
+            self._fade.setStartValue(0.0)
+            self._fade.setEndValue(1.0)
+            self._fade.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._fade.stop()
+        popup.setWindowOpacity(0.0)
+        QApplication.setEffectEnabled(effect, False)
+        try:
+            super().showPopup()
+        finally:
+            QApplication.setEffectEnabled(effect, True)
+            self._fade.start()
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        event.ignore()  # scrolling past it must never change the choice
+
+
+class Dropdown(ValueWidget[str, PopupComboBox]):
     """One of several texts, chosen from a list that opens.
 
     Parameters
@@ -117,7 +164,7 @@ class Dropdown(ValueWidget[str, "_PopupComboBox"]):
 
         self.trigger_function = on_change
 
-        self.widget = _PopupComboBox()
+        self.widget = PopupComboBox()
         self.widget.setEditable(False)
         # as wide as the space allows, down to a few characters (long entries elide)
         self.widget.setSizeAdjustPolicy(
@@ -169,7 +216,7 @@ class Dropdown(ValueWidget[str, "_PopupComboBox"]):
         return [self.widget.itemText(index) for index in range(self.widget.count())]
 
 
-class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
+class SourceDropdown(ValueWidget[str, PopupComboBox]):
     """Dropdown whose entries are listed again each time it opens (e.g. connected devices).
 
     Each entry has a key, which is the value, and a description, which is shown.
@@ -187,6 +234,9 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
     describe
         Gives the description of a key that ``set`` shows. None: ``set`` looks it up with
         ``list_function``, which can be slow.
+    in_background
+        True: ``list_function`` runs in its own thread, so it must not use widgets. The list
+        opens at once with the entries read last and shows new ones when they are there.
     """
 
     def __init__(
@@ -196,16 +246,22 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
         empty_text: str = "Nothing selected",
         label: str = "",
         describe: Callable[[str], str] | None = None,
+        in_background: bool = False,
     ) -> None:
         super().__init__()
         self.list_function = list_function
+        self.in_background = in_background
+        self._read_last: list[tuple[str, str]] | None = None  # in the background
+        self._reading = False
+        self._read_again = False
         self.describe = describe
         self.trigger_function = on_change
         self.empty_text = empty_text
         self._last_triggered: str | None = None
+        self._just_read: list[tuple[str, str]] | None = None  # for the next opening
         #: called when the list opens, e.g. to start a slow search in the background
         self.on_open: Callable[[], object] | None = None
-        self.widget = _PopupComboBox()
+        self.widget = PopupComboBox()
         self.widget.setMaxVisibleItems(20)
         self.widget.activated.connect(self.trigger)
         self.widget.before_popup = self._before_opening
@@ -222,6 +278,8 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
             text = dict(entries).get(value)
             self.widget.addItem(self._describe(value) if text is None else text, value)
             self.widget.setCurrentIndex(1)
+            if self.in_background and self.describe is None and text is None:
+                self._read_in_background()
 
     def get(self) -> str:
         return str(self.widget.currentData() or "")
@@ -244,10 +302,32 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
             self.widget.setItemText(self.widget.currentIndex(), self.describe(value))
 
     def refresh_if_open(self) -> None:
-        """Show new entries in the open list."""
-        if self.widget.view().isVisible():
+        """Show new entries in the open list; without any, the list stays as it is."""
+        if not self.widget.view().isVisible():
+            return
+        if self.in_background:
+            self._read_in_background()
+        else:
+            self._show_if_new(self._current_entries())
+
+    def _show_if_new(self, entries: list[tuple[str, str]]) -> None:
+        shown = [
+            (self.widget.itemData(index), self.widget.itemText(index))
+            for index in range(1, self.widget.count())
+        ]
+        if entries == shown:
+            return
+        # opened again for its new size, but it must not fade in a second time
+        effect = Qt.UIEffect.UI_AnimateCombo
+        animated = QApplication.isEffectEnabled(effect)
+        QApplication.setEffectEnabled(effect, False)
+        self._just_read = entries  # list_function can be slow: not a second time
+        try:
             self.widget.hidePopup()
             self.widget.showPopup()
+        finally:
+            self._just_read = None
+            QApplication.setEffectEnabled(effect, animated)
 
     def make_copy(self, label: str) -> SourceDropdown:
         copy = SourceDropdown(
@@ -256,33 +336,82 @@ class SourceDropdown(ValueWidget[str, "_PopupComboBox"]):
             self.empty_text,
             label,
             self.describe,
+            self.in_background,
         )
+        copy._read_last = self._read_last
         copy.on_open = self.on_open
         return copy
 
     def _before_opening(self) -> None:
+        opened_again = self._just_read is not None
         self._list_entries()
+        if self.in_background and not opened_again:
+            self._read_in_background()
         if self.on_open is not None:
             self.on_open()
 
     def _describe(self, key: str) -> str:
-        return f"{key} (not found)" if self.describe is None else self.describe(key)
+        if self.describe is not None:
+            return self.describe(key)
+        if self.in_background and self._read_last is None:
+            return key  # not known yet
+        return f"{key} (not found)"
+
+    def _read_in_background(self) -> None:
+        if self._reading:
+            self._read_again = True  # what is being read may be out of date already
+            return
+        self._reading = True
+        self._read_again = False
+        run_once(
+            self, self._call_list_function, self._take_entries, on_end=self._end_reading
+        )
+
+    def _end_reading(self) -> None:
+        """Also after an error, which is logged: the next opening tries again."""
+        self._reading = False
+        if self._read_again:
+            self._read_in_background()
+
+    def _take_entries(self, entries: list[tuple[str, str]]) -> None:
+        self._read_last = entries
+        if self.widget.view().isVisible():
+            self._show_if_new(self._current_entries())
+        elif self.describe is None and (current := self.get()):
+            text = dict(entries).get(current)
+            self.widget.setItemText(
+                self.widget.currentIndex(),
+                self._describe(current) if text is None else text,
+            )
 
     def _entries(self) -> list[tuple[str, str]]:
+        if self.in_background:
+            return list(self._read_last or [])
+        return self._call_list_function()
+
+    def _call_list_function(self) -> list[tuple[str, str]]:
         try:
             return list(self.list_function())
         except Exception:
             log.exception("Could not list the entries")
             return []
 
-    def _list_entries(self) -> None:
-        """Fill the list with the current entries (when it opens)."""
+    def _current_entries(self) -> list[tuple[str, str]]:
+        """The entries now, with the selected one even if it is gone."""
         current = self.get()
-        entries = self._entries()  # slow: the old entries stay meanwhile
+        entries = self._entries()
         if current and current not in dict(entries):
             # dropping the selection would make the copies of this setting reset the
             # open list
             entries.append((current, self._describe(current)))
+        return entries
+
+    def _list_entries(self) -> None:
+        """Fill the list with the current entries (when it opens)."""
+        current = self.get()
+        entries = self._just_read
+        if entries is None:
+            entries = self._current_entries()  # slow: the old entries stay meanwhile
         self.widget.blockSignals(True)
         self.widget.clear()
         self.widget.addItem(self.empty_text, "")
@@ -527,22 +656,3 @@ class ChoiceHeader(QWidget):
             title.setAlignment(Qt.AlignmentFlag.AlignCenter)
             title.setFixedWidth(ChoiceRow.CELL_WIDTH)
             row.addWidget(title)
-
-
-# --- Private helpers ---
-
-
-class _PopupComboBox(QComboBox):
-    """QComboBox that calls ``before_popup`` (e.g. to refresh its entries) when opened."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.before_popup: Callable[[], object] | None = None
-
-    def showPopup(self) -> None:
-        if self.before_popup is not None:
-            self.before_popup()
-        super().showPopup()
-
-    def wheelEvent(self, event: QWheelEvent) -> None:
-        event.ignore()  # scrolling past it must never change the choice

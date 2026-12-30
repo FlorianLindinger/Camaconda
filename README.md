@@ -14,14 +14,14 @@ color, fits a rotated two-dimensional Gaussian, measures ISO 11146 second-moment
 (D4σ) and D80, plots profiles and trends over time, warns when the camera approaches
 saturation, and saves snapshots, recordings and long-term measurements.
 
-![Camaconda showing a tilted Gaussian fit and beam contours beside six live Metrics plots](code/src/docs/camaconda.png)
+![Camaconda showing a tilted Gaussian fit and beam contours beside three live Metrics plots](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda.png)
 
 *Simulated beam with live history in the Metrics tab.* **1** Camera or simulator selection.
 **2** Peak camera power as a percentage of the configured camera range.
 **3** Dashed 1/e² ellipse from the Gaussian fit. **4** Measured contours: white marks 50 % of
-peak power and orange marks 13.5 %. **5** Live plots of power, beam width and position.
+peak power and orange marks 13.5 %. **5** Live plots of power and beam width; more can be added.
 
-![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](code/src/docs/camaconda_3d_profile.png)
+![Camaconda showing a 3D view of a beam beside its horizontal and vertical profiles](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda_3d_profile.png)
 
 *Simulated beam with a weaker second spot: the 3D tab beside Profile Mean. The grid in the 3D view is
 the Gaussian fit, white above and black below the measured surface. The dashed lines are the same
@@ -37,7 +37,8 @@ fit.*
 - [Saved data](#saved-data)
 - [Development](#development)
 - [Citing Camaconda](#citing-camaconda)
-- [Code signing policy](#code-signing-policy)
+- [Unsigned .exe](#unsigned-exe)
+- [Privacy](#privacy)
 - [License](#license)
 
 ## Features
@@ -65,15 +66,15 @@ Both recordings use Camaconda's simulated camera.
 
 ### Moving beam and live Metrics
 
-![Moving simulated beam beside the live Metrics plots as the image zooms and camera gain changes](code/src/docs/camaconda_live_demo.webp)
+![Moving simulated beam beside the live Metrics plots as the image zooms and camera gain changes](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda_live_demo.webp)
 
-The beam drifts across the image as the **Metrics** tab tracks its horizontal and vertical
-position and width. Zoom changes the part of the image being analyzed. Increasing camera gain
+The beam moves across the image and changes its shape as the **Metrics** tab tracks its power
+and width. Zoom changes the part of the image being analyzed. Increasing camera gain
 raises the peak on both the power bar and the Peak power plot.
 
 ### 3D surface and beam profiles
 
-![Rotating 3D beam surface beside horizontal and vertical peak profiles in Camaconda](code/src/docs/camaconda_3d_demo.webp)
+![Rotating 3D beam surface beside horizontal and vertical peak profiles in Camaconda](https://raw.githubusercontent.com/FlorianLindinger/Camaconda/media/camaconda_3d_demo.webp)
 
 Rotate the 3D surface to see the main beam and its weaker reflection. **Profile Max** shows
 the peak signal along both axes beside the surface.
@@ -99,7 +100,7 @@ When available as a release asset, `Camaconda-<version>-windows.exe` is an optio
 that runs without Setup. We attach it after testing that build with a real camera. The ZIP above
 is the recommended download. The executable takes about 10 seconds to start because it unpacks
 itself each time. Windows may warn about it
-because it is not signed yet; see the [code signing policy](#code-signing-policy). Captures, settings and camera calibration go to
+because it is [not signed](#unsigned-exe). Captures, settings and camera calibration go to
 `Documents\Camaconda`, so you can move the `.exe` or replace it with a newer one.
 
 It supports FLIR Boson, generic Windows video devices and, with FlyCapture2 installed, FLIR / Point
@@ -121,16 +122,17 @@ Close Camaconda and delete:
 Python 3.10 or newer with:
 
 ```
-pip install PySide6 pyqtgraph PyOpenGL numpy scipy numba opencv-python matplotlib tifffile pyserial comtypes
-# optional, Seek Thermal: pip install pyusb libusb
+pip install PySide6 pyqtgraph "PyOpenGL<4" numpy opencv-python tifffile pyserial comtypes
+# optional, Seek Thermal: pip install pyusb==1.3.1 libusb==1.0.29.post7
 ```
 
 Start with `python code/main.py`.
 
 ### First steps
 
-1. Select a camera in the source list at the top of the sidebar. To try the application
-   without hardware, enable **Advanced → Debug → Debug: Simulated beam**.
+1. Select a camera with **Choose camera…** on the image or in the source list at the top of the
+   sidebar. To try the application without hardware, enable
+   **Advanced → Debug → Debug: Simulated beam**.
 2. Adjust exposure and gain until the peak stays below 100 %.
 3. Block the beam, take a background (**Ctrl+B**) and enable **Subtract Background**.
 4. Set the pixel size under **Camera** to obtain widths and positions in µm.
@@ -423,6 +425,10 @@ puts saved settings over budget, all three averages reset to one frame with a me
 | D4σ | ISO 11146 second moments | Arbitrary beam shapes and M²; sensitive to noise, background and a region that is too small. No value if noise hides the beam: use a smaller region or average frames |
 | D80 | Diameter enclosing 80 % of the background-corrected signal | Flat-top, multimode or irregular beams |
 
+The fit shrinks large images to 160 pixels on the long side. A beam that is narrower than 16 of these pixels
+is fitted again in a crop around it, so small beams keep their size without zooming in. The hover text of the fit
+error shows how many fitted pixels the beam covers.
+
 **Metrics → Fast D4σ (2 × 2 binning)** measures the live D4σ on averages of 2 × 2 pixels. It is about
 6 times faster, and widths change by up to about 0.5 %. It is off by default. M² and the widths in
 saved images always use every pixel.
@@ -483,7 +489,7 @@ If a value is missing, set that control and take a new background to check the m
 
 ### Power warnings
 
-A banner appears when the peak exceeds the warning level of the camera (**Advanced → Warnings**,
+A banner over the top of the panels appears when the peak exceeds the warning level of the camera (**Advanced → Warnings**,
 99 % by default). At 100 %, the taskbar button also flashes, and **Advanced → Warnings** can
 add a Windows notification. **Camera → Auto-lower
 exposure** shortens the exposure when the peak exceeds a target level.
@@ -509,6 +515,10 @@ camera calibrations are there too, in `gui-state.json` and `cameras`.
   budget for buffered frames and running sums. A message warns if the recording lost frames, from
   slow saving or on the way from the camera. If the requested interval is too long,
   reduce **Average over [s]** using the frame limit in the message and the camera FPS.
+  If the disk is almost full, the recording ends and is saved. After an error, the frames written so far
+  are kept as `…_incomplete.tif` with their timing file. If only the MP4 fails, the raw TIFF is complete.
+  If Camaconda itself crashes, its next start saves the raw frames the same way. A color video is then
+  usually unreadable and is kept as `…_damaged.mp4`.
   **Keep every n-th frame** changes the saved rate. It does not shorten the averaging window.
 
 **Label** beside the snapshot button is added to the names and metadata of the files saved from
@@ -666,20 +676,21 @@ Cite the release used to produce your measurements and include its version numbe
 DOI for all versions: [10.5281/zenodo.25640732](https://doi.org/10.5281/zenodo.25640732). Its page lists the DOI of each release; cite the
 one that you used. See [citation metadata](CITATION.cff) and [released versions](https://github.com/FlorianLindinger/Camaconda/releases).
 
-## Code signing policy
+## Unsigned .exe
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by
-[SignPath Foundation](https://signpath.org).
+The single `.exe` has no code signing certificate. Windows may therefore show "Windows protected your PC" at
+the first start. Download it only from the
+[releases of this repository](https://github.com/FlorianLindinger/Camaconda/releases), then choose
+**More info → Run anyway**.
 
-This applies to releases once SignPath Foundation has accepted Camaconda. Until then, the `.exe` is
-not signed.
+GitHub builds the `.exe` from the source code here and records where it came from. To check your
+download with the [GitHub CLI](https://cli.github.com):
 
-- Committers and reviewers: [Florian Lindinger](https://github.com/FlorianLindinger)
-- Approvers: [Florian Lindinger](https://github.com/FlorianLindinger)
+```
+gh attestation verify Camaconda-<version>-windows.exe --repo FlorianLindinger/Camaconda
+```
 
-Only an approver can release a signed version, and each release is approved by hand.
-
-### Privacy
+## Privacy
 
 Camaconda does not collect or send usage data, images or measurements. It connects to other
 systems only for:
@@ -700,10 +711,12 @@ services.
 
 ## License
 
-Camaconda is released under the MIT License; see [LICENSE](LICENSE).
-[Third-party notices](THIRD_PARTY_NOTICES.md) names the parts by others, such as the code from
-libseek-thermal. **Advanced → Licenses…** shows both with the license texts of Qt, Python and all
-packages. The launcher in `code/pyapp/DONT_CHANGE` is
-PyApp-Template's, under the MIT License in `code/pyapp/DONT_CHANGE/LICENSE.md`. FLIR
-Spinnaker/PySpin and DataRay software are installed separately under their manufacturers'
-licenses.
+**What you may do:** use, change and share Camaconda for free, also commercially. Keep the license notices.
+
+- **This repository:** Camaconda's own code is under the [MIT License](LICENSE). A few included parts have
+  other licenses, listed in [Third-party notices](THIRD_PARTY_NOTICES.md).
+- **The `.exe`, and the folder after Setup:** they also contain Python, Qt/PySide6, FFmpeg and Aravis (LGPL)
+  and other packages under their own licenses. If you share them, follow those licenses too.
+  **Advanced → Licenses…** shows all texts.
+
+Camera manufacturers' software, such as FLIR Spinnaker/PySpin and DataRay, is not included and has its own terms.

@@ -30,11 +30,11 @@ from pyapp.DONT_CHANGE.pyapp_settings import (
     SUB_ICONS,
     SUCCESS_ICON_PATH,
 )
-from pyapp.DONT_CHANGE.scripts.config import default_setting_expressions
-from pyapp.DONT_CHANGE.scripts.config import settings as load_settings
 from pyapp.DONT_CHANGE.scripts.console_tools import ANSI_DIM, ANSI_GOOD, ask, styled
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
-from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.settings.config import default_setting_expressions
+from pyapp.DONT_CHANGE.scripts.settings.config import settings as load_settings
+from pyapp.DONT_CHANGE.scripts.settings.settings_validation import validate
 from pyapp.DONT_CHANGE.scripts.standalone.image_tools import (
     PowerShellRestrictedError,
     generate_ico_from_png,

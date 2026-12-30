@@ -49,7 +49,7 @@ def report_url(target: str, kind: str) -> str:
     kind
         "bug" or "feature"; both get the versions filled in.
     """
-    from pyapp.DONT_CHANGE.scripts.config import settings
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
     try:
         s = settings()

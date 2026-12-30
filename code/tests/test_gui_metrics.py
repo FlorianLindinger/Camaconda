@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QDockWidget
 from src import config
 from src.core.state import Status
+from src.gui.panels.live_plot import DASHED, DOTTED
 from src.gui.sidebar.display import RoiMode
 
 from tests.helpers import (
@@ -91,6 +92,8 @@ def test_plots_are_made_when_their_tab_is_first_shown(
 
     def start() -> "MainWindow":
         win = MainWindow(open_profile=saved_in(tmp_path / "state"))
+        win.workspace.return_to_tabs(win.docks["metrics"], show=False)
+        win.docks["full"].raise_()
         win.show()
         run_events_for(0.3)
         return win
@@ -134,6 +137,7 @@ def test_plots_are_made_when_their_tab_is_first_shown(
 def test_long_term_tab_opened_during_a_run_shows_its_samples(window: "MainWindow"):
     panel = window.stability_panel
     assert not panel._plots_built
+    assert not panel.hint.isHidden() and panel.plot_scroll.isHidden()
     panel.run.start(60)
     for i in range(3):
         panel.run.add(panel.run.start_time + i, {"max": 50.0 + i})
@@ -143,6 +147,7 @@ def test_long_term_tab_opened_during_a_run_shows_its_samples(window: "MainWindow
     window.docks["stability"].raise_()
     run_events_for(0.1)
     assert panel._plots_built
+    assert panel.plot_scroll.isVisible() and panel.hint.isHidden()
     assert panel.plots["max"].get_current_value() == 52
     panel.run.stop()
 
@@ -307,8 +312,8 @@ def test_metric_toggles_and_distinct_tracking_lines(window: "MainWindow"):
     metrics.track_min_button.setChecked(True)
     low = plot._extremes["min"].line
     high = plot._extremes["max"].line
-    assert low.pen.style() == Qt.PenStyle.DotLine
-    assert high.pen.style() == Qt.PenStyle.DashLine
+    assert low.pen.dashPattern() == list(DOTTED)
+    assert high.pen.dashPattern() == list(DASHED)
     # bold and opaque: easy to see over the data
     assert high.pen.widthF() == low.pen.widthF() == 2
     assert high.pen.color() != low.pen.color()
@@ -770,7 +775,8 @@ def test_metrics_background_history_continues_while_hidden_and_minimized(
     window.docks["full"].raise_()
     run_events_for(0.3)
     assert (
-        "metrics" not in window._visible_docks and not window.settings.metrics_enabled
+        "metrics" not in window.state.visible_docks
+        and not window.settings.metrics_enabled
     )
     record = window.roi_metrics_plot_widget.background_history
     assert not record.get()
@@ -956,13 +962,13 @@ def test_metrics_line_colors_follow_theme_and_keep_axes_distinct(window: "MainWi
 def test_steady_metric_y_range_and_symmetric_plot_columns():
     from src.core.utils import flip_y
     from src.gui.panels.live_plot import _steady_range
-    from src.gui.panels.metrics import _plot_columns
+    from src.gui.panels.metric_layout import plot_columns
 
     assert _steady_range((0, 10), (2, 8)) == (0, 10)  # small change: kept
     assert _steady_range((0, 100), (2, 8)) == pytest.approx((1.4, 8.6))
     assert _steady_range((3, 10), (2, 8)) == pytest.approx((1.4, 8.6))
-    assert _plot_columns(3, 2.0) == 1  # three stacked, not two plus one
-    assert _plot_columns(4, 2.0) == 2
+    assert plot_columns(3, 2.0) == 1  # three stacked, not two plus one
+    assert plot_columns(4, 2.0) == 2
     assert flip_y(0, 10) == 9 and flip_y(None, 10) is None
 
 
@@ -1330,11 +1336,11 @@ def test_view_and_metrics_lines_are_remembered_per_camera(window: "MainWindow"):
         window.camera_manager.on_source_changed(camera)
         window.shared.display_frame.set(np.zeros((rows, columns), np.float32))
         window.shared.display_rgb.set(np.zeros((rows, columns, 3), np.uint8))
-        window._last_status = Status(max_percent=50)
+        window.state.last_status = Status(max_percent=50)
         run_events_for(0.2)
         for plot in metrics.tracked_plots:
             plot.update_plot(np.arange(2.0), np.array([20.0, 20.0]))
-        metrics._apply_saved_levels("px")
+        metrics._lines.on_new_values("px", list(metrics.tracked_plots))
 
     def state() -> tuple[object, ...]:
         zoom = view.visible_image_rect()
@@ -1518,7 +1524,7 @@ def test_peak_only_run_and_independent_video(
     window.status_reports.set_operation_active("stability", True)
     assert not window.settings.fit_enabled
     recorder = window.acquisition.recorder
-    window._recording_for_run = recorder.recording_id
+    window.captures._recording_for_run = recorder.recording_id
     recorder.recording_id += 1
     monkeypatch.setattr(type(recorder), "is_recording", True)
     toggle = Mock()

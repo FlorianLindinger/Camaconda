@@ -1,5 +1,6 @@
 """Shared test setup: make the app importable and run Qt without a screen."""
 
+import gc
 import os
 import sys
 from pathlib import Path
@@ -38,7 +39,7 @@ def _data_in_a_temporary_folder(
 def _no_connected_cameras(monkeypatch: pytest.MonkeyPatch) -> None:
     """This computer's USB drivers and network must not change the camera list."""
     monkeypatch.setattr("cameras.usb_driver.windows_usb_drivers", list)
-    monkeypatch.setattr("src.gui.window.camera.list_network_sources", dict)
+    monkeypatch.setattr("src.gui.window.camera_search.list_network_sources", dict)
 
 
 @pytest.fixture(scope="session")
@@ -62,6 +63,9 @@ def window(qapp: "QApplication", tmp_path: Path):
     win.show()
     assert win.display_controls.roi_mode_radio.get() == RoiMode.ZOOMED  # default
     win.display_controls.roi_mode_radio.set_and_trigger(RoiMode.ROI)  # most tests
+    # most tests: all panels as tabs, with the image in front
+    win.workspace.return_to_tabs(win.docks["metrics"], show=False)
+    win.docks["full"].raise_()
     try:
         yield win
     finally:
@@ -72,3 +76,7 @@ def window(qapp: "QApplication", tmp_path: Path):
         delete_plot_menus(win)
         win.deleteLater()
         QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        # Qt's connections still refer to the Python object, which would keep about
+        # 30 MB of images and plot data for each test
+        vars(win).update(dict.fromkeys(vars(win)))
+        gc.collect()  # not at random during the next test

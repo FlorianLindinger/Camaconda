@@ -285,8 +285,8 @@ def runtime() -> Aravis:
 
 
 def _unpack(archive: ZipFile, target: Path) -> None:
-    """Fill ``target`` with the files of ``archive`` that are missing or incomplete."""
-    if not _incomplete(archive, target):
+    """Fill ``target`` with the files of ``archive`` that are missing or differ."""
+    if not _missing_or_changed(archive, target):
         return
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as temporary:
@@ -298,20 +298,18 @@ def _unpack(archive: ZipFile, target: Path) -> None:
             except OSError:  # another Camaconda instance finished unpacking first
                 if not target.is_dir():
                     raise
-        for name in _incomplete(archive, target):
+        for name in _missing_or_changed(archive, target):
             (stage / name).replace(target / name)
 
 
-def _incomplete(archive: ZipFile, target: Path) -> list[str]:
-    def complete(name: str, size: int) -> bool:
-        path = target / name
-        return path.is_file() and path.stat().st_size == size
+def _missing_or_changed(archive: ZipFile, target: Path) -> list[str]:
+    """Files of ``archive`` whose content in ``target`` is not the same."""
 
-    return [
-        item.filename
-        for item in archive.infolist()
-        if not complete(item.filename, item.file_size)
-    ]
+    def same(name: str) -> bool:
+        path = target / name
+        return path.is_file() and path.read_bytes() == archive.read(name)
+
+    return [name for name in archive.namelist() if not same(name)]
 
 
 class _GError(ct.Structure):

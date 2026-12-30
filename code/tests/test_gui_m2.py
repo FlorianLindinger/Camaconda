@@ -28,6 +28,7 @@ def test_m2_tab_captures_points_at_entered_positions(
     window.advanced_controls.simulated_beam_checkbox.set_and_trigger(True)
     window.docks["m2"].raise_()
     panel = window.m2_panel
+    assert not panel.hint.isHidden() and present(panel.plots.parentWidget()).isHidden()
     panel.frames_selector.set(2)
     panel.position_selector.set(5.0)
     panel.step_selector.set(-1.5)
@@ -55,6 +56,7 @@ def test_m2_tab_captures_points_at_entered_positions(
     window.camera_manager._set_pixel_size(2.0)  # applies to points taken without one
     assert all(p.pixel_size_um == 2.0 and p.d_x_um > 0 for p in panel.points)
     assert panel.table.rowCount() == 3
+    assert panel.table.isVisible() and panel.hint.isHidden()
     assert (session / "m2.csv").exists() and (session / "m2_fit.csv").exists()
 
     window.camera_controls.rotation_radio.set_and_trigger(1)
@@ -69,7 +71,7 @@ def test_m2_tab_captures_points_at_entered_positions(
         QMessageBox, "question", returns(QMessageBox.StandardButton.Yes)
     )
     panel.clear()
-    assert not panel.points
+    assert not panel.points and panel.hint.isVisible()
     panel.open_session(session / "m2.csv")
     assert [p.z_mm for p in panel.points] == [3.5, 5.0]
     assert panel.points[0].image.endswith(".tif")

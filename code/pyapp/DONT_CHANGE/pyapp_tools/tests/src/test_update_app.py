@@ -25,7 +25,7 @@ from pyapp.DONT_CHANGE.scripts.github import update_check
 from pyapp.DONT_CHANGE.scripts.standalone import app_files
 
 SETTINGS = app_files.MARKER
-_real_download = update_app._download  # most tests replace it
+_real_download, _real_git_files = update_app._download, update_app._git_files  # most tests replace them
 VERSION_1 = {
     SETTINGS: 'program_name = "App"\napp_version = "1.0.0"\n',
     "code/main.py": "print(1)\n",
@@ -252,6 +252,7 @@ class UpdateCommandTests(_Project):
                 _self_contained_settings=mock.Mock(return_value={}),
                 _user_files=mock.Mock(return_value=[self.root / "code/settings.py"]),
                 _download=self.download,
+                _git_files=self.git_files,
                 _running=mock.Mock(return_value=False),
             ),
             mock.patch.object(update_app.paths, "BACKEND_DIR", str(self.root / "code/pyapp")),
@@ -272,6 +273,11 @@ class UpdateCommandTests(_Project):
         if source is None:
             raise SetupError("no such release")
         target.write_bytes(source.archive.read_bytes())
+
+    def git_files(self, _repository: str, tag: str) -> Dict[str, str]:
+        """What GitHub lists for the tag: IDs as Git gives them, for text with LF."""
+        release = {"v1.0.0": self.old, "v2.0.0": self.new}[tag]
+        return {name: app_files._git_id(release.read(name)) for name in release.names}
 
     def run_tool(self, *arguments: str, setup_code: int = 0) -> str:
         """update-app, then its second window in this process."""
@@ -304,6 +310,22 @@ class UpdateCommandTests(_Project):
         self.assertEqual(self.contents(), {**VERSION_2, **USER_FILES})
         recorded = json.loads((self.root / "code/pyapp/generated/app_files.json").read_text())
         self.assertEqual((recorded["version"], recorded["files"]), ("2.0.0", self.new.files))
+
+    def test_old_backups_go_only_after_an_update_whose_setup_worked(self):
+        backups = self.root / "code/pyapp/generated/backups"
+        for day in range(1, 5):
+            folder = backups / f"app-26010{day}000000"
+            folder.mkdir(parents=True)
+            app_files._write_record(folder, {"state": "done", "from": "0.9", "to": "1.0.0", "steps": []})
+        self.run_tool(setup_code=1)
+        self.assertEqual(len(list(backups.glob("app-*"))), 5)
+        self.settings.app_version = "2.0.0"
+        with mock.patch.object(update_app.time, "strftime", return_value="app-999999999999"):
+            self.assertIn("Deleted 3 older app backup(s)", self.run_tool("1.0.0"))
+        self.assertEqual(len(list(backups.iterdir())), 3)
+        self.assertTrue((backups / "app-999999999999").is_dir())
+        self.run_tool("--undo")
+        self.assertEqual(self.contents(), {**VERSION_2, **USER_FILES})
 
     def test_check_no_and_git_checkouts_change_nothing(self):
         before = self.contents()
@@ -364,10 +386,46 @@ class UpdateCommandTests(_Project):
             self.assertEqual(check_for_updates.pause_on_success, not accepted)
             self.assertNotIn("Close this window", output.getvalue())
 
+    def test_a_download_that_is_not_what_git_has_changes_nothing(self):
+        before = self.contents()
+        genuine = self.git_files("owner/app", "v2.0.0")
+        for case, entries in (
+            ("changed", {**genuine, "code/main.py": "0" * 40}),
+            ("added", {name: value for name, value in genuine.items() if name != "code/main.py"}),
+            ("missing", {**genuine, "code/more.py": "0" * 40}),
+        ):
+            with self.subTest(case), mock.patch.object(update_app, "_git_files", return_value=entries):
+                with self.assertRaisesRegex(SetupError, r"does not match .*code/(main|more)\.py"):
+                    self.run_tool()
+                self.assertEqual(self.contents(), before)
+
+    def test_line_endings_and_git_attributes_may_change_the_archive(self):
+        content = {**VERSION_2, "run.bat": "a\r\n", ".gitattributes": "*.bin filter=lfs\ntests export-ignore\n",
+                   "x.bin": "large"}  # fmt: skip
+        release = self.release("attributes.zip", content)
+        entries = {name: app_files._git_id(release.read(name)) for name in release.names}
+        entries.update({"run.bat": app_files._git_id(b"a\n"), "x.bin": "0" * 40, "tests/test_x.py": "1" * 40})
+        self.assertEqual(app_files.differing_from_git(release, entries), [])
+        # In a repository whose app is in a subfolder, and with a file that Git does not have.
+        nested = {f"app/{name}": value for name, value in entries.items() if name != "run.bat"}
+        self.assertEqual(app_files.differing_from_git(release, nested), ["run.bat"])
+
+    def test_the_file_list_of_a_tag(self):
+        answer = mock.MagicMock()
+        listed = {"truncated": False, "tree": [{"path": "code", "type": "tree", "sha": "1"},
+                                               {"path": "code/a.py", "type": "blob", "sha": "2"}]}  # fmt: skip
+        answer.__enter__.return_value.read.return_value = json.dumps(listed).encode()
+        with mock.patch("urllib.request.urlopen", return_value=answer):
+            self.assertEqual(_real_git_files("owner/app", "v2.0.0"), {"code/a.py": "2"})
+        with mock.patch("urllib.request.urlopen", side_effect=OSError("offline")), self.assertRaisesRegex(
+            SetupError, "could not be checked"
+        ):
+            _real_git_files("owner/app", "v2.0.0")
+
     def test_a_download_that_ends_early_is_a_clear_error(self):
-        with mock.patch.object(
-            update_app.urllib.request, "urlopen", side_effect=IncompleteRead(b"PK")
-        ), self.assertRaisesRegex(SetupError, "v2.0.0 failed"):
+        with mock.patch("urllib.request.urlopen", side_effect=IncompleteRead(b"PK")), self.assertRaisesRegex(
+            SetupError, "v2.0.0 failed"
+        ):
             _real_download("owner/app", "v2.0.0", self.folder / "x.zip")
 
     def test_a_problem_after_the_change_does_not_call_the_update_failed(self):

@@ -25,10 +25,11 @@ from project_location import CODE
 
 from pyapp.DONT_CHANGE import app_api
 from pyapp.DONT_CHANGE import pyapp_settings as app_api_settings
-from pyapp.DONT_CHANGE.scripts import config, console_tools, settings_validation
+from pyapp.DONT_CHANGE.scripts import console_tools
 from pyapp.DONT_CHANGE.scripts.desktop import taskbar_status as taskbar
 from pyapp.DONT_CHANGE.scripts.desktop import win_notifications as notifications
 from pyapp.DONT_CHANGE.scripts.runtime import process_exit
+from pyapp.DONT_CHANGE.scripts.settings import config, settings_validation
 
 
 def settings(**changes: object) -> SimpleNamespace:
@@ -765,7 +766,7 @@ class CrashSharingTests(unittest.TestCase):
 
         report = crash_report()
         self.assertFalse(issues.is_launcher_error(report))  # the app's own main.py
-        launcher_file = str(Path(app_api_settings.DONT_CHANGE_DIR) / "scripts" / "app_api_support.py")
+        launcher_file = str(Path(app_api_settings.DONT_CHANGE_DIR) / "scripts" / "app_api" / "app_api_support.py")
         report["chain"][0]["frames"].append({"filename": launcher_file, "lineno": 9, "name": "x"})  # type: ignore[index]
         self.assertTrue(issues.is_launcher_error(report))
         s = settings(github_repository="you/app")
@@ -868,7 +869,7 @@ class CompletionSettingsTests(unittest.TestCase):
         for environment, restarts, count in cases:
             with tempfile.TemporaryDirectory() as folder, self.subTest(environment=environment), mock.patch.dict(
                 os.environ, environment, clear=False
-            ), mock.patch("pyapp.DONT_CHANGE.scripts.app_api_support.start_after_exit") as start, mock.patch(
+            ), mock.patch("pyapp.DONT_CHANGE.scripts.app_api.app_api_support.start_after_exit") as start, mock.patch(
                 "time.sleep"
             ), mock.patch("builtins.print"):
                 for name in (restarts_env, recovery_env):

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import sys
+import threading
+import time
 from collections.abc import Callable
 from functools import partial
 from typing import Literal
@@ -12,6 +15,7 @@ from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -26,10 +30,12 @@ from ..choices import (
     ChoiceHeader,
     ChoiceRow,
     Dropdown,
+    PopupComboBox,
     RadioButtons,
     SourceDropdown,
 )
 from ..item_order import complete_order, edit_item_order
+from ..testing import run_events_for
 from ..text_field import TextField
 from .helpers import returns
 
@@ -99,6 +105,75 @@ def test_source_dropdown_keeps_a_choice_that_is_not_listed_any_more(
     assert dropdown.get() == "a" and "Could not list the entries" in caplog.text
 
 
+def test_an_open_source_list_opens_again_only_for_new_entries_and_without_animation(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    entries = [("a", "Camera A")]
+    reads: list[int] = []
+
+    def list_entries() -> list[tuple[str, str]]:
+        reads.append(1)
+        return entries
+
+    dropdown = SourceDropdown(list_entries, empty_text="None")
+    effect = Qt.UIEffect.UI_AnimateCombo
+    before = QApplication.isEffectEnabled(effect)
+    dropdown.show()
+    dropdown.widget.showPopup()
+    animated: list[bool] = []
+    show_popup = dropdown.widget.showPopup
+
+    def note_popup() -> None:
+        animated.append(QApplication.isEffectEnabled(effect))
+        show_popup()
+
+    monkeypatch.setattr(dropdown.widget, "showPopup", note_popup)
+    dropdown.refresh_if_open()
+    assert animated == []
+    entries.append(("b", "Camera B"))
+    reads.clear()
+    dropdown.refresh_if_open()
+    assert animated == [False]
+    assert len(reads) == 1  # reading the entries can be slow
+    assert dropdown.widget.count() == 3
+    assert QApplication.isEffectEnabled(effect) == before
+    dropdown.widget.hidePopup()
+    dropdown.refresh_if_open()
+    assert animated == [False]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="lists fade in only on Windows")
+def test_a_list_fades_in_without_qts_animation(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+):
+    effect, general = Qt.UIEffect.UI_AnimateCombo, Qt.UIEffect.UI_General
+    before = {each: QApplication.isEffectEnabled(each) for each in (effect, general)}
+    qt_animates: list[bool] = []
+
+    def note_popup(_box: QComboBox) -> None:
+        qt_animates.append(QApplication.isEffectEnabled(effect))
+
+    monkeypatch.setattr(QComboBox, "showPopup", note_popup)
+    box = PopupComboBox()
+    popup = box.view().window()
+    try:
+        for each in before:
+            QApplication.setEffectEnabled(each, True)
+        for _ in range(2):  # the second time while the first fade may still run
+            box.showPopup()
+            assert popup.windowOpacity() < 0.5
+            assert QApplication.isEffectEnabled(effect)
+        run_events_for(0.3)
+        assert popup.windowOpacity() == 1
+        QApplication.setEffectEnabled(effect, False)  # switched off in Windows
+        box.showPopup()
+        assert popup.windowOpacity() == 1
+        assert qt_animates == [False] * 3
+    finally:
+        for each, enabled in before.items():
+            QApplication.setEffectEnabled(each, enabled)
+
+
 def test_source_dropdown_describes_an_entry_without_listing(qapp: QApplication):
     state = {"a": "Camera A"}
 
@@ -111,6 +186,68 @@ def test_source_dropdown_describes_an_entry_without_listing(qapp: QApplication):
     state["a"] = "Camera A (in use)"
     dropdown.update_text()
     assert dropdown.widget.currentText() == "Camera A (in use)"
+
+
+def test_a_source_list_can_be_read_in_the_background(qapp: QApplication):
+    entries = [("a", "Camera A")]
+    readers: list[threading.Thread] = []
+    go_on = threading.Event()
+
+    def slow_list() -> list[tuple[str, str]]:
+        readers.append(threading.current_thread())
+        found = list(entries)
+        assert go_on.wait(10)
+        return found
+
+    def texts() -> list[str]:
+        return [dropdown.widget.itemText(i) for i in range(dropdown.widget.count())]
+
+    def wait_for(expected: list[str], reads: int) -> None:
+        deadline = time.monotonic() + 10
+        while (
+            texts() != expected or len(readers) < reads or dropdown._reading
+        ) and time.monotonic() < deadline:
+            run_events_for(0.01)
+        assert (texts(), len(readers)) == (expected, reads)
+
+    dropdown = SourceDropdown(slow_list, empty_text="None", in_background=True)
+    dropdown.show()
+    dropdown.set("a")
+    assert texts() == ["None", "a"]  # its description is not known yet
+    go_on.set()
+    wait_for(["None", "Camera A"], 1)
+    go_on.clear()
+    entries.append(("b", "Camera B"))
+    dropdown.widget.showPopup()
+    assert dropdown.widget.view().isVisible()
+    assert texts() == ["None", "Camera A"]
+    entries.append(("c", "Camera C"))
+    dropdown.refresh_if_open()  # the running call no longer has the newest entries
+    go_on.set()
+    wait_for(["None", "Camera A", "Camera B", "Camera C"], 3)
+    assert dropdown.widget.view().isVisible() and dropdown.get() == "a"
+    dropdown.widget.hidePopup()
+    assert threading.main_thread() not in readers
+
+
+def test_a_list_that_fails_in_the_background_is_read_again(qapp: QApplication):
+    calls: list[str] = []
+
+    def list_cameras() -> list[tuple[str, str]]:
+        calls.append("read")
+        if len(calls) == 1:
+            raise OSError("no connection")
+        return [("a", "Camera A")]
+
+    dropdown = SourceDropdown(list_cameras, in_background=True)
+    dropdown.show()
+    deadline = time.monotonic() + 10
+    while dropdown.widget.findText("Camera A") < 0 and time.monotonic() < deadline:
+        dropdown.widget.hidePopup()
+        dropdown.widget.showPopup()
+        run_events_for(0.05)
+    assert dropdown.widget.findText("Camera A") >= 0
+    dropdown.widget.hidePopup()
 
 
 @pytest.mark.parametrize("rows", [1, 2])

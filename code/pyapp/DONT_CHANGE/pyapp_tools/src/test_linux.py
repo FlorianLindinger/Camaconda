@@ -30,7 +30,7 @@ from _paths import CODE_DIR
 
 SHELL_FILE = "Start without launcher --LINUX.sh"
 FALLBACK_HELPER = "DONT_CHANGE/scripts/actions/start_without_launcher.py"
-WORKER = CODE_DIR / "pyapp/DONT_CHANGE/scripts/dev_tools/linux_worker.py"
+WORKER = CODE_DIR / "pyapp/DONT_CHANGE/scripts/dev_tools/compiling/linux_worker.py"
 # Prints what the start gave it on one line, for the fallback start and the built program alike.
 PROBE = """import json, os, sys
 print("PROBE " + json.dumps({"platform": sys.platform, "args": sys.argv[1:],
@@ -104,7 +104,7 @@ def check_build(distribution: str, linux_temp: str) -> None:
         )
     # Imported only here: the launcher's settings are made for Windows, and only the build needs them.
     sys.path.insert(0, str(CODE_DIR))
-    from pyapp.DONT_CHANGE.scripts.config import settings
+    from pyapp.DONT_CHANGE.scripts.settings.config import settings
 
     python = settings().python_version
     for mode in ("standalone", "onefile"):

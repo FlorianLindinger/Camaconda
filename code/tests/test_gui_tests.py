@@ -142,10 +142,10 @@ def test_camera_test_disconnects_asks_and_connects_again(
     assert dialog.report.toPlainText() == "Select a camera first."
     window.camera_manager._apply_camera_selection(SIMULATED_KEY)
     _wait_for(lambda: window.acquisition.camera.connected)
-    window._active_operations.add("recording")
+    window.state.active_operations.add("recording")
     dialog.start_button.click()
     assert "Stop the running capture" in dialog.report.toPlainText()
-    window._active_operations.clear()
+    window.state.active_operations.clear()
 
     dialog.guided_checkbox.setChecked(True)
     dialog.start_button.click()

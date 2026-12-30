@@ -18,6 +18,7 @@ Then [check the code](#5-check-the-code-with-ruff-and-pyrefly),
   - [A DOI with Zenodo](#optional--make-your-app-citable-with-a-doi)
   - [Publishing to PyPI](#optional--publish-a-python-package-on-pypi)
 - [8. For each release](#8-for-each-release)
+  - [Camaconda: release a new version](#camaconda-release-a-new-version)
 - [9. Now and then](#9-now-and-then)
 
 ## Find your way around
@@ -359,6 +360,12 @@ def test_fractional_minutes() -> None:
 - [ ] In a disposable copy with sample data, trigger a known error. Can you find the cause
       in the crash report? If you use GitHub for support, open **Report a problem** in
       the taskbar menu and review what it would send. You can cancel before submitting.
+- [ ] **If you share an `.exe`:** it also contains software by others, so say in the README and in the release notes
+      that your license covers only your own code. Read the license messages of `compile-app` too. For example:
+
+      > My App's own code is under the MIT License. The `.exe` also contains Python and other packages, for example
+      > PySide6 (LGPL), under their own licenses. To read them, right-click the app's taskbar button and choose the
+      > last entry.
 - [ ] Choose how to deliver the app. A working Python app can be shared without compiling it.
 
 | Your users | What to do |
@@ -516,8 +523,7 @@ repository-code: "https://github.com/your-account/your-repository"
       the DOI after a few minutes. Check the title and authors there.
 - [ ] **5. Show the DOI.** Zenodo gives one DOI for each version and one for all versions. Put the one
       for all versions into your README and into `CITATION.cff` as `doi: 10.5281/zenodo.1234567`.
-- [ ] **For each later release**, change `version` and `date-released` in `CITATION.cff` before you run
-      `release-app`. The tool does not change this file.
+- [ ] **For each later release**, `release-app` sets `version` and `date-released` in `CITATION.cff`.
 
 ### Optional — publish a Python package on PyPI
 
@@ -562,6 +568,8 @@ download page for that tag, with your notes and any extra files you attach.
       For example, “The timer now accepts half minutes.” Include any steps users need to take.
 - [ ] Run `check-ruff-pyrefly`, choose **all** in `run-tests` and try the app once by hand.
       Commit the intended changes. Check `git status` for a clean working tree.
+- [ ] After adding, removing or updating packages, check that your license texts are still right: the license part of
+      `README.md`, `THIRD_PARTY_NOTICES.md` if you have one, and what `compile-app` says about licenses.
 - [ ] In Developer Tools, open **GitHub → release-app**. For a first release, enter a version
       such as `1.0.0`. Later, choose what changed. For example, starting from `1.2.0`,
       a **patch** (`1.2.1`) fixes a bug, a **minor** release (`1.3.0`) adds a compatible feature
@@ -569,12 +577,86 @@ download page for that tag, with your notes and any extra files you attach.
 - [ ] The tool lists packages with newer versions. To update them first, cancel, run `upgrade`,
       test the app and commit `uv.lock`. Otherwise continue with the recorded versions.
 - [ ] The tool sets `app_version`, fills in an empty `github_repository`, dates the changelog
-      entry, commits the changes and creates a local tag. Check the version and repository,
+      entry, updates the version and date in `CITATION.cff` if you have one, commits the changes and creates a local tag. Check the version and repository,
       then use the push command it shows so the tag reaches GitHub too.
 - [ ] Review the [release notes](DONT_CHANGE/docs/RELEASE_NOTES.md#release-of-an-app) in the
       GitHub release form. Attach any builds you want to share, publish and try the actual
       download on another PC. GitHub's **Source code (zip)** contains the tagged files.
       A locally built `.exe` needs a separate upload.
+
+### Camaconda: release a new version
+
+Camaconda's own steps, in order. Example version: `1.5.0`.
+
+**Test the `.exe` first, tag afterwards.** The tag must be on the commit that the tested `.exe` was built from.
+
+#### 1. Prepare on `dev`
+
+- [ ] `CHANGELOG.md`: everything a user will notice is under `## unreleased`.
+- [ ] Set the version and today's date in three places:
+
+  | File | Change |
+  | --- | --- |
+  | `code/pyapp/developer_settings.py` | `app_version = "1.5.0"` |
+  | `CITATION.cff` | `version` and `date-released` |
+  | `CHANGELOG.md` | `## unreleased` becomes `## 1.5.0 - <date>` |
+
+- [ ] If the interface changed: double-click `code/Make README media.cmd`, look at the files and push the `media` branch.
+- [ ] If packages changed: the license part of `README.md`, `THIRD_PARTY_NOTICES.md` and **Advanced → Licenses…**
+      name all of them.
+- [ ] Commit and push. Wait until the GitHub checks are green.
+
+#### 2. Merge and build
+
+- [ ] On GitHub, open a pull request from `dev` to `main`. Merge it with **Create a merge commit** when its checks are green.
+- [ ] [Actions → Compile app](https://github.com/FlorianLindinger/Camaconda/actions/workflows/camaconda-windows-build.yml)
+      → **Run workflow** on `main`.
+- [ ] Download `windows-build` from the finished run and unpack it.
+
+#### 3. Test the `.exe` with a real camera
+
+- [ ] Live image, fit, 3D view, snapshot and recording.
+- [ ] Unplug the camera and plug it in again.
+- [ ] Update an installed older version: layout, camera settings and calibration stay.
+
+Something is wrong? Fix it on `dev` and start again at step 1. Nothing is public yet.
+
+#### 4. Tag
+
+- [ ] If the release is on a later day than the date from step 1, correct the date and repeat step 2.
+- [ ] In PowerShell, in the project folder:
+
+  ```powershell
+  git switch main
+  git pull
+  ```
+
+- [ ] Open [`Open Developer Tools Menu.cmd`](Open%20Developer%20Tools%20Menu.cmd), choose `release-app` and enter `1.5.0`.
+      It creates the tag `v1.5.0`. Run the push command it shows.
+
+#### 5. Publish
+
+- [ ] Rename the tested file to `Camaconda-1.5.0-windows.exe`. Make the ZIP and the checksums:
+
+  ```powershell
+  git archive --format=zip --prefix=Camaconda/ -o ..\Camaconda-1.5.0.zip v1.5.0
+  Get-FileHash ..\Camaconda-1.5.0.zip, <path of the .exe>
+  ```
+
+- [ ] Write both checksums into `SHA256SUMS.txt`, one line per file: `<checksum> *<file name>`.
+- [ ] In the GitHub release form, attach the `.exe`, the ZIP and `SHA256SUMS.txt`. Use the text of the
+      [last release](https://github.com/FlorianLindinger/Camaconda/releases/latest) as a pattern. Publish.
+- [ ] Open the release page, download the ZIP and run its Setup once, best on another PC.
+- [ ] Look at the README on GitHub: the pictures load.
+- [ ] `git switch dev`
+
+#### If something goes wrong
+
+- **A check is red on GitHub:** open it, read the first error, fix it on `dev` and push again.
+- **The version, date or text is wrong, and the tag is not pushed yet:** delete the tag with `git tag -d v1.5.0`,
+  correct it on `dev` and continue at step 2.
+- **The release is already public:** leave its tag and files as they are, because people may have downloaded them.
+  Fix the problem and publish the next patch version, such as `1.5.1`.
 
 ## 9. Now and then
 

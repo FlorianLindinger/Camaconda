@@ -1,6 +1,7 @@
 """Snapshots, screenshots, recordings, backgrounds and the names of their files."""
 
 import logging
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -9,8 +10,10 @@ from pyapp.DONT_CHANGE.toolkit.choices import Dropdown
 from pyapp.DONT_CHANGE.toolkit.log import PROBLEM
 from PySide6.QtCore import QObject, QUrl, Slot
 from PySide6.QtGui import QDesktopServices
+from shiboken6 import isValid
 from src import config
 from src.core.capture_requests import BackgroundRequest
+from src.core.recording_recovery import crashed_recordings, recover_recordings
 from src.core.saving import (
     RecordingFormat,
     SnapshotFormat,
@@ -37,6 +40,9 @@ class Captures(QObject):
     def __init__(self, window: "MainWindow") -> None:
         super().__init__()
         self.window = window
+        self._background_request: BackgroundRequest | None = None
+        self._enable_after_background = False
+        self._recording_for_run: int | None = None
 
     def on_stability_activity(self, active: bool) -> None:
         recorder = self.window.acquisition.recorder
@@ -44,14 +50,14 @@ class Captures(QObject):
             if recorder.is_recording:
                 log.log(PROBLEM, "Already recording: the run adds no video")
             elif self._toggle_recording(self.window.stability_panel.run.duration_s):
-                self.window._recording_for_run = recorder.recording_id
+                self._recording_for_run = recorder.recording_id
         elif not active:
             if (
-                self.window._recording_for_run == recorder.recording_id
+                self._recording_for_run == recorder.recording_id
                 and recorder.is_recording
             ):
                 self._toggle_recording()
-            self.window._recording_for_run = None
+            self._recording_for_run = None
             # a finished run takes the quantities chosen meanwhile
             self.on_stability_quantities()
         self.window.status_reports.update_activity()
@@ -60,7 +66,7 @@ class Captures(QObject):
         controls = self.window.metrics_controls
         for key, checkbox in controls.run_plot_checkboxes.items():
             checkbox.setEnabled(controls.record_checkboxes[key].get())
-        if self.window._ui_built:
+        if self.window.state.ui_built:
             self.window.stability_panel.set_plotted(
                 [k for k, box in controls.run_plot_checkboxes.items() if box.get()]
             )
@@ -72,11 +78,11 @@ class Captures(QObject):
             if checkbox.get()
         )
         self.window.settings.stability_quantities = chosen
-        if self.window._ui_built:
+        if self.window.state.ui_built:
             self.window.stability_panel.set_quantities(chosen)
 
     def show_dead_pixel_preview(self) -> None:
-        camera = self.window._camera
+        camera = self.window.state.camera
         raw = self.window.acquisition.last_raw
         if camera is None or isinstance(camera, FileCamera) or raw is None:
             log.log(PROBLEM, "Connect a camera first")
@@ -97,7 +103,24 @@ class Captures(QObject):
     def retake_background(self) -> None:
         """Take a background and subtract it once it is saved."""
         if self._start_background_capture():
-            self.window._enable_after_background = True
+            self._enable_after_background = True
+
+    def recover_recordings(self) -> None:
+        """Save what a crash left of recordings, in the background, and tell where."""
+        if not crashed_recordings():
+            return
+
+        def recover() -> None:
+            for path, frames, readable in recover_recordings():
+                what = "The video" if frames is None else f"Its first {frames} frames"
+                state = "kept" if readable else "kept, but can't be read"
+                log.warning(
+                    f"Camaconda ended during a recording. {what}: {state} as {path.name}"
+                )
+                if isValid(self):  # else the window was closed meanwhile
+                    self.window.signals.print_html.emit(saved_path_html(path))
+
+        threading.Thread(target=recover, name="recording-recovery", daemon=True).start()
 
     def open_captures_folder(self) -> None:
         folder = captures_folder()
@@ -106,7 +129,7 @@ class Captures(QObject):
 
     def placeholder_values(self) -> dict[str, str]:
         """What the placeholders in file names stand for now."""
-        camera = self.window._camera
+        camera = self.window.state.camera
         return placeholder_values(
             self.window.settings.label,
             camera.type_name if camera else "",
@@ -126,18 +149,18 @@ class Captures(QObject):
     def _remember_label(self) -> None:
         """Offer the label in use in the list of recent ones."""
         label = self.window.settings.label
-        if not label or self.window._recent_labels[:1] == [label]:
+        if not label or self.window.state.recent_labels[:1] == [label]:
             return
-        recent = dict.fromkeys((label, *self.window._recent_labels))
-        self.window._recent_labels = list(recent)[: config.RECENT_LABELS]
+        recent = dict.fromkeys((label, *self.window.state.recent_labels))
+        self.window.state.recent_labels = list(recent)[: config.RECENT_LABELS]
         for field in (
             self.window.save_controls.label_field,
             self.window.bars.status_label_field,
         ):
-            field.set_recent(self.window._recent_labels)
+            field.set_recent(self.window.state.recent_labels)
         if not self.window.gui_state.do_not_save_on_next_close:
             self.window.gui_state.setValue(
-                "capture/recent_labels", self.window._recent_labels
+                "capture/recent_labels", self.window.state.recent_labels
             )
 
     def preview_target(
@@ -230,9 +253,11 @@ class Captures(QObject):
         self.window.height_map_panel.paint_3d_into(shot, self.window.main_widget)
         x_marker, circle = self.window.image_view.markers
         lines = screenshot_lines(
-            self.window._last_status,
+            self.window.state.last_status,
             self.window.settings,
-            self.window._camera.description if self.window._camera else "no camera",
+            self.window.state.camera.description
+            if self.window.state.camera
+            else "no camera",
             self.window.camera_views.marker_position(x_marker)
             if x_marker.isVisible()
             else None,
@@ -267,8 +292,8 @@ class Captures(QObject):
         self.show_save_paths()
 
     def on_subtract_background_change(self, state: bool) -> None:
-        self.window._restore_background_on_connect = False
-        if self.window._enable_after_background:
+        self.window.state.restore_background_on_connect = False
+        if self._enable_after_background:
             return
         if not state or self.window.acquisition.background_exists():
             self.set_background_subtraction(state)
@@ -276,7 +301,7 @@ class Captures(QObject):
 
         self.set_background_subtraction(False)
         if self._start_background_capture():
-            self.window._enable_after_background = True
+            self._enable_after_background = True
             self.window.camera_controls.bg_checkbox.setEnabled(False)
             self.window.bars.status_bg_checkbox.setEnabled(False)
 
@@ -333,9 +358,9 @@ class Captures(QObject):
         self._start_background_capture()
 
     def _start_background_capture(self):
-        if isinstance(self.window._camera, FileCamera):
+        if isinstance(self.window.state.camera, FileCamera):
             return False
-        if self.window._background_request is not None:
+        if self._background_request is not None:
             return True
         request = self.window.acquisition.request_background(
             self.window.camera_controls.bg_seconds_selector.get()
@@ -343,24 +368,24 @@ class Captures(QObject):
         if request is None:
             log.log(PROBLEM, "Connect a camera first")
             return False
-        self.window._background_request = request
+        self._background_request = request
         self.window.status_reports.set_operation_active("background", True)
         self.window.camera_controls.take_bg_button.start_running_appearance(
             "Saving Background..."
         )
-        self.window.bars.status_bg_button.start_running_appearance("BG")
+        self.window.bars.status_bg_button.start_running_appearance("Take BG")
         return True
 
     @Slot(object, bool)
     def on_background_finished(self, request: BackgroundRequest, saved: bool) -> None:
-        if request is not self.window._background_request:
+        if request is not self._background_request:
             return
-        self.window._background_request = None
+        self._background_request = None
         self.window.status_reports.set_operation_active("background", False)
         self.window.camera_controls.take_bg_button.stop_running_appearance()
         self.window.bars.status_bg_button.stop_running_appearance()
-        if self.window._enable_after_background:
-            self.window._enable_after_background = False
+        if self._enable_after_background:
+            self._enable_after_background = False
             self.window.camera_controls.bg_checkbox.setEnabled(True)
             self.window.bars.status_bg_checkbox.setEnabled(True)
             camera = self.window.acquisition.camera
@@ -378,7 +403,7 @@ class Captures(QObject):
 
         ``max_seconds``: length limit; None uses Capture → Recording's, 0 none.
         """
-        if isinstance(self.window._camera, FileCamera):
+        if isinstance(self.window.state.camera, FileCamera):
             return False
         recorder = self.window.acquisition.recorder
         if recorder.is_recording:
@@ -388,7 +413,7 @@ class Captures(QObject):
                     "Finishing recording..."
                 )
             return False
-        if "recording" in self.window._active_operations:
+        if "recording" in self.window.state.active_operations:
             return False  # The writer still has queued frames to finish.
         if not self.window.acquisition.camera.connected:
             log.log(PROBLEM, "Connect a camera first")
@@ -453,7 +478,7 @@ class Captures(QObject):
             self.window.bars.status_snapshot_button.stop_running_appearance()
             self.show_save_paths()  # the next number
         elif action == "recording":
-            self.window._recording_for_run = None
+            self._recording_for_run = None
             self.show_save_paths()
             self.window.save_controls.record_button.widget.setText(
                 "Start Recording (Ctrl+R)"

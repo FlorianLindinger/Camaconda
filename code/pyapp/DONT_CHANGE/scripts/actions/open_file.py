@@ -11,10 +11,10 @@ import sys
 from pathlib import Path
 
 from pyapp.DONT_CHANGE.pyapp_settings import DEV_SETTINGS_PATH
-from pyapp.DONT_CHANGE.scripts.app_data import installed_data, prepare_settings
-from pyapp.DONT_CHANGE.scripts.config import help_target, main_script_path, settings
+from pyapp.DONT_CHANGE.scripts.app_api.app_data import installed_data, prepare_settings
 from pyapp.DONT_CHANGE.scripts.console_tools import open_in_editor
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError
+from pyapp.DONT_CHANGE.scripts.settings.config import help_target, main_script_path, settings
 from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
 
 fail_message = "Failed to open the file: {e}"

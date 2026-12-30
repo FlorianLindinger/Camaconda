@@ -1,6 +1,6 @@
 """The example app every new project starts with (code/main.py): it builds and its buttons work.
 
-The template's own copy in DONT_CHANGE/data/project_files runs, so the test also passes inside an
+The template's own copy in DONT_CHANGE/data/files runs, so the test also passes inside an
 app whose code/main.py is its own.
 """
 
@@ -16,7 +16,7 @@ from pathlib import Path
 
 from project_location import CODE, DONT_CHANGE
 
-EXAMPLE = DONT_CHANGE / "data" / "project_files" / "code"
+EXAMPLE = DONT_CHANGE / "data" / "files" / "code"
 
 # Runs in a fresh interpreter in a folder with the example's main.py and pyapp_api.py; the code
 # folder comes after it on sys.path, for the launcher package. The pyapp_api calls behind

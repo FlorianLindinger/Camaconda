@@ -121,7 +121,6 @@ def prestart_watchdog() -> Optional[PrestartedWatchdog]:
 # are checked; a terminal window must not appear for a launch that then fails or is cancelled.
 _prestarted = prestart_watchdog() if __name__ == "_pyapp_entry" else None
 
-from pyapp.DONT_CHANGE.scripts.config import settings, terminal_color_code
 from pyapp.DONT_CHANGE.scripts.console_tools import print_warn
 from pyapp.DONT_CHANGE.scripts.desktop.splash import startup_splash
 from pyapp.DONT_CHANGE.scripts.diagnostics import note_ignored
@@ -132,7 +131,8 @@ from pyapp.DONT_CHANGE.scripts.launcher_ui import (
     set_terminal_appearance_once,
 )
 from pyapp.DONT_CHANGE.scripts.runtime_state import ProcessRegistry
-from pyapp.DONT_CHANGE.scripts.settings_validation import validate
+from pyapp.DONT_CHANGE.scripts.settings.config import settings, terminal_color_code
+from pyapp.DONT_CHANGE.scripts.settings.settings_validation import validate
 
 
 def resolve_mode(s: Union[ModuleType, SimpleNamespace], requested: str) -> str:
@@ -303,7 +303,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
     decision = decide(s.instance_policy, records, s.program_name)
     if decision == "cancel":
         # pyapp_api.on_new_start: a running copy that listens gets this start's arguments instead.
-        from pyapp.DONT_CHANGE.scripts.app_api_support import forward_start
+        from pyapp.DONT_CHANGE.scripts.app_api.app_api_support import forward_start
 
         try:
             arguments = sys.argv[2:] if os.environ.get("PYAPP_BATCH_ARGUMENTS", "") == "1" else []
@@ -316,7 +316,7 @@ def launch(prestarted: Optional[PrestartedWatchdog] = None) -> int:
         if errors:
             raise RuntimeError("Could not stop the running instance(s): " + "; ".join(errors))
 
-    from pyapp.DONT_CHANGE.scripts.app_data import DATA_DIR, DATA_MODE, prepare_settings, select_storage
+    from pyapp.DONT_CHANGE.scripts.app_api.app_data import DATA_DIR, DATA_MODE, prepare_settings, select_storage
     from pyapp.DONT_CHANGE.scripts.standalone.user_state import UserStateCancelled
 
     try:

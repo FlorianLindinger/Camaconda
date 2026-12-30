@@ -253,8 +253,6 @@ def checks_pass(quick: bool, *, allow_warnings: bool = False, report: Optional[P
     shows; both take minutes.
     """
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith("PYAPP_")}
-    if "PYAPP_STARTUP_BASELINE" in os.environ:
-        env["PYAPP_STARTUP_BASELINE"] = os.environ["PYAPP_STARTUP_BASELINE"]
     # This Python runs a fixed tool of this checkout; its output is shown as it comes.
     command = [sys.executable, "-B", "-X", "utf8", str(CHECK_ALL)]
     if quick:

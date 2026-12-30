@@ -4,6 +4,7 @@ import contextlib
 import datetime
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,9 +16,9 @@ from typing import List, Tuple
 from unittest import mock
 
 import project_location  # noqa: F401  # makes this checkout's code importable
-from pyapp.DONT_CHANGE.scripts import config
 from pyapp.DONT_CHANGE.scripts.dev_tools import package_list, release_app
 from pyapp.DONT_CHANGE.scripts.errors import SetupError
+from pyapp.DONT_CHANGE.scripts.settings import config
 
 EXAMPLE = "# App changelog\r\n\r\n<!-- Example:\r\n\r\n## 1.2.0 - YYYY-MM-DD\r\n\r\n- Describe.\r\n-->\r\n"
 
@@ -59,6 +60,19 @@ class EntryTest(unittest.TestCase):
         for rest in ("", "## unreleased\r\n\r\n## 1.1.0\r\n\r\n- Old\r\n", "## 1.2.10\r\n\r\n- Other\r\n"):
             with self.subTest(rest=rest):
                 self.assertIsNone(release_app.find_entry(EXAMPLE + rest, "1.2.0"))
+
+    def test_the_citation_keeps_everything_but_the_version_and_date(self):
+        text = (
+            "cff-version: 1.2.0\r\nversion: {} # mine\r\ndate-released: {}\r\ndoi: 10.5281/zenodo.1  # all\r\n"
+            "references:\r\n  - version: 3.0\r\n    date-released: 2020-01-01\r\n"
+        )
+        expected = text.format('"1.10.0"', '"2026-01-31"')
+        for version, date in (("1.2", "2025-01-01"), ('"1.2.0"', "'2025-01-01'"), ('""', '"2025-01-01"')):
+            with self.subTest(version=version, date=date):
+                self.assertEqual(release_app.cite_version(text.format(version, date), "1.10.0", "2026-01-31"), expected)
+        self.assertEqual(release_app.cite_version("version:\nurl: x\n", "1.0.0", ""), 'version: "1.0.0"\nurl: x\n')
+        without = "cff-version: 1.2.0\ntitle: App\n"
+        self.assertEqual(release_app.cite_version(without, "1.10.0", "2026-01-31"), without)
 
     def test_release_page_leaves_out_a_text_too_long_for_an_address(self):
         short = release_app.release_page("me/app", "v1.2.0", "- A & B")
@@ -131,6 +145,26 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(SetupError, "already exists"):
             self.release()
 
+    def add_citation(self) -> Path:
+        citation = self.root / release_app.CITATION
+        citation.write_bytes(b"title: App\r\nversion: 0.9.0\r\ndate-released: 2025-01-01\r\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "Citation")
+        return citation
+
+    def test_the_citation_file_is_part_of_the_release_commit(self):
+        citation = self.add_citation()
+        if os.name == "nt":  # as with hide_root_items
+            subprocess.run(["attrib", "+h", str(citation)], check=True)  # noqa: S603, S607
+        self.add_entry()
+        self.assertIn("CITATION.cff", self.release(True, False))
+        today = datetime.date.today().isoformat()
+        self.assertEqual(
+            citation.read_bytes(), f'title: App\r\nversion: "1.0.0"\r\ndate-released: "{today}"\r\n'.encode()
+        )
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.assertIn("CITATION.cff", self.git("show", "--name-only", "--format=", "v1.0.0"))
+
     def test_an_empty_repository_setting_is_filled_from_the_git_remote(self):
         self.app.github_repository = ""
         self.git("remote", "add", "origin", "https://github.com/me/app.git")
@@ -193,6 +227,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.git("tag"), "v1.0.0")
 
     def test_a_refused_commit_restores_the_files(self):
+        citation = self.add_citation()
         self.add_entry()
         before = self.changelog.read_bytes()
         hook = self.root / ".git" / "hooks" / "pre-commit"
@@ -203,6 +238,7 @@ class ReleaseTest(unittest.TestCase):
             self.release(True)
         self.assertEqual(self.changelog.read_bytes(), before)
         self.assertIn(b"None", self.settings_file.read_bytes())
+        self.assertIn(b"0.9.0", citation.read_bytes())
         self.assertEqual(self.git("tag"), "")
 
     def test_the_template_itself_is_refused(self):

@@ -1,7 +1,7 @@
 """The table of all settings in code/pyapp/DEVELOPER_SETTINGS_EXPLANATION.md,
 made from data/developer_settings_default.py.
 
-project_copy.py (update_project_files.bat) writes and checks it together with data/project_files.
+project_copy.py (update_project_files.bat) writes and checks it together with data/files.
 """
 
 from __future__ import annotations

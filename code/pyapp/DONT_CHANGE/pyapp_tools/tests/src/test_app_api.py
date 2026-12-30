@@ -23,7 +23,8 @@ from project_location import CODE, DONT_CHANGE
 # isort: split
 
 from pyapp.DONT_CHANGE import app_api, pyapp_settings
-from pyapp.DONT_CHANGE.scripts import app_api_support, runtime_state
+from pyapp.DONT_CHANGE.scripts import runtime_state
+from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 from pyapp.DONT_CHANGE.scripts.env import local_packages
 from pyapp.DONT_CHANGE.scripts.standalone import power
 
@@ -166,7 +167,7 @@ class WithoutLauncherTests(unittest.TestCase):
             s = types.SimpleNamespace(
                 program_name="Lab", app_version="1", user_state_id="", user_data_folder=str(root / "mine")
             )
-            with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=s), mock.patch.object(
+            with mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=s), mock.patch.object(
                 pyapp_settings, "GENERATED_DIR", str(root / "generated")
             ):
                 for mode, base in (
@@ -222,7 +223,7 @@ class WithoutLauncherTests(unittest.TestCase):
     def test_on_close_decides_and_its_answer_comes_before_the_question(self):
         import ctypes
 
-        from pyapp.DONT_CHANGE.scripts import app_api_support
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 
         root, hwnd, closed = self.tk_window()
         answers = [False, True]  # e.g. "Save changes?" cancelled, then saved
@@ -316,7 +317,7 @@ class WithoutLauncherTests(unittest.TestCase):
 
     def test_help_and_github_page_open_what_the_settings_name(self):
         s = types.SimpleNamespace(help_url_or_path="https://example.com/help", github_repository="me/app")
-        with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=s), mock.patch.object(
+        with mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=s), mock.patch.object(
             app_api.support, "open_address", return_value=True
         ) as opened:
             self.assertTrue(app_api.open_help())
@@ -362,7 +363,7 @@ class WithoutLauncherTests(unittest.TestCase):
                 self.assertFalse(app_api.open_crash_logs())
 
     def test_the_recent_output_keeps_only_the_last_lines_and_cuts_long_ones(self):
-        from pyapp.DONT_CHANGE.scripts import app_api_support as api_support
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support as api_support
 
         with mock.patch.object(api_support, "_output", api_support.deque(maxlen=0)), mock.patch.object(
             api_support, "_partial_line", [""]
@@ -416,7 +417,19 @@ class WithoutLauncherTests(unittest.TestCase):
         from pyapp.DONT_CHANGE.scripts.standalone.leak_patterns import clean_text
 
         value = "hunter" + "2"
+        long_value = "abcdef0123" * 3
+        jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"  # {"alg":"HS256"}, {"sub":"1"}, "signature"
         for text, expected in (
+            (f"token={long_value} next", "token=**** next"),
+            (f"TOKEN: {long_value}", "TOKEN: ****"),
+            (f"{{'accessToken': '{long_value}', 'x': 1}}", "{'accessToken': '****', 'x': 1}"),
+            (f"tool --token {long_value} --fast", "tool --token **** --fast"),
+            ("https://x.y/?token=abc123&a=1", "https://x.y/?token=****&a=1"),
+            (f"DB_PASS={value}", "DB_PASS=****"),
+            ("Cookie: session=abc; theme=dark\nHost: x", "Cookie: ****\nHost: x"),
+            ("{'Cookie': 'session=abc; b=2', 'X': 1}", "{'Cookie': ****, 'X': 1}"),
+            (f"got {jwt} here", "got eyJh**** here"),
+            ("hf_" + "aB3" * 11 + " used", "hf_a**** used"),
             (f"DB_PASSWORD={value} next", "DB_PASSWORD=**** next"),
             (f"{{'password': '{value}', 'x': 1}}", "{'password': ****, 'x': 1}"),
             (f"tool --password {value} --fast", "tool --password **** --fast"),
@@ -433,6 +446,9 @@ class WithoutLauncherTests(unittest.TestCase):
             "def login(password: str, token=None)",
             "hide_password=True, password_length: 12",
             "unexpected token: foo",
+            "Unexpected token: ILLEGAL_CHARACTER_IN_NAME",
+            "max_tokens=4096, tokens: 1234567890123456",
+            "cookie: not found",
             "http://127.0.0.1:8765 and ::1",
             "numpy==1.2.3.4, version 1.2.3.4, Windows-11-10.0.26300-SP0",
             "data[1::2] at 12:30:45",
@@ -462,14 +478,14 @@ class WithoutLauncherTests(unittest.TestCase):
             )
 
     def test_report_issue_opens_the_prefilled_form_and_copies_the_full_report(self):
-        from pyapp.DONT_CHANGE.scripts import app_api_support as api_support
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support as api_support
 
         with self.assertRaises(ValueError):
             app_api.report_issue("question")  # reported also without the launcher
         s = types.SimpleNamespace(github_repository="you/app", program_name="Example")
         output = ["working", "C:\\Users\\" + "bob" + "\\file.txt failed"]  # built from parts: see above
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(app_api, "_launched", True), mock.patch(
-            "pyapp.DONT_CHANGE.scripts.config.settings", return_value=s
+            "pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=s
         ), mock.patch.object(api_support, "recent_output", return_value=output), mock.patch(
             "webbrowser.open", return_value=True
         ) as browser, mock.patch(
@@ -536,7 +552,7 @@ class WithoutLauncherTests(unittest.TestCase):
     def test_close_to_tray_keeps_the_window_until_stop(self):
         import ctypes
 
-        from pyapp.DONT_CHANGE.scripts import app_api_support
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 
         root, hwnd, closed = self.tk_window()
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(
@@ -558,7 +574,7 @@ class WithoutLauncherTests(unittest.TestCase):
     def test_confirm_close_asks_until_turned_off(self):
         import ctypes
 
-        from pyapp.DONT_CHANGE.scripts import app_api_support
+        from pyapp.DONT_CHANGE.scripts.app_api import app_api_support
 
         root, hwnd, closed = self.tk_window()
         with mock.patch.dict(app_api_support._close_hook, {}, clear=True), mock.patch.object(
@@ -688,7 +704,7 @@ class PackageTests(unittest.TestCase):
         return done, [command[:2] for command in commands], reconcile.call_count
 
     def test_local_diagnostics_include_versions_without_vendor_paths(self):
-        with mock.patch("pyapp.DONT_CHANGE.scripts.config.all_packages", return_value=[]), mock.patch.object(
+        with mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.all_packages", return_value=[]), mock.patch.object(
             local_packages, "read", return_value={"camera": "private/camera-1-py3-none-any.whl"}
         ), mock.patch("importlib.metadata.version", return_value="1"):
             report = app_api_support._package_versions(types.SimpleNamespace())
@@ -697,7 +713,7 @@ class PackageTests(unittest.TestCase):
 
     def test_project_source_blocks_project_changes_but_allows_temporary_installs(self):
         source = types.SimpleNamespace(requirements_path="../../pyproject.toml")
-        with mock.patch("pyapp.DONT_CHANGE.scripts.config.settings", return_value=source):
+        with mock.patch("pyapp.DONT_CHANGE.scripts.settings.config.settings", return_value=source):
             for change in (app_api.add_packages, app_api.remove_packages):
                 self.assertEqual(self.run_change(change, "camera"), (False, [], 0))
             self.assertEqual(
@@ -1020,7 +1036,7 @@ Path("info.json").write_text(json.dumps(first.as_dict()), encoding="utf-8")
         source = (
             "import sys\n"
             "from pathlib import Path\n"
-            "from pyapp.DONT_CHANGE.scripts import app_api_support\n"
+            "from pyapp.DONT_CHANGE.scripts.app_api import app_api_support\n"
             "for number in range(10):\n"
             "    print('line', number)\n"
             "print('error line', file=sys.stderr)\n"

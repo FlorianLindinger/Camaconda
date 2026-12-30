@@ -271,7 +271,9 @@ def _remember_serial(port: str, number: int) -> None:
     path = _serials_file()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps({**known, device: number}), encoding="utf-8")
+        draft = path.with_name(path.name + ".tmp")  # a crash never leaves half a file
+        draft.write_text(json.dumps({**known, device: number}), encoding="utf-8")
+        draft.replace(path)
     except OSError as error:
         log.warning(f"Could not save the serial number of the Boson: {error}")
 

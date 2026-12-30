@@ -3,7 +3,7 @@ rem Turns a download of only this DONT_CHANGE folder into a project, or restores
 rem   1. Outside code\pyapp, this folder moves there first: X\DONT_CHANGE and X\code\DONT_CHANGE
 rem      both become X\code\pyapp\DONT_CHANGE. A DONT_CHANGE already there stops it.
 rem   2. Every template file outside DONT_CHANGE that the project lacks (Setup, README.md,
-rem      code\main.py, developer_settings.py, ...) is copied from data\project_files; the icons are
+rem      code\main.py, developer_settings.py, ...) is copied from data\files; the icons are
 rem      built from icon.png. Existing files are never replaced; the list names them.
 rem Run Setup afterwards. Batch basics: see B\W.bat.
 setlocal EnableExtensions DisableDelayedExpansion
@@ -43,7 +43,7 @@ goto move_failed
 
 rem ---- Step 2: create the missing files.
 :create
-set "files=%~dp0data\project_files"
+set "files=%~dp0data\files"
 if not exist "%files%\" goto no_files
 set "PYAPP_PROJECT_FILES_CREATED="
 if exist "%~dp0..\developer_settings.py" goto run

@@ -340,6 +340,7 @@ def _show_message(app: _App, text: str, path: Optional[Path], details: str, vari
     if path is not None:
         text += f"\n\nThe report is saved in\n{path}"
         choices.append(("Open the crash log", lambda: os.startfile(path)))  # noqa: S606 - the file just written
+    text += "\n\nIf you share the report, check it for passwords first."
     if variables is not None:
         text += f"\n\nThe values of its variables, which can contain passwords or personal data, are in\n{variables}"
     if app.report_url:

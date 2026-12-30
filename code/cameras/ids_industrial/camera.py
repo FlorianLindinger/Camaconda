@@ -20,7 +20,10 @@ class IdsPeakCamera(SdkCamera):
 
     type_name = "IDS peak"
     sdk_module = "ids_peak"
-    pip_requirements = (("ids_peak", "ids-peak"), ("ids_peak_ipl", "ids-peak-ipl"))
+    pip_requirements = (
+        ("ids_peak", "ids-peak==1.17.0"),
+        ("ids_peak_ipl", "ids-peak-ipl==1.18.0.1"),
+    )
     install_hint = "IDS peak + pip install ids_peak ids_peak_ipl"
     usb_vendor_ids = (0x1409,)
     setup_url = "https://en.ids-imaging.com/download-peak.html"

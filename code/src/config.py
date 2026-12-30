@@ -155,6 +155,11 @@ X_MARKER_THICKNESS = 2
 FIT_MAX_RATE_HZ = 10.0
 FIT_MAX_DIMENSION_PX = 160  # larger crops are shrunk before fitting
 FIT_MAX_EVALUATIONS = 50
+# a beam narrower than this in the shrunk image is fitted again in a crop around it: the
+# averaged pixels widen it by 0.3 % at 16 px, but by 10 % at 2.5 px
+FIT_MIN_BEAM_PX = 16
+FIT_WORKER_RESTART_S = 10.0  # pause before the fit process is started again
+FIT_WORKER_MAX_FAILURES = 5  # in a row; then fits stay in the app's own process
 
 CONTOUR_MAX_RATE_HZ = 15.0  # beam contours measured per second at most
 # beam sizes measured per second at most: they take longest on large images
@@ -198,4 +203,5 @@ FIT_FPS_AVERAGING_FITS = 30
 # recording
 RECORDING_AVERAGE_BYTES = 256 * 1024**2  # rolling inputs and sums
 RECORDING_QUEUE_BYTES = 256 * 1024**2  # queued image buffers, at least one frame
+RECORDING_RESERVE_BYTES = 512 * 1024**2  # free space that ends a recording
 RECORDING_QUEUE_FRAMES = 300  # frames waiting for the disk before frames get dropped

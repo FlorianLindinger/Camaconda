@@ -13,10 +13,10 @@ from _paths import CODE_DIR, PROJECT_ROOT
 from verify_launcher import run_pyrefly, tool_command
 
 sys.path.insert(0, str(CODE_DIR))
-from pyapp.DONT_CHANGE.scripts.config import APP_CHECK_EXCLUDES_HELP, app_check_excludes, settings
 from pyapp.DONT_CHANGE.scripts.dev_tools.pytest_support import has_pytest, pytest_config, pytest_for_this_run
 from pyapp.DONT_CHANGE.scripts.env.uv import uv_environment, uv_exe
 from pyapp.DONT_CHANGE.scripts.errors import SettingsError, SetupError
+from pyapp.DONT_CHANGE.scripts.settings.config import APP_CHECK_EXCLUDES_HELP, app_check_excludes, settings
 
 EXCLUDED = ("code/pyapp/DONT_CHANGE", "code/pyapp/generated", "code/pyapp/compiled", "code/pyapp/compilation/output")
 # In the project folder: Pyrefly errors accepted for now (pyrefly check --baseline=... --update-baseline).

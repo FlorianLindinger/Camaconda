@@ -21,6 +21,7 @@ from src.analysis import stability
 from src.core.metrics_loop import MetricsLoop
 from src.core.saving import notify_saved, unique_path
 from src.core.session import captures_folder
+from src.gui.panels.empty_hint import EmptyHint
 from src.gui.panels.live_plot import LazyPlotPanel
 from src.gui.panels.time_plots import MetricTimePlot
 from src.outputs import Overwrite
@@ -90,7 +91,7 @@ class StabilityPanel(LazyPlotPanel):
             "Save samples and statistics at the end. During the run an unfinished CSV is updated about every five seconds."
         )
         self.progress_label = LiveLabel()
-        self.stats_label = LiveLabel("Start a run to see statistics.")
+        self.stats_label = LiveLabel()
         self.stats_label.setFont(QFont("Consolas", 8))
         self.stats_label.setSizePolicy(
             QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
@@ -110,15 +111,21 @@ class StabilityPanel(LazyPlotPanel):
         plot_area = QWidget()
         self._plot_layout = QVBoxLayout(plot_area)
         self._plot_layout.setContentsMargins(0, 0, 0, 0)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setWidget(plot_area)
+        self.plot_scroll = QScrollArea()
+        self.plot_scroll.setWidgetResizable(True)
+        self.plot_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.plot_scroll.setWidget(plot_area)
+        self.hint = EmptyHint(
+            "Record power, position and size over time.",
+            Button(self.toggle, START_RUN_TEXT, tooltip=self.start_button.toolTip()),
+        )
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(controls)
         layout.addWidget(self.stats_label)
-        layout.addWidget(scroll, 1)
+        layout.addWidget(self.plot_scroll, 1)
+        layout.addWidget(self.hint, 1)
+        self._show_hint(True)
         self.set_quantities(self.quantities)
 
     @property
@@ -244,6 +251,13 @@ class StabilityPanel(LazyPlotPanel):
         self.start_button.widget.setText(STOP_RUN_TEXT)
         for plot in self._plots.values():
             plot.reset_history()
+        self._show_hint(False)
+
+    def _show_hint(self, shown: bool) -> None:
+        """The hint in place of empty plots, before the first run."""
+        self.hint.setVisible(shown)
+        self.stats_label.setVisible(not shown)
+        self.plot_scroll.setVisible(not shown)
 
     def _show_plots(self) -> None:
         for key, plot in self._plots.items():
@@ -252,6 +266,7 @@ class StabilityPanel(LazyPlotPanel):
 
     def _show(self, samples: Mapping[str, np.ndarray]) -> None:
         """Plots and statistics of all ``samples`` of the run so far."""
+        self._show_hint(False)
         count = len(samples["t"])
         if (
             self._statistics_run != self.run.start_time
@@ -304,6 +319,7 @@ class StabilityPanel(LazyPlotPanel):
     def _finish(self, series: dict[str, np.ndarray], units: dict[str, str]) -> None:
         self.start_button.widget.setText(START_RUN_TEXT)
         self.progress_label.setText("finished" if self.run.completed else "stopped")
+        self._show_hint(not len(series["t"]))
         if not len(series["t"]) or self._target is None:
             return
         self._save_job = self._save_executor.submit(

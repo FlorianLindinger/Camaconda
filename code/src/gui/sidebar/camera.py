@@ -24,12 +24,12 @@ class CameraControls:
     def __init__(self, window: MainWindow) -> None:
         s = window.settings
         self.source_dropdown = SourceDropdown(
-            window.camera_manager.source_entries,
+            window.camera_search.source_entries,
             on_change=window.camera_manager.on_source_selected,
             empty_text="No camera selected",
-            describe=window.camera_manager.source_text,
+            describe=window.camera_search.source_text,
         )
-        self.source_dropdown.on_open = window.camera_manager.search_network_cameras
+        self.source_dropdown.on_open = window.camera_search.search_network_cameras
         self.source_dropdown.setObjectName("camera_source")  # for its copies
         self.source_dropdown.restore_closed_state = False
         self.source_dropdown.setToolTip(
@@ -183,6 +183,7 @@ class CameraControls:
             ),
             tooltip="A small camera symbol, here and in the other sections, marks "
             "settings that are saved for each camera.",
+            expanded=False,  # Important shows the daily ones
         )
 
     def background_section(self) -> CollapsibleSection:

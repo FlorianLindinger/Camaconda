@@ -237,7 +237,7 @@ class FitControls:
         if window.settings.symmetric_fit != state:
             window.settings.symmetric_fit = state
             window.drawing.invalidate_fit()
-            if window._ui_built:
+            if window.state.ui_built:
                 window.bars.refresh_bottom_bar()
 
     def _change_constraint(self, name: str, value: object) -> None:

@@ -22,21 +22,24 @@ Camaconda is a live beam profiler for lab and thermal cameras (PySide6 GUI).
 - **Saved files:** captures, logs and crash logs go to `Documents\Camaconda` (`CAPTURES_DIR` in
   `config.py`; `user_state_mode` and `open_folder_path` in `developer_settings.py`). Tests
   redirect these folders, and `saved_in(folder)` in `tests/helpers.py` opens a profile for a window.
+- **README pictures and videos** are on the `media` branch, not in the release ZIP. After a visible change of the
+  interface, make them again in a worktree of that branch beside the repository
+  (`git worktree add ../Camaconda-media media`). People double-click `code/Make README media.cmd`. From `code`, run
+  `pyapp\generated\.venv\Scripts\python.exe -m src.readme_media ..\..\Camaconda-media`. Look at each file before you
+  commit it there. Push only when asked: the README on GitHub shows the new files at once.
 - **Python 3.12** on purpose: vendor camera SDK wheels (PySpin, ...) lag behind new Python
   versions. Do not raise `python_version`.
-- **Release:** before the developer tool `release-app`, set `version` and `date-released` in
-  `CITATION.cff`. A test compares them with `app_version` and the changelog. Build the `.exe` by hand on `main`
-  (**Compile app** on GitHub), test it with a camera and attach that file: a tag starts no build.
+- **Release:** follow [the release steps](code/pyapp/DEVELOPER_CHECKLIST.md#camaconda-release-a-new-version).
+  A test compares the version and date in `CITATION.cff` with `app_version` and the changelog. A tag starts no build: attach the `.exe` that was tested.
 - **Python 3.10:** the GitHub checks also run all tests on it, with the newest packages that `packages`
   allows (`test_python_versions`), because users may run the app in their own environment. Keep the
   README's `pip install` line in step with `packages`. On your PC: `run-tests --python 3.10`.
-- **Launcher, checked 2026-12-29:** the build from PyApp-Template commit `c67960f` differed from the released 2.5.0 in
-  85 files, so the released files were installed. `code/pyapp/DONT_CHANGE` is identical to tag `v2.5.0`.
+- **Launcher:** `code/pyapp/DONT_CHANGE` is identical to PyApp-Template's tag `v2.6.0` (checked 2026-12-30).
 - **Tests:** pytest in `code/tests`, with the simulated camera and Qt offscreen: no camera or
   display needed. The full suite takes several minutes (mostly `test_gui_*.py`). For interface
   changes, select the tests by name, e.g.
-  `code\pyapp\generated\.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider code/tests/test_gui_bars.py -k status_bar`.
-  (`-p no:cacheprovider`: `.pytest_cache` may not be writable.)
+  `code\pyapp\DONT_CHANGE\B\run.bat dev run-tests -q tests/test_gui_bars.py -k status_bar` (paths start in `code`).
+  They run in 3 processes (`app_test_workers`): a test must not share files or settings with others.
 - **Hooks:** `git_hooks = ["leaks", "ruff", "pyrefly"]` checks each commit. Push tests run once
   through PyApp's `test_runs` setting in `code/pyapp/developer_settings.py`. Development
   branches run tests marked `@pytest.mark.smoke`. Main, tags and GitHub Actions run all
@@ -98,7 +101,8 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 
 ### Verify app changes
 
-- Do not revert, stage or commit changes you did not make.
+- Do not revert, stage or commit changes you did not make. Exception: include the owner's edits of
+  `code/pyapp/TODO.md` in your next commit, unchanged, without asking.
 - Fix type and lint findings properly. Do not add `Any`, casts, ignores or `noqa` only to silence them.
 - Tests write files to `tmp_path` or `tempfile`, never into the repository.
 - Report only checks that ran. Separate existing failures from new ones.
@@ -128,6 +132,8 @@ $run = '.\code\pyapp\DONT_CHANGE\B\run.bat'
 - Prefer `import pyapp_api` for Windows integration, shutdown (`on_stop`), dialogs, tray,
   progress, feedback, updates and the folder for saved files (`data_folder()`). [Helpers](code/pyapp/DONT_CHANGE/app_api.py) are safe
   without the launcher. In GUIs run `notify` and package operations on a background thread.
+- Import only `pyapp_api`, `settings` and the toolkit from the launcher, also in tests. `DONT_CHANGE/scripts` is internal
+  and can move in any version.
 - For PySide6 GUIs, check [what the optional toolkit offers](code/pyapp/DONT_CHANGE/toolkit/README.md#what-it-offers) before writing windows,
   sidebars, value fields or worker threads; its `demo.py` has an example of each. Import it as `pyapp.DONT_CHANGE.toolkit.<module>`. Change its widgets by
   subclassing them in the app, never in its folder.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from typing import Callable
 
@@ -81,4 +80,5 @@ def test_stop_ends_the_thread_during_a_freeze(qapp: QApplication):
     recorder.start()
     time.sleep(1.0)  # frozen: no event loop
     recorder.stop()
-    assert all(thread.name != "freeze-recorder" for thread in threading.enumerate())
+    recorder._thread.join(timeout=30)  # stop() waits only 1 s, too short on a busy PC
+    assert not recorder._thread.is_alive()
